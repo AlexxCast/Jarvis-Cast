@@ -889,3 +889,23 @@ Alessio: dopo "Eccomi, Capo" spesso Kestra non rispondeva alla domanda, e non si
 - **Causa:** la finestra per fare la domanda senza ripetere il nome (8 s) si controllava quando finiva la trascrizione. Con Whisper sul processore una domanda iniziata in tempo arrivava spesso dopo la scadenza e veniva scartata in silenzio.
 - **Ora (`desktop/kestra_ascolto.py`):** conta l'inizio della frase, la finestra è di 10 s, e nel registro di Kestra Desktop compaiono "ti sento per 10 secondi", "non ho capito la frase, ripeti pure" e "nessuna risposta dal server".
 - **Logo dell'HUD:** l'ascolto scrive lo stato in `desktop/hud_state.json` (`jarvis_desktop.hud_state`), il logo nativo lo legge 6 volte al secondo. A riposo: anelli lenti, cerchio viola. Ti ascolta: cerchio verde che pulsa e onde verdi che si allargano. Sta pensando: anelli veloci e arco viola che gira. Sta parlando: barre del suono verdi e lilla attorno al simbolo.
+
+## Kestra finisce quello che annuncia: ragionamento a più passi (23/11/2026, notte)
+
+Alessio: "quando Kestra dice ti preparo la ricerca, finisce la frase e poi non fa la ricerca", "risponde con un'azione da fare e poi non continua con le informazioni o le proposte".
+
+- **Cause trovate.** Dopo una `web_search` il secondo giro ricostruiva lo stesso prompt senza dire al modello di finire: spesso rispondeva di nuovo "ti cerco..." con un'altra ricerca, che veniva buttata via. Un annuncio senza azione ("ti preparo la ricerca") non faceva partire nessun giro. Le azioni del primo giro (es. un pasto chiesto insieme a una ricerca) si perdevano quando il secondo giro le sostituiva.
+- **Ciclo a più passi** (`server/src/passi.js`, usato in `brain.js`): fino a 3 passi. A ogni passo si eseguono le azioni informative (`web_search`, `read_url`, `recall`, massimo 2 nuove, mai la stessa due volte), poi il modello rivede la sua frase di prima con l'ordine "ORA COMPLETA LA RISPOSTA... niente ti preparo/cerco/un attimo". Un annuncio senza azione conta come passo: se parla di cercare fuori (internet, notizie, prezzi) la ricerca la fa il server sulla domanda del Capo.
+- **Le azioni non si perdono:** quelle dei giri prima restano, e se l'ultimo giro rimette lo stesso tipo (es. il pasto corretto con i dati trovati) vale l'ultimo, senza doppioni (`mergeActions`).
+- **Onestà:** se dopo tutti i passi resta solo un annuncio, Kestra dice che non è riuscita a completare invece di lasciare il Capo in attesa.
+- **Non toccati:** le promesse su telefono/PC e i lavori "in background" hanno già le loro reti di sicurezza (azione aggiunta o compito vero), quindi lì l'annuncio non fa partire passi in più. Una risposta normale costa sempre una sola chiamata.
+
+### Navigazione sul PC più affidabile
+
+- **La pagina web non resta più fuori:** prima l'elenco degli elementi (150) e il tempo (4 s) si riempivano con pulsanti, schede e segnalibri del browser. Ora si leggono al massimo 40 comandi del programma e poi il contenuto dei documenti (pagina web, testo di Word), con 6 s di tempo.
+- **Mai la finestra di Kestra:** se in primo piano c'è Kestra Desktop o l'HUD, l'agente passa alla prima finestra vera e la attiva.
+- **Occhi quando l'elenco non basta:** con meno di 8 elementi utili, dopo un errore o se il modello chiede `look`, il PC manda anche lo screenshot (Pillow, altrimenti PowerShell, con DPI corretto). Il server usa un modello che vede e permette `click_xy {x, y}` in millesimi dello screenshot, solo se lo screenshot c'è davvero.
+- **Dentro la pagina lo fa l'agente:** "clicca sul primo video", "apri il secondo risultato", "vai sul link..." sul PC diventano un compito passo passo (prima: Ctrl+F e Invio alla cieca, oppure "apri l'app il secondo risultato"). Solo se il PC non ha l'agente resta la vecchia ricerca nella pagina. Il PC dice al server se ha l'agente (`agent` nel battito); su Windows l'agente installa da solo uiautomation/psutil/pillow al primo compito.
+- **L'esito arriva in chat:** quando un compito sul PC finisce (fatto o domanda), quello che ha trovato o chiede viene scritto in chat e mostrato nell'HUD, non solo detto a voce.
+- **Regole nuove per il modello del PC:** ricerche dirette con l'indirizzo (YouTube, Google, Amazon), "il primo risultato" è il primo link di contenuto, in `done` va quello che ha trovato e non "fatto".
+- Test: `server/test/passi.test.js`, `server/test/pc_naviga.test.js`, `desktop/test_pc_agent.py` (finto albero UI Automation). Mai provato su un Windows vero: dopo `git pull` va riavviato Kestra Desktop.

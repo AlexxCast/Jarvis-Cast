@@ -16,12 +16,37 @@ Richiede il pacchetto "uiautomation" (pip install uiautomation): lo installa Ins
 Installa_Agente_PC.bat. Senza, il compito si ferma subito e lo dice.
 """
 
+import os
 import time
 
 MAX_STEPS = 20
 MAX_ITEMS = 150
 MAX_VISITED = 2500
-SNAPSHOT_SECONDS = 4.0
+SNAPSHOT_SECONDS = 6.0
+FRAME_ITEMS = 40       # pulsanti e schede del programma (barra del browser...): il resto è per il contenuto
+FEW_ITEMS = 8          # con meno elementi leggibili di così si manda anche lo screenshot
+SHOT_WIDTH = 1024
+
+# Le finestre di Kestra stessa non sono mai "la finestra su cui lavorare".
+OWN_TITLES = ("kestra // desktop", "kestra hud", "kestra desktop")
+
+
+def is_own_window(title: str, pid: int = 0) -> bool:
+    t = str(title or "").strip().lower()
+    return (pid and pid == os.getpid()) or any(t.startswith(o) for o in OWN_TITLES)
+
+
+def need_screenshot(items: list, last_move: str = "", last_err: str = "") -> bool:
+    """Lo screenshot serve quando l'elenco non basta: pochi elementi, il modello l'ha chiesto, o l'ultima mossa è fallita."""
+    useful = [i for i in items or [] if i.get("kind") not in ("testo",)]
+    return len(useful) < FEW_ITEMS or last_move == "look" or bool(last_err)
+
+
+def xy_to_pixels(x: float, y: float, width: int, height: int) -> tuple:
+    """Millesimi dello screenshot (0..1000) → pixel veri dello schermo."""
+    x = min(1000.0, max(0.0, float(x)))
+    y = min(1000.0, max(0.0, float(y)))
+    return int(round(x / 1000.0 * (width - 1))), int(round(y / 1000.0 * (height - 1)))
 
 # Tipi di controllo UI Automation → nome breve in italiano per il modello.
 KINDS = {
@@ -79,6 +104,8 @@ def history_line(move: dict, items: list, err: str = "") -> str:
     label = ""
     if n is not None:
         label = next((i.get("text", "")[:40] for i in items if i.get("n") == n), "")
+    if move.get("do") == "click_xy":
+        return f"click_xy {move.get('x')},{move.get('y')}" + (f" → ERRORE: {err}" if err else "")
     parts = [move.get("do", "?"), str(n) if n is not None else None, label or None,
              f'"{move["text"]}"' if move.get("text") else None]
     line = " ".join(p for p in parts if p)
@@ -92,13 +119,83 @@ class WindowsScreen:
         self.auto = auto
         self.nodes = {}
 
-    def snapshot(self) -> dict:
+    def target_window(self):
+        """La finestra in primo piano, saltando quelle di Kestra (finestra del programma e HUD sempre sopra)."""
         auto = self.auto
         win = auto.GetForegroundControl()
         try:
             top = win.GetTopLevelControl() or win
         except Exception:
             top = win
+        if not is_own_window(getattr(top, "Name", ""), getattr(top, "ProcessId", 0)):
+            return top
+        try:
+            for w in auto.GetRootControl().GetChildren():  # ordine di Windows: dalla più in alto
+                nm = getattr(w, "Name", "") or ""
+                if nm and nm != "Program Manager" and not getattr(w, "IsOffscreen", False) \
+                        and not is_own_window(nm, getattr(w, "ProcessId", 0)):
+                    try:  # tasti e testo devono arrivare a questa finestra, non a Kestra
+                        w.SetActive()
+                    except Exception:
+                        pass
+                    return w
+        except Exception:
+            pass
+        return top
+
+    def _walk(self, queue, top, items, nodes, limit, deadline, budget, docs=None):
+        """Visita in ampiezza la coda data e la restituisce (per riprendere). Con docs, i documenti
+        (pagine web, testi) si segnano in docs ma non si aprono: il loro contenuto si legge dopo."""
+        visited = 0
+        while queue and len(items) < limit and visited < budget and time.time() < deadline:
+            c = queue.pop(0)
+            visited += 1
+            try:
+                ctype = c.ControlTypeName
+            except Exception:
+                continue
+            if docs is not None and ctype == "DocumentControl" and c is not top:
+                docs.append(c)
+            else:
+                try:
+                    queue.extend(c.GetChildren())
+                except Exception:
+                    pass
+            if c is top:
+                continue
+            self._add(c, ctype, items, nodes)
+        return queue, visited
+
+    def _add(self, c, ctype, items, nodes):
+        try:
+            if c.IsOffscreen or ctype not in KINDS:
+                return
+        except Exception:
+            return
+        if ctype == "TextControl":
+            if self._texts >= MAX_TEXTS:
+                return
+            self._texts += 1
+        value, password = "", False
+        if ctype in ("EditControl", "DocumentControl"):
+            password = bool(getattr(c, "IsPassword", False))
+            try:
+                value = "" if password else c.GetValuePattern().Value
+            except Exception:
+                value = ""
+        d = describe(ctype, getattr(c, "Name", ""), value, password)
+        if not d["text"] and d["kind"] not in ("campo", "documento"):
+            return
+        n = len(items) + 1
+        d["n"] = n
+        items.append(d)
+        nodes[n] = c
+
+    def snapshot(self) -> dict:
+        """Prima i comandi del programma (pochi), poi il contenuto: nei browser la pagina web era quasi
+        sempre tagliata fuori, perché pulsanti, schede e segnalibri riempivano l'elenco e il tempo."""
+        auto = self.auto
+        top = self.target_window()
         title = (getattr(top, "Name", "") or "")[:120]
         app = ""
         try:
@@ -106,46 +203,20 @@ class WindowsScreen:
             app = psutil.Process(top.ProcessId).name()
         except Exception:
             app = getattr(top, "ClassName", "") or ""
-        items, nodes = [], {}
-        visited, texts = 0, 0
+        items, nodes, docs = [], {}, []
+        self._texts = 0
         start = time.time()
-        queue = [top]
-        while queue and len(items) < MAX_ITEMS and visited < MAX_VISITED and time.time() - start < SNAPSHOT_SECONDS:
-            c = queue.pop(0)
-            visited += 1
-            try:
-                children = c.GetChildren()
-            except Exception:
-                children = []
-            queue.extend(children)
-            if c is top:
-                continue
-            try:
-                if c.IsOffscreen:
-                    continue
-                ctype = c.ControlTypeName
-            except Exception:
-                continue
-            if ctype not in KINDS:
-                continue
-            if ctype == "TextControl":
-                if texts >= MAX_TEXTS:
-                    continue
-                texts += 1
-            value, password = "", False
-            if ctype in ("EditControl", "DocumentControl"):
-                password = bool(getattr(c, "IsPassword", False))
-                try:
-                    value = "" if password else c.GetValuePattern().Value
-                except Exception:
-                    value = ""
-            d = describe(ctype, getattr(c, "Name", ""), value, password)
-            if not d["text"] and d["kind"] not in ("campo", "documento"):
-                continue
-            n = len(items) + 1
-            d["n"] = n
-            items.append(d)
-            nodes[n] = c
+        deadline = start + SNAPSHOT_SECONDS
+        queue, used = self._walk([top], top, items, nodes, MAX_ITEMS, start + SNAPSHOT_SECONDS * 0.35, MAX_VISITED // 2, docs)
+        if docs:
+            # Browser, Word...: pochi comandi del programma (i più vicini, cioè barra e schede), poi il contenuto.
+            for n in [k for k in nodes if k > FRAME_ITEMS]:
+                nodes.pop(n, None)
+            del items[FRAME_ITEMS:]
+            self._texts = sum(1 for i in items if i.get("kind") == "testo")
+            self._walk(list(docs[:3]), None, items, nodes, MAX_ITEMS, deadline, MAX_VISITED - used, None)
+        else:
+            self._walk(queue, top, items, nodes, MAX_ITEMS, deadline, MAX_VISITED - used, None)
         self.nodes = nodes
         windows = []
         try:
@@ -175,6 +246,13 @@ class WindowsScreen:
                     node.DoubleClick(simulateMove=False)
                 else:
                     node.RightClick(simulateMove=False)
+                return ""
+            if kind == "click_xy":
+                w, h = screen_size()
+                if not w:
+                    return "dimensione dello schermo sconosciuta"
+                px, py = xy_to_pixels(move.get("x", -1), move.get("y", -1), w, h)
+                click_at(px, py)
                 return ""
             if kind == "type":
                 if node is None:
@@ -220,11 +298,82 @@ class WindowsScreen:
             if kind == "open_url":
                 execute_pc_command({"kind": "open_url", "target": move.get("text", "")}, log_fn, cfg)
                 return ""
-            if kind == "wait":
+            if kind in ("wait", "look"):
                 return ""
             return f"mossa sconosciuta {kind}"
         except Exception as e:  # la mossa è fallita: lo sa anche il modello alla prossima mossa
             return str(e)[:120]
+
+
+def dpi_aware() -> None:
+    """Coordinate vere dello schermo anche con lo zoom di Windows al 125-150%: screenshot e clic coincidono."""
+    try:
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+def screen_size() -> tuple:
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        return u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+    except Exception:
+        return 0, 0
+
+
+def click_at(px: int, py: int) -> None:
+    import ctypes
+    u = ctypes.windll.user32
+    u.SetCursorPos(int(px), int(py))
+    time.sleep(0.05)
+    u.mouse_event(0x0002, 0, 0, 0, 0)  # sinistro giù
+    time.sleep(0.03)
+    u.mouse_event(0x0004, 0, 0, 0, 0)  # sinistro su
+
+
+def take_screenshot(log_fn=None) -> str:
+    """Schermo principale in JPEG base64, largo SHOT_WIDTH. Con Pillow (pip install pillow), altrimenti PowerShell."""
+    try:
+        import base64
+        import io
+        from PIL import ImageGrab
+        img = ImageGrab.grab()
+        w, h = img.size
+        if w > SHOT_WIDTH:
+            img = img.resize((SHOT_WIDTH, int(h * SHOT_WIDTH / w)))
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, "JPEG", quality=60)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        pass
+    try:
+        import subprocess
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+            "Add-Type 'using System;using System.Runtime.InteropServices;public class D{[DllImport(\"user32.dll\")]public static extern bool SetProcessDPIAware();}'; "
+            "[D]::SetProcessDPIAware() | Out-Null; "
+            "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+            "$bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); "
+            "$g = [System.Drawing.Graphics]::FromImage($bmp); "
+            "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
+            f"$w = {SHOT_WIDTH}; $h = [int]($b.Height * ($w / $b.Width)); "
+            "$small = New-Object System.Drawing.Bitmap($bmp, $w, $h); "
+            "$ms = New-Object System.IO.MemoryStream; "
+            "$small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg); "
+            "[Convert]::ToBase64String($ms.ToArray())"
+        )
+        out = subprocess.check_output(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=10)
+        return out.decode("utf-8", errors="ignore").strip()
+    except Exception as e:
+        if log_fn:
+            log_fn(f"Screenshot non riuscito: {str(e)[:80]}")
+        return ""
 
 
 def press(auto, codes: list) -> None:
@@ -239,16 +388,56 @@ def press(auto, codes: list) -> None:
         time.sleep(0.02)
 
 
-def run_pc_task(goal: str, cfg: dict, log_fn, api_call, execute_pc_command, speak, confirmed: bool = False) -> dict:
-    """Il ciclo completo di un compito. Ritorna {"end": done|ask|errore, "say": ...}."""
+_INSTALL = {"tried": False}
+
+
+def load_uiautomation(log_fn=None):
+    """uiautomation se c'è; altrimenti prova una volta a installarlo da solo (come certifi), poi riprova."""
     try:
         import uiautomation as auto
+        return auto
     except Exception:
+        pass
+    if _INSTALL["tried"] or os.name != "nt":
+        return None
+    _INSTALL["tried"] = True
+    try:
+        import subprocess
+        import sys
+        if log_fn:
+            log_fn("Installo i componenti per usare il PC passo passo (uiautomation, psutil, pillow)...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--quiet", "uiautomation", "psutil", "pillow"],
+                       timeout=240, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        import importlib
+        importlib.invalidate_caches()
+        import uiautomation as auto
+        return auto
+    except Exception as e:
+        if log_fn:
+            log_fn(f"Installazione di uiautomation non riuscita: {str(e)[:100]}")
+        return None
+
+
+def agent_ready() -> bool:
+    """Per il server: questo PC sa leggere le finestre e cliccare (agente passo passo)."""
+    try:
+        import importlib.util
+        return importlib.util.find_spec("uiautomation") is not None
+    except Exception:
+        return False
+
+
+def run_pc_task(goal: str, cfg: dict, log_fn, api_call, execute_pc_command, speak, confirmed: bool = False) -> dict:
+    """Il ciclo completo di un compito. Ritorna {"end": done|ask|errore, "say": ...}."""
+    auto = load_uiautomation(log_fn)
+    if auto is None:
         msg = "Per usare il PC passo passo mi serve il pacchetto uiautomation: avvia Installa_Agente_PC.bat una volta."
         log_fn(msg)
         speak(msg)
         return {"end": "errore", "say": msg}
     history, say, end = [], "", "errore"
+    dpi_aware()
+    last_move, last_err = "", ""
     with auto.UIAutomationInitializerInThread():
         screen = WindowsScreen(auto)
         pause = 0.6
@@ -259,6 +448,10 @@ def run_pc_task(goal: str, cfg: dict, log_fn, api_call, execute_pc_command, spea
             except Exception as e:
                 snap = {"app": "?", "title": "?", "items": [], "windows": []}
                 log_fn(f"Lettura finestra non riuscita: {e}")
+            if need_screenshot(snap.get("items"), last_move, last_err):
+                shot = take_screenshot(log_fn)
+                if shot:
+                    snap["image"] = shot
             try:
                 move = api_call(cfg, "POST", "/pc/step", {"goal": goal, "step": step, "history": history,
                                                           "screen": snap, "confirmed": confirmed}, timeout=45)
@@ -266,14 +459,18 @@ def run_pc_task(goal: str, cfg: dict, log_fn, api_call, execute_pc_command, spea
                 say, end = f"Non riesco a parlare col server: {str(e)[:80]}", "errore"
                 break
             kind = move.get("do")
-            log_fn(f"PC passo {step + 1}: {kind} {move.get('n', '')} {move.get('text', '')[:40]}")
+            where = f"{move.get('x')},{move.get('y')}" if kind == "click_xy" else move.get("n", "")
+            log_fn(f"PC passo {step + 1}: {kind} {where} {move.get('text', '')[:40]} · {snap.get('title', '')[:40]} · {len(snap.get('items', []))} elementi{' + screenshot' if snap.get('image') else ''}")
             if kind in ("done", "ask"):
                 say = move.get("say") or ("Fatto." if kind == "done" else "Mi sono fermata: dimmi come proseguire.")
                 end = kind
                 break
             err = screen.act(move, cfg, log_fn, execute_pc_command)
             history.append(history_line(move, snap.get("items", []), err))
-            pause = 2.5 if kind in ("open_app", "open_url") else 1.2 if kind in ("click", "double_click", "key") else 0.7
+            last_move, last_err = kind, err
+            if err:
+                log_fn(f"PC passo {step + 1} non riuscito: {err}")
+            pause = 2.5 if kind in ("open_app", "open_url") else 1.2 if kind in ("click", "double_click", "click_xy", "key") else 0.2 if kind == "look" else 0.7
         else:
             say, end = "Ci sto mettendo troppi passaggi sul PC, mi fermo qui.", "errore"
     if say:

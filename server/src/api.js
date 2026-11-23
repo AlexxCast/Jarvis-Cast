@@ -270,7 +270,20 @@ export async function handleApi(db, env, deps, request) {
     }
     if (path === '/api/devices' && method === 'GET') return json({ devices: devices.listDevices(db, ms), history: devices.listCommandHistory(db) });
     if (path === '/api/devices/heartbeat' && method === 'POST') return json(devices.heartbeat(db, await body(request), ms));
-    if (path === '/api/devices/result' && method === 'POST') return json(devices.reportResult(db, await body(request), ms));
+    if (path === '/api/devices/result' && method === 'POST') {
+      const b = await body(request);
+      const r = devices.reportResult(db, b, ms);
+      // Un compito passo passo sul PC è finito: quello che ha trovato o chiede arriva anche in chat e nell'HUD,
+      // non solo a voce sul PC (prima la risposta "letta" sullo schermo si perdeva).
+      const say = String(b.say || '').trim();
+      const cmd = r.ok ? devices.listCommandHistory(db).find(h => h.id === String(b.id)) : null;
+      if (cmd?.kind === 'task' && say && (b.end === 'done' || b.end === 'ask')) {
+        addMessage(db, 'main', 'assistant', say, nowIsoOf(ms, tz), { model: 'pc-agent', pcTask: cmd.id });
+        const feedTo = hud.online(db, cmd.targetDevice, ms) ? cmd.targetDevice : hud.pcFeed(db, ms);
+        if (feedTo) hud.push(db, feedTo, say.length < 90 ? { type: 'say', text: say } : { type: 'card', title: 'Sul PC', text: say.slice(0, 1200), sources: [], seconds: 25 }, ms);
+      }
+      return json(r);
+    }
     if (path === '/api/devices/command' && method === 'POST') {
       const b = await body(request);
       devices.markActive(db, ms);

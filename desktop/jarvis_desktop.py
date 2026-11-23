@@ -783,6 +783,15 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
             log_fn(f"Impossibile aprire '{target}': {e}")
 
 
+def pc_agent_ready() -> bool:
+    """Il server lo usa per scegliere: clic veri nella finestra (agente passo passo) o scorciatoie alla cieca."""
+    try:
+        from kestra_pc_agent import agent_ready
+        return agent_ready() or os.name == "nt"  # su Windows l'agente si installa da solo al primo compito
+    except Exception:
+        return False
+
+
 def run_task_and_report(cmd: dict, cfg: dict, log_fn) -> None:
     """Compito passo passo sul PC; l'esito vero (fatto, domanda, errore) torna al server."""
     from kestra_pc_agent import run_pc_task
@@ -1206,6 +1215,7 @@ class JarvisDesktopApp:
                     "poll": not is_bg_running(),
                     "metrics": get_pc_metrics(),
                     "profiles": list_chrome_profiles(),
+                    "agent": pc_agent_ready(),
                     "apps": ["Chrome", "Edge", "VS Code", "Esplora File", "PowerShell", "Blocco Note", "Calcolatrice", "Spotify"],
                 },
             )
@@ -1267,6 +1277,7 @@ class JarvisDesktopApp:
                             "poll": not is_bg_running(),
                             "metrics": metrics,
                             "profiles": list_chrome_profiles(),
+                            "agent": pc_agent_ready(),
                             "apps": apps,
                         },
                     )
@@ -1562,6 +1573,7 @@ def run_background_daemon() -> None:
                         "poll": True,
                         "metrics": get_pc_metrics(),
                         "profiles": list_chrome_profiles(),
+                        "agent": pc_agent_ready(),
                         "apps": apps,
                     },
                 )

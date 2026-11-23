@@ -85,6 +85,8 @@ export function heartbeat(db, payload = {}, nowMs = Date.now()) {
     metrics: { ...(existing?.metrics || {}), ...metrics },
     apps: apps || existing?.apps || [],
     profiles: profiles || existing?.profiles || [],
+    // Il PC sa leggere le finestre e cliccare (desktop/kestra_pc_agent.py): la navigazione dentro le pagine va a lui.
+    agent: typeof payload.agent === 'boolean' ? payload.agent : !!existing?.agent,
     lastSeen: nowMs,
     // Ultimo tasto o movimento del mouse su quel PC: serve a capire quale PC stai usando.
     lastInputAt: idle != null ? nowMs - idle * 1000 : Number(existing?.lastInputAt || 0),
@@ -94,7 +96,7 @@ export function heartbeat(db, payload = {}, nowMs = Date.now()) {
   const before = saved.find(d => d.id === record.id);
   const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
   const important = !before || before.name !== record.name || before.platform !== record.platform || before.kind !== record.kind
-    || before.form !== record.form || !same(before.apps, record.apps) || !same(before.profiles, record.profiles);
+    || before.form !== record.form || !!before.agent !== record.agent || !same(before.apps, record.apps) || !same(before.profiles, record.profiles);
   if (legacy || important || nowMs - Number(before.lastSeen || 0) >= PERSIST_MS) {
     kvSet(db, DEVICES_KEY, [record, ...list.filter(d => d.id !== record.id && d.id !== legacy?.id)].slice(0, 12));
   }
@@ -207,6 +209,14 @@ export function enqueueCommand(db, targetDevice, cmd, nowMs = Date.now()) {
   const label = `${target === 'android' ? 'Telefono' : 'PC'}: ${entry.kind === 'open_app' ? 'Apri ' + entry.target : entry.target}`;
   flows.registerAutoGoal(db, label, nowMs);
   return entry;
+}
+
+/** Il PC che riceverà i comandi sa usare le finestre passo passo (agente del PC acceso e aggiornato). */
+export function pcAgentReady(db, nowMs = Date.now()) {
+  const id = pickDesktop(db, nowMs);
+  const pcs = listDevices(db, nowMs).filter(d => d.kind === 'desktop');
+  const pc = pcs.find(d => d.id === id) || pcs.find(d => d.online) || pcs[0];
+  return !!pc?.agent;
 }
 
 /** Esito riportato dal PC dopo aver eseguito un comando (verifica a ciclo chiuso). */
