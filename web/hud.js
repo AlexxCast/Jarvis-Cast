@@ -125,4 +125,5 @@ $('ask').onsubmit = async (e) => {
 };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggleAsk(false); [...cards.children].forEach(closeCard); } });
 window.hud = { ask: () => toggleAsk(true), state: (s) => { coreState(s); $('orb').classList.toggle('busy', s === 'THINKING'); $('orb').classList.toggle('speaking', s === 'SPEAKING'); } };
+window.addEventListener('pywebviewready', fit);
 fit();

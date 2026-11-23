@@ -2,6 +2,8 @@
 title Kestra Desktop - Avvio
 cd /d "%~dp0"
 
+where git >nul 2>&1 && git pull --ff-only >nul 2>&1
+
 set "PY="
 set "PYW="
 

@@ -1305,6 +1305,7 @@ def poll_wait(res) -> float:
 
 
 DAEMON_PORT = 47621
+HUD_PORT = 47833
 LOG_PATH = DIR / "jarvis_bg.log"
 # Cambia a ogni aggiornamento del demone: la finestra riavvia un demone vecchio rimasto acceso.
 def _code_version() -> str:
@@ -1324,25 +1325,31 @@ DAEMON_VERSION = _code_version()
 VERSION_PATH = DIR / "jarvis_bg.version"
 
 
-def restart_old_daemon() -> None:
-    """Un demone avviato con il programma vecchio continua a girare con il codice vecchio: lo chiude."""
-    if not is_bg_running():
-        return
-    try:
-        if VERSION_PATH.read_text(encoding="utf-8").strip() == DAEMON_VERSION:
+def restart_old_daemon(force: bool = False) -> None:
+    """Un demone avviato con il programma vecchio continua a girare con il codice vecchio: lo chiude (e con esso l'HUD)."""
+    if not force:
+        if not is_bg_running():
             return
-    except Exception:
-        pass
+        try:
+            if VERSION_PATH.read_text(encoding="utf-8").strip() == DAEMON_VERSION:
+                return
+        except Exception:
+            pass
     if os.name != "nt":
         return
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, creationflags=flags, timeout=10).stdout
+        targets = (f"127.0.0.1:{DAEMON_PORT}", f"127.0.0.1:{HUD_PORT}")
+        pids = set()
         for line in out.splitlines():
             parts = line.split()
-            if len(parts) >= 5 and parts[1] == f"127.0.0.1:{DAEMON_PORT}" and parts[3].upper() in ("LISTENING", "IN ASCOLTO"):
-                subprocess.run(["taskkill", "/PID", parts[-1], "/F"], capture_output=True, creationflags=flags, timeout=10)
-        time.sleep(1.0)
+            if len(parts) >= 5 and parts[1] in targets and parts[3].upper() in ("LISTENING", "IN ASCOLTO"):
+                pids.add(parts[-1])
+        for pid in pids:
+            subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True, creationflags=flags, timeout=10)
+        if pids:
+            time.sleep(1.0)
     except Exception:
         pass
 
@@ -1407,13 +1414,18 @@ def manage_listener(listener, cfg: dict):
     return listener
 
 
-_HUD = {"warned": False}
+_HUD = {"warned": False, "mtime": 0.0}
 HUD_LOG = DIR / "hud.log"
 
 
 def manage_hud(proc, tried: float, cfg: dict):
     """Tiene acceso l'HUD di Kestra sopra lo schermo (config "hud", acceso di base se c'è pywebview)."""
     want = cfg.get("hud", True) and bool(cfg.get("server_url")) and bool(cfg.get("server_token"))
+    hud_script = DIR / "kestra_hud.py"
+    try:
+        cur_mtime = hud_script.stat().st_mtime
+    except Exception:
+        cur_mtime = 0.0
     if proc is not None and proc.poll() is not None:
         # L'HUD si è chiuso da solo: il motivo (ultime righe di hud.log) compare nella finestra.
         try:
@@ -1427,12 +1439,24 @@ def manage_hud(proc, tried: float, cfg: dict):
             proc.terminate()
             bg_log("HUD spento.")
             return None, tried
-        return proc, tried
+        if cur_mtime and _HUD["mtime"] and cur_mtime != _HUD["mtime"]:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+            bg_log("HUD aggiornato su disco: riavvio con la nuova versione.")
+            proc = None
+            tried = 0.0
+        else:
+            return proc, tried
     if not want or time.time() - tried < 60:
         return None, tried
     tried = time.time()
     try:
+        import importlib
         import importlib.util
+        importlib.invalidate_caches()
         if importlib.util.find_spec("webview") is None:
             if not _HUD["warned"]:
                 _HUD["warned"] = True
@@ -1443,7 +1467,8 @@ def manage_hud(proc, tried: float, cfg: dict):
             exe = exe[:-10] + "pythonw.exe"
         # Gli errori dell'HUD (pythonw non ha console) finiscono in hud.log e vengono riportati qui sotto.
         err = open(HUD_LOG, "w", encoding="utf-8")
-        proc = subprocess.Popen([exe, str(DIR / "kestra_hud.py")], cwd=str(DIR), stdout=err, stderr=err)
+        proc = subprocess.Popen([exe, str(hud_script)], cwd=str(DIR), stdout=err, stderr=err)
+        _HUD["mtime"] = cur_mtime
         bg_log("HUD di Kestra acceso sopra lo schermo.")
         return proc, tried
     except Exception as e:
@@ -1481,6 +1506,31 @@ def run_background_daemon() -> None:
     listener = None
     hud_proc, hud_tried = None, 0.0
     while True:
+        if _code_version() != DAEMON_VERSION:
+            bg_log("Rilevato aggiornamento di Kestra Desktop su disco: riavvio il demone e l'HUD.")
+            if hud_proc is not None and hud_proc.poll() is None:
+                try:
+                    hud_proc.terminate()
+                    hud_proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        hud_proc.kill()
+                    except Exception:
+                        pass
+            if listener and listener.alive:
+                listener.stop()
+            try:
+                lock_sock.close()
+            except Exception:
+                pass
+            pyw = Path(sys.executable).with_name("pythonw.exe")
+            exe = str(pyw) if pyw.exists() else sys.executable
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                subprocess.Popen([exe, str(Path(__file__).resolve()), "--bg"], cwd=str(DIR), creationflags=flags)
+            except Exception:
+                pass
+            return
         cfg = load_config()
         listener = manage_listener(listener, cfg)
         hud_proc, hud_tried = manage_hud(hud_proc, hud_tried, cfg)
@@ -1518,11 +1568,30 @@ def run_background_daemon() -> None:
 
 
 if __name__ == "__main__":
-    if "--bg" in sys.argv:
-        run_background_daemon()
-    else:
-        restart_old_daemon()
-        ensure_bg_daemon()
-        root = tk.Tk()
-        app = JarvisDesktopApp(root)
-        root.mainloop()
+    try:
+        if "--bg" in sys.argv:
+            run_background_daemon()
+        else:
+            restart_old_daemon(force=True)
+            ensure_bg_daemon()
+            root = tk.Tk()
+            app = JarvisDesktopApp(root)
+            root.mainloop()
+    except Exception:
+        import traceback
+        err_txt = traceback.format_exc()
+        try:
+            (DIR / "startup_error.log").write_text(err_txt, encoding="utf-8")
+        except Exception:
+            pass
+        if "--bg" not in sys.argv and os.name == "nt":
+            try:
+                ctypes.windll.user32.MessageBoxW(
+                    0,
+                    f"Kestra Desktop non è riuscito ad avviarsi.\n\nDettaglio salvato in startup_error.log:\n\n{err_txt[-600:]}",
+                    "Kestra Desktop - Errore avvio",
+                    0x10,
+                )
+            except Exception:
+                pass
+        raise

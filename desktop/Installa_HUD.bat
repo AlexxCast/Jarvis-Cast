@@ -21,5 +21,6 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 echo.
-echo Fatto. Riavvia Kestra Desktop: il logo di Kestra compare in alto a destra, sopra tutte le finestre.
+echo Fatto. Avvio subito Kestra Desktop e l'HUD sopra lo schermo...
+call "%~dp0Avvia_Jarvis_PC.bat"
 pause
