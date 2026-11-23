@@ -288,7 +288,10 @@ test('calcolo matematico pasti (normalizeMealItem + foodMathPrompt) e calorie br
 
 test('Scheda C di allenamento: carica tutti gli esercizi dalla memoria, completa la risposta e apre sempre la finestra checklist live_card', async () => {
   const db = seededDiary('2026-11-23');
-  memory.remember(db, 'sport', 'Scheda palestra - Giorno C: Stacchi sumo 60 kg 3x6; Affondi indietro manubri 12.5 kg 3x10; Piegamenti inclinati 3x10; Ab roller 3xsfinimento', '2026-11-20T10:00');
+  memory.remember(db, {
+    module: 'sport',
+    text: 'Scheda palestra - Giorno C: Stacchi sumo 60 kg 3x6; Affondi indietro manubri 12.5 kg 3x10; Piegamenti inclinati 3x10; Ab roller 3xsfinimento',
+  }, '2026-11-20T10:00');
 
   // Anche se il modello dimentica degli esercizi nella risposta e non emette live_card, brain.js completa la scheda e apre la finestra
   const out = await handleChat(db, ENV, deps(fakeFetch(() =>
