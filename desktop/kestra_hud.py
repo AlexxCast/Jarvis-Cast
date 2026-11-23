@@ -43,7 +43,10 @@ def hud_url(cfg: dict) -> str:
     base = cfg.get("server_url", "").strip().rstrip("/")
     if not base.startswith(("http://", "https://")):
         base = "https://" + base
-    return f"{base}/hud#t={cfg.get('server_token', '').strip()}"
+    # d = questo PC: con più PC ognuno riceve solo le sue finestrelle e la sua musica.
+    import socket
+    dev = f"desktop-{socket.gethostname().lower()}"[:60]
+    return f"{base}/hud#t={cfg.get('server_token', '').strip()}&d={dev}"
 
 
 class Api:

@@ -181,7 +181,47 @@ def get_pc_metrics() -> dict:
                 active_win = buf.value.strip()[:100]
         except Exception:
             pass
-    return {"cpu": 12, "ram": ram_pct, "activeWindow": active_win}
+    return {"cpu": 12, "ram": ram_pct, "activeWindow": active_win, "idle": idle_seconds()}
+
+
+def idle_seconds() -> int:
+    """Secondi dall'ultimo tasto o movimento del mouse: dice al server quale PC stai usando adesso."""
+    if os.name != "nt":
+        return 0
+    try:
+        class LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+        info = LASTINPUTINFO()
+        info.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info))
+        return max(0, int((ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 1000))
+    except Exception:
+        return 0
+
+
+def pc_id() -> str:
+    """Identità fissa di questo PC per il server (più PC = più dispositivi distinti)."""
+    return f"desktop-{socket.gethostname().lower()}"[:60]
+
+
+def pc_form() -> str:
+    """'portatile' se il PC ha una batteria, altrimenti 'fisso' (così "sul portatile" trova il PC giusto)."""
+    if os.name != "nt":
+        return ""
+    try:
+        class SYSTEM_POWER_STATUS(ctypes.Structure):
+            _fields_ = [("ACLineStatus", ctypes.c_byte), ("BatteryFlag", ctypes.c_byte), ("BatteryLifePercent", ctypes.c_byte),
+                        ("SystemStatusFlag", ctypes.c_byte), ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+        st = SYSTEM_POWER_STATUS()
+        ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st))
+        return "fisso" if (st.BatteryFlag & 0xFF) == 128 else "portatile"
+    except Exception:
+        return ""
+
+
+def pc_label(cfg: dict) -> str:
+    """Nome del PC mostrato e usato da Kestra: config "pc_name" (es. "portatile", "fisso di casa"), altrimenti PC + nome di Windows."""
+    return (str(cfg.get("pc_name") or "").strip() or f"PC {socket.gethostname()}")[:80]
 
 
 def speak_tts(text: str, wait: bool = False) -> None:
@@ -947,14 +987,15 @@ class JarvisDesktopApp:
 
     def ping_once(self) -> None:
         try:
-            pc_name = f"PC {socket.gethostname()}"
+            pc_name = pc_label(self.cfg)
             plat = f"{platform.system()} {platform.release()}"
             res = api_call(
                 self.cfg,
                 "POST",
                 "/devices/heartbeat",
                 {
-                    "id": f"desktop-{socket.gethostname().lower()}",
+                    "id": pc_id(),
+                    "form": pc_form(),
                     "kind": "desktop",
                     "name": pc_name,
                     "platform": plat,
@@ -983,7 +1024,7 @@ class JarvisDesktopApp:
 
         def work():
             try:
-                out = api_call(self.cfg, "POST", "/chat", {"text": text, "session": "main", "source": "app", "deviceKind": "pc", "clientId": "desktop-app"})
+                out = api_call(self.cfg, "POST", "/chat", {"text": text, "session": "main", "source": "app", "deviceKind": "pc", "clientId": "desktop-app", "deviceId": pc_id()})
                 reply = out.get("reply", "")
                 model = out.get("model", "")
                 self.log(f"Jarvis ({model}): {reply}")
@@ -995,7 +1036,7 @@ class JarvisDesktopApp:
         threading.Thread(target=work, daemon=True).start()
 
     def heartbeat_loop(self) -> None:
-        pc_name = f"PC {socket.gethostname()}"
+        pc_name = pc_label(self.cfg)
         plat = f"{platform.system()} {platform.release()}"
         apps = ["Chrome", "Edge", "VS Code", "Esplora File", "PowerShell", "Blocco Note", "Calcolatrice", "Spotify"]
         while self.running:
@@ -1013,7 +1054,8 @@ class JarvisDesktopApp:
                         "POST",
                         "/devices/heartbeat",
                         {
-                            "id": f"desktop-{socket.gethostname().lower()}",
+                            "id": pc_id(),
+                            "form": pc_form(),
                             "kind": "desktop",
                             "name": pc_name,
                             "platform": plat,
@@ -1051,7 +1093,7 @@ def poll_wait(res) -> float:
 DAEMON_PORT = 47621
 LOG_PATH = DIR / "jarvis_bg.log"
 # Cambia a ogni aggiornamento del demone: la finestra riavvia un demone vecchio rimasto acceso.
-DAEMON_VERSION = "2026-11-19-ascolto"
+DAEMON_VERSION = "2026-11-23-piu-pc"
 VERSION_PATH = DIR / "jarvis_bg.version"
 
 
@@ -1125,7 +1167,7 @@ def manage_listener(listener, cfg: dict):
                 return None
 
             def send(text, followup):
-                return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice"}, timeout=60)
+                return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}, timeout=60)
 
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log,
@@ -1188,7 +1230,6 @@ def run_background_daemon() -> None:
     except Exception:
         pass
     bg_log("Demone Jarvis Desktop avviato in background.")
-    pc_name = f"PC {socket.gethostname()}"
     plat = f"{platform.system()} {platform.release()}"
     apps = ["Chrome", "Edge", "VS Code", "Esplora File", "PowerShell", "Blocco Note", "Calcolatrice", "Spotify"]
 
@@ -1206,9 +1247,10 @@ def run_background_daemon() -> None:
                     "POST",
                     "/devices/heartbeat",
                     {
-                        "id": f"desktop-{socket.gethostname().lower()}",
+                        "id": pc_id(),
+                        "form": pc_form(),
                         "kind": "desktop",
-                        "name": pc_name,
+                        "name": pc_label(cfg),
                         "platform": plat,
                         "poll": True,
                         "metrics": get_pc_metrics(),

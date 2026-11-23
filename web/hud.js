@@ -8,6 +8,8 @@ import { renderVisual, VISUAL_CSS } from './visual.js';
 document.head.append(Object.assign(document.createElement('style'), { textContent: VISUAL_CSS }));
 
 const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
+// Questo PC (d=desktop-<nome>): con più PC ognuno riceve solo le sue finestrelle. Senza, il canale comune 'pc'.
+const device = new URLSearchParams(location.hash.slice(1)).get('d') || 'pc';
 const $ = (id) => document.getElementById(id);
 const cards = $('cards');
 // Il logo è lo stesso del telefono (overlay.html: simbolo di Kestra con gli anelli che girano a scatti), vivo sulla rete vera.
@@ -96,7 +98,7 @@ async function poll() {
   let wait = 1500;
   if (token) {
     try {
-      const f = await api('GET', `/hud/feed?device=pc&after=${Math.max(0, after)}`);
+      const f = await api('GET', `/hud/feed?device=${encodeURIComponent(device)}&after=${Math.max(0, after)}`);
       if (after < 0) after = f.last;
       else for (const ev of f.events) { after = Math.max(after, ev.id); await handle(ev); }
       wait = f.nextInMs || 1500;
@@ -115,7 +117,7 @@ $('ask').onsubmit = async (e) => {
   if (!text) return;
   $('q').value = ''; toggleAsk(false);
   $('orb').classList.add('busy'); coreState('THINKING');
-  try { await api('POST', '/chat', { text, session: 'main', source: 'app', clientId: 'desktop-hud', deviceKind: 'pc' }); }
+  try { await api('POST', '/chat', { text, session: 'main', source: 'app', clientId: 'desktop-hud', deviceKind: 'pc', deviceId: device === 'pc' ? '' : device }); }
   catch { addCard({ title: 'Kestra', text: 'Il server non risponde.', seconds: 6 }); }
   finally { $('orb').classList.remove('busy'); coreState('WAITING'); }
 };

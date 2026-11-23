@@ -19,7 +19,7 @@ import { loadDiary } from './diet.js';
 import * as N from './nutrition.js';
 import { today as todayOf, nowIso as nowIsoOf } from './clock.js';
 
-const BASE_PC_RE = /\b(pc|computer|desktop|portatile|windows|gh?ideon|antigravit\w*|chrome|profilo\s+chrome|account\s+chrome)\b/i;
+const BASE_PC_RE = /\b(pc|computer|desktop|portatile|laptop|notebook|(?:sul|al|nel|dal)\s+fisso|windows|gh?ideon|antigravit\w*|chrome|profilo\s+chrome|account\s+chrome)\b/i;
 const DIAGNOSTIC_RE = /\b(diagnostic\w*|stato\s+del\s+(?:pc|computer|sistema|gh?ideon|jarvis)|dispositiv[io]\s+conness\w*|come\s+sta\s+il\s+(?:pc|sistema)|quanta\s+ram|cpu\s+del\s+pc|controllo\s+sistema|report\s+sistema)\b/i;
 const PROFILE_ANALYSIS_RE = /\b(?:analizz\w*|fammi\s+un['’]?analisi|analisi\s+completa|valuta\w*|bilancio\s+completo|punto\s+della\s+situazione)\s+(?:il\s+mio\s+|la\s+mia\s+|i\s+miei\s+|del\s+mio\s+|della\s+mia\s+|dei\s+miei\s+|su\s+|di\s+)?(?:profilo|dieta|alimentazione|allenament\w*|palestra|progress\w*|fisico|salute|tutto)\b/i;
 const CLAUDE_INGEST_RE = /^(?:\[(CLAUDE|ANTIGRAVITY)[^\]]*\]|(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+(claude|antigravity)\s*[:\-–—])\s*([\s\S]{15,})$/i;
@@ -665,7 +665,7 @@ export function isPcTarget(db, text) {
 
 function stripPcWords(db, text) {
   let out = String(text || '')
-    .replace(/\b(?:su|sul|sullo|in|nel|da|dal|al|il|lo|col|con\s+il)?\s*(?:pc|computer|desktop|portatile|windows|gh?ideon)(?:\s+(?:gh?ideon|pc|computer|desktop))?\b/gi, ' ');
+    .replace(/\b(?:su|sul|sullo|in|nel|da|dal|al|il|lo|col|con\s+il)?\s*(?:pc|computer|desktop|portatile|laptop|notebook|fisso|windows|gh?ideon)(?:\s+(?:gh?ideon|pc|computer|desktop|fisso|portatile))?\b/gi, ' ');
   for (const d of devices.listDevices(db)) {
     if (d.kind === 'desktop' && d.name) {
       const cleanName = d.name.replace(/^PC\s+/i, '').trim();
@@ -743,8 +743,9 @@ export function dispatchPcPlayYoutube(db, rawQuery, nowMs = Date.now()) {
     q = /film/i.test(q) ? 'film completo ita' : 'musica rilassante mix';
   }
   // Con l'HUD acceso sul PC la musica e i video partono nel suo lettore (in sottofondo), non in una finestra di Chrome.
-  if (hud.online(db, 'pc', nowMs)) {
-    hud.push(db, 'pc', { type: hud.MUSIC_RE.test(rawQuery) ? 'music' : 'video', query: q }, nowMs);
+  const feedTo = hud.pcFeed(db, nowMs);
+  if (feedTo) {
+    hud.push(db, feedTo, { type: hud.MUSIC_RE.test(rawQuery) ? 'music' : 'video', query: q }, nowMs);
     memory.touchTopics(db, [{ area: 'intrattenimento', topic: q, parent: 'YouTube' }], new Date(nowMs).toISOString());
     return { reply: `Metto "${q}" nel lettore di Kestra sul PC, Capo.`, device: [], actions: ['pc_action'], touched: ['intrattenimento'], touchedLeaves: [] };
   }

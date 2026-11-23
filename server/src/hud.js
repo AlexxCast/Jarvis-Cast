@@ -6,6 +6,8 @@
 // si consuma in fretta con un HUD che chiede ogni 2 secondi). Se il server si riavvia si perdono solo
 // le finestrelle non ancora mostrate.
 
+import { pickDesktop } from './devices.js';
+
 const feeds = new Map();   // radice db → Map(dispositivo → { seq, events, seen })
 const KEEP = 30;
 export const ONLINE_MS = 30_000;
@@ -37,6 +39,23 @@ export function feed(db, device, after = 0, nowMs = Date.now()) {
 /** L'HUD di quel dispositivo ha chiesto eventi negli ultimi 30 secondi. */
 export function online(db, device = 'pc', nowMs = Date.now()) {
   return nowMs - slot(db, device).seen < ONLINE_MS;
+}
+
+/**
+ * Dove mandare finestrelle e musica "per il PC": l'HUD acceso del PC scelto (con più PC, quello nominato
+ * o in uso: devices.pickDesktop), altrimenti un HUD acceso qualsiasi, poi il canale comune 'pc' dei vecchi HUD.
+ * null se nessun HUD è acceso.
+ */
+export function pcFeed(db, nowMs = Date.now(), preferred = '') {
+  const root = db.root || db;
+  const m = feeds.get(root);
+  if (!m) return null;
+  const want = preferred || pickDesktop(db, nowMs);
+  if (want && want !== 'desktop' && online(db, want, nowMs)) return want;
+  const on = [...m.entries()].filter(([k, s]) => k !== 'pc' && nowMs - s.seen < ONLINE_MS).sort((a, b) => b[1].seen - a[1].seen);
+  if (want === 'desktop' && on.length) return on[0][0];
+  if (online(db, 'pc', nowMs)) return 'pc';
+  return on.length ? on[0][0] : null;
 }
 
 export const MUSIC_RE = /\b(?:metti(?:mi)?|fai\s+partire|fammi\s+sentire|riproduci|suona|avvia|voglio\s+(?:sentire|ascoltare)|ascoltiamo)\b[^.?!]*\b(?:musica|canzon\w*|playlist|brano|brani|album|dubstep|rock|jazz|lo-?fi|rap|techno|pop|colonna\s+sonora)\b/i;

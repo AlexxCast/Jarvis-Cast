@@ -52,3 +52,17 @@ Kestra può fare cose dentro i programmi del PC come fa sul telefono: legge la f
 4. "Kestra, metti musica lo-fi" la fa partire in sottofondo nel mini-lettore (⏸ pausa, ▣ mostra il video, ✕ chiudi).
 
 Per spegnerlo: in `config.local.json` metti `"hud": false`.
+
+## Più PC (fisso, portatile…)
+
+Puoi installare Kestra Desktop su quanti PC vuoi, con lo stesso indirizzo e lo stesso token: ognuno compare come dispositivo a sé in **Altro → Dispositivi**.
+
+1. Sull'altro PC: installa Python 3 (spunta *Add python.exe to PATH*), copia questa cartella e avvia **`Avvia_Jarvis_PC.bat`**.
+2. Poi, una volta sola: `Installa_HUD.bat`, `Installa_Agente_PC.bat` (e `Installa_Ascolto.bat` se vuoi il microfono), infine `Installa_Avvio_Automatico.bat`.
+
+Come sceglie Kestra il PC:
+- se lo nomini: *"apri Chrome **sul portatile**"*, *"metti musica **sul fisso**"* o il nome del PC (Kestra capisce da sola se un PC è portatile: ha la batteria);
+- se chiedi dal PC, i comandi restano su quel PC;
+- altrimenti va al PC acceso che hai toccato per ultimo (tastiera o mouse).
+
+Finestrelle e musica dell'HUD compaiono solo sul PC scelto. Per dare un nome tuo al PC metti in `config.local.json` per esempio `"pc_name": "portatile camera"`.

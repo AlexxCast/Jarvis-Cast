@@ -833,3 +833,9 @@ Alessio vuole Kestra come una "periferica semi-autonoma": mentre lavora al PC, l
 - 2026-11-23 (Alessio): le schede dell'HUD sul PC sono in trasparenza (vetro scuro al 42%, testo con ombra); col mouse sopra diventano più scure per leggere meglio. Vale anche per grafici e mini-lettore.
 - 2026-11-23 (Alessio, "un po' più cyberpunk"): HUD con angoli tagliati (neon verde in alto a destra, viola in basso a sinistra), barra neon a sinistra, scanline, riflesso che passa all'arrivo, titoli in font tecnico con leggero glitch, anello tratteggiato che gira attorno al logo. Sempre solo nero, verde e viola.
 - 2026-11-23 (Alessio): il logo dell'HUD sul PC è lo stesso del telefono (overlay.html con `#hud=1`: simbolo di Kestra e anelli che girano a scatti, sulla rete vera), non più l'immagine fissa. Finestra a riposo 92x92 px.
+
+## 2026-11-23 · Più PC con Kestra
+
+- **Ogni PC è un dispositivo a sé** (id `desktop-<nome di Windows>`, nome da `pc_name` in config o "PC <nome>", forma `portatile`/`fisso` dalla batteria). Prima tutti i PC finivano in un solo record e i comandi andavano al primo che si collegava. Il vecchio record senza nome (`desktop`, `desktop-main`) viene assorbito.
+- **Quale PC (`devices.pickDesktop`):** quello nominato nella richiesta ("sul portatile", "sul fisso", nome), poi quello da cui arriva la richiesta (`deviceId` nella chat del PC), poi quello acceso con l'ultimo input (`metrics.idle` → `lastInputAt`). Con un solo PC resta `desktop` come prima. Il modello può indicare `device` in `pc_action`; il prompt glielo dice solo se ci sono più PC.
+- **HUD:** ogni HUD legge il suo canale (`/hud#…&d=<id>`); `hud.pcFeed` sceglie dove mandare finestrelle e musica, con ripiego sul canale comune `pc` dei vecchi HUD.
