@@ -30,15 +30,14 @@ const el = (tag, attrs = {}, ...kids) => {
   return n;
 };
 
-/** Il programma del PC ridimensiona la finestra sul contenuto tenendo conto dello zoom DPI di Windows. */
+/** Il programma del PC ridimensiona la finestra in pixel logici CSS (pywebview applica da solo lo zoom DPI di Windows). */
 function fit() {
   requestAnimationFrame(() => {
     const r = $('wrap').getBoundingClientRect();
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
     const wide = cards.children.length || !$('player').classList.contains('hidden') || !$('ask').classList.contains('hidden');
     const cssW = wide ? 420 : 96;
     const cssH = Math.max(96, Math.ceil(r.height) + 6);
-    window.pywebview?.api?.fit?.(Math.ceil(cssW * dpr), Math.ceil(cssH * dpr));
+    window.pywebview?.api?.fit?.(cssW, cssH);
   });
 }
 

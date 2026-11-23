@@ -84,25 +84,23 @@ def hud_url(cfg: dict) -> str:
 class Api:
     """Funzioni che la pagina dell'HUD può chiamare (window.pywebview.api)."""
 
-    def __init__(self, work_right=1920, work_bottom=1040, scale=1.0):
-        # Prefisso _ obbligatorio in pywebview 6+: evita che pywebview serializzi win.native su un thread secondario (errore COM WebView2).
+    def __init__(self, logical_w=1920, logical_h=1032):
+        # Prefisso _ obbligatorio in pywebview 6+: evita che pywebview serializzi win.native su un thread secondario.
+        # Tutte le coordinate passate a pywebview (resize/move) sono in pixel LOGICI CSS: pywebview moltiplica da solo per DPI.
         self._win = None
-        self._work_right = work_right
-        self._work_bottom = work_bottom
-        self._scale = scale
+        self._logical_w = logical_w
+        self._logical_h = logical_h
 
     def fit(self, w, h):
         if not self._win:
             return
-        max_w = int(460 * self._scale)
-        max_h = int(min(920 * self._scale, self._work_bottom - 40))
-        min_s = int(96 * self._scale)
-        w = max(min_s, min(int(w), max_w))
-        h = max(min_s, min(int(h), max_h))
+        w = max(96, min(int(w), min(460, self._logical_w - MARGIN * 2)))
+        h = max(96, min(int(h), min(860, self._logical_h - MARGIN * 2)))
+        x = max(MARGIN, self._logical_w - w - MARGIN)
+        y = max(MARGIN, self._logical_h - h - MARGIN)
         try:
             self._win.resize(w, h)
-            # Ancorato in basso a destra sopra la barra delle applicazioni: non copre mai schede del browser o pulsante X.
-            self._win.move(max(MARGIN, self._work_right - w - MARGIN), max(MARGIN, self._work_bottom - h - MARGIN))
+            self._win.move(x, y)
         except Exception:
             pass
 
@@ -127,17 +125,19 @@ def main() -> None:
     os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required")
     _, _, work_right, work_bottom = _work_area()
     scale = _dpi_scale()
-    init_s = int(96 * scale)
+    # pywebview 6.x converte lui i pixel logici in fisici: dividiamo per scale così resta SEMPRE dentro lo schermo.
+    logical_w = max(640, int(work_right / scale))
+    logical_h = max(480, int(work_bottom / scale))
+    init_s = 96
     import webview
 
-    api = Api(work_right=work_right, work_bottom=work_bottom, scale=scale)
-    # Su Windows WebView2 transparent=True genera un riquadro bianco fisso: usiamo sfondo scuro Kestra (#050a08) + easy_drag=True.
+    api = Api(logical_w=logical_w, logical_h=logical_h)
     win = webview.create_window(
         "Kestra HUD", hud_url(cfg), js_api=api,
         width=init_s, height=init_s,
-        x=max(MARGIN, work_right - init_s - MARGIN),
-        y=max(MARGIN, work_bottom - init_s - MARGIN),
-        frameless=True, easy_drag=True, on_top=True, transparent=False, resizable=False, background_color="#050a08",
+        x=max(MARGIN, logical_w - init_s - MARGIN),
+        y=max(MARGIN, logical_h - init_s - MARGIN),
+        frameless=True, easy_drag=True, on_top=True, transparent=True, resizable=False,
     )
     api._win = win
 
