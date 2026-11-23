@@ -151,3 +151,20 @@ test('la prima scrittura rifiutata non dà una sfera vuota: errore (copia sul te
   assert.ok(!flag.poisoned, 'con il limite noto le letture restano pulite');
   resetWriteBlock();
 });
+
+test('senza scritture: un PC nuovo si collega lo stesso e compare in Dispositivi; un comando non arriva due volte', async () => {
+  resetWriteBlock();
+  const { db, flag } = blockableDb();
+  const d = { ...deps(fakeFetch(() => reply({ reply: 'ok' }))), schedule: () => {} };
+  const call = callOf(db, d);
+  await call('POST', '/api/devices/heartbeat', { id: 'desktop-fisso', kind: 'desktop', name: 'PC FISSO' });
+  await call('POST', '/api/devices/command', { targetDevice: 'desktop', kind: 'open_app', target: 'Chrome' });
+  flag.blocked = true;
+  const hb = await call('POST', '/api/devices/heartbeat', { id: 'desktop-lap', kind: 'desktop', name: 'PC LAP', form: 'portatile' });
+  assert.equal(hb.status, 200, JSON.stringify(hb.body).slice(0, 200));
+  const again = await call('POST', '/api/devices/heartbeat', { id: 'desktop-lap', kind: 'desktop', name: 'PC LAP', form: 'portatile' });
+  assert.equal(hb.body.commands.length + again.body.commands.length, 1);
+  const list = await call('GET', '/api/devices');
+  assert.deepEqual(list.body.devices.filter(x => x.kind === 'desktop').map(x => x.id).sort(), ['desktop-fisso', 'desktop-lap']);
+  resetWriteBlock();
+});

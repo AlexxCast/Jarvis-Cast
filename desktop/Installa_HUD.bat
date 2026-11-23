@@ -13,7 +13,7 @@ if not defined PY (
 )
 if not defined PY set "PY=py"
 
-"%PY%" -m pip install --upgrade pywebview keyboard
+"%PY%" -m pip install --upgrade pywebview keyboard certifi
 if %errorlevel% neq 0 (
     echo.
     echo Installazione non riuscita. Controlla la connessione e riprova.

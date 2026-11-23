@@ -16,6 +16,8 @@ const ONLINE_TTL_MS = 45_000; // il PC fermo chiede ogni 8 secondi, la finestra 
 // L'ultimo stato vive in memoria e si salva solo quando cambia qualcosa di importante o ogni 5 minuti.
 const PERSIST_MS = 5 * 60_000;
 const live = new WeakMap(); // db → Map(id → record più recente)
+const delivered = new WeakMap(); // db → Set(id dei comandi già consegnati)
+const deliveredOf = (db) => { const k = db.root || db; let s = delivered.get(k); if (!s) { s = new Set(); delivered.set(k, s); } return s; };
 const liveOf = (db) => { const k = db.root || db; let m = live.get(k); if (!m) { m = new Map(); live.set(k, m); } return m; };
 
 // Ritmo delle domande del PC ("hai comandi per me?"): ogni 2 secondi quando il Capo sta usando Kestra,
@@ -32,7 +34,12 @@ export function pollDelay(db, nowMs, { poll = true, delivered = 0 } = {}) {
 function storedDevices(db) {
   const raw = kvGet(db, DEVICES_KEY, []);
   const mem = liveOf(db);
-  return raw.map(d => (mem.has(d.id) && Number(mem.get(d.id).lastSeen) > Number(d.lastSeen || 0) ? mem.get(d.id) : d));
+  const out = raw.map(d => (mem.has(d.id) && Number(mem.get(d.id).lastSeen) > Number(d.lastSeen || 0) ? mem.get(d.id) : d));
+  // Un PC appena collegato vive subito in memoria: se il salvataggio non è ancora avvenuto (o le scritture
+  // di Cloudflare sono finite per oggi) deve comparire lo stesso, altrimenti "vedi un PC solo".
+  const known = new Set(out.map(d => d.id));
+  for (const d of mem.values()) if (!known.has(d.id)) out.push(d);
+  return out;
 }
 
 export function listDevices(db, nowMs = Date.now()) {
@@ -95,9 +102,13 @@ export function heartbeat(db, payload = {}, nowMs = Date.now()) {
   // Consegna e svuota i comandi in coda per questo dispositivo (solo se poll !== false, così la GUI non li ruba al demone).
   const shouldPoll = payload.poll !== false;
   const queue = kvGet(db, QUEUE_KEY, []);
-  const mine = shouldPoll ? queue.filter(c => c.targetDevice === record.id || c.targetDevice === kind) : [];
+  // Comandi già consegnati (anche se la coda non si è potuta svuotare per il limite di scritture): mai due volte.
+  const sent = deliveredOf(db);
+  const mine = shouldPoll ? queue.filter(c => (c.targetDevice === record.id || c.targetDevice === kind) && !sent.has(c.id)) : [];
+  for (const c of mine) sent.add(c.id);
+  if (sent.size > 200) sent.delete(sent.values().next().value);
   if (mine.length) {
-    const rest = queue.filter(c => !(c.targetDevice === record.id || c.targetDevice === kind));
+    const rest = queue.filter(c => !sent.has(c.id));
     kvSet(db, QUEUE_KEY, rest);
     const ids = new Set(mine.map(c => c.id));
     kvSet(db, HISTORY_KEY, kvGet(db, HISTORY_KEY, []).map(h => ids.has(h.id) ? { ...h, status: 'consegnato', deliveredAt: nowMs } : h));
