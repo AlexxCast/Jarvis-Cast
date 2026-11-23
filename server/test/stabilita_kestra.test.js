@@ -1,0 +1,211 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { handleChat } from '../src/brain.js';
+import { buildMessages, CORE_PROMPT } from '../src/context.js';
+import * as router from '../src/router.js';
+import { DEFAULT_MODELS } from '../src/models.js';
+import { EMPTY_DIARY, loadDiary, saveDiary, applyDietAction, findActivity, dietContext, DIET_ACTIONS } from '../src/diet.js';
+import * as lessons from '../src/lessons.js';
+import { handleApi } from '../src/api.js';
+import { addDays } from '../src/nutrition.js';
+import { makeDb, fakeFetch, deps, reply, T0 } from './helpers.js';
+
+const ENV = { GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q', CEREBRAS_API_KEY: 'c' };
+
+function seededDiary(today = '2026-11-12') {
+  const db = makeDb();
+  const d = EMPTY_DIARY();
+  d.profile = { ...d.profile, name: 'Alessio', birthDate: '1996-01-01', heightCm: 180, weightKg: 80 };
+  d.pantry = [{ id: 'p1', name: 'Yogurt greco', quantity: '2 vasetti', category: 'frigo', addedAt: today }];
+  d.savedRecipes = [{ id: 'r1', title: 'Pollo e riso', ingredients: [{ name: 'Pollo', grams: 200 }], totalKcal: 450, totalProtein: 45, totalCarbs: 50, totalFat: 6, createdAt: today }];
+  d.meals = [
+    { id: 'm1', date: today, meal: 'colazione', description: 'yogurt', items: [{ name: 'Yogurt greco', grams: 200, kcal: 114, protein: 20, carbs: 8, fat: 0.4 }] },
+    { id: 'm_old', date: addDays(today, -6), meal: 'cena', description: 'pizza vecchia', items: [{ name: 'Pizza', grams: 300, kcal: 800, protein: 30, carbs: 100, fat: 25 }] },
+  ];
+  saveDiary(db, d);
+  return db;
+}
+
+test('update_activity e findActivity aggiornano per id, parole chiave e ultima attività; delete_activity per descrizione', () => {
+  const today = '2026-11-21';
+  const yesterday = '2026-11-20';
+  const d = EMPTY_DIARY();
+  d.activities = [
+    { id: 'a_prev', date: yesterday, type: 'corsa', description: 'Corsa al parco', durationMin: 30, kcalBurned: 280 },
+    { id: 'a1', date: today, type: 'palestra', description: 'Stacchi sumo con 30 kg di dischi + bilanciere', durationMin: 15, kcalBurned: 0 },
+    { id: 'a2', date: today, type: 'palestra', description: 'Piegamenti sulle braccia 3x10', durationMin: 10, kcalBurned: 0 },
+  ];
+
+  assert.ok(DIET_ACTIONS.has('update_activity'));
+
+  // 1. Aggiornamento per ID esatto
+  applyDietAction(d, { type: 'update_activity', id: 'a1', description: 'Stacchi sumo con 60 kg + bilanciere', kcal_burned: 50 }, { today, nowIso: `${today}T11:48`, ms: T0 });
+  assert.equal(d.activities.find(x => x.id === 'a1').description, 'Stacchi sumo con 60 kg + bilanciere');
+  assert.equal(d.activities.find(x => x.id === 'a1').kcalBurned, 50);
+
+  // 2. Aggiornamento senza ID tramite parole chiave nello stesso giorno
+  applyDietAction(d, { type: 'update_activity', description: 'Piegamenti inclinati sulle braccia 3x10', kcal_burned: 45 }, { today, nowIso: `${today}T12:10`, ms: T0 + 1000 });
+  assert.equal(d.activities.find(x => x.id === 'a2').description, 'Piegamenti inclinati sulle braccia 3x10');
+  assert.equal(d.activities.find(x => x.id === 'a2').kcalBurned, 45);
+
+  // 3. Fallback sull'ultima attività di oggi quando mancano id e parole ("conta anche le calorie")
+  assert.equal(findActivity(d, { kcal_burned: 60 }, today, { fallbackLast: true }).id, 'a2');
+  applyDietAction(d, { type: 'update_activity', kcal_burned: 60 }, { today, nowIso: `${today}T12:11`, ms: T0 + 2000 });
+  assert.equal(d.activities.find(x => x.id === 'a2').kcalBurned, 60);
+
+  // 4. delete_activity funziona anche per descrizione senza conoscere l'ID
+  applyDietAction(d, { type: 'delete_activity', description: 'Stacchi sumo' }, { today, nowIso: `${today}T12:12`, ms: T0 + 3000 });
+  assert.equal(d.activities.some(x => x.id === 'a1'), false);
+  assert.equal(d.activities.some(x => x.id === 'a2'), true);
+});
+
+test('dietContext: modalità compact/sportOnly riduce i blocchi pesanti mantenendo gli ultimi 3 giorni', () => {
+  const today = '2026-11-12';
+  const db = seededDiary(today);
+  const d = loadDiary(db);
+
+  const compactSport = dietContext(d, today, { compact: true, sportOnly: true }).map(b => b.text).join('\n\n');
+  assert.match(compactSport, /DIARIO ULTIMI 3 GIORNI/);
+  assert.doesNotMatch(compactSport, /DIARIO GIORNI 4-31/);
+  assert.doesNotMatch(compactSport, /STORICO GIORNO PER GIORNO/);
+  assert.doesNotMatch(compactSport, /DISPENSA/);
+  assert.doesNotMatch(compactSport, /RICETTARIO/);
+
+  const fullDefault = dietContext(d, today).map(b => b.text).join('\n\n');
+  assert.match(fullDefault, /DIARIO GIORNI 4-31/);
+  assert.match(fullDefault, /STORICO GIORNO PER GIORNO/);
+  assert.match(fullDefault, /DISPENSA/);
+  assert.match(fullDefault, /RICETTARIO/);
+});
+
+test('buildMessages rispetta tpmCap per i modelli Groq e conta sempre CORE_PROMPT', () => {
+  const partsBase = () => ({
+    core: CORE_PROMPT('Alessio', 'giovedì 2026-11-12 ore 12:00'),
+    brief: 'DIETA OGGI: target 1400 kcal, mangiato 169, rimanenti 1231 kcal.',
+    continuity: 'FILO: allenamento Giorno C.',
+    rules: 'REGOLE EXTRA '.repeat(60),
+    blocks: [
+      { prio: 1, text: 'DIARIO ULTIMI 3 GIORNI\n- [a1] stacchi sumo 60kg' },
+      { prio: 4, text: 'DIARIO GIORNI 4-31\n' + 'giorno passato 1200 kcal\n'.repeat(250) },
+    ],
+    memories: Array.from({ length: 12 }, (_, i) => `- [m${i}] (sport) ricordo lungo ${i} ` + 'nota '.repeat(25)),
+    moduleIndex: 'MODULI: dieta, sport, lavoro '.repeat(40),
+    history: Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `Messaggio ${i} ` + 'parola '.repeat(35) })),
+    userText: '[giovedì 2026-11-12 ore 12:00, a voce] aggiungi 3x10 piegamenti',
+    report: {},
+  });
+
+  const groq120 = { provider: 'groq', model: 'openai/gpt-oss-120b', ctx: 131072, tpm: 7500 };
+  const p7500 = partsBase();
+  const msgs7500 = buildMessages(groq120, p7500);
+  assert.equal(p7500.report.budget, 6000);
+  assert.ok(p7500.report.dropped.length > 0, 'i blocchi secondari in eccesso vanno scartati');
+  assert.ok(router.messagesTokens(msgs7500) <= 7500 * 0.85, `atteso <= ${7500 * 0.85}, avuto ${router.messagesTokens(msgs7500)}`);
+
+  const groqQwen = { provider: 'groq', model: 'qwen/qwen3.8-27b', ctx: 131072, tpm: 6000 };
+  const p6000 = partsBase();
+  const msgs6000 = buildMessages(groqQwen, p6000);
+  assert.equal(p6000.report.budget, 4800);
+  assert.ok(p6000.report.used >= router.estimateTokens(p6000.core));
+  assert.ok(router.messagesTokens(msgs6000) <= 6000 * 0.85, `atteso <= ${6000 * 0.85}, avuto ${router.messagesTokens(msgs6000)}`);
+});
+
+test('onestà reale: topics compilati o dict Python non aggirano il controllo sulle azioni mancanti', async () => {
+  // 1. topics presenti ma actions vuote e CLAIM_WORDS presente → deve partire la riparazione
+  const db1 = seededDiary('2026-11-12');
+  const d0 = loadDiary(db1);
+  d0.activities.push({ id: 'a1', date: '2026-11-12', type: 'palestra', description: 'Piegamenti inclinati 3x10', durationMin: 10, kcalBurned: 0 });
+  saveDiary(db1, d0);
+
+  let n1 = 0;
+  const out1 = await handleChat(db1, ENV, deps(fakeFetch(() => {
+    n1++;
+    if (n1 === 1) return reply({ reply: "Ho corretto l'attività di oggi, Capo.", topics: [{ area: 'sport', topic: 'Piegamenti' }], actions: [] });
+    return reply({ reply: 'Ho aggiornato i piegamenti con 45 kcal.', actions: [{ type: 'update_activity', id: 'a1', kcal_burned: 45 }] });
+  })), { text: 'correggi piegamenti aggiungendo le calorie' });
+
+  assert.equal(n1, 2);
+  assert.equal(loadDiary(db1).activities.find(x => x.id === 'a1').kcalBurned, 45);
+  assert.match(out1.reply, /45 kcal/);
+
+  // 2. Dict stile Python non valido come JSON → scatta la riparazione invece di stampare {'reply': ...}
+  const db2 = seededDiary('2026-11-12');
+  let n2 = 0;
+  const out2 = await handleChat(db2, ENV, deps(fakeFetch(() => {
+    n2++;
+    if (n2 === 1) return "{'reply': 'Fatto, Capo. Ho salvato il peso.', 'actions': []}";
+    return reply({ reply: 'Peso salvato: 79 kg.', actions: [{ type: 'add_weight', kg: 79 }] });
+  })), { text: 'segna peso 79 kg' });
+
+  assert.equal(n2, 2);
+  assert.equal(loadDiary(db2).weights.at(-1).kg, 79);
+  assert.doesNotMatch(out2.reply, /^\{'/);
+});
+
+test('models.js pulito e router.rank evita il ping-pong verso modelli lite', () => {
+  const keys = DEFAULT_MODELS.map(m => `${m.provider}:${m.model}`);
+  for (const dead of [
+    'gemini:gemini-2.5-pro', 'gemini:gemini-2.5-flash',
+    'groq:llama-3.3-70b-versatile', 'groq:minimaxai/minimax-m2.7', 'groq:llama-3.1-8b-instant',
+    'nvidia:z-ai/glm-5.3', 'nvidia:nvidia/nemotron-3-super-120b-a12b', 'nvidia:moonshotai/kimi-k3', 'nvidia:deepseek-ai/deepseek-v4.1-flash',
+    'workersai:@cf/zai-org/glm-5.3',
+  ]) {
+    assert.equal(keys.includes(dead), false, `modello morto ancora presente: ${dead}`);
+  }
+  for (const keep of ['gemini:gemini-flash-latest', 'gemini:gemini-3.1-pro-preview', 'nvidia:moonshotai/kimi-k3.1-pro']) {
+    assert.ok(keys.includes(keep), `modello atteso mancante: ${keep}`);
+  }
+  assert.equal(DEFAULT_MODELS.find(m => m.provider === 'sambanova').free, false);
+
+  const db = makeDb();
+  const ranked = router.rank(db, { GEMINI_API_KEY: 'g', CEREBRAS_API_KEY: 'c' }, { tier: 'fast', preferKey: 'cerebras:gpt-oss-120b', needsActions: false, ms: T0 });
+  assert.equal(ranked[0].key, 'cerebras:gpt-oss-120b');
+});
+
+test('lessons: scarta auto-correzioni e filtra vecchie lezioni rumorose da ASR', () => {
+  const db = makeDb();
+  assert.equal(lessons.learnFromCorrection(db, { previousUser: 'trovami il file', previousReply: 'Cerco subito.', correction: 'No no va bene giusto Ho sbagliato io' }, '2026-11-21T11:28'), null);
+  assert.equal(lessons.learnFromCorrection(db, { previousUser: 'sono il suo uomo', previousReply: 'Sei il re!', correction: 'ho detto come funziona' }, '2026-11-21T11:31'), null);
+  assert.equal(lessons.list(db).length, 0);
+
+  lessons.learn(db, 'Quando il Capo ha chiesto "aggiungi alla partita di oggi 27:10" non andava bene "Aggiunta partita": ha precisato "No no no legamenti sulle braccia inclinato 3 x 10".', '2026-11-21T12:08', 'correzione');
+  lessons.learn(db, 'Per la musica il Capo usa Joytify, non Spotify.', '2026-11-21T12:10', 'model');
+
+  const rel = lessons.relevant(db, 'partita di oggi musica Joytify');
+  assert.equal(rel.length, 1);
+  assert.match(rel[0].rule, /Joytify/);
+});
+
+test('POST /api/sync scarta OFFLINE_HELP e deduplica messaggi user identici entro 2 minuti', async () => {
+  const db = makeDb();
+  const d = { ...deps(fakeFetch(() => reply({}))), schedule: () => {} };
+  const call = async (method, path, payload) => {
+    const res = await handleApi(db, ENV, d, new Request('https://x' + path, { method, body: payload ? JSON.stringify(payload) : undefined }));
+    return { status: res.status, body: await res.json() };
+  };
+
+  const helpText = 'Il server non risponde. Da sola posso: timer ("timer 10 minuti"), aprire app, chiamare un contatto.';
+  const res = await call('POST', '/api/sync', {
+    ops: [
+      { id: 'op_help', kind: 'history', at: T0, messages: [{ role: 'user', text: '3 *sfinimento ab roller', at: T0 }, { role: 'assistant', text: helpText, at: T0 }] },
+      { id: 'op_ok1', kind: 'history', at: T0 + 10_000, messages: [{ role: 'user', text: 'ciao Kestra', at: T0 + 10_000 }] },
+      { id: 'op_dup', kind: 'history', at: T0 + 40_000, messages: [{ role: 'user', text: 'ciao Kestra', at: T0 + 40_000 }] },
+    ],
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.done, ['op_help', 'op_ok1', 'op_dup']);
+  const msgs = (await call('GET', '/api/history')).body.messages;
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].text, 'ciao Kestra');
+});
+
+test('file locali richiesti in chat non fanno partire un start_job cloud impossibile', async () => {
+  const db = seededDiary('2026-11-12');
+  const d = { ...deps(fakeFetch(() => reply({ reply: 'Cerco subito in background, ti avviso appena pronto.' }))), schedule: () => {} };
+  const out = await handleChat(db, ENV, d, { text: 'trovami il documento file con gli esercizi di oggi' });
+
+  assert.equal(d.jobs.length, 0);
+  assert.equal(out.actions.includes('start_job'), false);
+  assert.match(out.reply, /file locali/i);
+});

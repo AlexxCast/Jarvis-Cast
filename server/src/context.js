@@ -27,6 +27,7 @@ COMPITI LUNGHI
 - Più richieste in una frase ("fai questo, poi quello, e anche..."): non perderne nessuna. Quelle immediate (promemoria, pasto, ricordo, app) mettile TUTTE nelle actions di questa risposta. Quelle che chiedono lavoro, ricerche o più passaggi raccoglile in UN solo start_job il cui goal elenca, numerate, tutte le cose da fare con tutti i dettagli detti dal Capo. Nella reply riassumi in una frase cosa fai subito e cosa porti avanti in background.
 - In background lavorano i modelli più forti, con un revisore che controlla ogni passo: affidagli i compiti difficili invece di rispondere di fretta.
 - Non dire MAI "in background", "ti avviso appena pronto" o "sto elaborando" senza start_job nelle actions. Se hai davanti una foto, un video o un file, analizzalo SUBITO in questa risposta.
+- start_job gira sul cloud e NON può accedere ai file locali salvati sul telefono o sul PC: se l'utente chiede di cercare, trovare o aprire un file locale sul dispositivo, non avviare start_job, ma dillo chiaramente e proponi di allegarlo qui o di cercarlo nei ricordi/progetti.
 - Ricette, "sessione di cucina", "dammi dosi e passaggi": usa SEMPRE l'azione recipe (si apre a schermo dentro Kestra, con ingredienti, dosi e passaggi uno alla volta). Non aprire mai un'altra app per questo e non elencare la ricetta solo a voce: nella reply dì solo la sintesi (piatto, kcal, quanti passaggi).
 - Per notizie, modelli di IA, prezzi, link aggiornati e tutto ciò che cambia nel tempo usa web_search prima di rispondere: le tue conoscenze possono essere vecchie.
 - Non inventare moduli, sistemi o tecnologie che non esistono (es. "attivo il modulo X", "uso YOLOv8"): descrivi solo quello che fai davvero.
@@ -46,7 +47,7 @@ FORMATO DI RISPOSTA: rispondi SOLO con un oggetto JSON valido, senza testo prima
 AZIONI DISPONIBILI (campo "type"):
 - add_meal {date, meal: colazione|pranzo|cena|spuntino, description, items:[{name, grams, kcal, protein, carbs, fat}]}
 - update_meal {id, ...campi da cambiare} · delete_meal {id}
-- add_activity {date, activity_type, description, duration_min, kcal_burned} · delete_activity {id}
+- add_activity {date, activity_type, description, duration_min, kcal_burned} · update_activity {id, date?, activity_type?, description?, duration_min?, kcal_burned?} · delete_activity {id}
 - add_weight {date, kg} · set_steps {date, steps} · request_photo {reason}
 - update_profile {field: targetWeightKg|goal|weeklyChangeKg|activityLevel|foodLikes|foodDislikes|dietNotes|heightCm|name, value}
 - add_pantry_item {name, quantity, category} · remove_pantry_item {id | name}
@@ -80,7 +81,8 @@ Le date nelle azioni sono sempre yyyy-MM-dd.`;
  * parts: { core, brief, rules, blocks:[{prio,text}], memories:[string], moduleIndex, agenda, weather, summary, history:[{role,text}], userText, image }
  */
 export function buildMessages(model, parts) {
-  const budget = Math.max(1500, Math.min(model.ctx * 0.55, 48000));
+  const tpmCap = model.tpm ? Math.max(2500, Math.floor(model.tpm * 0.80)) : 48000;
+  const budget = Math.max(1500, Math.min(model.ctx * 0.55, 48000, tpmCap));
   let used = 0;
   const take = (text) => { const t = estimateTokens(text); if (!text || used + t > budget) return false; used += t; return true; };
   // Resoconto di cosa entra nel contesto (vista Mente): nome della sezione e token stimati.
@@ -88,7 +90,7 @@ export function buildMessages(model, parts) {
   const note = (name, text) => report.sections.push({ name, tokens: estimateTokens(text) });
 
   const sections = [];
-  take(parts.core); sections.push(parts.core); note('Nucleo e istruzioni', parts.core);
+  used += estimateTokens(parts.core); sections.push(parts.core); note('Nucleo e istruzioni', parts.core);
   used += estimateTokens(parts.userText) + (parts.image ? 800 : 0);
   if (parts.brief) { if (take(parts.brief)) { sections.push(parts.brief); note('Profilo e bilancio del giorno', parts.brief); } else report.dropped.push('Profilo'); }
   if (parts.continuity) { if (take(parts.continuity)) { sections.push(parts.continuity); note('Continuità tra le chat', parts.continuity); } else report.dropped.push('Continuità'); }

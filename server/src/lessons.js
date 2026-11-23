@@ -36,16 +36,28 @@ export function forget(db, id) {
   kvSet(db, KEY, list(db).filter(l => l.id !== id));
 }
 
+/** Riconosce auto-correzioni ("ho sbagliato io") o trascrizioni vocali rumorose da non riiniettare nel prompt. */
+export function isNoisyLesson(text) {
+  const t = String(text || '');
+  if (/\b(ho sbagliato io|va bene (?:così|giusto)|lascia stare|aspetta che ti mando|partita di oggi)\b/i.test(t)) return true;
+  if (/\bha precisato "ho detto\b/i.test(t)) return true;
+  if (/\bha precisato "no\s+no\b[^"]{0,80}(?:\d|\bgramm|\bkg\b|\bcalori|\bpartita\b|\blegament)/i.test(t)) return true;
+  return false;
+}
+
 /** Correzione senza regola dal modello: si salva lo scambio, così l'errore non si ripete identico. */
 export function learnFromCorrection(db, { previousUser, previousReply, correction }, nowIso) {
   if (!previousReply) return null;
-  const rule = `Quando il Capo ha chiesto "${String(previousUser || '').slice(0, 80)}" non andava bene "${String(previousReply).slice(0, 80)}": ha precisato "${String(correction).slice(0, 120)}".`;
+  const corr = String(correction || '');
+  if (/^\W*(?:ho\s+detto|no\s+no\s+va\s+bene|ho\s+sbagliato\s+io)\b/i.test(corr) || isNoisyLesson(corr)) return null;
+  const rule = `Quando il Capo ha chiesto "${String(previousUser || '').slice(0, 80)}" non andava bene "${String(previousReply).slice(0, 80)}": ha precisato "${corr.slice(0, 120)}".`;
+  if (isNoisyLesson(rule)) return null;
   return learn(db, rule, nowIso, 'correzione');
 }
 
 /** Le regole utili per questa frase (più le ultime imparate), da mettere nel contesto. */
 export function relevant(db, text, limit = 6) {
-  const all = list(db);
+  const all = list(db).filter(l => !(l.source === 'correzione' && isNoisyLesson(l.rule)));
   if (!all.length) return [];
   const want = new Set(keywords(text).map(root));
   const scored = all.map((l, i) => ({ l, s: keywords(l.rule).map(root).filter(k => want.has(k)).length + (i >= all.length - 2 ? 0.5 : 0) + Math.min(1, (l.hits || 1) / 4) }));

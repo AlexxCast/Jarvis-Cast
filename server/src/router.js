@@ -130,7 +130,7 @@ export function rank(db, env, { tier, needsVision = false, promptTokens = 0, pre
       : m.tiers.includes(tier);
     if (!tierOk) continue;
     if (promptTokens > m.ctx * 0.9) continue; // il contesto non entra in questo modello
-    if (m.tpm && promptTokens > m.tpm * 0.65) continue; // evita di bruciare il TPM al primo colpo con prompt troppo grandi
+    if (m.tpm && promptTokens > m.tpm * 0.85) continue; // buildMessages taglia già sotto l'80% del TPM: evita solo di sforare con l'output
     const key = modelKey(m);
     const st = stateOf(db, key);
     if (st.blocked_until > ms) continue;
@@ -145,7 +145,7 @@ export function rank(db, env, { tier, needsVision = false, promptTokens = 0, pre
     + (avoidSet.has(c.key) ? 100 : 0)
     + (best ? (10 - (c.model.q || 5)) * 2 + (isLiteModel(c.model) ? 6 : 0) + c.model.prio / 100 : 0)
     + (best ? 0 : scoreLive(c));
-  const scoreLive = (c) => (c.key === preferKey && !isLiteModel(c.model) ? -1.5 : 0)
+  const scoreLive = (c) => (c.key === preferKey && !isLiteModel(c.model) ? -2.5 : 0)
     + (tier === 'smart' && isHeavyModel(c.model) ? -1.2 : 0)
     + ((needsActions || tier === 'smart') && isLiteModel(c.model) ? 4 : 0)
     + c.model.prio / 10;

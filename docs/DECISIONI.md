@@ -738,3 +738,25 @@ Richiesta del Capo: quando arriva la notifica di Centro social, Kestra copia il 
 - **Dopo:** il post è segnato `pubblicata_a_mano` in `decisioni.json` (sparisce da "Da pubblicare a mano" di Centro social). Dopo Instagram l'agente apre Dashboard professionale/Statistiche, due screenshot (Accessibilità `takeScreenshot`, Android 11+) in JPEG in `instagram_screen/` di `hub-dati`. Scrivere su Monomytos richiede il Secret `MONOMYTOS_TOKEN` (la stessa chiave fine-grained di Centro social).
 - **Limiti noti:** comandare TikTok e Instagram dallo schermo è fragile (cambiano spesso le schermate) e non è ancora provato sul telefono vero. Se si ferma, la notifica resta per riprovare e il motivo finisce nel registro di Impostazioni › Monomythos.
 
+---
+
+## Stabilità del cervello, modelli e diario palestra (23/11/2026)
+
+Dall'analisi degli scambi reali del 21/11/2026 (colazione e allenamento *Giorno C*) sono emerse cinque cause concatenate dei malfunzionamenti, risolte insieme senza toccare l'APK:
+
+1. **Prompt compatto (~16k → ~4,5–6k token) e sblocco di Groq:** `dietContext` (`server/src/diet.js`) caricava sempre `DIARIO GIORNI 4-31` (~5.600 token) e `STORICO` ad ogni turno. Ora usa `compact: true` quando la frase non chiede lo storico oltre i 3 giorni (`HISTORY_DIET_RE`) e `sportOnly: true` quando si parla solo di allenamento (niente `DISPENSA`/`RICETTARIO`). In più `buildMessages` (`server/src/context.js`) limita il budget in base a `model.tpm` (`Math.floor(model.tpm * 0.80)`) conteggiando sempre `CORE_PROMPT` in `used`, `brain.js` riduce il tetto dei ricordi generali da 24 a 12 e `router.js` ammette prompt fino all'85% del TPM prima di scartare un modello.
+2. **`update_activity` e `findActivity` (`server/src/diet.js`, `context.js`, `brain.js`, `web/offline.js`):** mancava l'azione per aggiornare un allenamento già salvato (carico, ripetizioni, calorie bruciate). Aggiunti `update_activity`, `findActivity` (ricerca per ID o per parole nello stesso giorno, con fallback sull'ultimo esercizio odierno negli aggiornamenti), supporto in `delete_activity` per descrizione, `ACTION_ASK` estesa ai comandi rapidi da palestra e `REPLAYABLE` aggiornato.
+3. **Controllo di onestà reale (`server/src/brain.js`):** `nothing()` considerava `parsed.topics` come azione eseguita, aggirando di fatto `CLAIM_WORDS` quasi sempre (perché il prompt chiede `topics` ad ogni turno). Rimosso il bypass di `topics`, aggiunto `corrett` in `CLAIM_WORDS` e intercettati eventuali dict Python malformati (`{'reply': ...}`) per far scattare la riparazione automatica.
+4. **Catalogo modelli pulito e stop al ping-pong (`server/src/models.js`, `router.js`):** rimossi da `DEFAULT_MODELS` i modelli ritirati/non-free (`gemini-2.5-*`, `groq:llama-3.3-70b-versatile`, `minimax-m2.7`, `llama-3.1-8b-instant`, `nvidia:z-ai/glm-5.3`, `nemotron-3-super`, `kimi-k3`, `deepseek-v4.1-flash`, `workersai:@cf/zai-org/glm-5.3`), spostata `sambanova` tra `free: false`, ribilanciati i `prio` per tenere i modelli `lite` dietro ai completi e aumentato a `-2.5` il bonus di coerenza `preferKey` per modelli non-lite in `scoreLive`.
+5. **Niente finti errori offline nello storico, né lezioni/job spazzatura (`web/app.js`, `web/offline.js`, `server/src/api.js`, `lessons.js`, `brain.js`):** `offlineReply` non accoda più `OFFLINE_HELP` nella coda server (mentre `localAnswer` ora riconosce e accoda gli esercizi da palestra); `/api/sync` scarta vecchi `OFFLINE_HELP` e duplicati ravvicinati entro 2 minuti; `lessons.js` filtra auto-correzioni e trascrizioni vocali rumorose; `brain.js` / `context.js` impediscono `start_job` sul cloud per cercare file locali del dispositivo.
+
+## Direzione di lungo periodo: livello Mark III con grafica Kestra (23/11/2026)
+
+Obiettivo condiviso da Alessio (riferimento visivo al video *Mark III* su schermo touch multi-punto): portare Kestra a quel livello di fluidità, controllo e interazione dal vivo su PC/tablet/schermo touch, **mantenendo interamente l'identità e la grafica Kestra** (palette viola/verde, logo geometrico a 3 punte, sfera neurale 3D al centro):
+
+- **Interfaccia HUD multi-finestra reattiva:** finestre mobili/ridimensionabili e trascinabili con touch o mouse attorno alla sfera neurale 3D.
+- **Apertura e gestione a voce o tocco:** richiamare schede live in tempo reale (allenamento, dieta, statistiche, video/media, controllo dispositivi PC/telefono e futura vista 3D della casa/domotica) con risposte vocali rapide senza attese.
+- **Chiusura fluida ("spazza via"):** gesto/comando rapido per chiudere o raccogliere le finestre aperte e tornare subito al nucleo 3D di Kestra.
+- I fix di stabilità e riduzione del contesto del 23/11/2026 pongono la base di velocità e affidabilità necessaria per arrivare a questo traguardo.
+
+

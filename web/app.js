@@ -466,7 +466,7 @@ function offlineReply(text) {
   const ans = text ? localAnswer(text, { state: store.state, native: nat, startTimer }) : null;
   const now = Date.now();
   if (ans?.queue) enqueue({ kind: 'chat', text, at: now });
-  else enqueue({ kind: 'history', messages: [{ role: 'user', text, at: now }, { role: 'assistant', text: ans?.reply || OFFLINE_HELP, at: now }] });
+  else if (ans?.reply) enqueue({ kind: 'history', messages: [{ role: 'user', text, at: now }, { role: 'assistant', text: ans.reply, at: now }] });
   const reply = ans?.reply || OFFLINE_HELP;
   if ((nativeJson('getConfig') || {}).speakReplies) nativeCall('speak', reply);
   markSpeaking(reply);

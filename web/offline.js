@@ -58,7 +58,7 @@ export function pendingMessages() {
 }
 
 // Modifiche manuali che si possono ripetere più tardi (lo stesso elenco del server, isReplayable).
-export const REPLAYABLE = new Set(['add_meal', 'update_meal', 'delete_meal', 'add_activity', 'delete_activity', 'add_weight', 'set_steps',
+export const REPLAYABLE = new Set(['add_meal', 'update_meal', 'delete_meal', 'add_activity', 'update_activity', 'delete_activity', 'add_weight', 'set_steps',
   'update_profile', 'add_pantry_item', 'remove_pantry_item', 'save_recipe', 'delete_recipe', 'remember', 'forget', 'add_reminder', 'done_reminder']);
 
 // ------------------------------------------------------------------ cosa Kestra sa fare da sola
@@ -135,7 +135,7 @@ export function localAnswer(text, ctx) {
     return { reply: 'Prossimi promemoria: ' + list.map(r => `${r.text} (${new Date(r.dueMs).toLocaleString('it-IT', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })})`).join('; ') + '.' };
   }
   // Pasti, sport, peso, cose da ricordare: si segnano e si registrano quando il server torna, con l'ora di adesso.
-  if (/(ho mangiato|ho bevuto|ho fatto colazione|ho pranzato|ho cenato|spuntino|mi sono pesat|peso \d|ho corso|ho camminato|allenament|palestra|ricorda(mi)? che|ricordati|ricordami di|promemoria)/.test(low)) {
+  if (/(ho mangiato|ho bevuto|ho fatto colazione|ho pranzato|ho cenato|spuntino|mi sono pesat|peso \d|ho corso|ho camminato|allenament|palestra|stacch|piegament|trazion|panca|squat|ab\s*roller|sfinimento|serie|ricorda(mi)? che|ricordati|ricordami di|promemoria)|\d+\s*[x*]\s*\d+/.test(low)) {
     return { reply: 'Il server non risponde: me lo segno sul telefono e lo registro con l\'ora di adesso appena torna.', queue: true };
   }
   return null;

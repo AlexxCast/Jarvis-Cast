@@ -24,7 +24,7 @@ import * as jobs from './jobs.js';
 import * as social from './social.js';
 import * as router from './router.js';
 import { sanitizeModels, DEFAULT_MODELS, PROVIDERS } from './models.js';
-import { today as todayOf, nowIso as nowIsoOf } from './clock.js';
+import { today as todayOf, nowIso as nowIsoOf, localToMs } from './clock.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const bad = (msg, status = 400) => json({ error: msg }, status);
@@ -134,10 +134,26 @@ export async function handleApi(db, env, deps, request) {
           applyActions(db, actions, { today: todayOf(at, tz), nowIso: nowIsoOf(at, tz), ms: at, tz, hadPhoto: false });
         } else if (op.kind === 'history') {
           const session = String(op.session || projects.activeSession(db)).slice(0, 80);
-          for (const m of (Array.isArray(op.messages) ? op.messages : []).slice(0, 20)) {
-            if (!m || !['user', 'assistant'].includes(m.role) || !String(m.text || '').trim()) continue;
+          const rawMsgs = (Array.isArray(op.messages) ? op.messages : []).slice(0, 20)
+            .filter(m => m && ['user', 'assistant'].includes(m.role) && String(m.text || '').trim());
+          // Scarta eventuali messaggi di aiuto offline (OFFLINE_HELP) dalla coda del telefono, inclusa la domanda abbinata.
+          const isOfflineHelp = (m) => m.role === 'assistant' && /^Il server non risponde\. Da sola posso:/i.test(String(m.text || '').trim());
+          const cleanMsgs = [];
+          for (let i = 0; i < rawMsgs.length; i++) {
+            const m = rawMsgs[i], next = rawMsgs[i + 1];
+            if (isOfflineHelp(m)) continue;
+            if (m.role === 'user' && next && isOfflineHelp(next)) { i++; continue; }
+            cleanMsgs.push(m);
+          }
+          for (const m of cleanMsgs) {
             const mAt = Math.min(ms, Math.max(ms - 7 * 86_400_000, Number(m.at) || at));
-            addMessage(db, session, m.role, String(m.text).slice(0, 8000), nowIsoOf(mAt, tz), { offline: true });
+            const mText = String(m.text).slice(0, 8000);
+            if (m.role === 'user') {
+              const lastU = db.get("SELECT text, at FROM messages WHERE session = ? AND role = 'user' ORDER BY id DESC LIMIT 1", session);
+              const lastMs = lastU?.at ? localToMs(lastU.at, tz) : null;
+              if (lastU && lastU.text.trim() === mText.trim() && lastMs != null && Math.abs(mAt - lastMs) <= 120_000) continue;
+            }
+            addMessage(db, session, m.role, mText, nowIsoOf(mAt, tz), { offline: true });
           }
         } else if (op.kind === 'chat') {
           if (chats++ >= 3) break; // un modello per volta: il resto al prossimo giro
