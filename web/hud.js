@@ -30,12 +30,15 @@ const el = (tag, attrs = {}, ...kids) => {
   return n;
 };
 
-/** Il programma del PC ridimensiona la finestra sul contenuto: dove non c'è niente, i clic arrivano alle app sotto. */
+/** Il programma del PC ridimensiona la finestra sul contenuto tenendo conto dello zoom DPI di Windows. */
 function fit() {
   requestAnimationFrame(() => {
     const r = $('wrap').getBoundingClientRect();
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
     const wide = cards.children.length || !$('player').classList.contains('hidden') || !$('ask').classList.contains('hidden');
-    window.pywebview?.api?.fit?.(wide ? 420 : 92, Math.ceil(r.height) + 4);
+    const cssW = wide ? 420 : 96;
+    const cssH = Math.max(96, Math.ceil(r.height) + 6);
+    window.pywebview?.api?.fit?.(Math.ceil(cssW * dpr), Math.ceil(cssH * dpr));
   });
 }
 

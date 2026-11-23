@@ -22,8 +22,40 @@ from pathlib import Path
 
 DIR = Path(__file__).resolve().parent
 HUD_PORT = 47833  # un solo HUD per PC
-MARGIN = 10
-TOP = 70
+MARGIN = 16
+
+
+def _work_area() -> tuple:
+    """Restituisce (left, top, right, bottom) dell'area utile dello schermo (senza barra delle applicazioni)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            except Exception:
+                try:
+                    ctypes.windll.user32.SetProcessDPIAware()
+                except Exception:
+                    pass
+            rect = wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+                return rect.left, rect.top, rect.right, rect.bottom
+        except Exception:
+            pass
+    return 0, 0, 1920, 1040
+
+
+def _dpi_scale() -> float:
+    if os.name == "nt":
+        try:
+            import ctypes
+            dpi = ctypes.windll.user32.GetDpiForSystem()
+            if dpi >= 96:
+                return dpi / 96.0
+        except Exception:
+            pass
+    return 1.0
 
 
 def load_cfg() -> dict:
@@ -52,18 +84,25 @@ def hud_url(cfg: dict) -> str:
 class Api:
     """Funzioni che la pagina dell'HUD può chiamare (window.pywebview.api)."""
 
-    def __init__(self):
+    def __init__(self, work_right=1920, work_bottom=1040, scale=1.0):
         # Prefisso _ obbligatorio in pywebview 6+: evita che pywebview serializzi win.native su un thread secondario (errore COM WebView2).
         self._win = None
-        self._screen_w = 1920
+        self._work_right = work_right
+        self._work_bottom = work_bottom
+        self._scale = scale
 
     def fit(self, w, h):
         if not self._win:
             return
-        w, h = max(60, min(int(w), 460)), max(60, min(int(h), 1000))
+        max_w = int(460 * self._scale)
+        max_h = int(min(920 * self._scale, self._work_bottom - 40))
+        min_s = int(96 * self._scale)
+        w = max(min_s, min(int(w), max_w))
+        h = max(min_s, min(int(h), max_h))
         try:
             self._win.resize(w, h)
-            self._win.move(self._screen_w - w - MARGIN, TOP)
+            # Ancorato in basso a destra sopra la barra delle applicazioni: non copre mai schede del browser o pulsante X.
+            self._win.move(max(MARGIN, self._work_right - w - MARGIN), max(MARGIN, self._work_bottom - h - MARGIN))
         except Exception:
             pass
 
@@ -86,18 +125,19 @@ def main() -> None:
         sys.exit(2)
     # La musica deve poter partire senza un clic sulla pagina.
     os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required")
+    _, _, work_right, work_bottom = _work_area()
+    scale = _dpi_scale()
+    init_s = int(96 * scale)
     import webview
 
-    api = Api()
-    try:
-        api._screen_w = webview.screens[0].width
-    except Exception:
-        pass
-    # Su Windows WebView2 transparent=True genera spesso un riquadro bianco fisso: usiamo lo sfondo scuro Kestra (#050a08).
+    api = Api(work_right=work_right, work_bottom=work_bottom, scale=scale)
+    # Su Windows WebView2 transparent=True genera un riquadro bianco fisso: usiamo sfondo scuro Kestra (#050a08) + easy_drag=True.
     win = webview.create_window(
         "Kestra HUD", hud_url(cfg), js_api=api,
-        width=92, height=92, x=api._screen_w - 92 - MARGIN, y=TOP,
-        frameless=True, on_top=True, transparent=False, resizable=False, background_color="#050a08",
+        width=init_s, height=init_s,
+        x=max(MARGIN, work_right - init_s - MARGIN),
+        y=max(MARGIN, work_bottom - init_s - MARGIN),
+        frameless=True, easy_drag=True, on_top=True, transparent=False, resizable=False, background_color="#050a08",
     )
     api._win = win
 
