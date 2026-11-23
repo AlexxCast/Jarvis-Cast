@@ -62,24 +62,34 @@ export function heartbeat(db, payload = {}, nowMs = Date.now()) {
 
   const saved = kvGet(db, DEVICES_KEY, []);
   const list = storedDevices(db);
-  const existing = list.find(d => d.id === id || (d.kind === kind && kind === 'desktop'));
+  // Più PC: ognuno è un dispositivo a sé (id desktop-<nome di Windows>). Il vecchio record unico senza nome
+  // ('desktop', 'desktop-main') viene assorbito dal primo PC che si presenta col suo id.
+  const legacy = kind === 'desktop' && id !== 'desktop' && id !== 'desktop-main'
+    ? list.find(d => d.kind === 'desktop' && (d.id === 'desktop' || d.id === 'desktop-main')) : null;
+  const existing = list.find(d => d.id === id) || legacy;
+  const idle = payload.metrics && Number.isFinite(Number(payload.metrics.idle)) ? Math.max(0, Number(payload.metrics.idle)) : null;
+  const form = ['portatile', 'fisso'].includes(payload.form) ? payload.form : (existing?.form || '');
   const record = {
-    id: existing?.id || id,
+    id,
     kind,
     name,
     platform,
+    ...(form ? { form } : {}),
     metrics: { ...(existing?.metrics || {}), ...metrics },
     apps: apps || existing?.apps || [],
     profiles: profiles || existing?.profiles || [],
     lastSeen: nowMs,
+    // Ultimo tasto o movimento del mouse su quel PC: serve a capire quale PC stai usando.
+    lastInputAt: idle != null ? nowMs - idle * 1000 : Number(existing?.lastInputAt || 0),
   };
   liveOf(db).set(record.id, record);
+  if (legacy) liveOf(db).delete(legacy.id);
   const before = saved.find(d => d.id === record.id);
   const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
   const important = !before || before.name !== record.name || before.platform !== record.platform || before.kind !== record.kind
-    || !same(before.apps, record.apps) || !same(before.profiles, record.profiles);
-  if (important || nowMs - Number(before.lastSeen || 0) >= PERSIST_MS) {
-    kvSet(db, DEVICES_KEY, [record, ...list.filter(d => d.id !== record.id)].slice(0, 12));
+    || before.form !== record.form || !same(before.apps, record.apps) || !same(before.profiles, record.profiles);
+  if (legacy || important || nowMs - Number(before.lastSeen || 0) >= PERSIST_MS) {
+    kvSet(db, DEVICES_KEY, [record, ...list.filter(d => d.id !== record.id && d.id !== legacy?.id)].slice(0, 12));
   }
 
   // Consegna e svuota i comandi in coda per questo dispositivo (solo se poll !== false, così la GUI non li ruba al demone).
@@ -99,9 +109,70 @@ export function heartbeat(db, payload = {}, nowMs = Date.now()) {
 
 const STOPWORDS_APP = new Set(['l', 'la', 'lo', 'le', 'il', 'i', 'gli', 'un', 'una', 'uno', 'per', 'su', 'da', 'in', 'di', 'a', 'e', 'o', 'che', 'con', 'non', 'si', 'no', 'del', 'della', 'dello', 'dei', 'degli', 'delle', 'al', 'alla', 'allo', 'nel', 'nella', 'nello', 'sul', 'sulla', 'sullo']);
 
-/** Mette in coda un comando per un dispositivo ('desktop' o 'android') e lo registra nelle Automazioni. */
+// ── Più PC ─────────────────────────────────────────────────────────────────────────────────────────
+// L'ultima richiesta (testo + PC da cui arriva) resta in memoria per un minuto e mezzo: i comandi che ne
+// nascono vanno al PC nominato ("sul portatile", "sul fisso", il nome del PC) o a quello da cui hai chiesto.
+const lastAsk = new WeakMap();
+const ASK_MS = 90_000;
+export function noteRequest(db, text, deviceId = '', nowMs = Date.now()) {
+  lastAsk.set(db.root || db, { text: String(text || '').slice(0, 400), deviceId: String(deviceId || '').slice(0, 60), at: nowMs });
+}
+
+const FORM_WORDS = { portatile: /\b(?:portatile|laptop|notebook)\b/i, fisso: /\b(?:fisso|pc\s+fisso|desktop\s+fisso|tower|postazione)\b/i };
+const NAME_STOP = new Set(['pc', 'computer', 'desktop', 'il', 'di', 'del', 'mio', 'casa']);
+
+/** Il PC nominato nel testo, tra quelli registrati: per forma (portatile/fisso) o per una parola del nome. */
+export function namedDesktop(db, text, nowMs = Date.now()) {
+  const t = String(text || '').toLowerCase();
+  if (!t) return null;
+  const pcs = listDevices(db, nowMs).filter(d => d.kind === 'desktop');
+  if (pcs.length < 2) return null;
+  for (const [form, re] of Object.entries(FORM_WORDS)) {
+    if (!re.test(t)) continue;
+    const hit = pcs.filter(d => d.form === form || new RegExp('\\b' + form + '\\b', 'i').test(d.name));
+    if (hit.length) return hit.sort((a, b) => Number(b.online) - Number(a.online))[0];
+  }
+  for (const d of pcs) {
+    const words = `${d.name} ${d.id.replace(/^desktop-/, '')}`.toLowerCase().split(/[^a-z0-9àèéìòù]+/).filter(w => w.length >= 3 && !NAME_STOP.has(w));
+    if (words.some(w => new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(t))) return d;
+  }
+  return null;
+}
+
+/**
+ * A quale PC mandare un comando "per il PC": quello nominato nell'ultima richiesta, poi quello da cui
+ * è arrivata la richiesta, poi quello acceso che hai toccato per ultimo. Con un solo PC (o nessuno acceso)
+ * resta 'desktop', cioè il primo PC che si collega, come prima.
+ */
+export function pickDesktop(db, nowMs = Date.now()) {
+  const pcs = listDevices(db, nowMs).filter(d => d.kind === 'desktop');
+  if (pcs.length < 2) return 'desktop';
+  const ask = lastAsk.get(db.root || db);
+  if (ask && nowMs - ask.at < ASK_MS) {
+    const named = namedDesktop(db, ask.text, nowMs);
+    if (named) return named.id;
+    if (ask.deviceId && pcs.some(d => d.id === ask.deviceId)) return ask.deviceId;
+  }
+  const on = pcs.filter(d => d.online);
+  if (!on.length) return 'desktop';
+  on.sort((a, b) => Number(b.lastInputAt || 0) - Number(a.lastInputAt || 0) || Number(b.lastSeen || 0) - Number(a.lastSeen || 0));
+  return on[0].id;
+}
+
+/** Il dispositivo scelto dal modello (id esatto, "portatile", nome) → id registrato, oppure il PC giusto. */
+function resolveTarget(db, targetDevice, nowMs) {
+  const raw = String(targetDevice || 'desktop').trim();
+  const low = raw.toLowerCase();
+  if (low === 'android' || low === 'web') return low;
+  const pcs = listDevices(db, nowMs).filter(d => d.kind === 'desktop');
+  if (pcs.some(d => d.id === raw)) return raw;
+  if (low === 'desktop' || low === 'pc' || low === 'computer' || !low) return pickDesktop(db, nowMs);
+  return namedDesktop(db, raw, nowMs)?.id || pickDesktop(db, nowMs);
+}
+
+/** Mette in coda un comando per un dispositivo ('desktop', l'id di un PC o 'android') e lo registra nelle Automazioni. */
 export function enqueueCommand(db, targetDevice, cmd, nowMs = Date.now()) {
-  const target = String(targetDevice || 'desktop').toLowerCase();
+  const target = resolveTarget(db, targetDevice, nowMs);
   const kind = String(cmd.kind || 'open_app').slice(0, 30);
   const cmdTarget = String(cmd.target || '').trim().slice(0, 300);
   if (kind === 'open_app' && (cmdTarget.length < 2 || STOPWORDS_APP.has(cmdTarget.toLowerCase()))) {
@@ -122,7 +193,7 @@ export function enqueueCommand(db, targetDevice, cmd, nowMs = Date.now()) {
   const hist = kvGet(db, HISTORY_KEY, []);
   kvSet(db, HISTORY_KEY, [{ ...entry, status: 'queued' }, ...hist].slice(0, 30));
 
-  const label = `${target === 'desktop' ? 'PC' : 'Telefono'}: ${entry.kind === 'open_app' ? 'Apri ' + entry.target : entry.target}`;
+  const label = `${target === 'android' ? 'Telefono' : 'PC'}: ${entry.kind === 'open_app' ? 'Apri ' + entry.target : entry.target}`;
   flows.registerAutoGoal(db, label, nowMs);
   return entry;
 }
@@ -183,10 +254,13 @@ export function devicesPrompt(db, nowMs = Date.now()) {
     const m = d.metrics || {};
     const metr = [m.cpu ? `CPU ${m.cpu}%` : '', m.ram ? `RAM ${m.ram}%` : '', m.battery != null ? `Batt ${m.battery}%` : '', m.activeWindow ? `Finestra: "${m.activeWindow}"` : ''].filter(Boolean).join(', ');
     const apps = (d.apps || []).length ? ` · App PC: ${d.apps.slice(0, 20).join(', ')}` : '';
-    return `- ${d.name} (${d.kind}, ${st}${metr ? ' · ' + metr : ''})${apps}`;
+    return `- ${d.name} (${d.kind}${d.kind === 'desktop' ? ', id "' + d.id + '"' + (d.form ? ', ' + d.form : '') : ''}, ${st}${metr ? ' · ' + metr : ''})${apps}`;
   });
+  const manyPcs = devs.filter(d => d.kind === 'desktop').length > 1
+    ? '\nCI SONO PIÙ PC: se il Capo ne nomina uno ("sul portatile", "sul fisso", il nome), metti in pc_action device: "<id di quel PC>". Se non lo nomina, ometti device: il comando va al PC che sta usando adesso.'
+    : '';
   const recent = recentCommandsPrompt(db, nowMs);
   return 'DISPOSITIVI GESTITI DA JARVIS (puoi controllarli con l\'azione pc_action {kind: "open_app"|"open_url"|"close_app"|"search_web"|"play_youtube"|"search_files"|"type_text"|"hotkey"|"find_on_page"|"scroll"|"system"|"capture_screen"|"notify"|"shell"|"task", target: "...", args?: "..."}).\nkind "task" = ' + PC_TASK_HINT + '\n' + lines.join('\n')
     + '\nSul PC NON puoi cliccare col mouse dentro una finestra né vedere lo schermo senza capture_screen: per scegliere un film o un link usa open_url con l\'indirizzo di ricerca, find_on_page (args "open" per aprire il risultato) o hotkey. Se una cosa non la sai fare, dillo invece di promettere.'
-    + (recent ? '\n' + recent : '');
+    + manyPcs + (recent ? '\n' + recent : '');
 }

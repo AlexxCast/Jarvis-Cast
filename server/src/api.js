@@ -116,12 +116,15 @@ export async function handleApi(db, env, deps, request) {
         followup: b.followup === true, afterWake: b.afterWake === true, media: b.media === true,
         clientId: String(b.clientId || '').slice(0, 60),
         deviceKind: String(b.deviceKind || '').slice(0, 20),
+        deviceId: String(b.deviceId || '').slice(0, 60),
       });
       // Richiesta dal programma del PC (voce o finestra di Kestra Desktop): la risposta compare nell'HUD sopra lo schermo.
       if (out.deviceKind === 'pc' && String(out.clientId || '').startsWith('desktop')) {
-        if (out.video) hud.push(db, 'pc', { type: out.video.background ? 'music' : 'video', video: out.video }, ms);
+        // La finestrella va sull'HUD del PC da cui hai chiesto (con più PC), altrimenti sul canale comune.
+        const feedId = (b.deviceId && hud.online(db, String(b.deviceId), ms)) ? String(b.deviceId) : 'pc';
+        if (out.video) hud.push(db, feedId, { type: out.video.background ? 'music' : 'video', video: out.video }, ms);
         const c = hud.cardFromChat(b.text, out);
-        if (c) hud.push(db, 'pc', c, ms);
+        if (c) hud.push(db, feedId, c, ms);
       }
       // Come deve ascoltare il telefono la prossima frase (in inglese durante la lezione di inglese).
       out.listen = projects.listenMode(db);

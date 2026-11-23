@@ -352,7 +352,7 @@ export function isReplayable(type) {
  * Gestisce un messaggio dell'utente.
  * deps: { now, fetchFn, tz, defer(promise), startJob({title, goal}) }
  */
-export async function handleChat(db, env, deps, { text, image = null, files = [], sessionId = 'main', source = 'app', followup = false, afterWake = false, media = false, clientId = '', deviceKind = '' }) {
+export async function handleChat(db, env, deps, { text, image = null, files = [], sessionId = 'main', source = 'app', followup = false, afterWake = false, media = false, clientId = '', deviceKind = '', deviceId = '' }) {
   const ms = deps.now();
   const tz = deps.tz;
   const today = todayOf(ms, tz);
@@ -361,6 +361,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const rawText = String(text || '').trim().slice(0, 4000);
   const userText = rawText || (image ? 'Guarda questa foto.' : (fileList.length ? `Analizza ${fileList.length === 1 ? 'questo file' : 'questi file'}: ${fileList.map(f => f.name).join(', ')}` : ''));
   if (!userText) return { reply: 'Non ho sentito nulla, Capo.', expectReply: true, card: '', photoRequest: null };
+  // Con più PC i comandi nati da questa richiesta vanno al PC nominato o a quello da cui arriva (devices.pickDesktop).
+  devices.noteRequest(db, userText, deviceKind === 'pc' ? deviceId : '', ms);
 
   // Conversazione aperta: frase sentita senza "Kestra". Se è la TV, la radio o qualcuno che parla con altri, silenzio.
   // Stesso filtro per la prima frase dopo il nome sentito dal modello "Kestra" del telefono: con la TV o un video
@@ -553,15 +555,16 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // senza aprire Chrome sopra quello su cui il Capo sta lavorando e senza toccare il telefono.
   const pcMusic = !image && !fileList.length && !lessonEn && hud.MUSIC_RE.test(userText)
     && !/\b(?:telefono|cellulare|joytify|spotify)\b/i.test(userText)
-    && (deviceKind === 'pc' || (jarvisCore.isPcTarget(db, userText) && hud.online(db, 'pc', ms)));
+    && (deviceKind === 'pc' || (jarvisCore.isPcTarget(db, userText) && !!hud.pcFeed(db, ms)));
   if (pcMusic) {
     const q = hud.musicQuery(userText);
     const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
     const music = { ...vid, query: q, background: true, clientId, updatedAt: ms };
     // Dal programma del PC la manda all'HUD api.js; da un'altra finestra la si manda all'HUD se è acceso.
     const fromDesktop = String(clientId).startsWith('desktop');
-    const toHud = !fromDesktop && hud.online(db, 'pc', ms);
-    if (toHud) hud.push(db, 'pc', { type: 'music', video: music }, ms);
+    const feedTo = fromDesktop ? null : hud.pcFeed(db, ms);
+    const toHud = !!feedTo;
+    if (toHud) hud.push(db, feedTo, { type: 'music', video: music }, ms);
     const mReply = vid.videoId ? `Metto "${vid.title || q}" in sottofondo sul PC, Capo.` : `Non trovo "${q}" in questo momento, Capo: dimmi un titolo o un artista.`;
     addMessage(db, sessionId, 'user', userText, nowIso, null);
     addMessage(db, sessionId, 'assistant', mReply, nowIso, { model: 'jarvis-core' });
