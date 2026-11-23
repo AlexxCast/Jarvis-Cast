@@ -874,3 +874,11 @@ Alessio: "ridisegna tutta la grafica di Kestra in stile cyberpunk". Si parte dal
    - Schede `.card`, mini-player `#player`, barra `#ask` e fumetto `overlay.html` adottano vetro FUI trasparente (`rgba(4, 10, 7, 0.36)` → `0.80` in hover) con micro-griglia, tag telemetrico e righello *hairline* del tempo residuo (`fui-ttl`) che va in pausa col mouse sopra.
    - **Trascinamento libero su tutto lo schermo (`start_drag` + `hud_pos`):** trascinando il nucleo `#orb`, la testata `.head` di una scheda o il mini-player `.pbar`, l'HUD si muove in tempo reale via Win32 `SetWindowPos` (distinguendo il trascinamento dal clic rapido per aprire `#ask`), salva la posizione in `desktop/config.local.json` (`hud_pos`, anche su più monitor) e inverte automaticamente il lato di apertura (`body.left-side`) se posizionato nella metà sinistra dello schermo.
 
+
+### HUD del PC: logo nativo, finestrelle in una finestra scura (23/11/2026, sera)
+
+Alessio dopo la PR #74: "si vede così e non si muove". Sul suo PC il logo stava in un quadrato grigio (#202020) e restava fermo. Sei tentativi di fila (TransparencyKey, DefaultBackgroundColor, DWM) non sono bastati: WebView2 dentro pywebview su Windows non è trasparente, e in una finestra "layered" con colore chiave smette pure di ridisegnarsi (fotogramma congelato).
+
+- **Logo (`desktop/kestra_hud.py`, classe `Orb`):** finestrella Tk nativa con `-transparentcolor` (trasparenza vera di Windows, funziona da sempre con Tk), sempre sopra, disegna lo stesso simbolo di Kestra con le celle curve che girano a scatti (più veloci e verdi quando pensa/parla). Si trascina col mouse; la posizione resta in `config.local.json` (`hud_pos`). Clic: barra per scrivere. Tasto destro: apre o chiude le finestrelle. Gira in un thread suo perché pywebview tiene il thread principale. `python kestra_hud.py --orb` prova solo il logo.
+- **Finestrelle:** la pagina `/hud` con `&embed=1` in una finestra pywebview scura e opaca (nero di Kestra con griglia leggera), accanto al logo verso il centro dello schermo, allineata in basso al logo. Compare solo quando c'è qualcosa (la pagina chiede 0x0 quando è vuota) e segue il logo quando lo sposti.
+- **Regola:** niente più tentativi di trasparenza con WebView2 su Windows; quello che deve essere trasparente si disegna in nativo.
