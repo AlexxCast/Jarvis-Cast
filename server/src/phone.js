@@ -64,11 +64,13 @@ const normMoveSig = (h) => String(h || '').replace(/\s*→\s*ERRORE:.*$/i, '').r
 export async function step(db, env, deps, b) {
   const goal = String(b.goal || '').trim().slice(0, 1000);
   if (!goal) return { do: 'done', say: 'Nessun obiettivo, signore.' };
-  const n = Number(b.step) || 0;
+  const rawHistory = Array.isArray(b.history)
+    ? b.history.map(h => String(h || ''))
+    : (Array.isArray(b.steps) ? b.steps.map(h => String(h || '')) : []);
+  const n = Number(b.step) || rawHistory.length || 0;
   if (n >= MAX_STEPS) return { do: 'ask', say: 'Ci sto mettendo troppi passaggi: mi fermo qui, signore.' };
   const screen = b.screen || {};
-  const rawHistory = Array.isArray(b.history) ? b.history.map(h => String(h || '')) : [];
-  const opened = rawHistory.some(h => /^open_app\b/i.test(h) && !/ERRORE/i.test(h));
+  const opened = Boolean(b.opened) || rawHistory.some(h => /^(?:open_app|apro)\b/i.test(h) && !/(?:ERRORE|non riuscito)/i.test(h));
   const lastMove = rawHistory[rawHistory.length - 1] || '';
   const prevMove = rawHistory[rawHistory.length - 2] || '';
   const curApp = String(screen.app || '').trim();
@@ -83,7 +85,7 @@ export async function step(db, env, deps, b) {
   // 2. Se le ultime due mosse hanno fallito entrambe o hanno ripetuto la stessa azione (non scroll) sullo stesso blocco,
   // evita di restare incastrata per 25 passi.
   if (rawHistory.length >= 2) {
-    const bothFailed = /ERRORE:/i.test(lastMove) && /ERRORE:/i.test(prevMove);
+    const bothFailed = /(?:ERRORE:|non riuscito)/i.test(lastMove) && /(?:ERRORE:|non riuscito)/i.test(prevMove);
     const sameRepeated = !/^(scroll|wait)\b/i.test(lastMove) && normMoveSig(lastMove) && normMoveSig(lastMove) === normMoveSig(prevMove);
     if (bothFailed || sameRepeated) {
       kvSet(db, 'phonePending', null);

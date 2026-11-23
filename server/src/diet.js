@@ -75,10 +75,11 @@ export function estimateActivity(d, a) {
   if (durationMin <= 0) {
     const mMin = /(\d+)\s*(?:min|minut[oi])\b/.exec(txt);
     const mHr = /(\d+(?:[.,]\d+)?)\s*(?:or[ae]|h)\b/.exec(txt);
-    const mSets = /(\d+)\s*[x*×]\s*(?:\d+|sfinimento|max|cedimento)\b/.exec(txt);
+    const setMatches = [...txt.matchAll(/(\d+)\s*[x*×]\s*(?:\d+|sfinimento|max|cedimento)\b/g)];
+    const totalSets = setMatches.reduce((acc, m) => acc + (Number(m[1]) || 0), 0);
     if (mMin) durationMin = Math.max(1, Number(mMin[1]));
     else if (mHr) durationMin = Math.max(5, Math.round(Number(mHr[1].replace(',', '.')) * 60));
-    else if (mSets) durationMin = Math.max(5, Math.min(45, Number(mSets[1]) * 3));
+    else if (totalSets > 0) durationMin = Math.max(10, Math.min(60, Math.round(totalSets * 3.5)));
     else if (/\b(stacch|squat|panca|trazion|piegament|dip|military|alzate|curl|ab\s*roller|plank|affond|press|rematore|lat\s*machine|addominal)\b/.test(txt)) durationMin = 10;
     else durationMin = 25;
   }

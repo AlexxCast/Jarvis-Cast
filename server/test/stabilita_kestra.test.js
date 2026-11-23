@@ -237,14 +237,15 @@ test('phone.step: si ferma subito se il Capo chiude la finestra/app o se due mos
   assert.equal(s2.do, 'ask');
   assert.equal(llmCalled, 0);
 
-  // 3. Se il modello prova comunque a fare open_app quando opened è già true, viene bloccato con ask
-  const s3 = await phone.step(db, ENV, deps(fakeFetch(() => reply({ do: 'open_app', app: 'YouTube', why: 'riapro YouTube' }))), {
+  // 3. Se il modello prova comunque a fare open_app quando opened è già true, viene bloccato con done (non riapre l'app)
+  const s3 = await phone.step(db, ENV, deps(fakeFetch(() => JSON.stringify({ do: 'open_app', text: 'YouTube' }))), {
     goal: 'metti una canzone su YouTube',
     opened: true,
-    steps: ['Apro YouTube'],
-    screen: { app: 'com.google.android.youtube', nodes: [{ id: 1, text: 'Home', click: true }] },
+    step: 1,
+    history: ['open_app YouTube'],
+    screen: { app: 'com.google.android.youtube', items: [{ n: 1, kind: 'testo', text: 'Home' }] },
   });
-  assert.equal(s3.do, 'ask');
+  assert.equal(s3.do, 'done');
 });
 
 test('calcolo matematico pasti (normalizeMealItem + foodMathPrompt) e calorie bruciate automatiche (estimateActivity)', () => {
@@ -254,9 +255,9 @@ test('calcolo matematico pasti (normalizeMealItem + foodMathPrompt) e calorie br
 
   // 1. foodMathPrompt pre-calcola al grammo calorie e macro dal testo dell'utente
   const mathBlock = foodMathPrompt('A pranzo ho mangiato 100g di pasta, 150g di petto di pollo e 10g di olio d\'oliva', d);
-  assert.match(mathBlock, /CALCOLO MATEMATICO ESATTO CIBI RILEVATI/);
+  assert.match(mathBlock, /CALCOLO NUTRIZIONALE CERTIFICATO DAL SERVER/);
   assert.match(mathBlock, /355 kcal/); // 100g pasta cruda
-  assert.match(mathBlock, /TOTALE MATEMATICO: \d+ kcal/);
+  assert.match(mathBlock, /TOTALE: \d+ kcal/);
 
   // 2. normalizeMealItem corregge automaticamente un pasto con calorie/macro mancanti o incoerenti
   applyDietAction(d, {
