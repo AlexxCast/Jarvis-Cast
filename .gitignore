@@ -16,4 +16,5 @@ node_modules/
 __pycache__/
 desktop/config.local.json
 desktop/jarvis_bg.log
+desktop/hud.log
 desktop/jarvis_bg.version

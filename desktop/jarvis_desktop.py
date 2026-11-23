@@ -1284,9 +1284,21 @@ def manage_listener(listener, cfg: dict):
     return listener
 
 
+_HUD = {"warned": False}
+HUD_LOG = DIR / "hud.log"
+
+
 def manage_hud(proc, tried: float, cfg: dict):
     """Tiene acceso l'HUD di Kestra sopra lo schermo (config "hud", acceso di base se c'è pywebview)."""
     want = cfg.get("hud", True) and bool(cfg.get("server_url")) and bool(cfg.get("server_token"))
+    if proc is not None and proc.poll() is not None:
+        # L'HUD si è chiuso da solo: il motivo (ultime righe di hud.log) compare nella finestra.
+        try:
+            tail = [l.strip() for l in HUD_LOG.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()][-3:]
+        except Exception:
+            tail = []
+        bg_log(f"HUD chiuso (codice {proc.returncode})" + (": " + " | ".join(tail)[:300] if tail else "") + ". Riprovo tra un minuto.")
+        proc = None
     if proc is not None and proc.poll() is None:
         if not want:
             proc.terminate()
@@ -1299,11 +1311,16 @@ def manage_hud(proc, tried: float, cfg: dict):
     try:
         import importlib.util
         if importlib.util.find_spec("webview") is None:
-            return None, tried  # manca pywebview: si installa con Installa_HUD.bat
+            if not _HUD["warned"]:
+                _HUD["warned"] = True
+                bg_log("HUD non avviato: manca pywebview. Avvia una volta Installa_HUD.bat in questa cartella, poi riapri Kestra Desktop.")
+            return None, tried
         exe = sys.executable
         if exe.lower().endswith("python.exe") and os.path.exists(exe[:-10] + "pythonw.exe"):
             exe = exe[:-10] + "pythonw.exe"
-        proc = subprocess.Popen([exe, str(DIR / "kestra_hud.py")], cwd=str(DIR))
+        # Gli errori dell'HUD (pythonw non ha console) finiscono in hud.log e vengono riportati qui sotto.
+        err = open(HUD_LOG, "w", encoding="utf-8")
+        proc = subprocess.Popen([exe, str(DIR / "kestra_hud.py")], cwd=str(DIR), stdout=err, stderr=err)
         bg_log("HUD di Kestra acceso sopra lo schermo.")
         return proc, tried
     except Exception as e:

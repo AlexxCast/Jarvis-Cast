@@ -77,11 +77,12 @@ def main() -> None:
         lock.bind(("127.0.0.1", HUD_PORT))
         lock.listen(1)
     except OSError:
-        return  # c'è già un HUD acceso
+        print("HUD: ce n'è già uno acceso su questo PC.", flush=True)
+        return
     cfg = load_cfg()
     if not cfg:
-        print("Configura prima Kestra Desktop (indirizzo del server e token).")
-        return
+        print("HUD: manca la configurazione (indirizzo del server e token) in config.local.json.", flush=True)
+        sys.exit(2)
     # La musica deve poter partire senza un clic sulla pagina.
     os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required")
     import webview
