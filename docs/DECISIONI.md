@@ -786,6 +786,15 @@ In seguito allo screenshot di Alessio sulla scheda *Oggi* e alle richieste sull'
    - Quando Claude restituisce l'analisi (`POST /api/claude/ingest` o messaggio `[CLAUDE] ...`), `ingestExternalAnalysis` **non chiama nessun altro modello LLM per riformulare la frase**: Kestra legge a voce le parole esatte di Claude e ne estrae deterministicamente metriche, grafico a barre e checklist operativa (`claude-plan`) sull'HUD.
 5. **Grafica isolata sul dispositivo esatto della richiesta (`web/app.js`, `server/src/brain.js`, `api.js`):** ogni dispositivo genera un `clientId` univoco e dichiara `deviceKind` (`phone` o `pc`). Le richieste fatte da PC non inviano più l'azione `visual` all'overlay Android del telefono e ogni dispositivo apre le finestre grafiche/video/analisi (`localVisual`, `localVideo`, `localAnalysis`) esattamente sullo schermo da cui è partita la richiesta (con supporto tasto `Esc` e schermo intero `⛶` su PC).
 
+## Video davvero locale in-app (0 crediti), Ponte Dual-Brain Claude + Antigravity con gestione crediti e navigazione telefono validata (23/11/2026)
+
+Per chiudere gli ultimi tre colli di bottiglia segnalati da Alessio (cache `kestra-shell-v71`):
+
+1. **Video aperto SEMPRE nel player locale di Kestra (`server/src/brain.js`, `phone.js`):** le richieste di video/YouTube (quando non rivolte al PC o esplicitamente all'app esterna) vengono ora intercettate **prima** di `flows.gatekeepChat` e **prima** di qualsiasi modello LLM (0 crediti): cercano il `videoId` via HTTP e aprono la finestra `🎬 Player Video Kestra` con `device: []`, rimuovendo inoltre `youtube` dai target automatici di navigazione schermo in `phone.js`.
+2. **Ponte Dual-Brain Claude + Antigravity e stato crediti (`server/src/jarvis_core.js`, `api.js`, `web/app.js`):** nella finestra **📈 Analisi 360°** è ora visibile la barra **⚡ Modelli gratis & crediti residui** (`creditsSummary`) con entrambi i pulsanti **🧠 Manda a Claude** e **🚀 Manda ad Antigravity** (`POST /api/antigravity/send` verso il PC). Anche le risposte di Antigravity (`[ANTIGRAVITY] ...` o `POST /api/ai/ingest`) vengono trasformate in grafica + checklist + lettura vocale diretta a **0 crediti LLM**.
+3. **Navigazione telefono più affidabile (`server/src/phone.js`):** `phone.step` ora usa `tier: 'smart'` (300 token), abbassa `MAX_STEPS` a `14`, esclude le ricerche Google/internet dai target telefono e **convalida ogni `move.n` contro `screen.items`**: se il modello inventa un nodo inesistente, `type`/`paste` si aggancia automaticamente al `campo` reale sullo schermo, mentre un `tap` inventato si ferma subito con `ask` invece di toccare a caso.
+
+
 
 
 

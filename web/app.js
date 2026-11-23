@@ -1043,6 +1043,7 @@ function renderHudVideoWindow() {
  */
 function renderHudAnalysisWindow() {
   const s = store.state;
+  const cr = s?.credits;
   const a = store.localAnalysis || (s?.latestAnalysis?.clientId === store.clientId ? s.latestAnalysis : null) || s?.latestAnalysis || null;
   const refreshAnalysis = guard(async () => {
     toast('Analizzo profilo, dieta e allenamenti…');
@@ -1054,25 +1055,30 @@ function renderHudAnalysisWindow() {
     render();
     speakBilingual(res.reply);
   });
+  const srcSelect = h('select', { style: 'min-height:30px;padding:3px 8px;font-size:.78rem;width:auto' },
+    h('option', { value: 'claude' }, '🧠 Claude'),
+    h('option', { value: 'antigravity' }, '🚀 Antigravity'));
   const claudeInput = h('textarea', {
     rows: 3,
-    placeholder: 'Incolla qui la risposta di Claude: Kestra la leggerà a voce così com\'è (senza altri modelli) e la trasformerà subito in grafica e checklist…',
+    placeholder: 'Incolla qui la risposta di Claude o Antigravity: Kestra la leggerà a voce così com\'è (0 crediti LLM) e la trasformerà subito in grafica e checklist…',
     style: 'font-size:.8rem;min-height:68px',
   });
-  const ingestClaude = guard(async () => {
+  const ingestExternal = guard(async () => {
     const txt = claudeInput.value.trim();
-    if (!txt) return toast('Incolla prima il testo di Claude.');
-    const res = await api('POST', '/claude/ingest', { text: txt, title: 'Analisi di Claude', clientId: store.clientId });
+    if (!txt) return toast('Incolla prima la risposta di Claude o Antigravity.');
+    const source = srcSelect.value || 'claude';
+    const title = source === 'antigravity' ? 'Analisi di Antigravity' : 'Analisi di Claude';
+    const res = await api('POST', '/ai/ingest', { text: txt, source, title, clientId: store.clientId });
     store.state = res.state;
     store.localAnalysis = res.analysis;
     if (res.visual) { store.localVisual = res.visual; store.hudOpen.visual = true; }
-    store.messages.push({ role: 'assistant', text: res.reply, model: 'claude-bridge', visual: res.visual || null });
+    store.messages.push({ role: 'assistant', text: res.reply, model: `${source}-bridge`, visual: res.visual || null });
     claudeInput.value = '';
     render();
     speakBilingual(res.reply);
-    toast('Analisi di Claude trasformata in grafica e letta a voce!');
+    toast(`${title} trasformata in grafica e letta a voce (0 crediti)!`);
   });
-  const sendToClaude = async () => {
+  const ensurePrompt = async () => {
     let promptTxt = a?.claudePrompt || '';
     if (!promptTxt) {
       const res = await api('POST', '/analysis/profile', { clientId: store.clientId });
@@ -1080,7 +1086,11 @@ function renderHudAnalysisWindow() {
       store.localAnalysis = res.analysis;
       promptTxt = res.analysis?.claudePrompt || '';
     }
-    try { await navigator.clipboard.writeText(promptTxt); toast('Dossier completo copiato negli appunti per Claude!'); } catch { toast('Dossier pronto.'); }
+    return promptTxt;
+  };
+  const sendToClaude = async () => {
+    const promptTxt = await ensurePrompt();
+    try { await navigator.clipboard.writeText(promptTxt); toast('Dossier copiato negli appunti per Claude!'); } catch { toast('Dossier pronto per Claude.'); }
     if (native) {
       if (nativeCall('openApp', 'Claude') !== true) nativeCall('openUrl', 'https://claude.ai/new');
     } else {
@@ -1088,11 +1098,24 @@ function renderHudAnalysisWindow() {
     }
     render();
   };
+  const sendToAntigravity = async () => {
+    const promptTxt = await ensurePrompt();
+    try { await navigator.clipboard.writeText(promptTxt); } catch {}
+    const res = await api('POST', '/antigravity/send', { project: 'Jarvis-Cast', prompt: promptTxt, clientId: store.clientId });
+    toast(res.pcOnline
+      ? 'Dossier inviato ad Antigravity sul PC e copiato negli appunti!'
+      : 'Dossier copiato negli appunti (PC offline: verrà eseguito su Antigravity appena online).');
+    render();
+  };
 
   const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+    cr ? h('div', { class: 'hud-item small', style: 'justify-content:space-between' },
+      h('span', { class: 'muted' }, `⚡ Modelli gratis: ${cr.healthy}/${cr.total} (${cr.remainingPct}% libero)`),
+      h('span', { class: 'tag ' + (cr.recommendExternal ? 'warn' : 'ok') }, cr.recommendExternal ? 'Usa Claude / Antigravity' : 'Crediti OK')) : null,
     h('div', { class: 'row wrap', style: 'gap:6px' },
-      h('button', { type: 'button', class: 'btn primary', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: refreshAnalysis }, '🔄 Analizza Profilo 360°'),
-      h('button', { type: 'button', class: 'btn', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: guard(sendToClaude) }, '🧠 Manda Dossier a Claude')),
+      h('button', { type: 'button', class: 'btn primary', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: refreshAnalysis }, '🔄 Analizza 360°'),
+      h('button', { type: 'button', class: 'btn', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: guard(sendToClaude) }, '🧠 Manda a Claude'),
+      h('button', { type: 'button', class: 'btn', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: guard(sendToAntigravity) }, '🚀 Manda ad Antigravity')),
     a ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
       (a.metrics || []).length ? h('div', { class: 'hud-metrics-grid' }, a.metrics.map(m =>
         h('div', { class: 'hud-metric-box' },
@@ -1101,17 +1124,18 @@ function renderHudAnalysisWindow() {
           m.sub ? h('span', { class: 'muted', style: 'font-size:.72rem' }, m.sub) : null))) : null,
       (a.notes || []).length ? h('div', { class: 'hud-list' }, a.notes.map(n =>
         h('div', { class: 'hud-item small' }, h('span', { style: 'color:var(--accent)' }, '▸'), h('span', { class: 'grow item-desc' }, n)))) : null)
-      : h('div', { class: 'muted small' }, 'Premi "Analizza Profilo 360°" o chiedi a voce "Kestra, analizza il mio profilo".'),
+      : h('div', { class: 'muted small' }, 'Premi "Analizza 360°" o chiedi a voce "Kestra, analizza il mio profilo".'),
     h('details', { style: 'border-top:1px solid rgba(168,85,247,.2);padding-top:6px' },
-      h('summary', { class: 'small', style: 'color:var(--accent);font-weight:600' }, '📥 Ricevi da Claude → Grafica + Voce diretta'),
+      h('summary', { class: 'small', style: 'color:var(--accent);font-weight:600' }, '📥 Ricevi da Claude / Antigravity → Grafica + Voce (0 crediti)'),
       h('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:6px' },
+        h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'muted small' }, 'Fonte:'), srcSelect),
         claudeInput,
-        h('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 10px;font-size:.8rem', onclick: ingestClaude }, '⚡ Trasforma in Grafica e Leggi a Voce'))));
+        h('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 10px;font-size:.8rem', onclick: ingestExternal }, '⚡ Trasforma in Grafica e Leggi a Voce'))));
 
   return createHudWindow({
     id: 'hud-analysis',
-    title: a?.title || '📈 Analisi 360° & Ponte Claude',
-    badge: a?.source === 'claude' ? 'Claude' : '360°',
+    title: a?.title || '📈 Analisi 360° • Claude & Antigravity',
+    badge: a?.source === 'antigravity' ? 'Antigravity' : (a?.source === 'claude' ? 'Claude' : '360°'),
     wing: 'right',
     body,
     onClose: () => { store.hudOpen.analysis = false; render(); },

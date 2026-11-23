@@ -504,6 +504,33 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     };
   }
 
+  // 1b. Player Video locale dentro Kestra (zero crediti LLM, zero navigazione schermo, MAI apre l'app esterna YouTube se non chiesta esplicitamente).
+  const wantsExternalYt = /\b(?:nell['’]?\s*app\s+youtube|apri\s+l['’]?\s*app\s+youtube|fuori\s+da\s+kestra)\b/i.test(userText);
+  const wantsVideoInApp = !image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
+    && !/\b(joytify|spotify|prime\s*video|netflix|tiktok|instagram)\b/i.test(userText)
+    && /\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/i.test(userText)
+    && /\b(?:video|youtube|tutorial|trailer|clip)\b/i.test(userText);
+  if (wantsVideoInApp) {
+    const cleanVidQuery = userText
+      .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+      .replace(/\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/gi, ' ')
+      .replace(/\b(?:qui|in\s+app|in\s+locale|dentro\s+kestra|sull['’]?hud|su\s+youtube|da\s+youtube|youtube|un\s+video|il\s+video|dei\s+video|video)\b/gi, ' ')
+      .replace(/^(?:\s*(?:di|su|del|della|dello|dei|degli|delle|per|con)\b)+/i, '')
+      .replace(/\s+/g, ' ').trim();
+    const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText);
+    const video = { ...vid, clientId, updatedAt: ms };
+    kvSet(db, 'latestVideo', video);
+    const vidReply = `Apro "${video.title || cleanVidQuery || 'il video'}" direttamente nel player video dentro Kestra, Capo.`;
+    addMessage(db, sessionId, 'user', userText, nowIso, null);
+    addMessage(db, sessionId, 'assistant', vidReply, nowIso, { model: 'jarvis-core' });
+    continuity.record(db, { ms, tz, sessionId, userText, reply: vidReply, applied: ['play_video'], device: [], touched: ['intrattenimento'], expectReply: false });
+    return {
+      reply: vidReply, expectReply: false, card: '', visual: null, analysis: null, video, clientId, deviceKind,
+      photoRequest: null, model: 'jarvis-core', switched: false, actions: ['play_video'], device: [],
+      tier: 'local', layoutChanged: false, touched: ['intrattenimento'], touchedLeaves: [],
+    };
+  }
+
   // 2. Gatekeeper procedurale locale: attività già fatte sul telefono vanno in automatico, zero modelli esterni.
   const localHit = lessonEn ? null : flows.gatekeepChat(db, userText, { hasImage: !!image || fileList.length > 0, hasPendingPhone: !!phone.pendingContext(db, ms) });
   if (localHit) {

@@ -355,3 +355,57 @@ test('Player Video in-app (searchYoutubeVideo), Analisi 360° Profilo, Ponte Cla
   const claudeCard = jarvisCore.listLiveCards(db, T0).find(c => c.id === 'claude-plan');
   assert.ok(claudeCard && claudeCard.items.length >= 2);
 });
+
+test('Video locale in-app prima del gatekeeper (0 crediti, mai YouTube esterno), Ponte Antigravity e convalida nodi phone.step', async () => {
+  const db = seededDiary('2026-11-12');
+
+  // 1. "metti un video di stacchi sumo su YouTube" apre il player locale in-app senza chiamare LLM né lanciare phone_task/open_app
+  let llmCalls = 0;
+  const videoFetch = async (url) => {
+    if (/youtube\.com\/results/.test(String(url))) {
+      return new Response('<html>{"videoRenderer":{"videoId":"abc123XYZ01","title":{"runs":[{"text":"Stacchi Sumo Tecnica Perfetta"}]}}}</html>', { status: 200 });
+    }
+    llmCalls++;
+    return new Response('{}', { status: 200 });
+  };
+  const vOut = await handleChat(db, ENV, deps(videoFetch), {
+    text: 'Kestra metti un video di stacchi sumo su YouTube',
+    clientId: 'dev-phone-1',
+    deviceKind: 'phone',
+  });
+  assert.equal(llmCalls, 0, 'la ricerca video locale non deve spendere crediti LLM');
+  assert.equal(vOut.device.length, 0, 'non deve aprire l\'app YouTube esterna né avviare phone_task');
+  assert.equal(vOut.video?.videoId, 'abc123XYZ01');
+  assert.equal(vOut.video?.title, 'Stacchi Sumo Tecnica Perfetta');
+  assert.ok(vOut.actions.includes('play_video'));
+
+  // 2. Ponte Antigravity [ANTIGRAVITY] -> 0 crediti LLM, grafica + checklist antigravity-plan + creditsSummary
+  const agyOut = await handleChat(db, ENV, deps(fakeFetch(() => { llmCalls++; return reply({}); })), {
+    text: '[ANTIGRAVITY] Refactoring completato.\n- Copertura test: 98%\n- Riduzione latenza: 65%\n- Aggiornare cache sw.js\n- Verificare CI su GitHub',
+    clientId: 'dev-pc-1',
+    deviceKind: 'pc',
+  });
+  assert.equal(llmCalls, 0);
+  assert.ok(agyOut.actions.includes('antigravity_analysis'));
+  assert.ok(jarvisCore.listLiveCards(db, T0).find(c => c.id === 'antigravity-plan'));
+  const cr = jarvisCore.creditsSummary(db, ENV, T0);
+  assert.ok(cr.total >= 1 && cr.remainingPct >= 0);
+
+  // 3. phone.step convalida gli ID dei nodi: rifiuta tap su nodo inesistente (99) e aggancia type al campo reale (2)
+  const badTap = await phone.step(db, ENV, deps(fakeFetch(() => JSON.stringify({ do: 'tap', n: 99, say: 'tocco' }))), {
+    goal: 'apri chat Marco su WhatsApp',
+    step: 1,
+    history: ['open_app WhatsApp'],
+    screen: { app: 'com.whatsapp', items: [{ n: 1, kind: 'testo', text: 'Chat' }, { n: 2, kind: 'campo', text: 'Cerca' }] },
+  });
+  assert.equal(badTap.do, 'ask', 'un tap su nodo inventato [99] deve fermarsi con ask invece di toccare a vuoto');
+
+  const fixedType = await phone.step(db, ENV, deps(fakeFetch(() => JSON.stringify({ do: 'type', n: 88, text: 'Marco' }))), {
+    goal: 'cerca Marco su WhatsApp',
+    step: 1,
+    history: ['open_app WhatsApp'],
+    screen: { app: 'com.whatsapp', items: [{ n: 1, kind: 'testo', text: 'Chat' }, { n: 2, kind: 'campo', text: 'Cerca' }] },
+  });
+  assert.equal(fixedType.do, 'type');
+  assert.equal(fixedType.n, 2, 'type su nodo inesistente deve agganciarsi automaticamente al campo reale [2]');
+});

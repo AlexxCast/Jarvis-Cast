@@ -21,7 +21,7 @@ import { today as todayOf, nowIso as nowIsoOf } from './clock.js';
 const BASE_PC_RE = /\b(pc|computer|desktop|portatile|windows|gh?ideon|antigravit\w*|chrome|profilo\s+chrome|account\s+chrome)\b/i;
 const DIAGNOSTIC_RE = /\b(diagnostic\w*|stato\s+del\s+(?:pc|computer|sistema|gh?ideon|jarvis)|dispositiv[io]\s+conness\w*|come\s+sta\s+il\s+(?:pc|sistema)|quanta\s+ram|cpu\s+del\s+pc|controllo\s+sistema|report\s+sistema)\b/i;
 const PROFILE_ANALYSIS_RE = /\b(?:analizz\w*|fammi\s+un['’]?analisi|analisi\s+completa|valuta\w*|bilancio\s+completo|punto\s+della\s+situazione)\s+(?:il\s+mio\s+|la\s+mia\s+|i\s+miei\s+|del\s+mio\s+|della\s+mia\s+|dei\s+miei\s+|su\s+|di\s+)?(?:profilo|dieta|alimentazione|allenament\w*|palestra|progress\w*|fisico|salute|tutto)\b/i;
-const CLAUDE_INGEST_RE = /^(?:\[CLAUDE[^\]]*\]|(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+claude\s*[:\-–—])\s*([\s\S]{15,})$/i;
+const CLAUDE_INGEST_RE = /^(?:\[(CLAUDE|ANTIGRAVITY)[^\]]*\]|(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+(claude|antigravity)\s*[:\-–—])\s*([\s\S]{15,})$/i;
 const PC_SCREEN_RE = /\b(mostra(?:mi)?\s+lo\s+schermo|fa(?:mmi|i)\s+vedere\s+lo\s+schermo|screenshot\s+(?:del\s+)?(?:pc|computer|gh?ideon)|schermo\s+del\s+(?:pc|computer|gh?ideon)|cosa\s+c'[eè]\s+sullo\s+schermo)\b/i;
 const SELF_HEAL_RE = /\b(auto[\s-]*(?:diagnos\w*|corregg\w*|ripar\w*|heal\w*)|sistema\s+i\s+problemi|impara\s+dagli\s+errori|analizza\s+(?:i\s+)?fix\s+latenti|stato\s+apprendimento)\b/i;
 const LIVE_CALL_RE = /\b(video\s*chiamat\w*|video\s*call|modalit[aà]\s+live|live\s+vision|in\s+diretta|dal\s+vivo|ti\s+devo\s+far\s+vedere|devo\s+farti\s+vedere|guarda\s+con\s+la\s+(?:tele)?camera)\b/i;
@@ -559,7 +559,10 @@ export function buildFullProfileAnalysis(db, nowMs = Date.now(), tz = 'Europe/Ro
  * e la trasforma deterministicamente in grafica + finestra dinamica + checklist sull'HUD.
  */
 export function ingestExternalAnalysis(db, rawText, { title = 'Analisi di Claude', source = 'claude', nowMs = Date.now() } = {}) {
-  const clean = String(rawText || '').replace(/^\s*\[CLAUDE[^\]]*\]\s*/i, '').replace(/^(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+claude\s*[:\-–—]\s*/i, '').trim();
+  const clean = String(rawText || '')
+    .replace(/^\s*\[(?:CLAUDE|ANTIGRAVITY)[^\]]*\]\s*/i, '')
+    .replace(/^(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+(?:claude|antigravity)\s*[:\-–—]\s*/i, '')
+    .trim();
   const lines = clean.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const metrics = [];
   const barItems = [];
@@ -604,14 +607,15 @@ export function ingestExternalAnalysis(db, rawText, { title = 'Analisi di Claude
   };
   kvSet(db, 'latestAnalysis', analysis);
 
+  const badgeLabel = source === 'antigravity' ? 'Antigravity' : 'Claude';
   if (bullets.length) {
     applyLiveCard(db, {
       op: 'set',
-      id: 'claude-plan',
+      id: `${source === 'antigravity' ? 'antigravity' : 'claude'}-plan`,
       kind: 'checklist',
       title: `🧠 Piano ${title}`,
-      subtitle: 'Punti operativi estratti senza riformulazione',
-      badge: 'Claude',
+      subtitle: `Estratto da ${badgeLabel} senza riformulazione (0 crediti)`,
+      badge: badgeLabel,
       items: bullets.slice(0, 10).map(b => ({ label: b.slice(0, 80), done: false })),
     }, nowMs);
   }
@@ -622,9 +626,25 @@ export function ingestExternalAnalysis(db, rawText, { title = 'Analisi di Claude
     visual,
     analysis,
     device: [{ type: 'visual', data: visual }],
-    actions: ['claude_analysis', 'show', ...(bullets.length ? ['live_card'] : [])],
+    actions: [source === 'antigravity' ? 'antigravity_analysis' : 'claude_analysis', 'show', ...(bullets.length ? ['live_card'] : [])],
     touched: ['progetti', 'dieta'],
     touchedLeaves: [],
+  };
+}
+
+/** Riepilogo rapido dei crediti/quote modelli gratuiti per scegliere quando delegare a Claude o Antigravity. */
+export function creditsSummary(db, env = {}, nowMs = Date.now()) {
+  const mStatus = router.status(db, env, nowMs).filter(m => m.configured);
+  const healthy = mStatus.filter(m => m.blockedForSec === 0 && !/^(404|410)\b/.test(m.lastError || ''));
+  const primaryLoad = healthy[0]?.load ?? 0;
+  const pcOnline = devices.listDevices(db, nowMs).some(d => d.kind === 'desktop' && d.online);
+  return {
+    healthy: healthy.length,
+    total: mStatus.length,
+    primaryProvider: healthy[0]?.provider || 'nessuno',
+    remainingPct: Math.max(0, 100 - primaryLoad),
+    pcOnline,
+    recommendExternal: healthy.length === 0 || primaryLoad >= 75,
   };
 }
 
@@ -925,10 +945,13 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
     };
   }
 
-  // 1e. Ingestione diretta di una risposta di Claude senza riformulazione LLM: Kestra la legge a voce così com'è e apre la finestra grafica + checklist
+  // 1e. Ingestione diretta di una risposta di Claude o Antigravity senza riformulazione LLM (0 crediti):
+  // Kestra la legge a voce così com'è e apre la finestra grafica + checklist sull'HUD.
   const claudeM = CLAUDE_INGEST_RE.exec(userText);
-  if (claudeM && claudeM[1]) {
-    return ingestExternalAnalysis(db, claudeM[1], { title: 'Analisi di Claude', source: 'claude', nowMs });
+  if (claudeM && claudeM[3]) {
+    const src = /antigravity/i.test(claudeM[1] || claudeM[2] || '') ? 'antigravity' : 'claude';
+    const title = src === 'antigravity' ? 'Analisi di Antigravity' : 'Analisi di Claude';
+    return ingestExternalAnalysis(db, claudeM[3], { title, source: src, nowMs });
   }
 
   // 1f. Analisi completa a 360° del profilo, dieta, allenamenti e progressi ("analizza il mio profilo", "fammi un'analisi della dieta")
