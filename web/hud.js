@@ -12,7 +12,7 @@ const device = new URLSearchParams(location.hash.slice(1)).get('d') || 'pc';
 const $ = (id) => document.getElementById(id);
 const cards = $('cards');
 // Il nucleo è lo stesso dell'overlay mobile (#hud=1): simbolo di Kestra + celle curve + goniometro FUI in trasparenza.
-$('core').src = '/overlay.html#t=' + encodeURIComponent(token) + '&hud=1';
+if (new URLSearchParams(location.hash.slice(1)).get('embed') !== '1') $('core').src = '/overlay.html#t=' + encodeURIComponent(token) + '&hud=1';
 const coreState = (s) => { try { $('core').contentWindow.overlay?.state(s); } catch { /* non ancora caricato */ } };
 const api = (method, path, body) => fetch('/api' + path, {
   method, cache: 'no-store',
@@ -30,16 +30,26 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 
 /** Passa dimensione CSS e devicePixelRatio reale al processo Python per ancorare l'HUD senza tagli a qualsiasi DPI. */
+// embed=1 (kestra_hud.py dal 23/11): il logo è una finestrella nativa a parte; questa pagina mostra solo le
+// finestrelle in una finestra scura e chiede 0x0 (= nascondi) quando non c'è niente da mostrare.
+const EMBED = new URLSearchParams(location.hash.slice(1)).get('embed') === '1';
+if (EMBED) document.documentElement.classList.add('embed');
 function fit() {
   requestAnimationFrame(() => {
     const r = $('wrap').getBoundingClientRect();
     const wide = cards.children.length || !$('player').classList.contains('hidden') || !$('ask').classList.contains('hidden');
+    const dpr = window.devicePixelRatio || 1;
+    if (EMBED) {
+      const h = wide ? Math.ceil(r.height) + 2 : 0;
+      window.pywebview?.api?.fit?.(wide ? 424 : 0, h, dpr);
+      return;
+    }
     const cssW = wide ? 424 : 102;
     const cssH = Math.max(102, Math.ceil(r.height) + 4);
-    const dpr = window.devicePixelRatio || 1;
     window.pywebview?.api?.fit?.(cssW, cssH, dpr);
   });
 }
+const nativeState = (s) => { try { window.pywebview?.api?.state?.(s); } catch { /* fuori da kestra_hud.py */ } };
 
 // Trascinamento fluido dell'HUD su tutto lo schermo (dal nucleo #orb, dalla testata delle schede o dal mini-player)
 let dragCandidate = null;
@@ -165,15 +175,16 @@ $('ask').onsubmit = async (e) => {
   const text = $('q').value.trim();
   if (!text) return;
   $('q').value = ''; toggleAsk(false);
-  $('orb').classList.add('busy'); coreState('THINKING');
+  $('orb').classList.add('busy'); coreState('THINKING'); nativeState('THINKING');
   try { await api('POST', '/chat', { text, session: 'main', source: 'app', clientId: 'desktop-hud', deviceKind: 'pc', deviceId: device === 'pc' ? '' : device }); }
   catch { addCard({ title: 'Kestra', text: 'Il server non risponde.', seconds: 6 }); }
-  finally { $('orb').classList.remove('busy'); coreState('WAITING'); }
+  finally { $('orb').classList.remove('busy'); coreState('WAITING'); nativeState('WAITING'); }
 };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggleAsk(false); [...cards.children].forEach(closeCard); } });
 window.hud = {
   ask: () => toggleAsk(true),
-  state: (s) => { coreState(s); $('orb').classList.toggle('busy', s === 'THINKING'); $('orb').classList.toggle('speaking', s === 'SPEAKING'); },
+  closeAll: () => { toggleAsk(false); [...cards.children].forEach(closeCard); },
+  state: (s) => { coreState(s); nativeState(s); $('orb').classList.toggle('busy', s === 'THINKING'); $('orb').classList.toggle('speaking', s === 'SPEAKING'); },
   setSide: (side) => { document.body.classList.toggle('left-side', side === 'left'); },
   dragDone: () => { suppressClickUntil = Date.now() + 320; document.body.classList.remove('dragging'); fit(); },
 };

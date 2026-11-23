@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-HUD di Kestra sul PC: una finestra 100% trasparente, senza bordi né cornice Windows 11, sempre sopra le altre
-e liberamente trascinabile ovunque sullo schermo (anche tra più monitor, con posizione salvata in config.local.json).
+HUD di Kestra sul PC, sempre sopra le altre finestre.
 
-- A riposo è solo il nucleo FUI animato di Kestra (102x102 CSS px): tutto lo spazio attorno è trasparente e cliccabile.
-- Trascinando il nucleo (o l'intestazione di una scheda / mini-player) si sposta liberamente su tutto lo schermo;
-  se posizionato nella metà sinistra dello schermo, schede e barra di scrittura si aprono automaticamente verso destra.
-- Un clic rapido sul nucleo (o Ctrl+Spazio) apre la barra per scriverle.
+Perché è fatto così (23/11/2026): WebView2 dentro pywebview su Windows non sa essere trasparente. Con
+TransparencyKey e finestra "layered" il riquadro attorno al logo restava grigio (#202020) e la pagina si
+congelava sul primo fotogramma (logo fermo). Quindi:
+- il logo animato a riposo è una finestrella Tk nativa: colore chiave trasparente vero (-transparentcolor),
+  disegnata con la stessa geometria del simbolo di Kestra e degli anelli che girano a scatti; si trascina
+  ovunque col mouse e la posizione resta salvata in config.local.json;
+- le finestrelle (risposte, grafici, video, mini-lettore, barra per scrivere) sono la pagina /hud in una
+  finestra pywebview scura e opaca accanto al logo, che compare solo quando c'è qualcosa da mostrare.
+Clic sul logo o Ctrl+Spazio: barra per scriverle.
 """
 
 import json
@@ -112,188 +116,352 @@ def hud_url(cfg: dict) -> str:
     if not base.startswith(("http://", "https://")):
         base = "https://" + base
     dev = f"desktop-{socket.gethostname().lower()}"[:60]
-    return f"{base}/hud#t={cfg.get('server_token', '').strip()}&d={dev}"
+    # embed=1: la pagina mostra solo le finestrelle (il logo lo disegna questo programma, vedi Orb)
+    return f"{base}/hud#t={cfg.get('server_token', '').strip()}&d={dev}&embed=1"
+
+
+ORB_CSS = 92          # lato del logo in pixel logici (a 100% di scala)
+KEY = "#010203"       # colore chiave: diventa trasparente vero (Tk -transparentcolor)
+NEON, VIOLA, LILLA = "#39ff14", "#a855f7", "#c084fc"
+
+
+class Orb:
+    """Logo animato di Kestra in una finestrella Tk nativa, trasparente attorno, sempre sopra, trascinabile.
+
+    Gira in un thread suo (pywebview tiene il thread principale): tutte le chiamate Tk restano in quel thread.
+    """
+
+    def __init__(self, api: "Api", scale: float, anchor):
+        self.api = api
+        self.scale = max(1.0, float(scale or 1.0))
+        self.size = int(round(ORB_CSS * self.scale))
+        self.anchor = anchor if isinstance(anchor, dict) else None
+        self.state = "WAITING"
+        self.pos = (0, 0)          # angolo in alto a sinistra, pixel fisici
+        self.root = None
+        self.ready = threading.Event()
+        self._press = None
+        self._calls = []           # richieste da altri thread (eseguite nel thread Tk)
+        self._lock = threading.Lock()
+
+    # ── da altri thread ──
+    def call(self, fn) -> None:
+        with self._lock:
+            self._calls.append(fn)
+
+    def set_state(self, s: str) -> None:
+        self.state = str(s or "WAITING").upper()
+
+    # ── thread Tk ──
+    def run(self) -> None:
+        import tkinter as tk
+        root = tk.Tk()
+        self.root = root
+        root.overrideredirect(True)
+        root.configure(bg=KEY)
+        try:
+            root.attributes("-transparentcolor", KEY)
+        except Exception:
+            pass  # fuori da Windows: resta un quadratino scuro, va bene per le prove
+        root.attributes("-topmost", True)
+        self.canvas = tk.Canvas(root, width=self.size, height=self.size, bg=KEY, highlightthickness=0, bd=0, cursor="fleur")
+        self.canvas.pack()
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        self.sw = sw  # letto anche da altri thread: niente chiamate Tk fuori dal thread Tk
+        l, t, r, b = _work_area()
+        if r <= l or b <= t:
+            l, t, r, b = 0, 0, sw, sh - 40
+        m = int(MARGIN * self.scale)
+        x, y = r - self.size - m, b - self.size - m
+        a = self.anchor
+        if a:
+            try:
+                x = int(a["x"]) if a.get("side") == "left" else int(a.get("right", r - m)) - self.size
+                y = int(a.get("y", y))
+            except Exception:
+                pass
+        # dentro lo schermo virtuale (più monitor) anche se la posizione salvata viene da un altro schermo
+        vx, vy = root.winfo_vrootx(), root.winfo_vrooty()
+        vw, vh = max(root.winfo_vrootwidth(), sw), max(root.winfo_vrootheight(), sh)
+        x = max(vx, min(x, vx + vw - self.size))
+        y = max(vy, min(y, vy + vh - self.size))
+        self._move(x, y)
+        self.canvas.bind("<ButtonPress-1>", self._on_press)
+        self.canvas.bind("<B1-Motion>", self._on_motion)
+        self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<Button-3>", lambda e: self.api.toggle_panel())
+        self.ready.set()
+        self._tick()
+        root.mainloop()
+
+    def _move(self, x: int, y: int) -> None:
+        self.pos = (int(x), int(y))
+        self.root.geometry(f"{self.size}x{self.size}+{int(x)}+{int(y)}")
+
+    def side(self) -> str:
+        return "left" if self.pos[0] + self.size / 2 < getattr(self, "sw", 1920) / 2 else "right"
+
+    def _on_press(self, e) -> None:
+        self._press = (e.x_root, e.y_root, self.pos[0], self.pos[1], False)
+
+    def _on_motion(self, e) -> None:
+        if not self._press:
+            return
+        x0, y0, px, py, moved = self._press
+        dx, dy = e.x_root - x0, e.y_root - y0
+        if not moved and abs(dx) + abs(dy) < 5:
+            return
+        self._press = (x0, y0, px, py, True)
+        self._move(px + dx, py + dy)
+        self.api.follow()
+
+    def _on_release(self, e) -> None:
+        p, self._press = self._press, None
+        if not p:
+            return
+        if not p[4]:
+            self.api.ask()  # clic senza trascinare: barra per scrivere
+            return
+        x, y = self.pos
+        if self.side() == "left":
+            self.anchor = {"side": "left", "x": x, "y": y}
+        else:
+            self.anchor = {"side": "right", "right": x + self.size, "y": y}
+        save_hud_anchor(self.anchor)
+        self.api.follow(final=True)
+
+    def _tick(self) -> None:
+        with self._lock:
+            calls, self._calls = self._calls, []
+        for fn in calls:
+            try:
+                fn()
+            except Exception:
+                pass
+        try:
+            self.root.attributes("-topmost", True)
+            self._draw()
+        except Exception:
+            pass
+        self.root.after(40, self._tick)
+
+    def _draw(self) -> None:
+        """Stessa grafica del logo di Kestra Desktop e dell'overlay: celle curve che girano a scatti + simbolo."""
+        c = self.canvas
+        c.delete("all")
+        k = self.size / 180.0
+        cx = cy = self.size / 2.0
+        busy = self.state in ("THINKING", "LISTENING", "SPEAKING")
+        t = time.time() * (1.6 if busy else 0.75)
+
+        def stepped(val, step_deg=22):
+            i = math.floor(val)
+            f = val - i
+            m = (f / 0.35) ** 2 * (3 - 2 * (f / 0.35)) if f < 0.35 else 1.0
+            return (i + m) * step_deg
+
+        # disco scuro dietro (pieno, così il colore chiave non "buca" il logo)
+        c.create_oval(cx - 86 * k, cy - 86 * k, cx + 86 * k, cy + 86 * k, fill="#04060a", outline="#1d5c12", width=max(1, k))
+        rings = [
+            (36, 48, [(15, 70, 2), (125, 85, 2), (245, 75, 1)], 1.0, 1),
+            (54, 68, [(40, 80, 3), (170, 90, 2), (290, 55, 2)], 1.35, -1),
+            (73, 84, [(0, 65, 2), (110, 75, 2), (220, 85, 3)], 0.85, 1),
+        ]
+        speak = self.state == "SPEAKING"
+        for idx_r, (r_in, r_out, arcs, mult, d) in enumerate(rings):
+            rot = stepped(t * mult, 20) * d
+            r_in, r_out = r_in * k, r_out * k
+            r_mid = (r_in + r_out) / 2
+            col = NEON if (idx_r % 2 == 0 or speak) else VIOLA
+            fill_c = "#061a06" if idx_r % 2 == 0 else "#160628"
+            for start, span, kids in arcs:
+                a0 = math.radians(start + rot)
+                a1 = math.radians(start + span + rot)
+                pts = []
+                for j in range(11):
+                    ang = a0 + (a1 - a0) * j / 10
+                    pts += [cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out]
+                for j in range(10, -1, -1):
+                    ang = a0 + (a1 - a0) * j / 10
+                    pts += [cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in]
+                c.create_polygon(pts, outline=col, fill=fill_c, width=max(1, 1.4 * k))
+                for j in range(kids):
+                    ka = a0 + (a1 - a0) * ((j + 1) / (kids + 1))
+                    kx, ky = cx + math.cos(ka) * r_mid, cy + math.sin(ka) * r_mid
+                    q = max(1.5, 3 * k)
+                    c.create_rectangle(kx - q, ky - q, kx + q, ky + q, outline=NEON, fill="#4c1d95")
+        glow = NEON if busy else VIOLA
+        c.create_oval(cx - 26 * k, cy - 26 * k, cx + 26 * k, cy + 26 * k, outline=glow, fill="#030204", width=max(1, 2 * k))
+        w = max(1, 1.7 * k)
+
+        def ln(*pts, fill=LILLA, width=w):
+            c.create_line(*[v * k + (cx if i % 2 == 0 else cy) for i, v in enumerate(pts)], fill=fill, width=width)
+        # simbolo di Kestra a 3 punte (stessa geometria di jarvis_desktop.draw_hud)
+        ln(-12, -3, 0, -17, 12, -3)
+        ln(-12, -3, -8, 4, -8, 16)
+        ln(12, -3, 8, 4, 8, 16)
+        ln(-12, -3, 8, 16)
+        ln(12, -3, -8, 16)
+        ln(-8, 4, 0, 16, 8, 4)
+        ln(-3, -10, -3, -6, fill=NEON, width=max(1, 2 * k))
+        ln(3, -10, 3, -6, fill=NEON, width=max(1, 2 * k))
+        ln(0, -5, 0, -1, fill=NEON, width=max(1, 2 * k))
 
 
 class Api:
-    """Funzioni che la pagina dell'HUD può chiamare (window.pywebview.api)."""
+    """Funzioni che la pagina delle finestrelle può chiamare (window.pywebview.api)."""
 
-    def __init__(self, logical_w=1920, logical_h=1032, base_scale=1.0, initial_anchor=None):
-        # Prefisso _ obbligatorio in pywebview 6+: evita la serializzazione di win.native su thread secondario.
+    def __init__(self, base_scale=1.0):
+        # Prefisso _ obbligatorio in pywebview 6+: evita la serializzazione di oggetti nativi.
         self._win = None
-        self._logical_w = logical_w
-        self._logical_h = logical_h
-        self._base_scale = base_scale
-        self._anchor = initial_anchor if isinstance(initial_anchor, dict) else None
-        self._dragging = False
-        self._last_css_w = INIT_CSS_SIZE
-        self._last_css_h = INIT_CSS_SIZE
-        self._last_dpr = base_scale
+        self._orb = None
+        self._scale = base_scale
+        self._css = (0, 0)
+        self._shown = True  # la finestra parte visibile (così WebView2 carica la pagina) e si nasconde al primo fit vuoto
 
+    # ── dalla pagina ──
     def get_side(self) -> str:
-        return "left" if (self._anchor and self._anchor.get("side") == "left") else "right"
+        return self._orb.side() if self._orb else "right"
 
     def fit(self, w, h, dpr=0):
-        if not self._win or self._dragging:
-            return
-        css_w = max(96, min(int(w), 460))
-        css_h = max(96, min(int(h), 860))
-        self._last_css_w = css_w
-        self._last_css_h = css_h
+        """La pagina dice quanto spazio le serve: 0 = niente da mostrare (finestra nascosta)."""
         if dpr and float(dpr) > 0:
-            self._last_dpr = float(dpr)
+            self._scale = float(dpr)
+        w, h = int(w or 0), int(h or 0)
+        self._css = (w, h)
+        self._place()
 
-        if os.name == "nt" and getattr(self._win, "native", None) is not None:
-            try:
-                import clr
-                clr.AddReference("System.Drawing")
-                clr.AddReference("System.Windows.Forms")
-                from System import Action
-                from System.Drawing import Point
-                import System.Windows.Forms as WinForms
-
-                def _set_bounds():
-                    form = self._win.native
-                    scale = float(dpr) if dpr and float(dpr) > 0 else (getattr(form, "DeviceDpi", 96) / 96.0 or self._base_scale)
-                    margin_px = int(round(MARGIN * scale))
-                    anc = self._anchor
-                    if anc:
-                        ref_x = int(anc.get("x") if anc.get("side") == "left" else anc.get("right", 0) - 50)
-                        ref_y = int(anc.get("y", 0))
-                        wa = WinForms.Screen.FromPoint(Point(ref_x, ref_y)).WorkingArea
-                        pw = min(max(96, int(math.ceil(css_w * scale))), max(200, wa.Width - 12))
-                        ph = min(max(96, int(math.ceil(css_h * scale))), max(200, wa.Height - 12))
-                        if anc.get("side") == "left":
-                            px = max(wa.Left + 4, min(int(anc.get("x", wa.Left + margin_px)), wa.Right - pw - 4))
-                        else:
-                            px = max(wa.Left + 4, min(int(anc.get("right", wa.Right - margin_px)) - pw, wa.Right - pw - 4))
-                        py = int(anc.get("y", wa.Bottom - ph - margin_px))
-                        # Se una scheda alta arriva vicino alla taskbar, sale quanto basta e torna giù quando si chiude
-                        if py + ph > wa.Bottom - 6:
-                            py = max(wa.Top + 6, wa.Bottom - ph - 6)
-                        py = max(wa.Top + 4, py)
-                    else:
-                        wa = WinForms.Screen.FromControl(form).WorkingArea
-                        pw = min(max(96, int(math.ceil(css_w * scale))), max(200, wa.Width - margin_px * 2))
-                        ph = min(max(96, int(math.ceil(css_h * scale))), max(200, wa.Height - margin_px * 2))
-                        px = max(wa.Left + margin_px, wa.Right - pw - margin_px)
-                        py = max(wa.Top + margin_px, wa.Bottom - ph - margin_px)
-                    form.SetBounds(px, py, pw, ph)
-
-                if self._win.native.InvokeRequired:
-                    self._win.native.Invoke(Action(_set_bounds))
-                else:
-                    _set_bounds()
-                return
-            except Exception:
-                pass
-        # Fallback multipiattaforma
-        x = max(MARGIN, self._logical_w - css_w - MARGIN)
-        y = max(MARGIN, self._logical_h - css_h - MARGIN)
-        try:
-            self._win.resize(css_w, css_h)
-            self._win.move(x, y)
-        except Exception:
-            pass
+    def state(self, s):
+        if self._orb:
+            self._orb.set_state(s)
 
     def start_drag(self):
-        """Trascinamento nativo fluido a 120 Hz tramite coordinate reali del cursore OS (funziona anche su più monitor)."""
-        if os.name != "nt" or not self._win or self._dragging or getattr(self._win, "native", None) is None:
+        """Trascinare dalla testata di una finestrella sposta il logo (e le finestrelle lo seguono)."""
+        if os.name != "nt" or not self._orb:
             return
-        self._dragging = True
 
         def _loop():
             try:
                 import ctypes
                 from ctypes import wintypes
-                import clr
-                clr.AddReference("System.Drawing")
-                clr.AddReference("System.Windows.Forms")
-                from System import Action
-                from System.Drawing import Point
-                import System.Windows.Forms as WinForms
-
                 user32 = ctypes.windll.user32
-                pt0 = wintypes.POINT()
-                user32.GetCursorPos(ctypes.byref(pt0))
-
-                st = {}
-                done_init = threading.Event()
-
-                def _read():
-                    form = self._win.native
-                    st["hwnd"] = int(form.Handle.ToInt64())
-                    st["x0"] = int(form.Left)
-                    st["y0"] = int(form.Top)
-                    st["w"] = int(form.Width)
-                    st["h"] = int(form.Height)
-                    st["scale"] = getattr(form, "DeviceDpi", 96) / 96.0 or self._last_dpr or 1.0
-                    done_init.set()
-
-                if self._win.native.InvokeRequired:
-                    self._win.native.Invoke(Action(_read))
-                else:
-                    _read()
-                done_init.wait(timeout=0.5)
-                hwnd = st.get("hwnd", 0)
-                if not hwnd:
-                    return
-
-                nx, ny = st["x0"], st["y0"]
+                p0 = wintypes.POINT()
+                user32.GetCursorPos(ctypes.byref(p0))
+                ox, oy = self._orb.pos
                 pt = wintypes.POINT()
-                # Segue il cursore finché il tasto sinistro del mouse (VK_LBUTTON = 0x01) resta premuto
                 while user32.GetAsyncKeyState(0x01) & 0x8000:
                     user32.GetCursorPos(ctypes.byref(pt))
-                    tx = st["x0"] + (pt.x - pt0.x)
-                    ty = st["y0"] + (pt.y - pt0.y)
-                    if tx != nx or ty != ny:
-                        nx, ny = tx, ty
-                        # SWP_NOSIZE (0x0001) | SWP_NOZORDER (0x0004) | SWP_NOACTIVATE (0x0010) = 0x0015
-                        user32.SetWindowPos(ctypes.c_void_p(hwnd), None, nx, ny, 0, 0, 0x0015)
-                    time.sleep(0.008)
+                    nx, ny = ox + pt.x - p0.x, oy + pt.y - p0.y
+                    self._orb.call(lambda nx=nx, ny=ny: self._orb._move(nx, ny))
+                    self.follow()
+                    time.sleep(0.016)
+                orb = self._orb
 
-                # Al rilascio: calcola il lato dello schermo (left/right) rispetto al centro del nucleo e salva l'ancoraggio
-                orb_px = max(72, int(round(INIT_CSS_SIZE * st["scale"])))
-                was_left = bool(self._anchor and self._anchor.get("side") == "left")
-                orb_cx = (nx + orb_px // 2) if was_left else (nx + st["w"] - orb_px // 2)
-                orb_cy = ny + orb_px // 2
-
-                def _finalize():
-                    form = self._win.native
-                    form.Location = Point(nx, ny)
-                    wa = WinForms.Screen.FromPoint(Point(orb_cx, orb_cy)).WorkingArea
-                    is_left = orb_cx < (wa.Left + wa.Width // 2)
-                    clamped_y = max(wa.Top + 4, min(ny, wa.Bottom - orb_px - 4))
-                    if is_left:
-                        clamped_x = max(wa.Left + 4, min(orb_cx - orb_px // 2, wa.Right - orb_px - 4))
-                        self._anchor = {"side": "left", "x": int(clamped_x), "y": int(clamped_y)}
-                    else:
-                        clamped_r = max(wa.Left + orb_px + 4, min(orb_cx + orb_px // 2, wa.Right - 4))
-                        self._anchor = {"side": "right", "right": int(clamped_r), "y": int(clamped_y)}
-
-                if self._win.native.InvokeRequired:
-                    self._win.native.Invoke(Action(_finalize))
-                else:
-                    _finalize()
-
-                if self._anchor:
-                    save_hud_anchor(self._anchor)
-                    side = self._anchor.get("side", "right")
-                    try:
-                        self._win.evaluate_js(f"window.hud && (window.hud.setSide('{side}'), window.hud.dragDone())")
-                    except Exception:
-                        pass
+                def _save():
+                    x, y = orb.pos
+                    orb.anchor = {"side": "left", "x": x, "y": y} if orb.side() == "left" else {"side": "right", "right": x + orb.size, "y": y}
+                    save_hud_anchor(orb.anchor)
+                orb.call(_save)
+                time.sleep(0.1)
+                self.follow(final=True)
+                self._js("window.hud && window.hud.dragDone()")
             except Exception:
                 pass
-            finally:
-                self._dragging = False
-                self.fit(self._last_css_w, self._last_css_h, self._last_dpr)
 
         threading.Thread(target=_loop, daemon=True).start()
 
     def open(self, url):
         if str(url).startswith("https://"):
             webbrowser.open(url)
+
+    # ── dal logo / tasti ──
+    def ask(self):
+        self._show(True)
+        self._js("window.hud && window.hud.ask()")
+
+    def toggle_panel(self):
+        if self._shown:
+            self._js("window.hud && window.hud.closeAll && window.hud.closeAll()")
+        else:
+            self.ask()
+
+    def follow(self, final=False):
+        if final and self._orb:
+            self._js(f"window.hud && window.hud.setSide('{self._orb.side()}')")
+        self._place()
+
+    # ── interni ──
+    def _js(self, code: str) -> None:
+        try:
+            if self._win:
+                self._win.evaluate_js(code)
+        except Exception:
+            pass
+
+    def _show(self, on: bool) -> None:
+        if not self._win or on == self._shown:
+            return
+        self._shown = on
+        try:
+            self._win.show() if on else self._win.hide()
+        except Exception:
+            pass
+
+    def _place(self) -> None:
+        """Finestrelle accanto al logo, verso il centro dello schermo, allineate in basso al logo e dentro lo schermo."""
+        w, h = self._css
+        if not self._win or not self._orb:
+            return
+        if w <= 0 or h <= 0:
+            self._show(False)
+            return
+        s = self._scale or 1.0
+        pw, ph = int(math.ceil(w * s)), int(math.ceil(h * s))
+        ox, oy = self._orb.pos
+        size = self._orb.size
+        gap = int(6 * s)
+        l, t, r, b = _work_area()
+        if self._orb.side() == "left":
+            px = ox + size + gap
+        else:
+            px = ox - pw - gap
+        py = oy + size - ph
+        # dentro l'area utile (se il logo è su un altro monitor si usa quello dove sta il logo, via WinForms)
+        if os.name == "nt" and getattr(self._win, "native", None) is not None:
+            try:
+                import clr
+                clr.AddReference("System.Drawing")
+                clr.AddReference("System.Windows.Forms")
+                from System.Drawing import Point
+                import System.Windows.Forms as WinForms
+                wa = WinForms.Screen.FromPoint(Point(ox + size // 2, oy + size // 2)).WorkingArea
+                l, t, r, b = wa.Left, wa.Top, wa.Right, wa.Bottom
+            except Exception:
+                pass
+        ph = min(ph, b - t - 8)
+        px = max(l + 4, min(px, r - pw - 4))
+        py = max(t + 4, min(py, b - ph - 4))
+        if os.name == "nt" and getattr(self._win, "native", None) is not None:
+            try:
+                from System import Action
+                form = self._win.native
+
+                def _set():
+                    form.SetBounds(px, py, pw, ph)
+                if form.InvokeRequired:
+                    form.Invoke(Action(_set))
+                else:
+                    _set()
+                self._show(True)
+                return
+            except Exception:
+                pass
+        try:
+            self._win.resize(int(pw / s), int(ph / s))
+            self._win.move(int(px / s), int(py / s))
+        except Exception:
+            pass
+        self._show(True)
 
 
 def main() -> None:
@@ -309,65 +477,38 @@ def main() -> None:
         print("HUD: manca la configurazione (indirizzo del server e token) in config.local.json.", flush=True)
         sys.exit(2)
     os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required")
-    _, _, work_right, work_bottom = _work_area()
+    _work_area()  # imposta la consapevolezza DPI prima di creare le finestre (pixel fisici ovunque)
     scale = _dpi_scale()
-    logical_w = max(640, int(work_right / scale))
-    logical_h = max(480, int(work_bottom / scale))
+
+    api = Api(base_scale=scale)
+    orb = Orb(api, scale, cfg.get("hud_pos"))
+    api._orb = orb
+    threading.Thread(target=orb.run, daemon=True).start()
+    orb.ready.wait(5)
+
     import webview
 
-    api = Api(logical_w=logical_w, logical_h=logical_h, base_scale=scale, initial_anchor=cfg.get("hud_pos"))
+    # Finestrelle: pagina /hud scura e opaca (WebView2 non è trasparente su Windows), nascosta finché serve.
     win = webview.create_window(
         "Kestra HUD", hud_url(cfg), js_api=api,
-        width=INIT_CSS_SIZE, height=INIT_CSS_SIZE, min_size=(60, 60),
-        x=max(MARGIN, logical_w - INIT_CSS_SIZE - MARGIN),
-        y=max(MARGIN, logical_h - INIT_CSS_SIZE - MARGIN),
-        frameless=True, easy_drag=False, on_top=True, transparent=True, resizable=False,
-        background_color="#010203",
+        width=424, height=200, min_size=(60, 60),
+        frameless=True, easy_drag=False, on_top=True, resizable=False,
+        x=-2000, y=-2000,  # fuori schermo finché la pagina non dice cosa mostrare
+        background_color="#030204",
     )
     api._win = win
 
-    def _apply_transparency():
-        if os.name != "nt":
-            return
+    def _no_border():
         try:
-            import clr
-            clr.AddReference("System.Drawing")
-            clr.AddReference("System.Windows.Forms")
-            from System.Drawing import Color
-            from System import Action
-
-            def _set():
-                form = win.native
-                key = Color.FromArgb(1, 2, 3)
-                form.BackColor = key
-                form.TransparencyKey = key
-                try:
-                    for ctrl in form.Controls:
-                        if hasattr(ctrl, "DefaultBackgroundColor"):
-                            ctrl.DefaultBackgroundColor = Color.Transparent
-                except Exception:
-                    pass
-                try:
-                    _strip_win11_border(int(form.Handle.ToInt64()))
-                except Exception:
-                    pass
-                api.fit(api._last_css_w, api._last_css_h, api._last_dpr)
-
-            if getattr(win, "native", None) is not None:
-                if win.native.InvokeRequired:
-                    win.native.Invoke(Action(_set))
-                else:
-                    _set()
+            _strip_win11_border(int(win.native.Handle.ToInt64()))
         except Exception:
-            api.fit(api._last_css_w, api._last_css_h, api._last_dpr)
-
-    win.events.shown += _apply_transparency
-    win.events.loaded += _apply_transparency
+            pass
+    win.events.shown += _no_border
 
     def hotkey():
         try:
             import keyboard  # facoltativo
-            keyboard.add_hotkey("ctrl+space", lambda: win.evaluate_js("window.hud && window.hud.ask()"))
+            keyboard.add_hotkey("ctrl+space", api.ask)
         except Exception:
             pass
 
@@ -377,5 +518,12 @@ def main() -> None:
 if __name__ == "__main__":
     if "--check" in sys.argv:
         print(hud_url({"server_url": "esempio.workers.dev", "server_token": "x"}))
+    elif "--orb" in sys.argv:
+        # prova del solo logo, senza pywebview
+        class _A:
+            def __getattr__(self, n):
+                return lambda *a, **k: None
+        o = Orb(_A(), _dpi_scale(), None)
+        o.run()
     else:
         main()

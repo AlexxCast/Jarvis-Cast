@@ -273,3 +273,15 @@ body.dragging .pbar { cursor: grabbing; }
 .pbar .clip { flex: 1; font: 11.5px/1.2 var(--mono); letter-spacing: .04em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pbar .clip::before { content: '♪ ▸ '; color: var(--neon); }
 #player.mini #pframe { height: 2px; overflow: hidden; opacity: .01; }
+
+/* Finestrelle in una finestra opaca accanto al logo nativo (kestra_hud.py, embed=1): WebView2 su Windows non è
+   trasparente, quindi qui lo sfondo è il nero di Kestra con la griglia leggera e il logo nella pagina non c'è. */
+html.embed, html.embed body { background: #030204 !important; }
+html.embed body { background-image: linear-gradient(rgba(57,255,20,.04) 1px, transparent 1px), linear-gradient(90deg, rgba(57,255,20,.04) 1px, transparent 1px) !important; background-size: 22px 22px !important; }
+html.embed #orb { display: none; }
+html.embed #wrap { align-items: stretch; padding: 7px; }
+html.embed #top { justify-content: stretch; }
+html.embed #ask { flex: 1; }
+html.embed #ask input { width: 100%; }
+html.embed #cards { align-items: stretch; }
+html.embed .card, html.embed #player { max-width: none; }
