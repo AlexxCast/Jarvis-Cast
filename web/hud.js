@@ -10,6 +10,9 @@ document.head.append(Object.assign(document.createElement('style'), { textConten
 const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
 const $ = (id) => document.getElementById(id);
 const cards = $('cards');
+// Il logo è lo stesso del telefono (overlay.html: simbolo di Kestra con gli anelli che girano a scatti), vivo sulla rete vera.
+$('core').src = '/overlay.html#t=' + encodeURIComponent(token) + '&hud=1';
+const coreState = (s) => { try { $('core').contentWindow.overlay?.state(s); } catch { /* non ancora caricato */ } };
 const api = (method, path, body) => fetch('/api' + path, {
   method, cache: 'no-store',
   headers: { authorization: 'Bearer ' + token, ...(body ? { 'content-type': 'application/json' } : {}) },
@@ -30,7 +33,7 @@ function fit() {
   requestAnimationFrame(() => {
     const r = $('wrap').getBoundingClientRect();
     const wide = cards.children.length || !$('player').classList.contains('hidden') || !$('ask').classList.contains('hidden');
-    window.pywebview?.api?.fit?.(wide ? 420 : 74, Math.ceil(r.height) + 4);
+    window.pywebview?.api?.fit?.(wide ? 420 : 92, Math.ceil(r.height) + 4);
   });
 }
 
@@ -111,11 +114,11 @@ $('ask').onsubmit = async (e) => {
   const text = $('q').value.trim();
   if (!text) return;
   $('q').value = ''; toggleAsk(false);
-  $('orb').classList.add('busy');
+  $('orb').classList.add('busy'); coreState('THINKING');
   try { await api('POST', '/chat', { text, session: 'main', source: 'app', clientId: 'desktop-hud', deviceKind: 'pc' }); }
   catch { addCard({ title: 'Kestra', text: 'Il server non risponde.', seconds: 6 }); }
-  finally { $('orb').classList.remove('busy'); }
+  finally { $('orb').classList.remove('busy'); coreState('WAITING'); }
 };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggleAsk(false); [...cards.children].forEach(closeCard); } });
-window.hud = { ask: () => toggleAsk(true), state: (s) => { $('orb').classList.toggle('busy', s === 'THINKING'); $('orb').classList.toggle('speaking', s === 'SPEAKING'); } };
+window.hud = { ask: () => toggleAsk(true), state: (s) => { coreState(s); $('orb').classList.toggle('busy', s === 'THINKING'); $('orb').classList.toggle('speaking', s === 'SPEAKING'); } };
 fit();

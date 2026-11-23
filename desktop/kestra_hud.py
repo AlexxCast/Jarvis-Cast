@@ -3,7 +3,7 @@
 """
 HUD di Kestra sul PC: una finestra trasparente, senza bordi e sempre sopra le altre, sul lato destro dello schermo.
 
-- A riposo è solo il logo di Kestra (74x74 px): il resto dello schermo resta libero e cliccabile.
+- A riposo è solo il logo di Kestra (92x92 px, lo stesso logo animato del telefono): il resto dello schermo resta libero e cliccabile.
 - Quando chiedi qualcosa dal PC (a voce o scrivendo) compare una finestrella con la risposta, le fonti,
   le immagini e i grafici; sparisce da sola dopo qualche secondo.
 - "Metti musica…" parte nel mini-lettore dell'HUD, in sottofondo.
@@ -90,7 +90,7 @@ def main() -> None:
         pass
     win = webview.create_window(
         "Kestra HUD", hud_url(cfg), js_api=api,
-        width=74, height=74, x=api.screen_w - 74 - MARGIN, y=TOP,
+        width=92, height=92, x=api.screen_w - 92 - MARGIN, y=TOP,
         frameless=True, on_top=True, transparent=True, resizable=False, background_color="#000000",
     )
     api.win = win
