@@ -829,3 +829,5 @@ Alessio vuole Kestra come una "periferica semi-autonoma": mentre lavora al PC, l
 - **Server (`server/src/hud.js`, `GET /api/hud/feed`):** eventi solo in memoria (niente scritture: l'HUD chiede ogni 1,5 s). Le richieste fatte dal programma del PC (`clientId` che inizia con `desktop`, `deviceKind: 'pc'`) diventano finestrelle; per le richieste dal PC il modello riceve `PC_HUD_RULE` (risposte brevi, sempre un `show` con i dati veri). Le fonti della ricerca su internet tornano nella risposta (`sources`).
 - **Musica:** "metti musica…" dal PC (o "sul PC" da un altro dispositivo con l'HUD acceso) parte nel lettore dell'HUD, zero crediti, mai sul telefono e mai una finestra di Chrome sopra il lavoro. Con l'HUD spento resta il vecchio comportamento (`play_youtube` in Chrome).
 - **Mai provato su Windows vero.** Punti da controllare: trasparenza di pywebview con WebView2, autoplay (`--autoplay-policy=no-user-gesture-required`), posizione con più monitor.
+
+- 2026-11-23 (Alessio): le schede dell'HUD sul PC sono in trasparenza (vetro scuro al 42%, testo con ombra); col mouse sopra diventano più scure per leggere meglio. Vale anche per grafici e mini-lettore.
