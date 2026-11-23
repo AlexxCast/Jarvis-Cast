@@ -86,7 +86,9 @@ class Ascolto(unittest.TestCase):
     def test_nome_poi_comando_senza_ripeterlo(self):
         sent, spoken = self.run_listener(["Kestra", "che tempo fa domani"], [{"reply": "Sole, Capo.", "expectReply": False}])
         self.assertEqual(sent, [("che tempo fa domani", False)])
-        self.assertEqual(spoken, ["Sole, Capo."])
+        self.assertEqual(len(spoken), 2)
+        self.assertIn(spoken[0], ka.WAKE_REPLIES)
+        self.assertEqual(spoken[1], "Sole, Capo.")
 
     def test_replica_senza_nome_dopo_una_domanda(self):
         sent, _ = self.run_listener(

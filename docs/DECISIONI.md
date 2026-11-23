@@ -850,3 +850,11 @@ Alessio: "ridisegna tutta la grafica di Kestra in stile cyberpunk". Si parte dal
 - **Finestra sopra le app (`overlay.html`):** fumetto tagliato con filo neon e testo tecnico preceduto da `>`; a riposo resta il cerchio col logo. Nell'HUD del PC resta trasparente.
 - **Kestra Desktop (`desktop/jarvis_desktop.py`):** testata "KESTRA // DESKTOP" con ombra viola sfasata, riquadri con barra neon e titoli tecnici, pulsanti viola/verde piatti, logo animato invariato dentro una cornice ad angoli tagliati con scanline. Font Cascadia Code se installato, altrimenti Consolas. Va riscaricato sul PC come le altre modifiche a `desktop/`.
 - Anteprime in `/mnt/project-files/jarvis/anteprime-cyberpunk/` (cartella del progetto Claude).
+
+## Fix HUD del PC (addio riquadro bianco), voce neurale naturale su PC, frasi di risposta al nome e voce automatica nella Web App (23/11/2026)
+
+1. **Addio riquadro bianco dell'HUD su Windows (`desktop/kestra_hud.py`):** in `pywebview` 6.x su Windows WebView2, `transparent=True` e l'attributo pubblico `api.win = win` su `js_api` causavano errori COM (`CoreWebView2Controller.get_DefaultBackgroundColor`) e un riquadro bianco fisso in alto a destra. Rinominato `api._win` / `api._screen_w` (ignorati dalla serializzazione `js_api`) e impostato `transparent=False, background_color="#050a08"` per un HUD cyberpunk pulito e affidabile su fisso e portatile.
+2. **Voce neurale naturale italiana su PC (`desktop/jarvis_desktop.py`, `Installa_HUD.bat`, `Installa_Ascolto.bat`):** `speak_tts` usa ora **Microsoft Edge Neural TTS (`edge-tts`, voce `it-IT-ElsaNeural`)** con cache MP3 locale per le risposte istantanee e riproduzione silenziosa via WPF `MediaPlayer` (ripiego automatico a SAPI femminile italiano se offline).
+3. **Frasi standard quando chiami "Kestra" dal PC (`desktop/kestra_ascolto.py`, `test_ascolto.py`):** chiamare solo `"Kestra"` non emette più un semplice bip ma risponde a voce con le frasi standard (`"Dimmi, Capo."`, `"Eccomi, Capo."`, `"Ti ascolto, Capo."`, `"Sì, Capo?"`) prima di restare in ascolto.
+4. **Voce automatica nella Web App su portatile e PC (`web/app.js`, `web/sw.js` `v80`):** aggiunta la lettura automatica `speakBilingual(out.reply)` anche quando `!native` (con interruttore rapido `🔊 Voce` / `🔇 Muto` nel dock dell'HUD, salvato in `localStorage`).
+
