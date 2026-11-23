@@ -1021,7 +1021,7 @@ function renderHudVideoWindow() {
         title: v?.title || 'Player Video Kestra',
         allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
         allowfullscreen: 'true',
-      })) : h('div', { class: 'muted small' }, v?.notFound ? `Nessun video trovato per "${v.query || ''}": prova con altre parole.` : 'Scrivi un titolo sopra o di\' "Kestra, fammi vedere un video di…" per riprodurlo direttamente qui.'),
+      })) : h('div', { class: 'muted small' }, v?.notFound ? `Nessun video trovato per "${v.query || ''}".${v.why ? ' Dettagli: ' + v.why : ' Prova con altre parole.'}` : 'Scrivi un titolo sopra o di\' "Kestra, fammi vedere un video di…" per riprodurlo direttamente qui.'),
     v?.videoId ? h('div', { class: 'muted small clip' }, `${v.title || v.query}${v.channel ? ' · ' + v.channel : ''}`) : null,
     // Risultati della ricerca dentro Kestra: si sceglie qui, senza aprire YouTube o altri siti.
     (v?.results || []).length > 1 ? h('div', { class: 'hud-video-results' },

@@ -99,10 +99,19 @@ export function ytItem(id, title = '', channel = '') {
   };
 }
 
+// Diario della ricerca video in corso: per ogni strada com'è andata (stato HTTP, errore, quanti risultati).
+let ytTrace = null;
+const note = (s) => { if (ytTrace) ytTrace.push(String(s).slice(0, 80)); };
+
 async function ytFetch(fetchFn, url, init = {}, ms = 7000) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
-  try { return await fetchFn(url, { ...init, signal: ctl.signal }); } catch { return null; } finally { clearTimeout(t); }
+  const host = String(url).replace(/^https?:\/\/(www\.)?/, '').split(/[/?]/)[0];
+  try {
+    const r = await fetchFn(url, { ...init, signal: ctl.signal });
+    if (!r?.ok && !(r?.status >= 300 && r?.status < 400)) note(`${host} HTTP ${r?.status}`);
+    return r;
+  } catch (e) { note(`${host} ${e?.name === 'AbortError' ? 'tempo scaduto' : 'errore di rete'}`); return null; } finally { clearTimeout(t); }
 }
 
 const runsText = (t) => String(t?.simpleText || (t?.runs || []).map(r => r.text || '').join('') || '');
@@ -164,9 +173,25 @@ async function ytDuck(fetchFn, q) {
   return out;
 }
 
-/** 4) Google tramite Gemini (chiave che c'è già): gli id trovati si controllano con oEmbed, mai id inventati. */
+/** 4) Bing Video: le sue pagine contengono i link youtube.com/watch dei risultati. */
+async function ytBing(fetchFn, q) {
+  const r = await ytFetch(fetchFn, `https://www.bing.com/videos/search?q=${encodeURIComponent(q + ' youtube')}&setlang=it`, { headers: { 'user-agent': YT_UA, 'accept-language': 'it-IT,it;q=0.9' } });
+  if (!r?.ok) return [];
+  const html = (await r.text()).slice(0, 900_000).replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const out = [];
+  for (const x of html.matchAll(/youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/g)) {
+    if (out.some(o => o.videoId === x[1])) continue;
+    const near = html.slice(Math.max(0, x.index - 1500), x.index + 1500);
+    const title = /"vt":"([^"]{2,140})"/.exec(near)?.[1] || /"t":"([^"]{2,140})"/.exec(near)?.[1] || '';
+    out.push(ytItem(x[1], title));
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/** 5) Google tramite Gemini (chiave che c'è già): gli id trovati si controllano con oEmbed, mai id inventati. */
 async function ytGemini(env, fetchFn, q) {
-  if (!env?.GEMINI_API_KEY) return [];
+  if (!env?.GEMINI_API_KEY) { note('google: manca la chiave Gemini'); return []; }
   const j = await fetchJson(fetchFn, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
@@ -176,8 +201,17 @@ async function ytGemini(env, fetchFn, q) {
       generationConfig: { maxOutputTokens: 400, temperature: 0 },
     }),
   });
-  const text = (j?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(' ');
-  const ids = [...new Set([...text.matchAll(/(?:watch\?v=|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{11})/g)].map(m => m[1]))].slice(0, 5);
+  if (!j) note('google: Gemini non risponde');
+  const c = j?.candidates?.[0];
+  let text = (c?.content?.parts || []).map(p => p.text || '').join(' ');
+  // Le fonti di Google sono link di reindirizzamento: dove puntano davvero lo dice l'intestazione Location.
+  for (const g of (c?.groundingMetadata?.groundingChunks || []).slice(0, 6)) {
+    const uri = g?.web?.uri;
+    if (!uri || !/youtube/i.test(String(g.web.title || '') + uri)) continue;
+    const r = await ytFetch(fetchFn, uri, { redirect: 'manual' }, 4000);
+    text += ' ' + (r?.headers?.get?.('location') || '');
+  }
+  const ids = [...new Set([...text.matchAll(/(?:watch\?v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/g)].map(m => m[1]))].slice(0, 5);
   const out = [];
   for (const id of ids) {
     const o = await fetchJson(fetchFn, `https://www.youtube.com/oembed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}&format=json`);
@@ -195,16 +229,20 @@ export async function searchYoutubeVideos(fetchFn, query, env = {}) {
   const q = String(query || '').replace(/^\b(?:apri|metti|riproduci|cerca|fammi\s+vedere|mostrami|video(?:\s+di|\s+su)?|su\s+youtube|in\s+app|dentro\s+kestra)\b\s*/gi, '').trim().slice(0, 160) || 'musica rilassante';
   const directId = /(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/.exec(q)?.[1] || (YT_ID.test(q) && /\d|[A-Z].*[a-z]|_|-/.test(q) ? q : null);
   if (directId) return { query: q, results: [ytItem(directId, q)], via: 'link' };
-  for (const [via, fn] of [['youtube', () => ytInnertube(fetchFn, q)], ['pagina', () => ytHtml(fetchFn, q)], ['motore', () => ytDuck(fetchFn, q)], ['google', () => ytGemini(env, fetchFn, q)]]) {
-    const results = await fn().catch(() => []);
-    if (results.length) return { query: q, results: results.map(r => ({ ...r, title: r.title || q })), via };
+  const trace = [];
+  for (const [via, fn] of [['youtube', () => ytInnertube(fetchFn, q)], ['pagina', () => ytHtml(fetchFn, q)], ['duckduckgo', () => ytDuck(fetchFn, q)], ['bing', () => ytBing(fetchFn, q)], ['google', () => ytGemini(env, fetchFn, q)]]) {
+    ytTrace = trace;
+    const results = await fn().catch((e) => { note(`${via}: ${String(e?.message || e).slice(0, 40)}`); return []; });
+    ytTrace = null;
+    if (results.length) return { query: q, results: results.map(r => ({ ...r, title: r.title || q })), via, trace };
+    if (!trace.some(t => t.startsWith(via) || t.includes(via))) trace.push(`${via}: 0 video`);
   }
-  return { query: q, results: [], via: 'nessuno' };
+  return { query: q, results: [], via: 'nessuno', trace };
 }
 
 export async function searchYoutubeVideo(fetchFn, query, env = {}) {
-  const { query: q, results } = await searchYoutubeVideos(fetchFn, query, env);
-  if (results.length) return { ...results[0], query: q, results };
+  const { query: q, results, via, trace = [] } = await searchYoutubeVideos(fetchFn, query, env);
+  if (results.length) return { ...results[0], query: q, results, via };
   return {
     videoId: null,
     title: q,
@@ -214,5 +252,7 @@ export async function searchYoutubeVideo(fetchFn, query, env = {}) {
     embedUrl: '',
     results: [],
     notFound: true,
+    // Perché non ha trovato niente, strada per strada: si vede nel player e aiuta a capire cosa blocca.
+    why: trace.join(' · ').slice(0, 400),
   };
 }
