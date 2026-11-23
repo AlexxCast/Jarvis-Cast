@@ -831,3 +831,4 @@ Alessio vuole Kestra come una "periferica semi-autonoma": mentre lavora al PC, l
 - **Mai provato su Windows vero.** Punti da controllare: trasparenza di pywebview con WebView2, autoplay (`--autoplay-policy=no-user-gesture-required`), posizione con più monitor.
 
 - 2026-11-23 (Alessio): le schede dell'HUD sul PC sono in trasparenza (vetro scuro al 42%, testo con ombra); col mouse sopra diventano più scure per leggere meglio. Vale anche per grafici e mini-lettore.
+- 2026-11-23 (Alessio, "un po' più cyberpunk"): HUD con angoli tagliati (neon verde in alto a destra, viola in basso a sinistra), barra neon a sinistra, scanline, riflesso che passa all'arrivo, titoli in font tecnico con leggero glitch, anello tratteggiato che gira attorno al logo. Sempre solo nero, verde e viola.

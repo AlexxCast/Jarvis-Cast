@@ -42,7 +42,7 @@ function closeCard(c) { c.classList.add('out'); setTimeout(() => { c.remove(); f
 function addCard({ title, text, visual, sources, videoId, seconds = 25 }) {
   while (cards.children.length >= 3) cards.firstChild.remove();
   let timer = 0;
-  const c = el('div', { class: 'card', onmouseenter: () => clearTimeout(timer), onmouseleave: () => { if (!videoId) timer = setTimeout(() => closeCard(c), 8000); } },
+  const c = el('div', { class: 'card new', onmouseenter: () => clearTimeout(timer), onmouseleave: () => { if (!videoId) timer = setTimeout(() => closeCard(c), 8000); } },
     el('div', { class: 'head' }, el('span', { class: 'title' }, title || 'Kestra'), el('button', { class: 'x', type: 'button', title: 'Chiudi', onclick: () => closeCard(c) }, '✕')),
     text ? el('div', { class: 'text' }, text) : null,
     visual ? el('div', { class: 'vis' }, renderVisual(visual)) : null,
