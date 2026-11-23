@@ -36,6 +36,8 @@ const toHsl = ([r, g, b]) => {
 };
 /** Palette presa SOLO dalla figura di Kestra nel disegno di Alessio (pixel del personaggio, niente sfondo né
  *  scritte): stesse tonalità, solo un po' più luminose per staccare dal fondo scuro. */
+// Etichette della rete in font tecnico (stile cyberpunk).
+const MONO = "'Cascadia Code', 'JetBrains Mono', Consolas, 'Roboto Mono', 'Courier New', monospace";
 const KESTRA_PALETTE = [
   hsl(313, 0.62, 0.55), // prugna di pantaloni e ombre del mantello
   hsl(172, 0.5, 0.45),  // verde petrolio di guanti e fasce
@@ -384,7 +386,7 @@ export function createOrb() {
         ring(l, (2.6 + l.d * 2 + l.heat * 1.8) * bScale, l.heat, ((0.35 + l.d * 0.6) * cur.glow + l.heat * 0.4) * b.fade, true, lRgb, isAuto);
         if (!compact && b.fade > 0.5 && (focused === b ? cur.zoom > 1.6 : (l.heat > 0.3 && l.d > 0.4))) {
           const right = l.sx >= cx;
-          ctx.font = '12px system-ui, sans-serif';
+          ctx.font = '11px ' + MONO;
           ctx.textAlign = right ? 'left' : 'right';
           ctx.fillStyle = `rgba(${mix(l.rgb, [255, 255, 255], 0.55).map(Math.round).join(',')},${(isAuto ? 0.65 : 0.55) + l.heat * 0.4})`;
           // Il testo resta dentro lo schermo: si accorcia finché ci sta.
@@ -399,7 +401,7 @@ export function createOrb() {
       ctx.fillStyle = color(h.heat, (0.6 + h.heat * 0.4) * b.fade, b.rgb);
       ctx.beginPath(); ctx.arc(h.sx, h.sy, r * 0.4, 0, Math.PI * 2); ctx.fill();
       if (!compact && b.fade > 0.3 && (focused === b || (!focused && (h.d > (branches.length > 12 ? 0.7 : 0.35) || h.heat > 0.2 || b.auto)))) {
-        ctx.font = focused === b ? '600 14px system-ui, sans-serif' : '600 11px system-ui, sans-serif';
+        ctx.font = focused === b ? '700 13px ' + MONO : '700 10px ' + MONO;
         ctx.textAlign = 'center';
         ctx.fillStyle = `rgba(${mix(b.rgb, [255, 255, 255], 0.5).map(Math.round).join(',')},${focused === b ? 0.97 : Math.min(1, ((b.auto ? 0.45 : 0.3) + h.d * 0.5 + h.heat * 0.45) * cur.glow) * b.fade})`;
         ctx.fillText(clip(b.label.toUpperCase(), 22), h.sx, h.sy - r - 9);

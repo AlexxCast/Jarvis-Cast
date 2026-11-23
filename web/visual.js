@@ -3,7 +3,8 @@
 // ogni elemento, e i disegni SVG passano da <img>, dove gli script non girano.
 
 const NS = 'http://www.w3.org/2000/svg';
-const PALETTE = ['#39ff14', '#22d3ee', '#facc15', '#f472b6', '#a78bfa', '#fb923c', '#4ade80', '#60a5fa'];
+// Solo verde e viola (stile cyberpunk di Kestra): tonalità diverse perché le serie restino distinguibili.
+const PALETTE = ['#39ff14', '#a855f7', '#b6ff9e', '#d8b4fe', '#1fae0a', '#7c3aed', '#7dff5a', '#e879f9'];
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -119,7 +120,7 @@ export const VISUAL_CSS = `
 .v-line { width: 100%; height: auto; }
 .v-stroke { fill: none; stroke: #39ff14; stroke-width: 2.5; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: v-draw 1.2s ease-out forwards; filter: drop-shadow(0 0 4px #39ff14); }
 .v-area { fill: rgba(57,255,20,.12); animation: v-fade 1.2s ease-out both; }
-.v-dot { fill: #22d3ee; opacity: 0; animation: v-fade .3s forwards; animation-delay: var(--d); }
+.v-dot { fill: #d8b4fe; opacity: 0; animation: v-fade .3s forwards; animation-delay: var(--d); }
 @keyframes v-draw { to { stroke-dashoffset: 0; } }
 @keyframes v-fade { from { opacity: 0; } to { opacity: 1; } }
 .v-axis { display: flex; justify-content: space-between; gap: 4px; font-size: .72rem; color: #8fb08f; }
@@ -133,8 +134,15 @@ export const VISUAL_CSS = `
 .v-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
 .v-list li { animation: v-in .4s both; animation-delay: var(--d); }
 .v-list b { color: #39ff14; font-weight: 600; }
-.v-text { font-size: 1.6rem; font-weight: 700; line-height: 1.25; text-align: center; background: linear-gradient(90deg, #39ff14, #22d3ee, #39ff14); background-size: 200% 100%;
+.v-text { font-size: 1.6rem; font-weight: 700; line-height: 1.25; text-align: center; background: linear-gradient(90deg, #39ff14, #a855f7, #39ff14); background-size: 200% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: v-shine 3s linear infinite; }
 @keyframes v-shine { to { background-position: -200% 0; } }
+/* Stile cyberpunk: angoli tagliati, didascalia in font tecnico, barre squadrate. */
+.visual { border-radius: 0; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  background: repeating-linear-gradient(0deg, rgba(57,255,20,.04) 0 1px, transparent 1px 3px), rgba(0,0,0,.92); box-shadow: inset 2px 0 0 #a855f7; }
+.visual figcaption { font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Roboto Mono', monospace; text-transform: uppercase; letter-spacing: .06em; font-size: .85rem; color: #39ff14; text-shadow: 0 0 8px rgba(57,255,20,.6); }
+.visual figcaption::before { content: '▍'; color: #a855f7; margin-right: 4px; }
+.v-track, .v-fill, .v-img, .v-legend i { border-radius: 0; }
+.v-val { font-family: 'Cascadia Code', Consolas, 'Roboto Mono', monospace; }
 .v-img { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 10px; animation: v-fade .6s both; }
 `;
