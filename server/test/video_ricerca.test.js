@@ -48,3 +48,25 @@ test('video: un link incollato si apre direttamente; niente trovato = niente pla
   assert.deepEqual(none.results, []);
   assert.deepEqual(collectVideos(null), []);
 });
+
+test('video: Bing come altra strada, e se nessuna funziona il motivo si vede', async () => {
+  const bing = '<div m="{&quot;murl&quot;:&quot;https://www.youtube.com/watch?v=BINGvid0001&quot;,&quot;vt&quot;:&quot;DOOM Trailer&quot;}"></div>';
+  const v = await searchYoutubeVideo(async (url) => /bing\.com/.test(String(url)) ? new Response(bing) : new Response('no', { status: 403 }), 'DOOM');
+  assert.equal(v.videoId, 'BINGvid0001');
+  assert.equal(v.title, 'DOOM Trailer');
+  const none = await searchYoutubeVideo(async () => new Response('no', { status: 429 }), 'DOOM');
+  assert.match(none.why, /youtube\.com HTTP 429/);
+  assert.match(none.why, /google: manca la chiave/);
+});
+
+test('video: i link di Google (reindirizzamenti) portano al video vero', async () => {
+  const env = { GEMINI_API_KEY: 'k' };
+  const v = await searchYoutubeVideo(async (url, init) => {
+    const u = String(url);
+    if (u.includes(':generateContent')) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Ecco i video.' }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc', title: 'youtube.com' } }] } }] }));
+    if (u.includes('grounding-api-redirect')) { assert.equal(init.redirect, 'manual'); return new Response(null, { status: 302, headers: { location: 'https://www.youtube.com/watch?v=GROUND00001' } }); }
+    if (u.includes('oembed')) return new Response(JSON.stringify({ title: 'DOOM ufficiale', author_name: 'id Software' }));
+    return new Response('', { status: 403 });
+  }, 'DOOM', env);
+  assert.equal(v.videoId, 'GROUND00001');
+});

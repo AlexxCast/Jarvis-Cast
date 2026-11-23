@@ -140,6 +140,7 @@ export async function handleApi(db, env, deps, request) {
     if (path === '/api/video/search' && method === 'POST') {
       const b = await body(request);
       const vid = await web.searchYoutubeVideo(deps.fetchFn, b.query, env);
+      if (vid.notFound) logEvent(db, nowIsoOf(ms, tz), 'error', `ricerca video "${vid.query}" senza risultati: ${vid.why || '?'}`);
       const video = { ...vid, clientId: String(b.clientId || '').slice(0, 60), updatedAt: ms };
       kvSet(db, 'latestVideo', video);
       return json({ video });
