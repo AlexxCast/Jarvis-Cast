@@ -1327,9 +1327,9 @@ VERSION_PATH = DIR / "jarvis_bg.version"
 
 def restart_old_daemon(force: bool = False) -> None:
     """Un demone avviato con il programma vecchio continua a girare con il codice vecchio: lo chiude (e con esso l'HUD)."""
-    if not is_bg_running():
-        return
     if not force:
+        if not is_bg_running():
+            return
         try:
             if VERSION_PATH.read_text(encoding="utf-8").strip() == DAEMON_VERSION:
                 return
@@ -1568,11 +1568,30 @@ def run_background_daemon() -> None:
 
 
 if __name__ == "__main__":
-    if "--bg" in sys.argv:
-        run_background_daemon()
-    else:
-        restart_old_daemon(force=True)
-        ensure_bg_daemon()
-        root = tk.Tk()
-        app = JarvisDesktopApp(root)
-        root.mainloop()
+    try:
+        if "--bg" in sys.argv:
+            run_background_daemon()
+        else:
+            restart_old_daemon(force=True)
+            ensure_bg_daemon()
+            root = tk.Tk()
+            app = JarvisDesktopApp(root)
+            root.mainloop()
+    except Exception:
+        import traceback
+        err_txt = traceback.format_exc()
+        try:
+            (DIR / "startup_error.log").write_text(err_txt, encoding="utf-8")
+        except Exception:
+            pass
+        if "--bg" not in sys.argv and os.name == "nt":
+            try:
+                ctypes.windll.user32.MessageBoxW(
+                    0,
+                    f"Kestra Desktop non è riuscito ad avviarsi.\n\nDettaglio salvato in startup_error.log:\n\n{err_txt[-600:]}",
+                    "Kestra Desktop - Errore avvio",
+                    0x10,
+                )
+            except Exception:
+                pass
+        raise
