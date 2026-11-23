@@ -941,6 +941,35 @@ class JarvisDesktopApp:
         self.draw_hud()
         self.thread = threading.Thread(target=self.heartbeat_loop, daemon=True)
         self.thread.start()
+        # Il demone in background (ascolto dal microfono, HUD, comandi) scrive in jarvis_bg.log: le righe nuove
+        # compaiono anche qui, così un errore dell'ascolto non resta invisibile.
+        try:
+            self.bg_pos = LOG_PATH.stat().st_size
+        except Exception:
+            self.bg_pos = 0
+        self.root.after(2000, self.tail_bg_log)
+
+    def tail_bg_log(self) -> None:
+        if not self.running:
+            return
+        try:
+            size = LOG_PATH.stat().st_size
+            if size < self.bg_pos:
+                self.bg_pos = 0
+            if size > self.bg_pos:
+                with open(LOG_PATH, "r", encoding="utf-8", errors="ignore") as f:
+                    f.seek(self.bg_pos)
+                    chunk = f.read()
+                    self.bg_pos = f.tell()
+                for line in chunk.splitlines()[-20:]:
+                    line = line.strip()
+                    if line:
+                        msg = line.split("] ", 1)[-1]
+                        self.log_box.insert("end", f"[sfondo] {msg}\n")
+                self.log_box.see("end")
+        except Exception:
+            pass
+        self.root.after(2000, self.tail_bg_log)
 
     def draw_hud(self) -> None:
         if not self.running:
@@ -1155,7 +1184,20 @@ def poll_wait(res) -> float:
 DAEMON_PORT = 47621
 LOG_PATH = DIR / "jarvis_bg.log"
 # Cambia a ogni aggiornamento del demone: la finestra riavvia un demone vecchio rimasto acceso.
-DAEMON_VERSION = "2026-11-23-piu-pc"
+def _code_version() -> str:
+    """Impronta del codice del demone: cambia da sola a ogni aggiornamento della cartella (prima andava
+    cambiata a mano e un demone vecchio, per esempio senza la correzione dei certificati, restava acceso)."""
+    import hashlib
+    h = hashlib.sha1()
+    for name in ("jarvis_desktop.py", "kestra_ascolto.py", "kestra_pc_agent.py", "kestra_hud.py"):
+        try:
+            h.update((DIR / name).read_bytes())
+        except Exception:
+            pass
+    return h.hexdigest()[:12]
+
+
+DAEMON_VERSION = _code_version()
 VERSION_PATH = DIR / "jarvis_bg.version"
 
 
