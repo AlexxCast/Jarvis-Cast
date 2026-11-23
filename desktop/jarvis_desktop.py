@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import re
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -436,7 +437,7 @@ def play_youtube_first_video(query: str, log_fn, cfg: dict = None) -> None:
                 "Accept-Language": "it-IT,it;q=0.9",
             },
         )
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with urllib.request.urlopen(req, timeout=8, context=ssl_context()) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
         m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
         if m:
@@ -757,6 +758,51 @@ def run_and_report(cmd: dict, log_fn, cfg: dict) -> None:
         pass  # server non raggiungibile: il comando resta "consegnato"
 
 
+# Certificati HTTPS. Su alcuni Windows 10 (es. un portatile poco aggiornato) Python legge dal sistema un
+# certificato radice scaduto e ogni chiamata al server fallisce con "CERTIFICATE_VERIFY_FAILED: certificate has
+# expired", mentre il browser funziona (Windows scarica da solo le radici nuove solo per il browser).
+# Rimedio: l'elenco aggiornato di certifi; se manca, lo installa da solo una volta.
+_SSL = {"ctx": None, "tried_install": False}
+
+
+def ssl_context():
+    if _SSL["ctx"] is None:
+        try:
+            import certifi  # elenco di certificati aggiornato, indipendente da Windows
+            _SSL["ctx"] = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            _SSL["ctx"] = ssl.create_default_context()
+    return _SSL["ctx"]
+
+
+def is_cert_error(e) -> bool:
+    return "CERTIFICATE_VERIFY_FAILED" in str(getattr(e, "reason", "")) or "CERTIFICATE_VERIFY_FAILED" in str(e)
+
+
+def fix_certificates() -> bool:
+    """Installa certifi (una volta) e rifà il contesto. True se adesso c'è qualcosa di nuovo da riprovare."""
+    try:
+        import certifi  # noqa: F401  già presente: il problema è altrove (data e ora del PC?)
+        return False
+    except Exception:
+        pass
+    if _SSL["tried_install"]:
+        return False
+    _SSL["tried_install"] = True
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        py = Path(sys.executable).with_name("python.exe")
+        subprocess.run([str(py) if py.exists() else sys.executable, "-m", "pip", "install", "--user", "--quiet", "certifi"],
+                       creationflags=flags, timeout=120)
+        import importlib
+        importlib.invalidate_caches()
+        import certifi  # noqa: F401
+    except Exception:
+        return False
+    _SSL["ctx"] = None
+    return True
+
+
 def api_call(cfg: dict, method: str, path: str, payload: dict = None, timeout: float = 15) -> dict:
     base = cfg.get("server_url", "").strip().rstrip("/")
     token = cfg.get("server_token", "").strip()
@@ -775,8 +821,14 @@ def api_call(cfg: dict, method: str, path: str, payload: dict = None, timeout: f
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.URLError as e:
+            if isinstance(e, urllib.error.HTTPError) or not is_cert_error(e) or not fix_certificates():
+                raise
+            with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
+                return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body_txt = ""
         try:

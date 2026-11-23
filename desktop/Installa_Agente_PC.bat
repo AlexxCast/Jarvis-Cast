@@ -13,7 +13,7 @@ if not defined PY (
 )
 if not defined PY set "PY=py"
 
-"%PY%" -m pip install --upgrade uiautomation psutil
+"%PY%" -m pip install --upgrade uiautomation psutil certifi
 if %errorlevel% neq 0 (
     echo.
     echo Installazione non riuscita. Controlla la connessione e riprova.
