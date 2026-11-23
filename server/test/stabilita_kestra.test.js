@@ -4,7 +4,10 @@ import { handleChat } from '../src/brain.js';
 import { buildMessages, CORE_PROMPT } from '../src/context.js';
 import * as router from '../src/router.js';
 import { DEFAULT_MODELS } from '../src/models.js';
-import { EMPTY_DIARY, loadDiary, saveDiary, applyDietAction, findActivity, dietContext, DIET_ACTIONS } from '../src/diet.js';
+import { EMPTY_DIARY, loadDiary, saveDiary, applyDietAction, findActivity, dietContext, normalizeMealItem, estimateActivity, foodMathPrompt, DIET_ACTIONS } from '../src/diet.js';
+import * as phone from '../src/phone.js';
+import * as jarvisCore from '../src/jarvis_core.js';
+import * as memory from '../src/memory.js';
 import * as lessons from '../src/lessons.js';
 import { handleApi } from '../src/api.js';
 import { addDays } from '../src/nutrition.js';
@@ -208,4 +211,96 @@ test('file locali richiesti in chat non fanno partire un start_job cloud impossi
   assert.equal(d.jobs.length, 0);
   assert.equal(out.actions.includes('start_job'), false);
   assert.match(out.reply, /file locali/i);
+});
+
+test('phone.step: si ferma subito se il Capo chiude la finestra/app o se due mosse si ripetono a vuoto, e vieta una seconda open_app', async () => {
+  const db = makeDb();
+
+  // 1. Se l'app era aperta (opened=true) e l'utente la chiude tornando alla Home/Launcher/Kestra, si ferma subito con done senza riaprirla
+  let llmCalled = 0;
+  const s1 = await phone.step(db, ENV, deps(fakeFetch(() => { llmCalled++; return reply({ do: 'open_app', app: 'YouTube' }); })), {
+    goal: 'cerca musica su YouTube',
+    opened: true,
+    steps: ['Apro YouTube', 'Tocco Cerca'],
+    screen: { app: 'com.sec.android.app.launcher', nodes: [{ id: 1, text: 'Home', click: true }] },
+  });
+  assert.equal(s1.do, 'done');
+  assert.equal(llmCalled, 0, 'non deve nemmeno chiamare il modello quando l\'utente ha chiuso l\'app');
+
+  // 2. Se due mosse consecutive falliscono ("non riuscito"), si ferma subito senza continuare in loop
+  const s2 = await phone.step(db, ENV, deps(fakeFetch(() => { llmCalled++; return reply({ do: 'tap', node: 1 }); })), {
+    goal: 'metti una canzone',
+    opened: true,
+    steps: ['Tocco Cerca (non riuscito)', 'Tocco Cerca (non riuscito)'],
+    screen: { app: 'com.google.android.youtube', nodes: [{ id: 1, text: 'Cerca', click: true }] },
+  });
+  assert.equal(s2.do, 'ask');
+  assert.equal(llmCalled, 0);
+
+  // 3. Se il modello prova comunque a fare open_app quando opened è già true, viene bloccato con ask
+  const s3 = await phone.step(db, ENV, deps(fakeFetch(() => reply({ do: 'open_app', app: 'YouTube', why: 'riapro YouTube' }))), {
+    goal: 'metti una canzone su YouTube',
+    opened: true,
+    steps: ['Apro YouTube'],
+    screen: { app: 'com.google.android.youtube', nodes: [{ id: 1, text: 'Home', click: true }] },
+  });
+  assert.equal(s3.do, 'ask');
+});
+
+test('calcolo matematico pasti (normalizeMealItem + foodMathPrompt) e calorie bruciate automatiche (estimateActivity)', () => {
+  const today = '2026-11-23';
+  const d = EMPTY_DIARY();
+  d.profile = { ...d.profile, weightKg: 80 };
+
+  // 1. foodMathPrompt pre-calcola al grammo calorie e macro dal testo dell'utente
+  const mathBlock = foodMathPrompt('A pranzo ho mangiato 100g di pasta, 150g di petto di pollo e 10g di olio d\'oliva', d);
+  assert.match(mathBlock, /CALCOLO MATEMATICO ESATTO CIBI RILEVATI/);
+  assert.match(mathBlock, /355 kcal/); // 100g pasta cruda
+  assert.match(mathBlock, /TOTALE MATEMATICO: \d+ kcal/);
+
+  // 2. normalizeMealItem corregge automaticamente un pasto con calorie/macro mancanti o incoerenti
+  applyDietAction(d, {
+    type: 'add_meal',
+    meal: 'pranzo',
+    items: [
+      { name: 'Petto di pollo', grams: 200, kcal: 0, protein: 0, carbs: 0, fat: 0 },
+      { name: 'Riso basmati', grams: 100, kcal: 900, protein: 2, carbs: 20, fat: 1 }, // 900 kcal incoerente con 2P/20C/1F -> ricalcolato da foods.js (355 kcal)
+    ],
+  }, { today, nowIso: `${today}T13:00`, ms: T0 });
+
+  const meal = d.meals[0];
+  assert.equal(meal.items[0].kcal, 220); // 200g petto di pollo (110 kcal/100g)
+  assert.equal(meal.items[0].protein, 46); // 23g * 2
+  assert.equal(meal.items[1].kcal, 355); // 100g riso crudo (355 kcal/100g)
+
+  // 3. add_activity senza kcal_burned calcola automaticamente durata e calorie bruciate da serie/ripetizioni e kg
+  applyDietAction(d, {
+    type: 'add_activity',
+    kind: 'palestra',
+    description: 'Stacchi sumo 60 kg 3x6 e piegamenti inclinati 3x10',
+  }, { today, nowIso: `${today}T18:00`, ms: T0 });
+
+  assert.equal(d.activities.length, 1);
+  assert.ok(d.activities[0].durationMin >= 10, `durata stimata attesa >= 10, avuta ${d.activities[0].durationMin}`);
+  assert.ok(d.activities[0].kcalBurned >= 50, `kcal bruciate attese >= 50, avute ${d.activities[0].kcalBurned}`);
+});
+
+test('Scheda C di allenamento: carica tutti gli esercizi dalla memoria, completa la risposta e apre sempre la finestra checklist live_card', async () => {
+  const db = seededDiary('2026-11-23');
+  memory.remember(db, 'sport', 'Scheda palestra - Giorno C: Stacchi sumo 60 kg 3x6; Affondi indietro manubri 12.5 kg 3x10; Piegamenti inclinati 3x10; Ab roller 3xsfinimento', '2026-11-20T10:00');
+
+  // Anche se il modello dimentica degli esercizi nella risposta e non emette live_card, brain.js completa la scheda e apre la finestra
+  const out = await handleChat(db, ENV, deps(fakeFetch(() =>
+    reply({ reply: 'Oggi per la scheda C hai gli stacchi sumo 60 kg 3x6.', actions: [] })
+  )), { text: 'dimmi la scheda C cosa c\'è da fare oggi' });
+
+  assert.ok(out.actions.includes('live_card'), 'deve aprire automaticamente la finestra live_card con la checklist');
+  const cards = jarvisCore.listLiveCards(db, T0);
+  const workoutCard = cards.find(c => c.id === 'workout-today');
+  assert.ok(workoutCard, 'la scheda workout-today deve esistere');
+  assert.equal(workoutCard.kind, 'checklist');
+  assert.equal(workoutCard.items.length, 4);
+  assert.match(workoutCard.items.map(i => i.label).join(' | '), /Affondi indietro/i);
+  assert.match(workoutCard.items.map(i => i.label).join(' | '), /Ab roller/i);
+  assert.match(out.reply, /Affondi indietro/i, 'la risposta testuale deve includere anche gli esercizi dimenticati dal modello');
 });

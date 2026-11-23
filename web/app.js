@@ -19,6 +19,7 @@ const store = {
   tab: 'chat', sub: 'storico', state: null, messages: [], sending: false, pendingImage: null, pendingFiles: [],
   memory: null, models: null, inbox: [], openJob: null, error: '', chatOpen: false,
   voice: (nativeJson('getConfig') || {}).status || 'OFF', speakingUntil: 0,
+  hudPos: {}, hudMin: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true }, hudSwept: false, hudZ: 20,
 };
 
 // La sfera vive fuori dal ridisegno della pagina, così l'animazione non riparte a ogni aggiornamento.
@@ -440,6 +441,12 @@ async function send(text) {
       setTimeout(() => loadGraph(true), 6000);
     }
     store.messages.push({ role: 'assistant', text: out.reply, card: out.card, model: out.model, visual: out.visual || null });
+    const acts = out.actions || [];
+    if (out.visual) { store.hudOpen.visual = true; store.hudSwept = false; delete store.hudMin['hud-visual']; }
+    if (acts.includes('live_card')) store.hudSwept = false;
+    if (acts.some(a => a === 'add_meal' || a === 'update_meal' || a === 'delete_meal')) { store.hudOpen.diet = true; store.hudSwept = false; delete store.hudMin['hud-diet']; }
+    if (acts.some(a => a === 'add_activity' || a === 'update_activity' || a === 'delete_activity')) { store.hudOpen.sport = true; store.hudSwept = false; delete store.hudMin['hud-sport']; }
+    if (acts.some(a => String(a).startsWith('recipe_'))) { store.hudSwept = false; delete store.hudMin['hud-cooking']; }
     if (out.unsaved) {
       // Scritture finite: la risposta c'è, ma il server non l'ha salvata. La tiene il telefono e la rimanda dopo.
       setOffline('scritture');
@@ -792,6 +799,363 @@ function codeBanner() {
         h('button', { class: 'btn ghost danger', onclick: op(c.id, 'discard') }, 'Scarta')))));
 }
 
+/** Crea una finestra olografica HUD trascinabile, riducibile a pillola e chiudibile liberamente. */
+function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', body, subtitle, onClose }) {
+  const pos = store.hudPos[id] || { x: 0, y: 0 };
+  const isMin = !!store.hudMin[id];
+  const hasMoved = pos.x !== 0 || pos.y !== 0;
+
+  const win = h('section', {
+    class: `hud-win hud-${wing}` + (isMin ? ' minimized' : '') + (hasMoved ? ' floating' : ''),
+    'data-hud-id': id,
+    style: hasMoved ? `transform:translate3d(${pos.x}px,${pos.y}px,0);z-index:${pos.z || 20}` : '',
+    onpointerdown: () => {
+      store.hudZ = (store.hudZ || 20) + 1;
+      if (store.hudPos[id]) store.hudPos[id].z = store.hudZ;
+      win.style.zIndex = String(store.hudZ);
+    },
+  });
+
+  const bar = h('header', {
+    class: 'hud-win-bar',
+    title: 'Trascina per spostare la finestra · Doppio tocco per ridurre',
+    ondblclick: (e) => {
+      if (e.target.closest('button')) return;
+      store.hudMin[id] = !store.hudMin[id];
+      render();
+    },
+    onpointerdown: (e) => {
+      if (e.target.closest('button')) return;
+      e.preventDefault();
+      bar.setPointerCapture?.(e.pointerId);
+      const startX = e.clientX, startY = e.clientY;
+      const base = store.hudPos[id] || { x: 0, y: 0, z: (store.hudZ = (store.hudZ || 20) + 1) };
+      win.classList.add('dragging', 'floating');
+      const onMove = (ev) => {
+        const nx = Math.round(base.x + (ev.clientX - startX));
+        const ny = Math.round(base.y + (ev.clientY - startY));
+        store.hudPos[id] = { x: nx, y: ny, z: base.z };
+        win.style.transform = `translate3d(${nx}px,${ny}px,0)`;
+      };
+      const onUp = (ev) => {
+        bar.releasePointerCapture?.(ev.pointerId);
+        win.classList.remove('dragging');
+        bar.removeEventListener('pointermove', onMove);
+        bar.removeEventListener('pointerup', onUp);
+        bar.removeEventListener('pointercancel', onUp);
+      };
+      bar.addEventListener('pointermove', onMove);
+      bar.addEventListener('pointerup', onUp);
+      bar.addEventListener('pointercancel', onUp);
+    },
+  },
+  h('span', { class: 'hud-dot' }),
+  h('span', { class: 'hud-win-title grow clip' }, title),
+  badge ? h('span', { class: `tag ${badgeKind}` }, badge) : null,
+  hasMoved ? h('button', {
+    type: 'button', class: 'hud-ctl', title: 'Riporta in posizione',
+    onclick: (e) => { e.stopPropagation(); delete store.hudPos[id]; render(); },
+  }, '⌖') : null,
+  h('button', {
+    type: 'button', class: 'hud-ctl', title: isMin ? 'Espandi finestra' : 'Riduci finestra',
+    'aria-label': isMin ? 'Espandi ' + title : 'Riduci ' + title,
+    onclick: (e) => { e.stopPropagation(); store.hudMin[id] = !store.hudMin[id]; render(); },
+  }, isMin ? '+' : '−'),
+  onClose ? h('button', {
+    type: 'button', class: 'hud-ctl close', title: 'Chiudi finestra',
+    'aria-label': 'Chiudi ' + title,
+    onclick: (e) => { e.stopPropagation(); onClose(); },
+  }, '×') : null);
+
+  win.append(bar);
+  if (!isMin) {
+    win.append(h('div', { class: 'hud-win-body' }, body, subtitle ? h('div', { class: 'muted small clip', style: 'margin-top:4px' }, subtitle) : null));
+  }
+  return win;
+}
+
+/** Costruisce il corpo di una singola scheda viva dentro una finestra HUD. */
+function buildLiveCardBody(c, now = Date.now()) {
+  if (c.kind === 'countdown' && c.targetMs) {
+    return h('b', { class: 'num live-big', 'data-countdown': String(c.targetMs) }, fmtClock(c.targetMs - now));
+  }
+  if (c.kind === 'stopwatch' && c.startMs) {
+    return h('b', { class: 'num live-big', 'data-stopwatch': String(c.startMs) }, fmtClock(now - c.startMs));
+  }
+  if (c.kind === 'progress') {
+    const pct = c.max ? Math.min(100, Math.max(0, Math.round((Number(c.value || 0) / c.max) * 100))) : 0;
+    return h('div', { style: 'display:flex;flex-direction:column;gap:4px' },
+      h('div', { class: 'row' }, h('b', { class: 'num' }, `${c.value ?? 0}${c.unit ? ' ' + c.unit : ''}`), c.max ? h('span', { class: 'muted small grow', style: 'text-align:right' }, `/ ${c.max}`) : null),
+      h('div', { class: 'bar' }, h('i', { style: `width:${pct}%` })));
+  }
+  if (c.kind === 'counter') {
+    return h('div', { class: 'row', style: 'gap:6px' },
+      h('button', { class: 'btn', style: 'min-height:30px;padding:2px 10px', onclick: guard(() => act({ type: 'live_card', op: 'bump', id: c.id, delta: -1 })) }, '−'),
+      h('b', { class: 'num live-big grow', style: 'text-align:center' }, `${c.value ?? 0}${c.unit ? ' ' + c.unit : ''}`),
+      h('button', { class: 'btn primary', style: 'min-height:30px;padding:2px 10px', onclick: guard(() => act({ type: 'live_card', op: 'bump', id: c.id, delta: 1 })) }, '+'));
+  }
+  if (c.kind === 'checklist' && Array.isArray(c.items)) {
+    const doneCnt = c.items.filter(it => it.done).length;
+    const pct = c.items.length ? Math.round((doneCnt / c.items.length) * 100) : 0;
+    return h('div', { style: 'display:flex;flex-direction:column;gap:5px' },
+      c.items.length > 1 ? h('div', { class: 'bar', style: 'height:5px;margin-bottom:2px' }, h('i', { style: `width:${pct}%` })) : null,
+      c.items.map((it, idx) =>
+        h('label', { class: 'check small hud-check', style: 'cursor:pointer' },
+          h('input', { type: 'checkbox', checked: !!it.done, onchange: guard(() => act({ type: 'live_card', op: 'toggle', id: c.id, index: idx })) }),
+          h('span', { style: it.done ? 'text-decoration:line-through;color:var(--muted)' : '' }, it.label))));
+  }
+  return h('b', { class: 'num live-big' }, `${c.value ?? '—'}${c.unit ? ' ' + c.unit : ''}`);
+}
+
+/** Finestra HUD flottante per il Diario Alimentare e i Pasti di oggi. */
+function renderHudDietWindow() {
+  const s = store.state;
+  if (!s?.today) return null;
+  const t = s.today, d = s.diary || { meals: [] };
+  const pct = Math.min(100, Math.round((t.eaten / Math.max(t.target || 1, 1)) * 100));
+  const meals = (d.meals || []).filter(m => m.date === t.date);
+  const kcalOf = (m) => Math.round((m.items || []).reduce((x, i) => x + (Number(i.kcal) || 0), 0));
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+    h('div', { class: 'row' },
+      h('b', { class: 'num', style: 'font-size:1.05rem;color:var(--primary)' }, `${fmt(t.eaten)} / ${fmt(t.target)} kcal`),
+      h('span', { class: 'muted small grow', style: 'text-align:right' }, t.remaining >= 0 ? `-${fmt(t.remaining)} kcal` : `+${fmt(-t.remaining)} oltre`)),
+    h('div', { class: 'bar' + (t.remaining < 0 ? ' over' : ''), style: 'height:6px' }, h('i', { style: `width:${pct}%` })),
+    h('div', { class: 'row small muted num', style: 'justify-content:space-between' },
+      h('span', {}, `P ${t.protein}/${t.proteinTarget}g`),
+      h('span', {}, `C ${t.carbs}g`),
+      h('span', {}, `G ${t.fat}g`)),
+    meals.length ? h('div', { class: 'hud-list' }, meals.map(m =>
+      h('div', { class: 'hud-item' },
+        h('div', { class: 'grow', style: 'min-width:0' },
+          h('div', { class: 'row' }, h('b', { class: 'small' }, m.meal || 'Pasto'), h('span', { class: 'num small', style: 'margin-left:auto;color:var(--primary)' }, `${kcalOf(m)} kcal`)),
+          h('div', { class: 'muted small clip' }, (m.items || []).map(i => `${i.name}${i.grams ? ` ${i.grams}g` : ''}`).join(', '))),
+        h('button', { type: 'button', class: 'hud-ctl close', title: 'Elimina pasto', onclick: guard(() => act({ type: 'delete_meal', id: m.id })) }, '×'))))
+      : h('div', { class: 'muted small' }, 'Nessun pasto registrato oggi.'),
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:2px' },
+      h('button', { type: 'button', class: 'btn ghost', style: 'min-height:26px;padding:2px 8px;font-size:.76rem', onclick: () => go('oggi') }, 'Apri Diario completo →')));
+  return createHudWindow({
+    id: 'hud-diet',
+    title: '🍽️ Dieta & Pasti Oggi',
+    badge: `${fmt(t.eaten)} kcal`,
+    badgeKind: t.remaining < 0 ? 'warn' : 'ok',
+    wing: 'left',
+    body,
+    onClose: () => { store.hudOpen.diet = false; render(); },
+  });
+}
+
+/** Finestra HUD flottante per Allenamento, Calorie Bruciate e Passi di oggi. */
+function renderHudSportWindow() {
+  const s = store.state;
+  if (!s?.today) return null;
+  const t = s.today, d = s.diary || { activities: [] };
+  const acts = (d.activities || []).filter(a => a.date === t.date);
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+    h('div', { class: 'row small num', style: 'justify-content:space-between' },
+      h('b', { style: 'color:var(--primary)' }, `🔥 ${fmt(t.burned || 0)} kcal bruciate`),
+      h('span', { class: 'muted' }, `👟 ${fmt(t.steps || 0)} passi`)),
+    acts.length ? h('div', { class: 'hud-list' }, acts.map(a =>
+      h('div', { class: 'hud-item' },
+        h('div', { class: 'grow', style: 'min-width:0' },
+          h('div', { class: 'row' },
+            h('b', { class: 'small clip' }, a.type || 'Allenamento'),
+            h('span', { class: 'num small', style: 'margin-left:auto;color:var(--primary)' }, `${a.kcal_burned || 0} kcal`)),
+          h('div', { class: 'muted small clip' }, [a.duration_min ? `${a.duration_min} min` : '', a.notes || ''].filter(Boolean).join(' · '))),
+        h('button', { type: 'button', class: 'hud-ctl close', title: 'Elimina attività', onclick: guard(() => act({ type: 'delete_activity', id: a.id })) }, '×'))))
+      : h('div', { class: 'muted small' }, 'Nessun allenamento registrato oggi.'),
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:2px' },
+      h('button', { type: 'button', class: 'btn ghost', style: 'min-height:26px;padding:2px 8px;font-size:.76rem', onclick: () => send('Dimmi la scheda di oggi e aprimi la finestra con tutti gli esercizi') }, 'Chiedi Scheda'),
+      h('button', { type: 'button', class: 'btn ghost', style: 'min-height:26px;padding:2px 8px;font-size:.76rem', onclick: () => go('oggi') }, 'Diario →')));
+  return createHudWindow({
+    id: 'hud-sport',
+    title: '🏋️ Allenamento & Calorie',
+    badge: `${fmt(t.burned || 0)} kcal`,
+    wing: 'right',
+    body,
+    onClose: () => { store.hudOpen.sport = false; render(); },
+  });
+}
+
+/** Palcoscenico HUD dinamico intorno alla sfera 3D di Kestra: finestre flottanti, dock rapido e gesto "Pulisci HUD". */
+function renderHudStage(lastReply, caption) {
+  const s = store.state;
+  const t = s?.today;
+  const now = Date.now();
+  const allLive = s?.liveCards || [];
+  const userLive = allLive.filter(c => !c.system);
+  const sysLive = allLive.filter(c => c.system);
+  const activeProj = (s?.jobs || []).find(j => j.status === 'planning' || j.status === 'running');
+  const nextRem = (s?.reminders || [])[0];
+  const nextTimed = (s?.timedActions || [])[0];
+  const nextItem = nextTimed
+    ? { title: nextTimed.command, when: new Date(nextTimed.dueMs).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) }
+    : (nextRem && (!nextRem.dueMs || (nextRem.dueMs - now) < 36 * 3600_000) ? { title: nextRem.text, when: reminderWhen(nextRem) } : null);
+  const pinnedWidgets = (s?.layout?.jarvis || []).map(w => [w, widgetData(w)]).filter(([, d]) => d);
+
+  const leftWins = [];
+  const rightWins = [];
+
+  if (!store.hudSwept) {
+    // 1. Finestra Dieta (se aperta dal dock o appena aggiornata)
+    if (store.hudOpen.diet) {
+      const w = renderHudDietWindow();
+      if (w) leftWins.push(w);
+    }
+    // 2. Finestra Sport (se aperta dal dock o appena aggiornata)
+    if (store.hudOpen.sport) {
+      const w = renderHudSportWindow();
+      if (w) rightWins.push(w);
+    }
+    // 3. Schede Vive dell'utente (checklist esercizi Scheda A/B/C, timer, cronometri, contatori)
+    userLive.forEach((c, idx) => {
+      const wing = idx % 2 === 0 ? 'left' : 'right';
+      const w = createHudWindow({
+        id: `live-${c.id}`,
+        title: c.title,
+        badge: c.badge || (c.kind === 'checklist' && Array.isArray(c.items) ? `${c.items.filter(i => i.done).length}/${c.items.length}` : ''),
+        wing,
+        body: buildLiveCardBody(c, now),
+        subtitle: c.subtitle,
+        onClose: () => guard(() => act({ type: 'live_card', op: 'remove', id: c.id }))(),
+      });
+      (wing === 'left' ? leftWins : rightWins).push(w);
+    });
+    // 4. Sessione di Cucina attiva
+    if (s?.cooking) {
+      const cookEl = renderCooking();
+      if (cookEl) {
+        leftWins.push(createHudWindow({
+          id: 'hud-cooking',
+          title: `🍳 ${s.cooking.title}`,
+          badge: s.cooking.kcal ? `${s.cooking.kcal} kcal` : 'Cucina',
+          wing: 'left',
+          body: cookEl,
+          onClose: () => guard(() => act({ type: 'recipe_close' }))(),
+        }));
+      }
+    }
+    // 5. Grafica / Visual in sovraimpressione dell'ultima risposta
+    const visNode = lastReply?.visual && store.hudOpen.visual ? visualOf(lastReply) : null;
+    if (visNode) {
+      rightWins.push(createHudWindow({
+        id: 'hud-visual',
+        title: lastReply.visual.title || '📊 Analisi in Sovraimpressione',
+        badge: 'Live',
+        wing: 'right',
+        body: visNode,
+        onClose: () => { store.hudOpen.visual = false; render(); },
+      }));
+    }
+    // 6. Compito in background o promemoria imminente
+    if (activeProj) {
+      rightWins.push(createHudWindow({
+        id: `job-${activeProj.id}`,
+        title: `⚙️ ${activeProj.title}`,
+        badge: `${activeProj.stats?.pct || 0}%`,
+        badgeKind: 'warn',
+        wing: 'right',
+        body: h('div', { style: 'cursor:pointer', onclick: () => go('attivita') },
+          h('div', { class: 'bar' }, h('i', { style: `width:${activeProj.stats?.pct || 8}%` })),
+          h('span', { class: 'muted small' }, `${activeProj.stats?.done || 0}/${activeProj.stats?.total || '?'} nodi completati · tocca per aprire`)),
+      }));
+    } else if (nextItem) {
+      rightWins.push(createHudWindow({
+        id: 'hud-upcoming',
+        title: `⏰ ${nextItem.title}`,
+        badge: nextItem.when,
+        wing: 'right',
+        body: h('span', { class: 'muted small', style: 'cursor:pointer', onclick: () => go('attivita') }, 'Tocca per gestire promemoria e timer'),
+      }));
+    }
+    // 7. Dispositivi online (PC Ghideon, ecc.) se abilitati dal dock
+    if (store.hudOpen.devices && sysLive.length) {
+      sysLive.forEach((c) => {
+        rightWins.push(createHudWindow({
+          id: `sys-${c.id}`,
+          title: `🖥️ ${c.title}`,
+          badge: c.badge || 'Online',
+          wing: 'right',
+          body: buildLiveCardBody(c, now),
+          subtitle: c.subtitle,
+          onClose: () => { store.hudOpen.devices = false; render(); },
+        }));
+      });
+    }
+    // 8. Riquadri fissati dall'utente (widgets 'jarvis') convertiti in finestrella HUD compatta
+    if (pinnedWidgets.length) {
+      leftWins.push(createHudWindow({
+        id: 'hud-widgets',
+        title: '📌 Metriche Fissate',
+        badge: String(pinnedWidgets.length),
+        wing: 'left',
+        body: h('div', { class: 'hud-list' }, pinnedWidgets.map(([w, [wTitle, val, line]]) =>
+          h('div', { class: 'hud-item' },
+            h('div', { class: 'grow' }, h('span', { class: 'muted small' }, wTitle), val ? h('b', { class: 'num', style: 'display:block' }, val) : null, line ? h('span', { class: 'muted small' }, line) : null),
+            h('button', { type: 'button', class: 'hud-ctl close', onclick: guard(() => act({ type: 'ui_unpin', widget: w.type === 'nota' ? w.id : w.type, where: 'jarvis' })) }, '×')))),
+      }));
+    }
+  }
+
+  const totalOpenWins = leftWins.length + rightWins.length;
+  const hasAnyRestorable = userLive.length > 0 || !!s?.cooking || !!lastReply?.visual || store.hudOpen.diet || store.hudOpen.sport || store.hudOpen.devices || pinnedWidgets.length > 0;
+
+  // Dock rapido olografico sopra la sfera: pillole interattive per aprire/chiudere finestre al volo o spazzare via tutto.
+  const dock = t ? h('div', { class: 'hud-dock', role: 'toolbar', 'aria-label': 'Controlli rapidi HUD' },
+    h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.diet && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi finestra Dieta e Pasti di oggi',
+      onclick: () => { store.hudSwept = false; store.hudOpen.diet = !store.hudOpen.diet; delete store.hudMin['hud-diet']; render(); },
+    }, `🍽️ ${fmt(t.eaten)}/${fmt(t.target)} kcal`),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.sport && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi finestra Allenamento e Calorie bruciate',
+      onclick: () => { store.hudSwept = false; store.hudOpen.sport = !store.hudOpen.sport; delete store.hudMin['hud-sport']; render(); },
+    }, `🏋️ ${fmt(t.burned || 0)} kcal · ${fmt(t.steps || 0)} passi`),
+    sysLive.length ? h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.devices && !store.hudSwept ? ' active' : ''),
+      title: 'Mostra/nascondi stato PC e dispositivi',
+      onclick: () => { store.hudSwept = false; store.hudOpen.devices = !store.hudOpen.devices; render(); },
+    }, `🖥️ ${sysLive[0].title.split(' ')[0]}`) : null,
+    lastReply?.visual ? h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.visual && !store.hudSwept ? ' active' : ''),
+      title: 'Mostra/nascondi grafica in sovraimpressione',
+      onclick: () => { store.hudSwept = false; store.hudOpen.visual = !store.hudOpen.visual; delete store.hudMin['hud-visual']; render(); },
+    }, '📊 Grafica') : null,
+    (totalOpenWins > 0 || (store.hudSwept && hasAnyRestorable)) ? h('button', {
+      type: 'button',
+      class: 'hud-pill sweep' + (store.hudSwept ? ' active' : ''),
+      title: store.hudSwept ? 'Ripristina le finestre HUD sullo schermo' : 'Spazza via tutte le finestre per lasciare solo la sfera 3D (oppure fai doppio tocco sullo sfondo)',
+      onclick: () => {
+        store.hudSwept = !store.hudSwept;
+        if (!store.hudSwept) store.hudPos = {};
+        render();
+      },
+    }, store.hudSwept ? '✦ Mostra HUD' : '✦ Pulisci HUD') : null,
+  ) : null;
+
+  return h('div', {
+    class: 'hud-stage' + (totalOpenWins > 0 ? ' has-wins' : ''),
+    ondblclick: (e) => {
+      // Doppio tocco sullo sfondo libero intorno alla sfera: spazza via o richiama tutte le finestre HUD.
+      if (e.target.closest('.hud-win, .hud-dock, .caption, button, input, label, a')) return;
+      if (totalOpenWins > 0 || store.hudSwept) {
+        store.hudSwept = !store.hudSwept;
+        render();
+      }
+    },
+  },
+  dock,
+  codeBanner(),
+  h('div', { class: 'hud-workspace' },
+    leftWins.length ? h('div', { class: 'hud-wing left' }, leftWins) : null,
+    h('div', { class: 'hud-core' }, orb.el, caption),
+    rightWins.length ? h('div', { class: 'hud-wing right' }, rightWins) : null));
+}
+
 function viewChat() {
   syncCompact();
   // La conversazione completa si apre solo se richiesta; altrimenti sotto la sfera c'è solo l'ultima risposta.
@@ -800,8 +1164,7 @@ function viewChat() {
   const caption = store.sending
     ? h('div', { class: 'caption pending' }, lastUser ? h('span', { class: 'you' }, lastUser.text) : null, 'Sto pensando…')
     : h('div', { class: 'caption', 'aria-live': 'polite' }, lastReply ? lastReply.text : (native ? 'Di\' "Kestra" oppure scrivi qui sotto.' : 'Scrivi a Kestra qui sotto.'),
-      lastReply?.card ? h('span', { class: 'cardline' }, lastReply.card) : null,
-      visualOf(lastReply));
+      lastReply?.card ? h('span', { class: 'cardline' }, lastReply.card) : null);
   const list = h('div', { class: 'chat' },
     store.messages.length ? null : h('p', { class: 'empty' }, 'Scrivi o parla a Kestra: pasti, allenamenti, promemoria, progetti, cose da ricordare.'),
     store.messages.map(m => h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'assistant') },
@@ -862,22 +1225,12 @@ function viewChat() {
     h('button', { class: 'btn icon' + (store.chatOpen ? ' on' : ''), 'aria-label': store.chatOpen ? 'Chiudi la chat' : 'Apri la chat', 'aria-pressed': store.chatOpen ? 'true' : 'false', onclick: () => { store.chatOpen = !store.chatOpen; render(); if (store.chatOpen) scrollChat(); } }, icon(ICONS.chat)),
     ta,
     h('button', { class: 'btn primary icon', 'aria-label': 'Invia', disabled: store.sending, onclick: () => { if (store.recording) stopDraftRecording(); const v = ta.value || store.draftText || ''; ta.value = ''; store.draftText = ''; send(v); } }, icon(ICONS.send)));
-  const activeProj = (store.state?.jobs || []).find(j => j.status === 'planning' || j.status === 'running');
-  const nextRem = (store.state?.reminders || [])[0];
-  const nextTimed = (store.state?.timedActions || [])[0];
-  const nextItem = nextTimed ? { title: nextTimed.command, when: new Date(nextTimed.dueMs).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) }
-    : (nextRem && (!nextRem.dueMs || (nextRem.dueMs - Date.now()) < 36 * 3600_000) ? { title: nextRem.text, when: reminderWhen(nextRem) } : null);
-  const upcomingBanner = nextItem && !store.chatOpen ? h('div', { class: 'codebar' }, h('div', { class: 'banner', style: 'cursor:pointer', onclick: () => go('attivita') },
-    h('div', { class: 'row' }, h('b', { class: 'grow clip' }, `In arrivo: ${nextItem.title}`), h('span', { class: 'tag ok' }, nextItem.when)))) : null;
-  const projBanner = activeProj && !store.chatOpen ? h('div', { class: 'codebar' }, h('div', { class: 'banner', style: 'cursor:pointer', onclick: () => go('attivita') },
-    h('div', { class: 'row' }, h('b', { class: 'grow clip' }, `Compito in corso: ${activeProj.title}`), h('span', { class: 'tag warn num' }, `${activeProj.stats?.pct || 0}%`)),
-    h('div', { class: 'bar' }, h('i', { style: `width:${activeProj.stats?.pct || 8}%` })),
-    h('span', { class: 'muted small' }, `${activeProj.stats?.done || 0}/${activeProj.stats?.total || '?'} nodi completati · tocca per dettagli`))) : null;
   const ws = store.state?.activeWorkspace;
   const wsPanel = ws ? renderAdaptiveWorkspace(ws) : null;
+  document.getElementById('app')?.classList.toggle('hud-mode', !store.chatOpen);
   return store.chatOpen
     ? [wsPanel, orb.el, list, attachBar, recBar, composer]
-    : [wsPanel, codeBanner(), upcomingBanner, projBanner, renderCooking(), renderLiveCards(true), widgets('jarvis'), orb.el, caption, attachBar, recBar, composer];
+    : [wsPanel, renderHudStage(lastReply, caption), attachBar, recBar, composer];
 }
 
 // ------------------------------------------------------------------ Sintesi bilingue IT/EN & Registrazione bozza vocale manuale
@@ -1833,6 +2186,7 @@ function render() {
     native ? h('span', { class: 'muted small' }, listening ? 'in ascolto' : 'ascolto spento') : null, native ? h('span', { class: 'dot' + (listening ? ' on' : '') }) : null));
   const banner = offlineBanner();
   if (banner) app.append(banner);
+  app.classList.toggle('hud-mode', store.tab === 'chat' && !store.chatOpen);
   if (store.tab === 'chat') app.append(...viewChat().filter(Boolean));
   else app.append(h('main', {}, { progetti: viewProgetti, oggi: viewOggi, cucina: viewCucina, attivita: viewAttivita, altro: viewAltro }[store.tab]()));
   app.append(h('nav', { class: 'tabs', 'aria-label': 'Sezioni' }, TABS.map(([id, label]) =>
