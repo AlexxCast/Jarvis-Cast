@@ -23,6 +23,7 @@ import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as cooking from './cooking.js';
 import * as mood from './mood.js';
+import * as N from './nutrition.js';
 import { today as todayOf, nowIso as nowIsoOf, nowHuman } from './clock.js';
 import { logEvent, kvSet, kvGet } from './db.js';
 
@@ -212,6 +213,18 @@ export function saveContextReport(db, report) {
   kvSet(db, 'contextReport', report);
   const hist = kvGet(db, 'contextReports', []);
   kvSet(db, 'contextReports', [...hist.slice(-9), { at: report.at, session: report.session, model: report.model, used: report.used, budget: report.budget, sections: (report.sections || []).length }]);
+}
+
+const TOTAL_SENTENCE_RE = /\b(?:ti\s+restan[oa]|restan[oa]|rimangon[oa]|ti\s+rimangon[oa]|in\s+totale\s+oggi|totale\s+(?:di\s+)?oggi|oggi\s+hai\s+(?:consumato|introdotto|mangiato)|hai\s+(?:consumato|introdotto)|aggiornando\s+la\s+(?:cena|giornata)\s+a|superando\s+il\s+target)\b/i;
+/** Toglie dalla risposta le frasi coi totali del giorno inventati dal modello e mette quelli veri del diario. */
+export function realTotalsReply(reply, sum) {
+  const parts = String(reply || '').split(/(?<=[.!?])\s+/);
+  const kept = parts.filter(p => !(TOTAL_SENTENCE_RE.test(p) && /\d|cento|mila|mille/i.test(p)));
+  if (kept.length === parts.length && !TOTAL_SENTENCE_RE.test(reply)) return reply;
+  const tail = sum.remaining >= 0
+    ? `Oggi sei a ${sum.eaten} kcal, te ne restano ${sum.remaining}.`
+    : `Oggi sei a ${sum.eaten} kcal, ${-sum.remaining} sopra il tuo obiettivo.`;
+  return [...kept, tail].join(' ').trim();
 }
 
 export function tidyReply(text) {
@@ -508,8 +521,10 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const wantsExternalYt = /\b(?:nell['’]?\s*app\s+youtube|apri\s+l['’]?\s*app\s+youtube|fuori\s+da\s+kestra)\b/i.test(userText);
   const wantsVideoInApp = !image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
     && !/\b(joytify|spotify|prime\s*video|netflix|tiktok|instagram)\b/i.test(userText)
-    && /\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/i.test(userText)
-    && /\b(?:video|youtube|tutorial|trailer|clip)\b/i.test(userText);
+    && /\b(?:video|youtube|tutorial|trailer|clip)\b/i.test(userText)
+    // Con un verbo ("metti un video di…") oppure frase corta ("video di thunderbolts", "un video di dubstep").
+    && (/\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|vedere|guardare|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/i.test(userText)
+      || userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 7);
   if (wantsVideoInApp) {
     const cleanVidQuery = userText
       .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
@@ -520,7 +535,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText);
     const video = { ...vid, clientId, updatedAt: ms };
     kvSet(db, 'latestVideo', video);
-    const vidReply = `Apro "${video.title || cleanVidQuery || 'il video'}" direttamente nel player video dentro Kestra, Capo.`;
+    const vidReply = video.videoId
+      ? `Apro "${video.title || cleanVidQuery || 'il video'}" direttamente nel player video dentro Kestra, Capo.`
+      : `Non sono riuscita a trovare "${cleanVidQuery || 'il video'}" su YouTube in questo momento, Capo: ti ho aperto il player con la ricerca, riprova o cambia le parole.`;
     addMessage(db, sessionId, 'user', userText, nowIso, null);
     addMessage(db, sessionId, 'assistant', vidReply, nowIso, { model: 'jarvis-core' });
     continuity.record(db, { ms, tz, sessionId, userText, reply: vidReply, applied: ['play_video'], device: [], touched: ['intrattenimento'], expectReply: false });
@@ -529,6 +546,17 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       photoRequest: null, model: 'jarvis-core', switched: false, actions: ['play_video'], device: [],
       tier: 'local', layoutChanged: false, touched: ['intrattenimento'], touchedLeaves: [],
     };
+  }
+
+  // 1c. Risposta a una domanda dell'agente del PC ("Invio la mail a Marco. Procedo?" → "sì vai").
+  const pcQ = !image && userText.split(/\s+/).length <= 6 ? devices.pendingPcQuestion(db, ms) : null;
+  if (pcQ && /^\W*(?:s[iì]|ok|okay|vai|procedi|conferm\w*|fallo|certo|esatto|no|annulla|lascia\s+stare|fermati|stop)(?=[\s,.!]|$)/i.test(userText.replace(/^\W*(?:kestra|chestra)\W*/i, ''))) {
+    const yes = !/^\W*(?:no|annulla|lascia\s+stare|fermati|stop)(?=[\s,.!]|$)/i.test(userText.replace(/^\W*(?:kestra|chestra)\W*/i, ''));
+    devices.answerPcQuestion(db, yes, ms);
+    const pcReply = yes ? 'Procedo sul PC, Capo.' : 'Va bene, mi fermo sul PC.';
+    addMessage(db, sessionId, 'user', userText, nowIso, null);
+    addMessage(db, sessionId, 'assistant', pcReply, nowIso, { model: 'jarvis-core' });
+    return { reply: pcReply, expectReply: false, card: '', visual: null, photoRequest: null, model: 'jarvis-core', switched: false, actions: ['pc_action'], device: [], tier: 'local', layoutChanged: false, touched: ['automazioni'], touchedLeaves: [] };
   }
 
   // 2. Gatekeeper procedurale locale: attività già fatte sul telefono vanno in automatico, zero modelli esterni.
@@ -719,7 +747,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         done = redo;
       }
       else {
-        parsed = { ...parsed, reply: 'Mi scusi signore, non sono riuscito a salvarlo davvero. Me lo può ripetere con i dettagli?', expectReply: true, card: '', actions: [] };
+        parsed = { ...parsed, reply: 'Non sono riuscita a farlo davvero, Capo: non ho salvato né eseguito niente. Me lo ridici con i dettagli?', expectReply: true, card: '', actions: [] };
         mood.feel(db, 'confusione', 0.3, ms);
       }
     } else if (done.failed.length) {
@@ -812,6 +840,10 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
           done.applied.push('pc_action');
         } else if (/\b(video|film|youtube|musica|canzon\w*)\b/i.test(userText) && /\b(fai\s+partire|fammi\s+partire|metti|riproduci|avvia|cerca)\b/i.test(userText)) {
           if (jarvisCore.dispatchPcPlayYoutube(db, userText, ms)) done.applied.push('pc_action');
+        } else if (phone.INSIDE_WORDS.test(userText) || /\b(compila|leggimi\s+(?:lo\s+)?schermo|cosa\s+c'è\s+sullo\s+schermo|rinomina|sposta|salva)\b/i.test(userText)) {
+          // Qualcosa DENTRO un programma del PC: lo fa l'agente del PC passo passo (legge la finestra, clicca, scrive).
+          const goal = userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim();
+          if (devices.enqueueCommand(db, 'desktop', { kind: 'task', target: goal }, ms)) done.applied.push('pc_action');
         } else {
           const mApp = /\b(?:apri|apro|avvia|avvio|eseguo\s+l'apertura\s+di)\s+(?:l'app\s+|il\s+programma\s+)?([a-z0-9]+)/i.exec(userText + ' ' + parsed.reply);
           if (mApp) {
@@ -870,12 +902,31 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     const inAppVidM = !jarvisCore.isPcTarget(db, userText)
       ? /\b(?:fammi\s+vedere|mostra(?:mi)?|apri(?:mi)?|metti(?:mi)?|riproduci)\s+(?:qui\s+|in\s+app\s+|dentro\s+kestra\s+|sull['’]?hud\s+)?(?:un\s+|il\s+)?video\s+(?:di\s+|su\s+|del\s+|della\s+)?(.{2,100})/i.exec(userText)
       : null;
-    if (inAppVidM && inAppVidM[1]) {
-      const vid = await web.searchYoutubeVideo(deps.fetchFn, inAppVidM[1].trim());
+    // Rete di sicurezza (chat reali del 23/11: "video su doomsday", "video di thunderbolts" aprivano l'app YouTube):
+    // se il modello prova ad aprire YouTube sul telefono, il video si apre invece nel player di Kestra,
+    // a meno che il Capo non abbia chiesto proprio l'app esterna o il PC.
+    const ytDevice = (done.device || []).find(d => (d.type === 'open_app' && /you\s*tube/i.test(d.name || ''))
+      || (d.type === 'phone_task' && /you\s*tube/i.test(d.goal || '')) || (d.type === 'open_url' && /youtu\.?be/i.test(d.url || '')));
+    const externalYt = /\b(?:nell['’]?\s*app\s+(?:di\s+)?youtube|apri\s+l['’]?\s*app\s+(?:di\s+)?youtube|fuori\s+da\s+kestra)\b/i.test(userText);
+    if ((inAppVidM?.[1] || (ytDevice && !externalYt)) && !jarvisCore.isPcTarget(db, userText) && deviceKind !== 'pc') {
+      const fromGoal = String(ytDevice?.goal || ytDevice?.url || '')
+        .replace(/https?:\/\/\S+/g, ' ')
+        .replace(/\b(?:apri|apro|cerca|cerco|avvia|avvio|riproduci|metti|tocca|il|la|lo|e|primo|risultato|app|youtube|su|in|video|di)\b/gi, ' ')
+        .replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+      const fromUser = userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+        .replace(/\b(?:voglio|vedere|guardare|apri(?:mi)?|metti(?:mi)?|riproduci|fammi|mostra(?:mi)?|cerca(?:mi)?|un|il|lo|la|video|youtube|su|di|del|della|proprio|solo)\b/gi, ' ')
+        .replace(/\s+/g, ' ').trim();
+      const q = (inAppVidM?.[1] || fromGoal || fromUser || userText).trim();
+      const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
       done.video = { ...vid, clientId, updatedAt: ms };
       kvSet(db, 'latestVideo', done.video);
-      done.device = (done.device || []).filter(d => d.type !== 'phone_task');
+      done.device = (done.device || []).filter(d => d !== ytDevice && d.type !== 'phone_task');
       if (!done.applied.includes('play_video')) done.applied.push('play_video');
+      if (ytDevice) {
+        parsed = { ...parsed, reply: vid.videoId
+          ? `Ti apro "${vid.title || q}" qui nel player di Kestra, Capo.`
+          : `Non ho trovato "${q}" su YouTube in questo momento, Capo: riprova con altre parole.` };
+      }
     }
     if (deviceKind === 'pc') {
       done.device = (done.device || []).filter(d => d.type !== 'visual');
@@ -909,6 +960,14 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     const keepListening = !!(navActive || done.applied.includes('pc_action') || done.device.some(d => d.type === 'phone_task' || d.type === 'open_app')) && !parsed.actions.some(a => a?.kind === 'play_youtube');
     if (done.applied.includes('pc_action') && !parsed.actions.some(a => a?.kind === 'play_youtube')) jarvisCore.setNavMode(db, sessionId, true, 'pc', ms);
+    // Totali del giorno calcolati dal diario, mai dal modello (23/11: "cena a 2202 kcal" e un minuto dopo "1452").
+    const DIARY_TOTAL_ACTIONS = ['add_meal', 'update_meal', 'delete_meal', 'add_activity', 'update_activity', 'delete_activity', 'set_steps'];
+    if (done.applied.some(a => DIARY_TOTAL_ACTIONS.includes(a))) {
+      try {
+        const sum = N.todaySummary(loadDiary(db), today);
+        parsed = { ...parsed, reply: realTotalsReply(parsed.reply, sum), card: parsed.card || `Oggi ${sum.eaten} kcal · restano ${sum.remaining} · bruciate ${sum.burned}` };
+      } catch { /* diario incompleto: resta la frase del modello */ }
+    }
     result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
     sess.model = res.key;
   } catch (e) {

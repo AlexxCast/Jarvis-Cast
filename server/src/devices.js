@@ -2,6 +2,7 @@
 // Ogni dispositivo si registra col server, invia telemetria (CPU, RAM, batteria, app attive)
 // e ritira i comandi in coda destinati a lui (aprire programmi, URL, controlli media/sistema, notifiche vocali).
 
+import { PC_TASK_HINT } from './pc_agent.js';
 import { kvGet, kvSet } from './db.js';
 import * as flows from './flows.js';
 
@@ -135,13 +136,13 @@ export function reportResult(db, payload = {}, nowMs = Date.now()) {
   const hist = kvGet(db, HISTORY_KEY, []).map(h => {
     if (h.id !== id) return h;
     found = true;
-    return { ...h, status, error: String(payload.error || '').slice(0, 200), after: String(payload.activeWindow || '').slice(0, 120), doneAt: nowMs };
+    return { ...h, status: payload.end === 'ask' ? 'domanda' : status, error: String(payload.error || '').slice(0, 200), say: String(payload.say || '').slice(0, 300), after: String(payload.activeWindow || '').slice(0, 120), doneAt: nowMs };
   });
   if (found) kvSet(db, HISTORY_KEY, hist);
   return { ok: found };
 }
 
-const STATUS_LABEL = { queued: 'IN CODA, il PC non l\'ha ancora preso', consegnato: 'consegnato, esito non ancora noto', eseguito: 'eseguito', errore: 'FALLITO' };
+const STATUS_LABEL = { queued: 'IN CODA, il PC non l\'ha ancora preso', consegnato: 'consegnato, esito non ancora noto', eseguito: 'eseguito', errore: 'FALLITO', domanda: 'FERMO IN ATTESA DEL CAPO' };
 
 /** Ultimi comandi al PC con il loro esito reale, per non dichiarare fatto ciò che non lo è. */
 export function recentCommandsPrompt(db, nowMs = Date.now()) {
@@ -150,10 +151,23 @@ export function recentCommandsPrompt(db, nowMs = Date.now()) {
   const lines = recent.map(h => {
     const min = Math.max(0, Math.round((nowMs - Number(h.createdAt || 0)) / 60_000));
     const st = STATUS_LABEL[h.status] || h.status;
-    return `- ${min} min fa: ${h.kind} "${String(h.target).slice(0, 60)}" → ${st}${h.error ? ' (' + h.error + ')' : ''}${h.after ? ` · finestra attiva dopo: "${h.after}"` : ''}`;
+    return `- ${min} min fa: ${h.kind} "${String(h.target).slice(0, 60)}" → ${st}${h.error ? ' (' + h.error + ')' : ''}${h.say && !h.error ? ' · disse: "' + String(h.say).slice(0, 120) + '"' : ''}${h.after ? ` · finestra attiva dopo: "${h.after}"` : ''}`;
   });
   return 'ESITO DEGLI ULTIMI COMANDI AL PC (fatti osservati, non supposizioni):\n' + lines.join('\n')
     + '\nSe il Capo dice che non ha funzionato, credigli: non ripetere lo stesso comando, prova un\'altra strada o di\' cosa non puoi fare.';
+}
+
+/** Ultimo compito del PC fermo su una domanda al Capo (es. "Invio la mail a Marco. Procedo?"), entro 15 minuti. */
+export function pendingPcQuestion(db, nowMs = Date.now()) {
+  return kvGet(db, HISTORY_KEY, []).find(h => h.kind === 'task' && h.status === 'domanda' && nowMs - Number(h.doneAt || h.createdAt || 0) < 15 * 60_000) || null;
+}
+
+/** Il Capo ha risposto alla domanda del PC: sì → il compito riparte confermato; no → si chiude. */
+export function answerPcQuestion(db, yes, nowMs = Date.now()) {
+  const q = pendingPcQuestion(db, nowMs);
+  if (!q) return null;
+  kvSet(db, HISTORY_KEY, kvGet(db, HISTORY_KEY, []).map(h => (h.id === q.id ? { ...h, status: yes ? 'confermato' : 'annullato' } : h)));
+  return yes ? enqueueCommand(db, q.targetDevice || 'desktop', { kind: 'task', target: q.target, args: 'confirmed' }, nowMs) : q;
 }
 
 export function listCommandHistory(db) {
@@ -172,7 +186,7 @@ export function devicesPrompt(db, nowMs = Date.now()) {
     return `- ${d.name} (${d.kind}, ${st}${metr ? ' · ' + metr : ''})${apps}`;
   });
   const recent = recentCommandsPrompt(db, nowMs);
-  return 'DISPOSITIVI GESTITI DA JARVIS (puoi controllarli con l\'azione pc_action {kind: "open_app"|"open_url"|"close_app"|"search_web"|"play_youtube"|"search_files"|"type_text"|"hotkey"|"find_on_page"|"scroll"|"system"|"capture_screen"|"notify"|"shell", target: "...", args?: "..."}):\n' + lines.join('\n')
+  return 'DISPOSITIVI GESTITI DA JARVIS (puoi controllarli con l\'azione pc_action {kind: "open_app"|"open_url"|"close_app"|"search_web"|"play_youtube"|"search_files"|"type_text"|"hotkey"|"find_on_page"|"scroll"|"system"|"capture_screen"|"notify"|"shell"|"task", target: "...", args?: "..."}).\nkind "task" = ' + PC_TASK_HINT + '\n' + lines.join('\n')
     + '\nSul PC NON puoi cliccare col mouse dentro una finestra né vedere lo schermo senza capture_screen: per scegliere un film o un link usa open_url con l\'indirizzo di ricerca, find_on_page (args "open" per aprire il risultato) o hotkey. Se una cosa non la sai fare, dillo invece di promettere.'
     + (recent ? '\n' + recent : '');
 }

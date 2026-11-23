@@ -798,3 +798,24 @@ Per chiudere gli ultimi tre colli di bottiglia segnalati da Alessio (cache `kest
 
 
 
+
+## Kestra sotto-sistema, fase 1: il PC come il telefono + correzioni dalle chat reali del 23/11 (23/11/2026)
+
+Dal backup del 23/11 (84 scambi del 22-23/11) e dalla sessione Antigravity dello stesso giorno sono emersi questi problemi, corretti senza nuovo APK (cache `kestra-shell-v73`):
+
+1. **Video ancora aperti nell'app YouTube.** Il filtro del player interno voleva sempre un verbo: "video di thunderbolts", "un video di dubstep", "doomsday" andavano al modello, che apriva YouTube sul telefono. Ora basta la parola video/trailer in una frase corta, e c'è una rete di sicurezza dopo il modello: se prova `open_app`/`phone_task`/`open_url` su YouTube, il video si apre nel player di Kestra (tranne "nell'app YouTube", "fuori da Kestra" o richieste al PC). Dall'Europa la ricerca su YouTube finiva sulla pagina dei cookie: ora manda i cookie di scelta fatta (`SOCS`). Senza risultati niente player finto ("listType=search" non esiste più): Kestra lo dice.
+2. **Totali calorici inventati** ("cena a 2202 kcal", un minuto dopo "1452"). Dopo ogni azione sul diario le frasi coi totali del giorno vengono tolte dalla risposta e sostituite da quelle calcolate (`realTotalsReply` + `N.todaySummary`).
+3. **Risposte lette come dizionari Python** (`{'reply': ..., True}`, tipiche di gpt-oss): `parseReply` le converte in JSON (`pyToJson`), così frase e azioni funzionano.
+4. **"Mi scusi signore, non sono riuscito a salvarlo"** anche quando non c'era niente da salvare: ora "Non sono riuscita a farlo davvero, Capo: non ho salvato né eseguito niente".
+5. **Telefono che "si blocca a metà".** Se dopo `open_app` lo schermo era ancora Kestra o il launcher (app lenta ad aprirsi o bloccata da Android), il server rispondeva `done` muto: sembrava un blocco. Ora aspetta una volta e poi dice che l'app non si è aperta. Due "back" di fila non fermano più il compito; tolti `pixel` e `permissioncontroller` dalla lista delle schermate "Capo ha chiuso l'app".
+6. **Token del PC in chiaro nel repository:** `desktop/config.json` ora ha il token vuoto (il PC usa `config.local.json`). Il token resta nella storia di git: va cambiato (Cloudflare › Worker › Secrets › `JARVIS_TOKEN`, poi nuovo token nel telefono e nel PC).
+
+### Il PC passo passo (agente del PC)
+
+Primo pezzo del "sotto-sistema operativo": Kestra usa Windows come usa Android, con lo stesso schema.
+
+- **Server (`server/src/pc_agent.js`, `POST /api/pc/step`):** riceve la finestra in primo piano (elementi numerati con tipo e testo, campi password segnati) e l'elenco delle finestre aperte; risponde con UNA mossa: `click`, `double_click`, `right_click`, `type`, `key`, `scroll`, `focus`, `open_app`, `open_url`, `wait`, `done`, `ask`. Il server controlla da solo: elemento inesistente → ask; campo password → ask; tasti solo da una lista (niente Alt+F4, Win+R, Ctrl+Alt+Canc); due errori o due mosse uguali → ask; massimo 20 passi; una seconda `open_app` dello stesso programma diventa `focus`. Modello veloce per le mosse semplici, quello che ragiona al primo passo e dopo un errore.
+- **Conferma:** prima di inviare, pubblicare, pagare o cancellare chiede. Se il Capo risponde "sì/procedi" (entro 15 minuti) il compito riparte con `args: confirmed`; "no/lascia stare" lo chiude (`devices.pendingPcQuestion`/`answerPcQuestion`).
+- **Come parte:** `pc_action {kind: "task", target: obiettivo}` dal modello, oppure frasi come "sul PC scrivi in Word…", "sul PC manda una mail…", "sul PC leggimi lo schermo" (prima finivano in `type_text`, che batteva la frase così com'era).
+- **PC (`desktop/kestra_pc_agent.py`):** legge la finestra con UI Automation di Windows (pacchetto `uiautomation`, installato da `Installa_Agente_PC.bat`), esegue la mossa (Invoke o clic, `SetValue` o incolla, tasti con `keybd_event`, rotella) e riporta l'esito vero a `/api/devices/result` (`say`, `end`: fatto, domanda, errore).
+- **Limiti noti:** mai provato su un PC vero; le pagine web molto grandi in Chrome possono dare alberi lenti (taglio a 150 elementi, 2500 nodi, 4 secondi). La visione (screenshot + modello vision) è la fase successiva, per le finestre che UI Automation non legge (giochi, video, app disegnate a mano).

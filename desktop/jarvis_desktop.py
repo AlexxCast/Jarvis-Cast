@@ -524,6 +524,12 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
     args = (cmd.get("args") or "").strip()
     log_fn(f"Eseguo comando [{kind}]: {target}")
 
+    if kind == "task" and target:
+        # Kestra usa il PC passo passo (legge la finestra, clicca, scrive) come fa col telefono.
+        if cfg:
+            threading.Thread(target=run_task_and_report, args=(cmd, cfg, log_fn), daemon=True).start()
+        return
+
     if kind == "write_project":
         if cfg:
             threading.Thread(target=write_and_run_project, args=(target, args, cfg, log_fn), daemon=True).start()
@@ -677,6 +683,23 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
             log_fn(f"Impossibile aprire '{target}': {e}")
 
 
+def run_task_and_report(cmd: dict, cfg: dict, log_fn) -> None:
+    """Compito passo passo sul PC; l'esito vero (fatto, domanda, errore) torna al server."""
+    from kestra_pc_agent import run_pc_task
+    res = run_pc_task(cmd.get("target", ""), cfg, log_fn, api_call, execute_pc_command,
+                      lambda t: speak_tts(t) if cfg.get("speak", True) else None,
+                      confirmed=(cmd.get("args") == "confirmed"))
+    if not cmd.get("id"):
+        return
+    try:
+        api_call(cfg, "POST", "/devices/result", {"id": cmd.get("id"), "ok": res.get("end") != "errore",
+                                                   "error": "" if res.get("end") != "errore" else res.get("say", "")[:200],
+                                                   "say": res.get("say", "")[:300], "end": res.get("end", ""),
+                                                   "activeWindow": (get_pc_metrics() or {}).get("activeWindow", "")}, timeout=6)
+    except Exception:
+        pass
+
+
 def run_and_report(cmd: dict, log_fn, cfg: dict) -> None:
     """Esegue il comando e dice al server com'è andata: così Kestra non racconta di aver fatto ciò che è fallito."""
     ok, err = True, ""
@@ -685,8 +708,8 @@ def run_and_report(cmd: dict, log_fn, cfg: dict) -> None:
     except Exception as e:  # il comando è fallito: lo si riporta invece di tacere
         ok, err = False, str(e)[:200]
         log_fn(f"Comando non riuscito [{cmd.get('kind')}]: {err}")
-    if not cmd.get("id"):
-        return
+    if not cmd.get("id") or (ok and (cmd.get("kind") or "").lower() == "task"):
+        return  # il compito passo passo riporta da solo l'esito vero quando finisce
     try:
         api_call(cfg, "POST", "/devices/result", {"id": cmd.get("id"), "ok": ok, "error": err,
                                                    "activeWindow": (get_pc_metrics() or {}).get("activeWindow", "")}, timeout=6)

@@ -72,7 +72,7 @@ AZIONI DISPONIBILI (campo "type"):
 - call {name: nome del contatto in rubrica, oppure un numero}: telefonata normale. Usala SOLO quando l'utente chiede esplicitamente di chiamare qualcuno (non per WhatsApp o altre app: lì serve phone_task).
 - open_app {name: nome dell'app come compare sul telefono, es. "Spotify", "Maps", "WhatsApp"} · open_url {url: indirizzo https completo}
   Usale solo quando l'utente chiede SOLO di aprire qualcosa sul telefono, senza fare altro dentro.
-- pc_action {kind: "open_app"|"open_url"|"system"|"notify", target: "nome programma o URL o comando (lock|play_pause|vol_up|vol_down)"}: esegue un'azione direttamente sul PC Desktop dell'utente quando chiede di fare qualcosa sul computer/PC.
+- pc_action {kind: "open_app"|"open_url"|"system"|"notify"|"task", target: "nome programma o URL o comando (lock|play_pause|vol_up|vol_down), oppure per task l'obiettivo completo"}: esegue un'azione direttamente sul PC Desktop dell'utente quando chiede di fare qualcosa sul computer/PC. Con kind "task" Kestra usa il PC passo passo come il telefono (legge la finestra, clicca, scrive): usalo per fare qualcosa DENTRO un programma del PC.
 - phone_task {goal: obiettivo completo e autosufficiente, es. "Apri WhatsApp, chat con Marco, scrivi 'arrivo tra 10 minuti' e invialo"}: usi il telefono come lui (tocchi, scrivi, scorri, leggi lo schermo) finché l'obiettivo è raggiunto. Usalo SEMPRE quando chiede di fare qualcosa DENTRO un'app (mandare o leggere messaggi, cercare, mettere una canzone, impostare): apre l'app da solo, quindi non aggiungere open_app. Nel goal scrivi il nome esatto dell'app. Non dire mai "lo faccio", "apro", "mando" senza mettere davvero l'azione: se prometti un'azione sul telefono, phone_task deve esserci. Se nel goal c'è un invio o un pagamento scrivi esattamente cosa ha chiesto l'utente: prima di azioni irreversibili non richieste ti fermerai a chiedere conferma.
 Le date nelle azioni sono sempre yyyy-MM-dd.`;
 
@@ -171,6 +171,33 @@ function salvage(text) {
 }
 
 /** Estrae l'oggetto JSON della risposta anche se il modello aggiunge testo o blocchi di codice. */
+/** Converte un letterale Python (dict/list con stringhe '...', True/False/None) in testo JSON. */
+export function pyToJson(src) {
+  let out = '', i = 0;
+  const n = src.length;
+  while (i < n) {
+    const c = src[i];
+    if (c === "'" || c === '"') {
+      const q = c; let str = ''; i++;
+      while (i < n && src[i] !== q) {
+        if (src[i] === '\\' && i + 1 < n) {
+          const e = src[i + 1];
+          str += e === 'n' ? '\n' : e === 't' ? '\t' : e === "'" ? "'" : e === '"' ? '"' : e === '\\' ? '\\' : e;
+          i += 2; continue;
+        }
+        str += src[i++];
+      }
+      i++;
+      out += JSON.stringify(str);
+      continue;
+    }
+    const w = /^(True|False|None)\b/.exec(src.slice(i, i + 5));
+    if (w) { out += w[1] === 'True' ? 'true' : w[1] === 'False' ? 'false' : 'null'; i += w[1].length; continue; }
+    out += c; i++;
+  }
+  return out;
+}
+
 export function parseReply(raw) {
   const text = String(raw || '').trim();
   const tryParse = (s) => { try { const o = JSON.parse(s); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; } };
@@ -182,6 +209,12 @@ export function parseReply(raw) {
   if (!obj) {
     const a = text.indexOf('{'), b = text.lastIndexOf('}');
     if (a >= 0 && b > a) obj = tryParse(text.slice(a, b + 1));
+  }
+  if (!obj) {
+    // Alcuni modelli (es. gpt-oss) rispondono con un dizionario Python ({'reply': ..., True}): lo si converte in JSON
+    // invece di leggere ad alta voce le parentesi (chat reali del 23/11).
+    const a = text.indexOf('{'), b = text.lastIndexOf('}');
+    if (a >= 0 && b > a && /^\s*\{\s*'/.test(text.slice(a))) obj = tryParse(pyToJson(text.slice(a, b + 1)));
   }
   if (!obj || typeof obj.reply !== 'string') {
     // JSON tagliato a metà (risposta troppo lunga): recupera la frase e le azioni arrivate intere.
