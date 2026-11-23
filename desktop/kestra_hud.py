@@ -150,13 +150,23 @@ def main() -> None:
         try:
             import clr
             clr.AddReference("System.Drawing")
+            clr.AddReference("System.Windows.Forms")
             from System.Drawing import Color
             from System import Action
+            import System.Windows.Forms as WinForms
 
             def _set():
                 key = Color.FromArgb(1, 2, 3)
                 win.native.BackColor = key
                 win.native.TransparencyKey = key
+                try:
+                    wa = WinForms.Screen.FromControl(win.native).WorkingArea
+                    sc = getattr(win.native, "_scale", 1.0) or 1.0
+                    api._logical_w = max(640, int(wa.Right / sc))
+                    api._logical_h = max(480, int(wa.Bottom / sc))
+                except Exception:
+                    pass
+                api.fit(init_s, init_s)
 
             if getattr(win, "native", None) is not None:
                 if win.native.InvokeRequired:
@@ -164,9 +174,10 @@ def main() -> None:
                 else:
                     _set()
         except Exception:
-            pass
+            api.fit(init_s, init_s)
 
     win.events.shown += _apply_colorkey
+    win.events.loaded += lambda: api.fit(init_s, init_s)
 
     def hotkey():
         try:
