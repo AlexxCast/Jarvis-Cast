@@ -882,3 +882,10 @@ Alessio dopo la PR #74: "si vede così e non si muove". Sul suo PC il logo stava
 - **Logo (`desktop/kestra_hud.py`, classe `Orb`):** finestrella Tk nativa con `-transparentcolor` (trasparenza vera di Windows, funziona da sempre con Tk), sempre sopra, disegna lo stesso simbolo di Kestra con le celle curve che girano a scatti (più veloci e verdi quando pensa/parla). Si trascina col mouse; la posizione resta in `config.local.json` (`hud_pos`). Clic: barra per scrivere. Tasto destro: apre o chiude le finestrelle. Gira in un thread suo perché pywebview tiene il thread principale. `python kestra_hud.py --orb` prova solo il logo.
 - **Finestrelle:** la pagina `/hud` con `&embed=1` in una finestra pywebview scura e opaca (nero di Kestra con griglia leggera), accanto al logo verso il centro dello schermo, allineata in basso al logo. Compare solo quando c'è qualcosa (la pagina chiede 0x0 quando è vuota) e segue il logo quando lo sposti.
 - **Regola:** niente più tentativi di trasparenza con WebView2 su Windows; quello che deve essere trasparente si disegna in nativo.
+
+### Ascolto dal PC: la domanda dopo "Eccomi, Capo" e il logo che mostra cosa fa (23/11/2026, notte)
+
+Alessio: dopo "Eccomi, Capo" spesso Kestra non rispondeva alla domanda, e non si capiva se stava ascoltando.
+- **Causa:** la finestra per fare la domanda senza ripetere il nome (8 s) si controllava quando finiva la trascrizione. Con Whisper sul processore una domanda iniziata in tempo arrivava spesso dopo la scadenza e veniva scartata in silenzio.
+- **Ora (`desktop/kestra_ascolto.py`):** conta l'inizio della frase, la finestra è di 10 s, e nel registro di Kestra Desktop compaiono "ti sento per 10 secondi", "non ho capito la frase, ripeti pure" e "nessuna risposta dal server".
+- **Logo dell'HUD:** l'ascolto scrive lo stato in `desktop/hud_state.json` (`jarvis_desktop.hud_state`), il logo nativo lo legge 6 volte al secondo. A riposo: anelli lenti, cerchio viola. Ti ascolta: cerchio verde che pulsa e onde verdi che si allargano. Sta pensando: anelli veloci e arco viola che gira. Sta parlando: barre del suono verdi e lilla attorno al simbolo.

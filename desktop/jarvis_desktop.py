@@ -1383,6 +1383,19 @@ def bg_log(msg: str) -> None:
         pass
 
 
+HUD_STATE = DIR / "hud_state.json"
+
+
+def hud_state(s: str) -> None:
+    """Stato dell'ascolto per il logo dell'HUD (kestra_hud.py lo legge): WAITING, LISTENING, THINKING, SPEAKING."""
+    try:
+        tmp = HUD_STATE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"s": s, "at": time.time()}), encoding="utf-8")
+        os.replace(tmp, HUD_STATE)
+    except Exception:
+        pass
+
+
 def manage_listener(listener, cfg: dict):
     """Accende o spegne l'ascolto dal microfono secondo la casella nella finestra (config "listen")."""
     want = bool(cfg.get("listen")) and bool(cfg.get("server_url")) and bool(cfg.get("server_token"))
@@ -1404,7 +1417,7 @@ def manage_listener(listener, cfg: dict):
                 return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}, timeout=60)
 
             listener = kestra_ascolto.Listener(
-                send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log,
+                send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
             )
             listener.start()

@@ -18,3 +18,5 @@ desktop/config.local.json
 desktop/jarvis_bg.log
 desktop/hud.log
 desktop/jarvis_bg.version
+desktop/hud_state.json
+desktop/hud_state.tmp
