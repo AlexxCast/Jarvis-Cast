@@ -1607,11 +1607,10 @@ function renderAdaptiveWorkspace(ws) {
 
 function viewOggi() {
   const s = store.state, t = s.today, d = s.diary;
-  const subBar = h('div', { class: 'row wrap', style: 'gap:6px' },
+  const subBar = h('div', { class: 'subtabs' },
     [['diario', '📋 Diario Oggi'], ['cucina', '🍳 Cucina & Dispensa'], ['attivita', '⏰ Attività & Timer']].map(([id, label]) =>
       h('button', {
         class: 'btn' + ((store.oggiSub || 'diario') === id ? ' primary' : ''),
-        style: 'flex:1;min-height:36px;padding:6px 10px;font-size:.84rem',
         onclick: () => { store.oggiSub = id; render(); },
       }, label)));
   if (store.oggiSub === 'cucina') return [subBar, ...viewCucina()];
@@ -2036,7 +2035,7 @@ function viewProgetto(id) {
 const SUBS = [['storico', 'Storico'], ['mente', 'Mente'], ['dispositivi', 'Dispositivi'], ['memoria', 'Memoria'], ['modelli', 'Modelli'], ['profilo', 'Profilo'], ['impostazioni', 'Impostazioni']];
 
 function viewAltro() {
-  const bar = h('div', { class: 'row wrap' }, SUBS.map(([id, label]) => h('button', { class: 'btn' + (store.sub === id ? ' primary' : ''), 'aria-pressed': String(store.sub === id), onclick: () => go('altro', id) }, label)));
+  const bar = h('div', { class: 'subtabs' }, SUBS.map(([id, label]) => h('button', { class: 'btn' + (store.sub === id ? ' primary' : ''), 'aria-pressed': String(store.sub === id), onclick: () => go('altro', id) }, label)));
   const body = { storico: viewStorico, mente: viewMente, dispositivi: viewDispositivi, memoria: viewMemoria, modelli: viewModelli, profilo: viewProfilo, impostazioni: viewImpostazioni }[store.sub]();
   return [bar, ...body];
 }
