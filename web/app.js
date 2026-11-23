@@ -29,7 +29,7 @@ const store = {
   memory: null, models: null, inbox: [], openJob: null, error: '', chatOpen: false,
   voice: (nativeJson('getConfig') || {}).status || 'OFF', speakingUntil: 0,
   webSpeak: (() => { try { return localStorage.getItem('kestra_web_speak') !== '0'; } catch { return true; } })(),
-  hudPos: {}, hudMin: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true, video: false, analysis: false },
+  hudPos: {}, hudMin: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true, video: false, analysis: false, topo: false },
   localVideo: null, localAnalysis: null, localVisual: null, hudSwept: false, hudZ: 20,
 };
 
@@ -99,7 +99,7 @@ function syncCompact() {
   orb.el.classList.toggle('compact', store.chatOpen && !orb.focused);
 }
 // Toccare un ramo lo apre (zoom); toccarlo di nuovo, o toccare altrove, torna alla vista intera.
-orb.onPick((id) => { orb.focus(id && id !== orb.focused ? id : null); syncCompact(); });
+orb.onPick((id) => { orb.focus(id && id !== orb.focused ? id : null); syncCompact(); if (store.hudOpen.topo && !store.chatOpen) render(); });
 /** Tiene la sfera in "sto parlando" per la durata stimata della risposta. */
 function markSpeaking(text) {
   store.speakingUntil = Date.now() + Math.min(20000, 900 + String(text || '').length * 60);
@@ -1144,6 +1144,61 @@ function renderHudAnalysisWindow() {
   });
 }
 
+/** Finestra FUI Topologia & Ispettore Rami della Sfera 3D: cliccando un ramo fa zoom sulla sfera in tempo reale. */
+function renderHudTopoWindow() {
+  const list = (store.graph || []).filter(b => (b.children || []).length || b.kind !== 'core');
+  const focusedId = orb.focused;
+  const focused = focusedId ? list.find(b => b.id === focusedId) : null;
+  const totalLeaves = list.reduce((n, b) => n + (b.children?.length || 0), 0);
+  const lvl = focused ? (Number.isFinite(focused.level) ? focused.level.toFixed(2) : '0.60') : '0.00';
+
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+    h('div', { class: 'fui-brackets fui-insp' },
+      h('div', { class: 'row small', style: 'justify-content:space-between;border-bottom:1px solid rgba(57,255,20,.18);padding-bottom:4px;margin-bottom:4px' },
+        h('b', { class: 'num', style: 'color:var(--accent);letter-spacing:.06em' }, focused ? focused.label.toUpperCase() : 'KESTRA // CORE'),
+        h('span', { class: 'tag ' + (focused?.auto ? 'warn' : 'ok') }, focused ? (focused.auto ? 'AUTO' : 'ATTIVO') : 'PARENT')),
+      h('div', { class: 'fui-kv' }, h('span', { class: 'muted' }, 'GUSCIO'), h('span', { class: 'num' }, lvl)),
+      h('div', { class: 'fui-kv' }, h('span', { class: 'muted' }, 'NODI'), h('span', { class: 'num' }, focused ? `${focused.children?.length || 0} FOGLIE` : `${list.length} RAMI · ${totalLeaves} FOGLIE`)),
+      h('div', { class: 'fui-kv' }, h('span', { class: 'muted' }, 'PISTA'), h('span', { class: 'num' }, focused ? 'PCB 3D' : 'RADIALE'))),
+    list.length ? h('div', { class: 'fui-topo-list' },
+      list.map(b => {
+        const isFoc = b.id === focusedId;
+        const isAuto = !!(b.auto || b.kind === 'flow');
+        const cnt = b.children?.length || 0;
+        return h('button', {
+          type: 'button',
+          class: 'fui-topo-row' + (isFoc ? ' active' : ''),
+          onclick: () => {
+            const next = isFoc ? null : b.id;
+            orb.focus(next);
+            if (next) orb.highlight([next]);
+            syncCompact();
+            render();
+          },
+        },
+        h('span', { class: 'clip' }, `${isAuto ? '◎' : '◉'} ${String(b.label || b.id).toUpperCase()}`),
+        h('span', { class: 'num fui-topo-meta' + (isAuto ? ' auto' : '') }, isAuto ? `AUTO · ${cnt}` : String(cnt)));
+      })) : h('div', { class: 'muted small' }, 'Nessun ramo caricato.'),
+    h('div', { class: 'fui-dormant-bar' },
+      h('span', {}, `◌ SYNC.D1: ${store.offline ? 'CACHE' : 'OK'}`),
+      h('span', {}, '◌ HEARTBEAT: 90s')),
+    focused ? h('button', {
+      type: 'button',
+      class: 'btn',
+      style: 'min-height:28px;padding:3px 10px;font-size:.74rem;font-family:var(--mono);letter-spacing:.08em',
+      onclick: () => { orb.focus(null); syncCompact(); render(); },
+    }, '[ VISTA INTERA ]') : null);
+
+  return createHudWindow({
+    id: 'hud-topo',
+    title: '🕸️ Topologia & Rami Sfera',
+    badge: focused ? 'ZOOM' : `${list.length} rami`,
+    wing: 'right',
+    body,
+    onClose: () => { store.hudOpen.topo = false; render(); },
+  });
+}
+
 // Scorciatoia da tastiera su PC: Esc pulisce o ripristina le finestre HUD.
 if (!window.__kestraHudKeys) {
   window.__kestraHudKeys = true;
@@ -1221,6 +1276,10 @@ function renderHudStage(lastReply, caption) {
     if (store.hudOpen.analysis) {
       rightWins.push(renderHudAnalysisWindow());
     }
+    // 4d. Finestra FUI Topologia & Ispettore Rami della Sfera 3D
+    if (store.hudOpen.topo) {
+      rightWins.push(renderHudTopoWindow());
+    }
     // 5. Grafica / Visual in sovraimpressione (isolata sul dispositivo esatto in cui è stata fatta la richiesta)
     const activeVisualOwner = store.localVisual ? { visual: store.localVisual } : lastReply;
     const visNode = activeVisualOwner?.visual && store.hudOpen.visual ? visualOf(activeVisualOwner) : null;
@@ -1285,7 +1344,7 @@ function renderHudStage(lastReply, caption) {
   }
 
   const totalOpenWins = leftWins.length + rightWins.length;
-  const hasAnyRestorable = userLive.length > 0 || !!s?.cooking || !!(store.localVisual || lastReply?.visual) || store.hudOpen.diet || store.hudOpen.sport || store.hudOpen.video || store.hudOpen.analysis || store.hudOpen.devices || pinnedWidgets.length > 0;
+  const hasAnyRestorable = userLive.length > 0 || !!s?.cooking || !!(store.localVisual || lastReply?.visual) || store.hudOpen.diet || store.hudOpen.sport || store.hudOpen.video || store.hudOpen.analysis || store.hudOpen.topo || store.hudOpen.devices || pinnedWidgets.length > 0;
 
   // Dock rapido olografico sopra la sfera: pillole interattive per aprire/chiudere finestre al volo o spazzare via tutto.
   const dock = t ? h('div', { class: 'hud-dock', role: 'toolbar', 'aria-label': 'Controlli rapidi HUD' },
@@ -1313,6 +1372,12 @@ function renderHudStage(lastReply, caption) {
       title: 'Apri/chiudi Finestra Analisi 360° & Ponte Claude',
       onclick: () => { store.hudSwept = false; store.hudOpen.analysis = !store.hudOpen.analysis; delete store.hudMin['hud-analysis']; render(); },
     }, '📈 Analisi'),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.topo && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi Topologia & Rami della Sfera 3D',
+      onclick: () => { store.hudSwept = false; store.hudOpen.topo = !store.hudOpen.topo; delete store.hudMin['hud-topo']; render(); },
+    }, '🕸️ Rami'),
     sysLive.length ? h('button', {
       type: 'button',
       class: 'hud-pill' + (store.hudOpen.devices && !store.hudSwept ? ' active' : ''),
@@ -1369,7 +1434,12 @@ function renderHudStage(lastReply, caption) {
   codeBanner(),
   h('div', { class: 'hud-workspace' },
     leftWins.length ? h('div', { class: 'hud-wing left' }, leftWins) : null,
-    h('div', { class: 'hud-core' }, orb.el, caption),
+    h('div', { class: 'hud-core fui-core-frame' },
+      h('div', { class: 'fui-corner-bar top', 'aria-hidden': 'true' },
+        h('span', {}, `SYS // ${store.offline ? 'CACHE' : 'ONLINE'}`),
+        h('span', {}, `CH:${store.deviceKind.toUpperCase()}`)),
+      orb.el,
+      caption),
     rightWins.length ? h('div', { class: 'hud-wing right' }, rightWins) : null));
 }
 

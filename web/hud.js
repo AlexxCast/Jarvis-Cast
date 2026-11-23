@@ -1,7 +1,6 @@
-// HUD di Kestra sul PC (finestra trasparente sempre sopra, aperta da desktop/kestra_hud.py).
+// HUD FUI di Kestra sul PC (finestra trasparente sempre sopra, spostabile ovunque sullo schermo, aperta da desktop/kestra_hud.py).
 // Riceve dal server le "finestrelle" (risposte con testo, fonti, grafici, immagini), i video e la musica
-// chiesti dal PC, e li mostra senza coprire il lavoro: le finestrelle spariscono da sole, la musica
-// resta in un mini-lettore.
+// chiesti dal PC, e li mostra in vetro trasparente senza coprire il lavoro.
 
 import { renderVisual, VISUAL_CSS } from './visual.js';
 
@@ -12,7 +11,7 @@ const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
 const device = new URLSearchParams(location.hash.slice(1)).get('d') || 'pc';
 const $ = (id) => document.getElementById(id);
 const cards = $('cards');
-// Il logo è lo stesso del telefono (overlay.html: simbolo di Kestra con gli anelli che girano a scatti), vivo sulla rete vera.
+// Il nucleo è lo stesso dell'overlay mobile (#hud=1): simbolo di Kestra + celle curve + goniometro FUI in trasparenza.
 $('core').src = '/overlay.html#t=' + encodeURIComponent(token) + '&hud=1';
 const coreState = (s) => { try { $('core').contentWindow.overlay?.state(s); } catch { /* non ancora caricato */ } };
 const api = (method, path, body) => fetch('/api' + path, {
@@ -30,34 +29,79 @@ const el = (tag, attrs = {}, ...kids) => {
   return n;
 };
 
-/** Il programma del PC ridimensiona la finestra in pixel logici CSS (pywebview applica da solo lo zoom DPI di Windows). */
+/** Passa dimensione CSS e devicePixelRatio reale al processo Python per ancorare l'HUD senza tagli a qualsiasi DPI. */
 function fit() {
   requestAnimationFrame(() => {
     const r = $('wrap').getBoundingClientRect();
     const wide = cards.children.length || !$('player').classList.contains('hidden') || !$('ask').classList.contains('hidden');
-    const cssW = wide ? 420 : 96;
-    const cssH = Math.max(96, Math.ceil(r.height) + 6);
-    window.pywebview?.api?.fit?.(cssW, cssH);
+    const cssW = wide ? 424 : 102;
+    const cssH = Math.max(102, Math.ceil(r.height) + 4);
+    const dpr = window.devicePixelRatio || 1;
+    window.pywebview?.api?.fit?.(cssW, cssH, dpr);
   });
 }
+
+// Trascinamento fluido dell'HUD su tutto lo schermo (dal nucleo #orb, dalla testata delle schede o dal mini-player)
+let dragCandidate = null;
+let suppressClickUntil = 0;
+
+function attachDragHandle(handle) {
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('.x, .pbar button, a, input')) return;
+    dragCandidate = { x: e.screenX, y: e.screenY, active: false };
+  });
+}
+window.addEventListener('pointermove', (e) => {
+  if (!dragCandidate || dragCandidate.active) return;
+  if (Math.hypot(e.screenX - dragCandidate.x, e.screenY - dragCandidate.y) > 4) {
+    dragCandidate.active = true;
+    suppressClickUntil = Date.now() + 500;
+    document.body.classList.add('dragging');
+    window.pywebview?.api?.start_drag?.();
+  }
+});
+const clearDrag = () => {
+  if (dragCandidate?.active) suppressClickUntil = Date.now() + 260;
+  dragCandidate = null;
+  document.body.classList.remove('dragging');
+};
+window.addEventListener('pointerup', clearDrag);
+window.addEventListener('pointercancel', clearDrag);
+window.addEventListener('blur', clearDrag);
+
+attachDragHandle($('orb'));
+attachDragHandle($('player').querySelector('.pbar'));
 
 const openLink = (url) => (window.pywebview?.api?.open ? window.pywebview.api.open(url) : window.open(url, '_blank', 'noopener'));
 const embed = (id, extra = '') => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0&enablejsapi=1${extra}`;
 
-function closeCard(c) { c.classList.add('out'); setTimeout(() => { c.remove(); fit(); }, 300); }
+let cardSeq = 0;
+function closeCard(c) { c.classList.add('out'); setTimeout(() => { c.remove(); fit(); }, 280); }
 
 function addCard({ title, text, visual, sources, videoId, seconds = 25 }) {
   while (cards.children.length >= 3) cards.firstChild.remove();
   let timer = 0;
-  const c = el('div', { class: 'card new', onmouseenter: () => clearTimeout(timer), onmouseleave: () => { if (!videoId) timer = setTimeout(() => closeCard(c), 8000); } },
-    el('div', { class: 'head' }, el('span', { class: 'title' }, title || 'Kestra'), el('button', { class: 'x', type: 'button', title: 'Chiudi', onclick: () => closeCard(c) }, '✕')),
-    text ? el('div', { class: 'text' }, text) : null,
-    visual ? el('div', { class: 'vis' }, renderVisual(visual)) : null,
-    videoId ? el('iframe', { src: embed(videoId), allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: 'true' }) : null,
-    sources?.length ? el('div', { class: 'src' }, sources.map(s => el('a', { href: s.url, title: s.url, onclick: (e) => { e.preventDefault(); openLink(s.url); } }, s.title || s.url))) : null);
+  const ttlSec = Math.max(8, Math.min(120, seconds));
+  const hexTag = videoId ? 'VID' : (visual ? 'VIS' : '0x' + ((++cardSeq) % 256).toString(16).toUpperCase().padStart(2, '0'));
+  const head = el('div', { class: 'head', title: 'Trascina per spostare Kestra HUD' },
+    el('span', { class: 'title' }, title || 'Kestra'),
+    el('span', { class: 'fui-tag' }, hexTag),
+    el('button', { class: 'x', type: 'button', title: 'Chiudi', onclick: () => closeCard(c) }, '✕'));
+  attachDragHandle(head);
+  const c = el('div', {
+    class: 'card new',
+    onmouseenter: () => clearTimeout(timer),
+    onmouseleave: () => { if (!videoId) timer = setTimeout(() => closeCard(c), 8000); },
+  },
+  head,
+  text ? el('div', { class: 'text' }, text) : null,
+  visual ? el('div', { class: 'vis' }, renderVisual(visual)) : null,
+  videoId ? el('iframe', { src: embed(videoId), allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: 'true' }) : null,
+  sources?.length ? el('div', { class: 'src' }, sources.map(s => el('a', { href: s.url, title: s.url, onclick: (e) => { e.preventDefault(); openLink(s.url); } }, s.title || s.url))) : null,
+  !videoId ? el('div', { class: 'fui-ttl', style: `--ttl:${ttlSec}s` }, el('i')) : null);
   cards.append(c);
   // I video restano finché non li chiudi; le risposte spariscono da sole (si fermano col mouse sopra).
-  if (!videoId) timer = setTimeout(() => closeCard(c), Math.max(8, Math.min(120, seconds)) * 1000);
+  if (!videoId) timer = setTimeout(() => closeCard(c), ttlSec * 1000);
   fit();
 }
 
@@ -110,9 +154,12 @@ async function poll() {
 }
 poll();
 
-// Chiedere a Kestra scrivendo: clic sul logo (o Ctrl+Spazio dal programma del PC).
+// Chiedere a Kestra scrivendo: clic sul logo (senza trascinare) o Ctrl+Spazio dal programma del PC.
 const toggleAsk = (show) => { $('ask').classList.toggle('hidden', show === undefined ? undefined : !show); if (!$('ask').classList.contains('hidden')) $('q').focus(); fit(); };
-$('orb').onclick = () => toggleAsk();
+$('orb').onclick = (e) => {
+  if (Date.now() < suppressClickUntil) { e.preventDefault(); return; }
+  toggleAsk();
+};
 $('ask').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('q').value.trim();
@@ -124,6 +171,17 @@ $('ask').onsubmit = async (e) => {
   finally { $('orb').classList.remove('busy'); coreState('WAITING'); }
 };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggleAsk(false); [...cards.children].forEach(closeCard); } });
-window.hud = { ask: () => toggleAsk(true), state: (s) => { coreState(s); $('orb').classList.toggle('busy', s === 'THINKING'); $('orb').classList.toggle('speaking', s === 'SPEAKING'); } };
-window.addEventListener('pywebviewready', fit);
+window.hud = {
+  ask: () => toggleAsk(true),
+  state: (s) => { coreState(s); $('orb').classList.toggle('busy', s === 'THINKING'); $('orb').classList.toggle('speaking', s === 'SPEAKING'); },
+  setSide: (side) => { document.body.classList.toggle('left-side', side === 'left'); },
+  dragDone: () => { suppressClickUntil = Date.now() + 320; document.body.classList.remove('dragging'); fit(); },
+};
+window.addEventListener('pywebviewready', async () => {
+  try {
+    const side = await window.pywebview?.api?.get_side?.();
+    if (side) document.body.classList.toggle('left-side', side === 'left');
+  } catch {}
+  fit();
+});
 fit();

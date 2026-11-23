@@ -225,13 +225,14 @@ nav.tabs { border-top-color: rgba(57,255,20,.18); }
   --text: #e9f7ec; --muted: #8fd6a6; --primary: #a855f7; --accent: #39ff14; --error: #ff4fd8; --warn: #d8b4fe;
   --mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas, 'Roboto Mono', 'Courier New', monospace;
   --cut: 12px; --cut-s: 8px;
-  /* Sfondo: nero, una griglia verde appena visibile e due bagliori (viola in alto, verde in basso). Fisso: l'umore non lo tocca. */
+  /* Sfondo: nero, micro-perforazioni FUI, griglia verde appena visibile e due bagliori (viola in alto, verde in basso). Fisso: l'umore non lo tocca. */
   --bg-art:
     radial-gradient(90% 55% at 0% 0%, rgba(168,85,247,.22), transparent 62%),
     radial-gradient(80% 50% at 100% 100%, rgba(57,255,20,.10), transparent 60%),
     radial-gradient(70% 45% at 100% 8%, rgba(120,40,200,.14), transparent 65%),
-    linear-gradient(rgba(57,255,20,.035) 1px, transparent 1px) 0 0 / 100% 28px,
-    linear-gradient(90deg, rgba(57,255,20,.035) 1px, transparent 1px) 0 0 / 28px 100%;
+    radial-gradient(circle, rgba(143,214,166,.16) .65px, transparent .65px) 0 0 / 14px 14px,
+    linear-gradient(rgba(57,255,20,.038) 1px, transparent 1px) 0 0 / 100% 56px,
+    linear-gradient(90deg, rgba(57,255,20,.038) 1px, transparent 1px) 0 0 / 56px 100%;
 }
 html, body { background: var(--bg-art), var(--bg); background-attachment: fixed; }
 /* scanline su tutto lo schermo, leggerissime, non prendono i tocchi */
@@ -380,3 +381,130 @@ nav.tabs button[aria-current="page"]::before { content: ''; position: absolute; 
 .live-sub { border-radius: 0; font-family: var(--mono); font-size: .88rem; }
 
 @media (prefers-reduced-motion: reduce) { .brand-title, .hud-win { animation: none; } }
+
+/* ── Fusione FUI / HUD Tecnica (hairline brackets, telemetria sub-pixel, vetro stratificato e topologia rami) ── */
+.hud-win {
+  background:
+    linear-gradient(225deg, transparent 8.1px, var(--neon) 8.1px 9.6px, transparent 9.6px) top right / var(--cut) var(--cut) no-repeat,
+    linear-gradient(45deg, transparent 8.1px, var(--viola) 8.1px 9.6px, transparent 9.6px) bottom left / var(--cut) var(--cut) no-repeat,
+    linear-gradient(180deg, rgba(57,255,20,.045), transparent 42%),
+    rgba(5, 9, 7, .74);
+  backdrop-filter: blur(12px);
+}
+.hud-win:hover {
+  background:
+    linear-gradient(225deg, transparent 8.1px, var(--neon) 8.1px 9.6px, transparent 9.6px) top right / var(--cut) var(--cut) no-repeat,
+    linear-gradient(45deg, transparent 8.1px, var(--viola) 8.1px 9.6px, transparent 9.6px) bottom left / var(--cut) var(--cut) no-repeat,
+    linear-gradient(180deg, rgba(57,255,20,.055), transparent 42%),
+    rgba(5, 10, 8, .9);
+}
+.fui-core-frame {
+  position: relative;
+  border: 1px solid rgba(168, 85, 247, .16);
+  background: radial-gradient(60% 60% at 50% 50%, rgba(57, 255, 20, .03), transparent 75%);
+}
+.fui-core-frame::before,
+.fui-core-frame::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 9px;
+  border-top: 1px solid rgba(57, 255, 20, .42);
+  border-bottom: 1px solid rgba(57, 255, 20, .42);
+  pointer-events: none;
+}
+.fui-core-frame::before { left: 0; border-left: 1px solid rgba(57, 255, 20, .42); }
+.fui-core-frame::after  { right: 0; border-right: 1px solid rgba(57, 255, 20, .42); }
+.fui-corner-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 12px 0;
+  font: 10px/1.2 var(--mono);
+  letter-spacing: .12em;
+  color: rgba(143, 214, 166, .58);
+  pointer-events: none;
+  user-select: none;
+  transition: opacity .22s ease;
+}
+.hud-stage.has-wins .fui-corner-bar { opacity: .4; }
+
+/* Hairline brackets [ ] per moduli cartesiani e ispettore */
+.fui-brackets, .stat, .hud-metric-box {
+  position: relative;
+}
+.fui-brackets::before, .fui-brackets::after,
+.hud-metric-box::before, .hud-metric-box::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 5px;
+  border-top: 1px solid rgba(57, 255, 20, .48);
+  border-bottom: 1px solid rgba(57, 255, 20, .48);
+  pointer-events: none;
+}
+.fui-brackets::before, .hud-metric-box::before { left: 0; border-left: 1px solid rgba(57, 255, 20, .48); }
+.fui-brackets::after,  .hud-metric-box::after  { right: 0; border-right: 1px solid rgba(57, 255, 20, .48); }
+
+.fui-insp {
+  padding: 7px 10px;
+  background: rgba(0, 0, 0, .52);
+  border-top: 1px solid rgba(168, 85, 247, .24);
+  border-bottom: 1px solid rgba(168, 85, 247, .24);
+  font-family: var(--mono);
+  font-size: .75rem;
+}
+.fui-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1.5px 0;
+  font-size: .74rem;
+}
+.fui-topo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: var(--mono);
+}
+.fui-topo-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  background: rgba(0, 0, 0, .45);
+  border: 1px solid rgba(168, 85, 247, .22);
+  border-left: 2px solid rgba(168, 85, 247, .55);
+  color: var(--text);
+  font-size: .75rem;
+  letter-spacing: .05em;
+  cursor: pointer;
+  text-align: left;
+  transition: background .14s, border-color .14s, color .14s;
+}
+.fui-topo-row:hover {
+  background: rgba(168, 85, 247, .16);
+  border-color: rgba(57, 255, 20, .45);
+  border-left-color: var(--neon);
+}
+.fui-topo-row.active {
+  background: rgba(57, 255, 20, .14);
+  border-color: var(--neon);
+  border-left-color: var(--neon);
+  color: #fff;
+  box-shadow: inset 0 0 12px rgba(57, 255, 20, .12);
+}
+.fui-topo-meta { color: var(--muted); font-size: .7rem; flex: none; }
+.fui-topo-meta.auto { color: var(--lilla); }
+.fui-dormant-bar {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 4px 0;
+  border-top: 1px dashed rgba(168, 85, 247, .25);
+  font: 10.5px/1.2 var(--mono);
+  letter-spacing: .05em;
+  color: var(--muted);
+  opacity: .52;
+}
