@@ -27,47 +27,38 @@ export const PROVIDERS = {
 };
 
 export const DEFAULT_MODELS = [
-  // Aggiornato il 18/11/2026 dai cataloghi ufficiali (Gemini, Groq, Cerebras, NVIDIA, OpenRouter).
+  // Aggiornato il 23/11/2026: rimossi modelli ritirati/non-free e ribilanciati i prio per tenere i "lite" dietro ai completi.
   // Se un provider ritira un modello risponde 404: il router lo mette in pausa per 24 ore e passa al successivo.
 
   // --- Google Gemini (gratuiti, finestra 1M, visione e ragionamento) ---
   { provider: 'gemini', model: 'gemini-flash-latest',      tiers: ['fast', 'smart', 'vision'], ctx: 1000000, rpm: 10, rpd: 250,  tpm: 250000, free: true, prio: 10, q: 8 },
   { provider: 'gemini', model: 'gemini-3.8-flash',         tiers: ['fast', 'smart', 'vision'], ctx: 1000000, rpm: 10, rpd: 250,  tpm: 250000, free: true, prio: 11, q: 8 },
-  { provider: 'gemini', model: 'gemini-flash-lite-latest', tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 12, q: 4 },
-  { provider: 'gemini', model: 'gemini-3.6-flash',         tiers: ['fast', 'smart', 'vision'], ctx: 1000000, rpm: 10, rpd: 250,  tpm: 250000, free: true, prio: 13, q: 7 },
+  { provider: 'gemini', model: 'gemini-3.6-flash',         tiers: ['fast', 'smart', 'vision'], ctx: 1000000, rpm: 10, rpd: 250,  tpm: 250000, free: true, prio: 12, q: 7 },
   { provider: 'gemini', model: 'gemini-3.1-pro-preview',   tiers: ['smart', 'vision'],         ctx: 1000000, rpm: 5,  rpd: 50,   tpm: 250000, free: true, prio: 14, q: 9 },
-  { provider: 'gemini', model: 'gemini-3.5-flash-lite',    tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 15, q: 4 },
-  { provider: 'gemini', model: 'gemini-2.5-pro',           tiers: ['smart', 'vision'],         ctx: 1000000, rpm: 5,  rpd: 100,  tpm: 250000, free: true, prio: 16, q: 7 },
-  { provider: 'gemini', model: 'gemini-2.5-flash',         tiers: ['fast', 'smart', 'vision'], ctx: 1000000, rpm: 10, rpd: 250,  tpm: 250000, free: true, prio: 17, q: 6 },
-  { provider: 'gemini', model: 'gemini-3.1-flash-lite',    tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 18, q: 3 },
-
-  // --- Groq (velocissimi, gratuiti) ---
-  { provider: 'groq', model: 'qwen/qwen3.8-27b',           tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 500000, free: true, prio: 20, q: 7 },
-  { provider: 'groq', model: 'llama-3.3-70b-versatile',    tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 12000, tpd: 100000, free: true, prio: 21, q: 4 },
-  { provider: 'groq', model: 'openai/gpt-oss-120b',        tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 7500,  tpd: 200000, free: true, prio: 22, q: 6 },
-  { provider: 'groq', model: 'minimaxai/minimax-m2.7',     tiers: ['smart'],         ctx: 196608, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 200000, free: true, prio: 23, q: 7 },
-  { provider: 'groq', model: 'openai/gpt-oss-20b',         tiers: ['fast'],          ctx: 131072, rpm: 30, rpd: 2000, tpm: 7500,  tpd: 300000, free: true, prio: 24, q: 3 },
-  { provider: 'groq', model: 'meta-models/muse-spark-open', tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000, tpd: 200000, free: true, prio: 25, q: 6 },
-  { provider: 'groq', model: 'llama-3.1-8b-instant',       tiers: ['fast'],          ctx: 131072, rpm: 30, rpd: 14400, tpm: 6000, tpd: 500000, free: true, prio: 28, q: 2 },
+  { provider: 'gemini', model: 'gemini-flash-lite-latest', tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 26, q: 4 },
+  { provider: 'gemini', model: 'gemini-3.5-flash-lite',    tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 27, q: 4 },
+  { provider: 'gemini', model: 'gemini-3.1-flash-lite',    tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 28, q: 3 },
 
   // --- Cerebras (ultra-veloci, gratuiti, 1M token al giorno) ---
-  { provider: 'cerebras', model: 'gpt-oss-120b',  tiers: ['fast', 'smart'], ctx: 64000, rpm: 30, rpd: 14400, tpm: 60000, tpd: 1000000, free: true, prio: 30, q: 6 },
+  { provider: 'cerebras', model: 'gpt-oss-120b',  tiers: ['fast', 'smart'], ctx: 64000, rpm: 30, rpd: 14400, tpm: 60000, tpd: 1000000, free: true, prio: 16, q: 6 },
+
+  // --- Groq (velocissimi, gratuiti) ---
+  { provider: 'groq', model: 'openai/gpt-oss-120b',         tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 7500,  tpd: 200000, free: true, prio: 18, q: 6 },
+  { provider: 'groq', model: 'qwen/qwen3.8-27b',            tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 500000, free: true, prio: 20, q: 7 },
+  { provider: 'groq', model: 'meta-models/muse-spark-open', tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 200000, free: true, prio: 22, q: 6 },
+  { provider: 'groq', model: 'openai/gpt-oss-20b',          tiers: ['fast'],          ctx: 131072, rpm: 30, rpd: 2000, tpm: 7500,  tpd: 300000, free: true, prio: 29, q: 3 },
+
   { provider: 'cerebras', model: 'qwen-3.8-27b',  tiers: ['fast', 'smart'], ctx: 64000, rpm: 30, rpd: 14400, tpm: 60000, tpd: 1000000, free: true, prio: 31, q: 7 },
 
-  // --- SambaNova Cloud (crediti gratuiti) ---
-  { provider: 'sambanova', model: 'Meta-Llama-3.3-70B-Instruct', tiers: ['fast', 'smart'], ctx: 128000, rpm: 30, free: true, prio: 39, q: 4 },
+  // --- SambaNova Cloud (richiede metodo di pagamento su account attuale) ---
+  { provider: 'sambanova', model: 'Meta-Llama-3.3-70B-Instruct', tiers: ['fast', 'smart'], ctx: 128000, rpm: 30, free: false, prio: 39, q: 4 },
 
   // --- NVIDIA NIM (gratuito a crediti: i più grandi per i ragionamenti) ---
-  { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b', tiers: ['smart'],         ctx: 1000000, rpm: 40, free: true, prio: 35, q: 7 },
-  { provider: 'nvidia', model: 'z-ai/glm-5.3',                      tiers: ['smart'],         ctx: 128000,  rpm: 40, free: true, prio: 36, q: 9 },
-  { provider: 'nvidia', model: 'nvidia/nemotron-3-super-120b-a12b', tiers: ['fast', 'smart'], ctx: 256000,  rpm: 40, free: true, prio: 40, q: 5 },
-  { provider: 'nvidia', model: 'openai/gpt-oss-20b',                tiers: ['fast'],          ctx: 128000,  rpm: 40, free: true, prio: 44, q: 3 },
+  { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b', tiers: ['smart'], ctx: 1000000, rpm: 40, free: true, prio: 35, q: 7 },
+  { provider: 'nvidia', model: 'openai/gpt-oss-20b',                tiers: ['fast'],  ctx: 128000,  rpm: 40, free: true, prio: 44, q: 3 },
 
-  // Aggiunti il 19/11/2026: i modelli aperti più forti con endpoint gratuito sul catalogo NVIDIA (stessa chiave).
-  // Kimi K3.1 Pro e Kimi K3 pensano a lungo: solo compiti in background (tier "deep").
+  // Kimi K3.1 Pro pensa a lungo: solo compiti in background (tier "deep").
   { provider: 'nvidia', model: 'moonshotai/kimi-k3.1-pro',               tiers: ['deep'],             ctx: 1000000, rpm: 40, rpd: 400, free: true, prio: 33, q: 10, added: 20261119 },
-  { provider: 'nvidia', model: 'moonshotai/kimi-k3',                     tiers: ['deep'],             ctx: 1000000, rpm: 40, rpd: 400, free: true, prio: 34, q: 9,  added: 20261119 },
-  { provider: 'nvidia', model: 'deepseek-ai/deepseek-v4.1-flash',        tiers: ['fast', 'smart'],    ctx: 1000000, rpm: 40, rpd: 1000, free: true, prio: 32, q: 8, added: 20261119 },
   { provider: 'nvidia', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', tiers: ['smart', 'vision'], ctx: 1000000, rpm: 40, free: true, prio: 41, q: 6, added: 20261119 },
 
   // --- OpenRouter Free (50 richieste al giorno in tutto senza credito) ---
@@ -90,7 +81,6 @@ export const DEFAULT_MODELS = [
   { provider: 'github', model: 'deepseek/DeepSeek-V3-0324', tiers: ['smart'],                   ctx: 32000, rpm: 10, rpd: 50,  free: true, prio: 74, q: 5 },
 
   // --- Cloudflare Workers AI (riserva: 10.000 neuroni gratis al giorno, circa 20-40 richieste in tutto) ---
-  { provider: 'workersai', model: '@cf/zai-org/glm-5.3',      tiers: ['deep', 'smart'], ctx: 128000, rpm: 10, rpd: 8,  free: true, prio: 65, q: 9, added: 20261119 },
   { provider: 'workersai', model: '@cf/qwen/qwen3.8-27b',     tiers: ['fast', 'smart'], ctx: 128000, rpm: 10, rpd: 15, free: true, prio: 66, q: 7, added: 20261119 },
   { provider: 'workersai', model: '@cf/openai/gpt-oss-120b',  tiers: ['fast', 'smart'], ctx: 128000, rpm: 10, rpd: 15, free: true, prio: 67, q: 6, added: 20261119 },
 

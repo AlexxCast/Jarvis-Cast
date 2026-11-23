@@ -15,7 +15,7 @@ import { WEATHER_WORDS, weatherContext } from './weather.js';
 import * as web from './web.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
-import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES } from './diet.js';
+import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
 import * as memory from './memory.js';
 import * as places from './places.js';
 import * as agenda from './agenda.js';
@@ -83,10 +83,10 @@ export function cleanVisual(a) {
 }
 
 /** Frasi con cui il modello dichiara di aver salvato o cambiato qualcosa. */
-const ACTION_ASK = /\b(aggiungi|segna|segnami|registra|ricordami|ricorda|salva|crea|creami|apri|aprimi|prepara|preparami|organizza|cancella|elimina|togli|sposta|imposta|programma|clicca|seleziona|collegati|configura)\b/i;
+const ACTION_ASK = /\b(aggiungi|segna|segnami|registra|ricordami|ricorda|salva|crea|creami|apri|aprimi|prepara|preparami|organizza|cancella|elimina|togli|sposta|imposta|programma|clicca|seleziona|collegati|configura|correggi|aggiorna|modifica|conta|calcola|cambia|stacch|piegament|trazion|panca|squat|ab\s*roller|sfinimento)\b|\d+\s*[x*]\s*\d+/i;
 
-export const CLAIM_WORDS = /\b(ho|l'ho|li ho|le ho|te l'ho|gliel'ho)\s+(appena\s+|già\s+|subito\s+|anche\s+)?(registrat|aggiunt|aggiornat|salvat|segnat|impostat|annotat|memorizzat|eliminat|cancellat|inserit|creat|modificat|spostat|tolt|rimoss|chius|apert)|\b(chiudo|apro|avvio|cerco|eseguo|seleziono)\s+(?:subito|ora|adesso|immediatamente)\b|\b(apro|avvio|clicco|forzo|lancio|configuro|premo|faccio partire)\b|\bci penso io\b[^!?]{0,40}\b(apr|cerc|avvi|lanci|mett|clicc|prepar|configur)|\b(promemoria|piano|diario|pasto|peso|allenamento|dispensa|ricetta)\s+(è stat[oa]\s+)?(impostat|aggiornat|registrat|salvat|creat|aggiunt)[oa]\b|^\W*(fatto|registrato|aggiornato|salvato|segnato|annotato)\b/i;
-const FAIL_LABELS = { show: 'mostrare la grafica', web_search: 'cercare su internet', read_url: 'leggere la pagina', add_meal: 'registrare il pasto (mancano gli alimenti)', update_meal: 'modificare il pasto (non l\'ho trovato)', delete_meal: 'eliminare il pasto (non l\'ho trovato)', add_weight: 'registrare il peso', add_activity: 'registrare l\'allenamento', add_reminder: 'creare il promemoria (data non valida)', remember: 'salvare il ricordo', call: 'avviare la chiamata (manca il nome)', update_profile: 'aggiornare il profilo', delete_activity: 'eliminare l\'attività (non l\'ho trovata)' };
+export const CLAIM_WORDS = /\b(ho|l'ho|li ho|le ho|te l'ho|gliel'ho)\s+(appena\s+|già\s+|subito\s+|anche\s+)?(registrat|aggiunt|aggiornat|salvat|segnat|impostat|annotat|memorizzat|eliminat|cancellat|inserit|creat|modificat|corrett|spostat|tolt|rimoss|chius|apert)|\b(chiudo|apro|avvio|cerco|eseguo|seleziono)\s+(?:subito|ora|adesso|immediatamente)\b|\b(apro|avvio|clicco|forzo|lancio|configuro|premo|faccio partire)\b|\bci penso io\b[^!?]{0,40}\b(apr|cerc|avvi|lanci|mett|clicc|prepar|configur)|\b(promemoria|piano|diario|pasto|peso|allenamento|dispensa|ricetta)\s+(è stat[oa]\s+)?(impostat|aggiornat|registrat|salvat|creat|aggiunt)[oa]\b|^\W*(fatto|registrato|aggiornato|salvato|segnato|annotato|corretto)\b/i;
+const FAIL_LABELS = { show: 'mostrare la grafica', web_search: 'cercare su internet', read_url: 'leggere la pagina', add_meal: 'registrare il pasto (mancano gli alimenti)', update_meal: 'modificare il pasto (non l\'ho trovato)', delete_meal: 'eliminare il pasto (non l\'ho trovato)', add_weight: 'registrare il peso', add_activity: 'registrare l\'allenamento', update_activity: 'modificare l\'allenamento (non l\'ho trovato)', add_reminder: 'creare il promemoria (data non valida)', remember: 'salvare il ricordo', call: 'avviare la chiamata (manca il nome)', update_profile: 'aggiornare il profilo', delete_activity: 'eliminare l\'attività (non l\'ho trovata)' };
 const failLabel = (t) => FAIL_LABELS[t] || `completare l'operazione "${t}"`;
 const REPAIR_PROMPT = (failed) => `CONTROLLO AUTOMATICO: nella tua risposta ${failed.length ? `queste azioni non erano valide e NON sono state eseguite: ${failed.join(', ')}` : 'dichiari di aver fatto qualcosa ma il campo "actions" è vuoto o incompleto'}. Finora NON è stato salvato nulla. Rimanda SOLO il JSON completo, con in "actions" tutte le azioni corrette e complete (per un pasto: items con name, grams, kcal, protein, carbs, fat; per update/delete: l'id esatto preso dal contesto). Se davvero non c'è nulla da salvare, lascia "actions" vuoto e scrivi una reply che NON dica di aver salvato o fatto qualcosa.`;
 
@@ -95,6 +95,7 @@ export const LATER_RE = /\b(in\s+background|ti\s+avviser[oò]|la\s+avviser[oò]|
 const LATER_SENTENCE_RE = /[^.!?]*\b(in\s+background|ti\s+avviser[oò]|la\s+avviser[oò]|appena\s+(?:sar[aà]\s+)?pront[oa]|avvio\s+(?:subito\s+)?(?:la|il|l')\s*modifica)\b[^.!?]*[.!?]?/gi;
 /** Richieste di cambiare l'app stessa (nuove funzioni, interfaccia): senza Jarvis programmatore non si possono promettere. */
 const FEATURE_RE = /\b(riprogramm\w*|implement\w*|modific\w*\s+(?:al\s+)?codice|codice\s+dell'app|nuova\s+funzion\w*|aggiung\w*\s+(?:una\s+)?funzion\w*|convertitore|interfaccia|pannello|pulsante)\b/i;
+const LOCAL_FILE_ASK_RE = /\b(trovami|trova|cerca|cercami|apri|aprimi)\b[^.?!]{0,45}\b(file|documento|cartella|pdf)\b/i;
 const NOW_PROMPT = 'CONTROLLO AUTOMATICO: hai l\'immagine o il file davanti adesso. Non rimandare e non dire che lo farai in background: fai subito l\'analisi richiesta e metti in "actions" le azioni che servono (es. add_pantry_item per ogni prodotto). Rimanda SOLO il JSON completo.';
 
 /** Annota una miglioria chiesta dall'utente che Kestra non sa ancora fare (lista visibile in Mente). */
@@ -471,14 +472,16 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const activeFocus = jarvisCore.getFocus(db, sessionId, ms);
   const navActive = jarvisCore.getNavMode(db, sessionId, ms);
   const focusLine = jarvisCore.focusPromptLine(db, sessionId, ms);
+  const needDietHistory = HISTORY_DIET_RE.test(userText);
+  const sportOnly = SPORT_WORDS.test(userText) && !/(mangi|pasto|pasti|colazione|pranzo|cena|spuntin|ricett|dispensa|frigo|cucin|spesa|ingredient|grammi|kcal|calori)/i.test(userText);
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
     rules: [projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms)].filter(Boolean).join('\n\n'),
-    blocks: [...(dietOn ? dietContext(diary, today) : []), ...(projCtx ? projCtx.blocks : [])],
-    memories: recalled.entries.slice(0, projCtx ? 8 : 24).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
+    blocks: [...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
+    memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
-      memory.topicsIndex(db, mods.map(m => m.name).slice(0, 30))].filter(Boolean).join('\n').slice(0, 2500),
+      memory.topicsIndex(db, mods.map(m => m.name).slice(0, 30))].filter(Boolean).join('\n').slice(0, 1500),
     agenda: agendaOn ? agenda.agendaContext(db, tz) : '',
     weather: WEATHER_WORDS.test(userText) ? await weatherContext(db, deps.fetchFn, userText) : '',
     // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda.
@@ -579,6 +582,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         noteImprovement(db, userText, nowIso);
         done.applied.push('note_improvement');
         parsed = { ...parsed, reply: `${parsed.reply.replace(LATER_SENTENCE_RE, '').trim()} Per ora non posso farlo da sola: l'ho segnato tra le migliorie richieste.`.trim() };
+      } else if (!proj && LOCAL_FILE_ASK_RE.test(userText)) {
+        // Dal cloud non può cercare file locali su telefono o PC: evita un job destinato a fallire.
+        parsed = { ...parsed, reply: 'Non posso cercare file locali salvati sul telefono o sul PC dal cloud, Capo. Se me lo alleghi qui (o lo metti in un progetto) lo leggo subito.', expectReply: true, actions: [] };
       } else {
         // Lavoro lungo: parte un compito vero in background, così l'avviso a fine lavoro arriva davvero.
         const recent = history.slice(-4).map(h => `${h.role === 'user' ? 'Utente' : 'Kestra'}: ${h.text}`).join('\n');
@@ -587,10 +593,11 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       }
     }
     // Dice di averlo fatto ma nessuna azione è andata a buon fine: una seconda richiesta per avere le azioni vere.
-    const nothing = (d, t = []) => !d.applied.length && !d.device.length && !d.jobs.length && !d.code.length && !(t && t.length);
+    const nothing = (d) => !d.applied.length && !d.device.length && !d.jobs.length && !d.code.length;
     // Le richieste da eseguire sul telefono (chiamate, app) hanno la loro rete di sicurezza più sotto.
     const deviceAsk = !!phone.calleeOf(userText) || (phone.DOING_WORDS.test(userText) && phone.isPhoneTarget(db, userText));
-    if (nothing(done, parsed.topics) && (done.failed.length || parsed.truncated || (CLAIM_WORDS.test(parsed.reply) && !deviceAsk))) {
+    const rawPyDict = !parsed.parsed && /^\s*\{['"]reply['"]\s*:/.test(res.text);
+    if (nothing(done) && (done.failed.length || parsed.truncated || rawPyDict || (CLAIM_WORDS.test(parsed.reply) && !deviceAsk))) {
       logEvent(db, nowIso, 'error', `azione dichiarata ma non eseguita (${done.failed.join(', ') || 'nessuna azione'}): ${parsed.reply.slice(0, 120)}`);
       let fixed = null;
       try {
@@ -601,7 +608,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         fixed = parseReply(again.text);
       } catch { /* resta la risposta onesta qui sotto */ }
       const redo = fixed?.parsed ? applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, project: proj?.project || null }) : null;
-      if (redo && (!nothing(redo, fixed.topics) || !CLAIM_WORDS.test(fixed.reply))) {
+      if (redo && (!nothing(redo) || !CLAIM_WORDS.test(fixed.reply))) {
         parsed = { ...fixed, topics: fixed.topics?.length ? fixed.topics : parsed.topics };
         done = redo;
       }
