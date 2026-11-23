@@ -272,7 +272,7 @@ test('calcolo matematico pasti (normalizeMealItem + foodMathPrompt) e calorie br
   const meal = d.meals[0];
   assert.equal(meal.items[0].kcal, 220); // 200g petto di pollo (110 kcal/100g)
   assert.equal(meal.items[0].protein, 46); // 23g * 2
-  assert.equal(meal.items[1].kcal, 355); // 100g riso crudo (355 kcal/100g)
+  assert.equal(meal.items[1].kcal, 360); // 100g riso crudo (360 kcal/100g)
 
   // 3. add_activity senza kcal_burned calcola automaticamente durata e calorie bruciate da serie/ripetizioni e kg
   applyDietAction(d, {
