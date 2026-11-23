@@ -782,21 +782,13 @@ export function dispatchPcPlayYoutube(db, rawQuery, nowMs = Date.now()) {
   if (!q || /^(?:un\s+video|qualcosa|un\s+film|una\s+musica|musica|video|film(?:\s+su)?)$/i.test(q)) {
     q = /film/i.test(q) ? 'film completo ita' : 'musica rilassante mix';
   }
-  // Con l'HUD acceso sul PC la musica e i video partono nel suo lettore (in sottofondo), non in una finestra di Chrome.
-  const feedTo = hud.pcFeed(db, nowMs);
-  if (feedTo) {
-    hud.push(db, feedTo, { type: hud.MUSIC_RE.test(rawQuery) ? 'music' : 'video', query: q }, nowMs);
-    memory.touchTopics(db, [{ area: 'intrattenimento', topic: q, parent: 'YouTube' }], new Date(nowMs).toISOString());
-    return { reply: `Metto "${q}" nel lettore di Kestra sul PC, Capo.`, device: [], actions: ['pc_action'], touched: ['intrattenimento'], touchedLeaves: [] };
-  }
-  const reg = flows.registerAutoGoal(db, `PC YouTube: ${q}`, nowMs);
-  devices.enqueueCommand(db, 'desktop', { kind: 'play_youtube', target: q }, nowMs);
+  // Musica e video sul PC partono SEMPRE nel lettore di Kestra (HUD), mai in una pagina di YouTube in Chrome.
+  devices.videoToPc(db, q, nowMs, hud.MUSIC_RE.test(rawQuery));
   memory.touchTopics(db, [{ area: 'intrattenimento', topic: q, parent: 'YouTube' }], new Date(nowMs).toISOString());
+  const hudOn = !!hud.pcFeed(db, nowMs);
   return {
-    reply: `Faccio partire "${q}" su YouTube sul PC, signore.`,
-    device: [], actions: ['pc_action'],
-    touched: ['automazioni', 'intrattenimento'],
-    touchedLeaves: reg ? ['f:' + reg.id] : [],
+    reply: hudOn ? `Metto "${q}" nel player di Kestra sul PC, Capo.` : `Metto "${q}" nel player di Kestra sul PC, Capo: compare appena l'HUD di Kestra è acceso.`,
+    device: [], actions: ['pc_action'], touched: ['intrattenimento'], touchedLeaves: [],
   };
 }
 

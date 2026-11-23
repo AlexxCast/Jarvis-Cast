@@ -923,3 +923,10 @@ Alessio: "quando Kestra dice ti preparo la ricerca, finisce la frase e poi non f
 - **Con l'agente del PC:** un compito passo passo apre la ricerca della piattaforma, trova il titolo e apre la pagina della serie. Il goal dice al modello che il titolo può essere storpiato.
 - **Senza agente:** si apre la pagina di ricerca con il titolo corretto.
 - Detto dal microfono del PC senza dire "sul pc", va comunque a quel PC.
+
+### I video partono sempre dentro Kestra (24/11/2026)
+
+- Alessio: "ogni volta che chiedo di far partire un video deve essere dentro Kestra; togli gli automatismi che aprono direttamente le pagine web".
+- **Sul PC:** `devices.enqueueCommand` non mette più in coda comandi che aprirebbero YouTube nel browser (`play_youtube`, `open_url` o `search_web` verso YouTube). Diventano un evento video nell'HUD di Kestra (`devices.videoToPc`). L'HUD è quello acceso o, se è spento, quello del PC scelto, che lo mostra appena si accende. Vale anche quando è il modello a chiederlo.
+- **Automatismi:** quelli imparati che aprivano YouTube (`service` youtube, passi `play_youtube` o link YouTube) non si eseguono più (`flows.isSaneSkill`).
+- **Telefono e web app:** il player di Kestra c'era già. Prime Video e Netflix restano siti esterni: i loro video non si possono incorporare.

@@ -5,6 +5,7 @@
 import { PC_TASK_HINT } from './pc_agent.js';
 import { kvGet, kvSet } from './db.js';
 import * as flows from './flows.js';
+import * as hud from './hud.js';
 
 const DEVICES_KEY = 'devicesRegistry';
 const QUEUE_KEY = 'devicesQueue';
@@ -184,10 +185,36 @@ function resolveTarget(db, targetDevice, nowMs) {
 }
 
 /** Mette in coda un comando per un dispositivo ('desktop', l'id di un PC o 'android') e lo registra nelle Automazioni. */
+/** Un comando che farebbe partire un video in una pagina web (YouTube in Chrome): il video va invece nel player di Kestra. */
+export function videoQueryOf(kind, target) {
+  const t = String(target || '').trim();
+  if (kind === 'play_youtube') return t;
+  if (kind !== 'open_url' && kind !== 'search_web') return null;
+  const id = /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/.exec(t)?.[1];
+  if (id) return `https://youtu.be/${id}`;
+  const q = /youtube\.com\/results\?(?:.*&)?search_query=([^&]+)/.exec(t)?.[1];
+  if (q) { try { return decodeURIComponent(q.replace(/\+/g, ' ')); } catch { return q; } }
+  if (kind === 'search_web' && /\b(?:video|youtube|trailer)\b/i.test(t)) return t.replace(/\b(?:su\s+)?youtube\b/gi, '').trim();
+  return null;
+}
+
+/** Video sul PC: finestrella video dell'HUD di Kestra (quello acceso, o quello del PC scelto quando si accende). */
+export function videoToPc(db, query, nowMs = Date.now(), music = false) {
+  const picked = pickDesktop(db, nowMs);
+  const feedTo = hud.pcFeed(db, nowMs) || (picked !== 'desktop' ? picked : 'pc');
+  return hud.push(db, feedTo, { type: music ? 'music' : 'video', query: String(query || '').slice(0, 200) }, nowMs);
+}
+
 export function enqueueCommand(db, targetDevice, cmd, nowMs = Date.now()) {
   const target = resolveTarget(db, targetDevice, nowMs);
   const kind = String(cmd.kind || 'open_app').slice(0, 30);
   const cmdTarget = String(cmd.target || '').trim().slice(0, 300);
+  // Alessio (24/11): i video partono SEMPRE dentro Kestra, mai pagine web di YouTube aperte sul PC.
+  const vq = target !== 'android' ? videoQueryOf(kind, cmdTarget) : null;
+  if (vq) {
+    const ev = videoToPc(db, vq, nowMs);
+    return { id: `hud-${ev.id}`, targetDevice: target, kind: 'hud_video', target: vq, createdAt: nowMs };
+  }
   if (kind === 'open_app' && (cmdTarget.length < 2 || STOPWORDS_APP.has(cmdTarget.toLowerCase()))) {
     return null;
   }
@@ -281,7 +308,7 @@ export function devicesPrompt(db, nowMs = Date.now()) {
     ? '\nCI SONO PIÙ PC: se il Capo ne nomina uno ("sul portatile", "sul fisso", il nome), metti in pc_action device: "<id di quel PC>". Se non lo nomina, ometti device: il comando va al PC che sta usando adesso.'
     : '';
   const recent = recentCommandsPrompt(db, nowMs);
-  return 'DISPOSITIVI GESTITI DA JARVIS (puoi controllarli con l\'azione pc_action {kind: "open_app"|"open_url"|"close_app"|"search_web"|"play_youtube"|"search_files"|"type_text"|"hotkey"|"find_on_page"|"scroll"|"system"|"capture_screen"|"notify"|"shell"|"task", target: "...", args?: "..."}).\nkind "task" = ' + PC_TASK_HINT + '\n' + lines.join('\n')
+  return 'DISPOSITIVI GESTITI DA JARVIS (puoi controllarli con l\'azione pc_action {kind: "open_app"|"open_url"|"close_app"|"search_web"|"play_youtube" (il video parte nel player di Kestra sul PC, mai in una pagina web)|"search_files"|"type_text"|"hotkey"|"find_on_page"|"scroll"|"system"|"capture_screen"|"notify"|"shell"|"task", target: "...", args?: "..."}).\nkind "task" = ' + PC_TASK_HINT + '\n' + lines.join('\n')
     + '\nSul PC NON puoi cliccare col mouse dentro una finestra né vedere lo schermo senza capture_screen: per scegliere un film o un link usa open_url con l\'indirizzo di ricerca, find_on_page (args "open" per aprire il risultato) o hotkey. Se una cosa non la sai fare, dillo invece di promettere.'
     + manyPcs + (recent ? '\n' + recent : '');
 }

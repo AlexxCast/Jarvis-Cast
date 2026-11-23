@@ -421,6 +421,8 @@ export function listSkills(db) {
  */
 export function isSaneSkill(s) {
   if (!s || !Array.isArray(s.steps) || !s.steps.length) return false;
+  // I video si guardano solo dentro Kestra (Alessio, 24/11): gli automatismi che aprono YouTube nel browser non partono più.
+  if (s.service === 'youtube' || s.steps.some(st => st.kind === 'play_youtube' || /youtu\.?be/i.test(String(st.target || '')))) return false;
   return s.steps.every(st => {
     const t = String(st.target || '');
     if (st.kind === 'open_url') return !/[?&](q|query|phrase|search_query|k)=/i.test(t) && !/\/search\b/i.test(t);
