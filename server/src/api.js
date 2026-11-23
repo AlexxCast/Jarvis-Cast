@@ -6,6 +6,8 @@ import { loadDiary, saveDiary, mergeLegacy, patchProfile, DIET_ACTIONS } from '.
 import * as N from './nutrition.js';
 import * as memory from './memory.js';
 import * as phone from './phone.js';
+import * as pcAgent from './pc_agent.js';
+import * as hud from './hud.js';
 import * as cooking from './cooking.js';
 import * as flows from './flows.js';
 import * as devices from './devices.js';
@@ -115,6 +117,12 @@ export async function handleApi(db, env, deps, request) {
         clientId: String(b.clientId || '').slice(0, 60),
         deviceKind: String(b.deviceKind || '').slice(0, 20),
       });
+      // Richiesta dal programma del PC (voce o finestra di Kestra Desktop): la risposta compare nell'HUD sopra lo schermo.
+      if (out.deviceKind === 'pc' && String(out.clientId || '').startsWith('desktop')) {
+        if (out.video) hud.push(db, 'pc', { type: out.video.background ? 'music' : 'video', video: out.video }, ms);
+        const c = hud.cardFromChat(b.text, out);
+        if (c) hud.push(db, 'pc', c, ms);
+      }
       // Come deve ascoltare il telefono la prossima frase (in inglese durante la lezione di inglese).
       out.listen = projects.listenMode(db);
       const nextDue = agenda.fireDue(db, deps.now(), tz);
@@ -224,6 +232,8 @@ export async function handleApi(db, env, deps, request) {
       return json({ count: apps.length });
     }
     if (path === '/api/phone/step' && method === 'POST') return json(await phone.step(db, env, deps, await body(request)));
+    if (path === '/api/hud/feed' && method === 'GET') return json(hud.feed(db, url.searchParams.get('device') || 'pc', Number(url.searchParams.get('after')) || 0, ms));
+    if (path === '/api/pc/step' && method === 'POST') return json(await pcAgent.step(db, env, deps, await body(request)));
     if (path === '/api/flows' && method === 'GET') return json({ flows: flows.listFlows(db), skills: flows.listSkills(db) });
     const flowDel = /^\/api\/flows\/([^/]+)$/.exec(path);
     if (flowDel && method === 'DELETE') return json({ flows: flows.deleteFlow(db, decodeURIComponent(flowDel[1])) });

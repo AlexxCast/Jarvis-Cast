@@ -22,6 +22,9 @@ const MODES = {
 let mode = MODES.WAITING, modeName = 'WAITING';
 
 const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
+// Dentro l'HUD del PC (#hud=1): solo il logo animato, sempre visibile, senza bolla né scritte.
+const IN_HUD = new URLSearchParams(location.hash.slice(1)).has('hud');
+if (IN_HUD) { document.documentElement.classList.add('hud'); box.classList.remove('hide'); }
 let net = [], fetchedAt = 0, loading = false;
 let moodTension = 0.15, agitation = 0;
 const heat = new Map();
@@ -189,7 +192,7 @@ window.overlay = {
     if (s === 'SPEAKING' && modeName !== 'SPEAKING') loadGraph(true);
     modeName = s;
     const active = s === 'LISTENING' || s === 'THINKING' || s === 'SPEAKING';
-    box.classList.toggle('hide', !active && !card.firstChild);
+    box.classList.toggle('hide', !IN_HUD && !active && !card.firstChild);
     if (mode.label) say.textContent = mode.label;
   },
   caption(text) { say.textContent = String(text || '').slice(0, 220); },

@@ -31,3 +31,24 @@ Utile quando il telefono è lontano (per esempio sul comodino) e tu sei alla scr
 - Va bene il microfono della webcam; da 2-3 metri è meglio un microfono USB da conferenza.
 - Opzioni in `config.local.json`: `"listen_model"` (`"small"` predefinito, `"base"` per PC lenti, `"medium"` per PC potenti) e `"listen_device"` (numero del microfono, se non è quello predefinito).
 - I messaggi dell'ascolto finiscono in `jarvis_bg.log`.
+
+## Kestra usa il PC passo passo
+
+Kestra può fare cose dentro i programmi del PC come fa sul telefono: legge la finestra in primo piano (pulsanti, campi, link, menu), sceglie una mossa alla volta e la esegue.
+
+1. Una volta sola: doppio clic su **`Installa_Agente_PC.bat`** (installa `uiautomation` e `psutil`).
+2. Riavvia Kestra Desktop.
+3. Di' per esempio *"Kestra, sul PC scrivi in Word una lista della spesa"*, *"Kestra, sul PC leggimi lo schermo"*, *"Kestra, sul PC manda una mail a Marco su Outlook"*.
+
+- Prima di inviare, pubblicare, pagare o cancellare si ferma e chiede: rispondi "sì, procedi" o "no".
+- Non scrive mai nei campi password.
+- Si ferma da sola dopo 20 passi o se la finestra non risponde come previsto.
+
+## Kestra sempre sopra lo schermo (HUD)
+
+1. Una volta sola: doppio clic su **`Installa_HUD.bat`** (installa `pywebview` e `keyboard`).
+2. Riavvia Kestra Desktop: il logo di Kestra compare in alto a destra, sopra tutte le finestre.
+3. Quando chiedi qualcosa dal PC (a voce o con un clic sul logo / Ctrl+Spazio) la risposta compare in una finestrella con fonti, immagini e grafici, e sparisce da sola.
+4. "Kestra, metti musica lo-fi" la fa partire in sottofondo nel mini-lettore (⏸ pausa, ▣ mostra il video, ✕ chiudi).
+
+Per spegnerlo: in `config.local.json` metti `"hud": false`.

@@ -1019,7 +1019,7 @@ function renderHudVideoWindow() {
         title: v?.title || 'Player Video Kestra',
         allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
         allowfullscreen: 'true',
-      })) : h('div', { class: 'muted small' }, 'Scrivi un titolo sopra o di\' "Kestra, fammi vedere un video di…" per riprodurlo direttamente qui.'),
+      })) : h('div', { class: 'muted small' }, v?.notFound ? `Nessun video trovato per "${v.query || ''}": prova con altre parole.` : 'Scrivi un titolo sopra o di\' "Kestra, fammi vedere un video di…" per riprodurlo direttamente qui.'),
     v ? h('div', { class: 'row', style: 'justify-content:space-between' },
       h('span', { class: 'muted small clip grow' }, v.title || v.query),
       v.watchUrl ? h('button', {

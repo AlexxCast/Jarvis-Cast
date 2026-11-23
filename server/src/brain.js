@@ -13,6 +13,7 @@ import * as semantic from './semantic.js';
 import * as continuity from './continuity.js';
 import { WEATHER_WORDS, weatherContext } from './weather.js';
 import * as web from './web.js';
+import * as hud from './hud.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
 import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
@@ -23,6 +24,7 @@ import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as cooking from './cooking.js';
 import * as mood from './mood.js';
+import * as N from './nutrition.js';
 import { today as todayOf, nowIso as nowIsoOf, nowHuman } from './clock.js';
 import { logEvent, kvSet, kvGet } from './db.js';
 
@@ -212,6 +214,18 @@ export function saveContextReport(db, report) {
   kvSet(db, 'contextReport', report);
   const hist = kvGet(db, 'contextReports', []);
   kvSet(db, 'contextReports', [...hist.slice(-9), { at: report.at, session: report.session, model: report.model, used: report.used, budget: report.budget, sections: (report.sections || []).length }]);
+}
+
+const TOTAL_SENTENCE_RE = /\b(?:ti\s+restan[oa]|restan[oa]|rimangon[oa]|ti\s+rimangon[oa]|in\s+totale\s+oggi|totale\s+(?:di\s+)?oggi|oggi\s+hai\s+(?:consumato|introdotto|mangiato)|hai\s+(?:consumato|introdotto)|aggiornando\s+la\s+(?:cena|giornata)\s+a|superando\s+il\s+target)\b/i;
+/** Toglie dalla risposta le frasi coi totali del giorno inventati dal modello e mette quelli veri del diario. */
+export function realTotalsReply(reply, sum) {
+  const parts = String(reply || '').split(/(?<=[.!?])\s+/);
+  const kept = parts.filter(p => !(TOTAL_SENTENCE_RE.test(p) && /\d|cento|mila|mille/i.test(p)));
+  if (kept.length === parts.length && !TOTAL_SENTENCE_RE.test(reply)) return reply;
+  const tail = sum.remaining >= 0
+    ? `Oggi sei a ${sum.eaten} kcal, te ne restano ${sum.remaining}.`
+    : `Oggi sei a ${sum.eaten} kcal, ${-sum.remaining} sopra il tuo obiettivo.`;
+  return [...kept, tail].join(' ').trim();
 }
 
 export function tidyReply(text) {
@@ -508,8 +522,10 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const wantsExternalYt = /\b(?:nell['’]?\s*app\s+youtube|apri\s+l['’]?\s*app\s+youtube|fuori\s+da\s+kestra)\b/i.test(userText);
   const wantsVideoInApp = !image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
     && !/\b(joytify|spotify|prime\s*video|netflix|tiktok|instagram)\b/i.test(userText)
-    && /\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/i.test(userText)
-    && /\b(?:video|youtube|tutorial|trailer|clip)\b/i.test(userText);
+    && /\b(?:video|youtube|tutorial|trailer|clip)\b/i.test(userText)
+    // Con un verbo ("metti un video di…") oppure frase corta ("video di thunderbolts", "un video di dubstep").
+    && (/\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|vedere|guardare|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/i.test(userText)
+      || userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 7);
   if (wantsVideoInApp) {
     const cleanVidQuery = userText
       .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
@@ -520,7 +536,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText);
     const video = { ...vid, clientId, updatedAt: ms };
     kvSet(db, 'latestVideo', video);
-    const vidReply = `Apro "${video.title || cleanVidQuery || 'il video'}" direttamente nel player video dentro Kestra, Capo.`;
+    const vidReply = video.videoId
+      ? `Apro "${video.title || cleanVidQuery || 'il video'}" direttamente nel player video dentro Kestra, Capo.`
+      : `Non sono riuscita a trovare "${cleanVidQuery || 'il video'}" su YouTube in questo momento, Capo: ti ho aperto il player con la ricerca, riprova o cambia le parole.`;
     addMessage(db, sessionId, 'user', userText, nowIso, null);
     addMessage(db, sessionId, 'assistant', vidReply, nowIso, { model: 'jarvis-core' });
     continuity.record(db, { ms, tz, sessionId, userText, reply: vidReply, applied: ['play_video'], device: [], touched: ['intrattenimento'], expectReply: false });
@@ -529,6 +547,40 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       photoRequest: null, model: 'jarvis-core', switched: false, actions: ['play_video'], device: [],
       tier: 'local', layoutChanged: false, touched: ['intrattenimento'], touchedLeaves: [],
     };
+  }
+
+  // 1b-bis. Musica chiesta dal PC (o "sul PC" con l'HUD acceso): parte nel lettore dell'HUD in sottofondo,
+  // senza aprire Chrome sopra quello su cui il Capo sta lavorando e senza toccare il telefono.
+  const pcMusic = !image && !fileList.length && !lessonEn && hud.MUSIC_RE.test(userText)
+    && !/\b(?:telefono|cellulare|joytify|spotify)\b/i.test(userText)
+    && (deviceKind === 'pc' || (jarvisCore.isPcTarget(db, userText) && hud.online(db, 'pc', ms)));
+  if (pcMusic) {
+    const q = hud.musicQuery(userText);
+    const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
+    const music = { ...vid, query: q, background: true, clientId, updatedAt: ms };
+    // Dal programma del PC la manda all'HUD api.js; da un'altra finestra la si manda all'HUD se è acceso.
+    const fromDesktop = String(clientId).startsWith('desktop');
+    const toHud = !fromDesktop && hud.online(db, 'pc', ms);
+    if (toHud) hud.push(db, 'pc', { type: 'music', video: music }, ms);
+    const mReply = vid.videoId ? `Metto "${vid.title || q}" in sottofondo sul PC, Capo.` : `Non trovo "${q}" in questo momento, Capo: dimmi un titolo o un artista.`;
+    addMessage(db, sessionId, 'user', userText, nowIso, null);
+    addMessage(db, sessionId, 'assistant', mReply, nowIso, { model: 'jarvis-core' });
+    return {
+      reply: mReply, expectReply: false, card: '', visual: null, analysis: null, video: deviceKind === 'pc' && !toHud ? music : null, clientId, deviceKind,
+      photoRequest: null, model: 'jarvis-core', switched: false, actions: ['play_music'], device: [],
+      tier: 'local', layoutChanged: false, touched: ['intrattenimento'], touchedLeaves: [],
+    };
+  }
+
+  // 1c. Risposta a una domanda dell'agente del PC ("Invio la mail a Marco. Procedo?" → "sì vai").
+  const pcQ = !image && userText.split(/\s+/).length <= 6 ? devices.pendingPcQuestion(db, ms) : null;
+  if (pcQ && /^\W*(?:s[iì]|ok|okay|vai|procedi|conferm\w*|fallo|certo|esatto|no|annulla|lascia\s+stare|fermati|stop)(?=[\s,.!]|$)/i.test(userText.replace(/^\W*(?:kestra|chestra)\W*/i, ''))) {
+    const yes = !/^\W*(?:no|annulla|lascia\s+stare|fermati|stop)(?=[\s,.!]|$)/i.test(userText.replace(/^\W*(?:kestra|chestra)\W*/i, ''));
+    devices.answerPcQuestion(db, yes, ms);
+    const pcReply = yes ? 'Procedo sul PC, Capo.' : 'Va bene, mi fermo sul PC.';
+    addMessage(db, sessionId, 'user', userText, nowIso, null);
+    addMessage(db, sessionId, 'assistant', pcReply, nowIso, { model: 'jarvis-core' });
+    return { reply: pcReply, expectReply: false, card: '', visual: null, photoRequest: null, model: 'jarvis-core', switched: false, actions: ['pc_action'], device: [], tier: 'local', layoutChanged: false, touched: ['automazioni'], touchedLeaves: [] };
   }
 
   // 2. Gatekeeper procedurale locale: attività già fatte sul telefono vanno in automatico, zero modelli esterni.
@@ -580,10 +632,13 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const sportOnly = SPORT_WORDS.test(userText) && !/(mangi|pasto|pasti|colazione|pranzo|cena|spuntin|ricett|dispensa|frigo|cucin|spesa|ingredient|grammi|kcal|calori)/i.test(userText);
   const workoutPlan = !lessonEn ? loadWorkoutPlanMemories(db, userText, history) : null;
   const foodMath = dietOn && !sportOnly ? foodMathPrompt(userText, diary) : '';
+  // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda (le fonti vanno anche nell'HUD del PC).
+  const firstWeb = web.WEB_WORDS.test(userText) && !WEATHER_WORDS.test(userText) ? await web.search(env, deps.fetchFn, userText, today) : undefined;
+  const webSources = [...(firstWeb?.sources || [])];
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms)].filter(Boolean).join('\n\n'),
+    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms)].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -591,7 +646,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     agenda: agendaOn ? agenda.agendaContext(db, tz) : '',
     weather: WEATHER_WORDS.test(userText) ? await weatherContext(db, deps.fetchFn, userText) : '',
     // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda.
-    web: web.WEB_WORDS.test(userText) && !WEATHER_WORDS.test(userText) ? web.webBlock(userText, await web.search(env, deps.fetchFn, userText, today)) : '',
+    web: firstWeb !== undefined ? web.webBlock(userText, firstWeb) : '',
     summary: sess.summary,
     continuity: continuity.block(db, { ms, tz, sessionId, userText }),
     history,
@@ -631,7 +686,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       const found = [];
       for (const a of webAsk) {
         const q = a.type === 'read_url' ? String(a.url || '') : String(a.query || userText);
-        found.push(web.webBlock(q, a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today)));
+        const got = a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today);
+        if (got?.sources) webSources.push(...got.sources);
+        found.push(web.webBlock(q, got));
       }
       parts.web = [parts.web, ...found].filter(Boolean).join('\n\n');
       if (memAsk.length) {
@@ -719,7 +776,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         done = redo;
       }
       else {
-        parsed = { ...parsed, reply: 'Mi scusi signore, non sono riuscito a salvarlo davvero. Me lo può ripetere con i dettagli?', expectReply: true, card: '', actions: [] };
+        parsed = { ...parsed, reply: 'Non sono riuscita a farlo davvero, Capo: non ho salvato né eseguito niente. Me lo ridici con i dettagli?', expectReply: true, card: '', actions: [] };
         mood.feel(db, 'confusione', 0.3, ms);
       }
     } else if (done.failed.length) {
@@ -812,6 +869,10 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
           done.applied.push('pc_action');
         } else if (/\b(video|film|youtube|musica|canzon\w*)\b/i.test(userText) && /\b(fai\s+partire|fammi\s+partire|metti|riproduci|avvia|cerca)\b/i.test(userText)) {
           if (jarvisCore.dispatchPcPlayYoutube(db, userText, ms)) done.applied.push('pc_action');
+        } else if (phone.INSIDE_WORDS.test(userText) || /\b(compila|leggimi\s+(?:lo\s+)?schermo|cosa\s+c'è\s+sullo\s+schermo|rinomina|sposta|salva)\b/i.test(userText)) {
+          // Qualcosa DENTRO un programma del PC: lo fa l'agente del PC passo passo (legge la finestra, clicca, scrive).
+          const goal = userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim();
+          if (devices.enqueueCommand(db, 'desktop', { kind: 'task', target: goal }, ms)) done.applied.push('pc_action');
         } else {
           const mApp = /\b(?:apri|apro|avvia|avvio|eseguo\s+l'apertura\s+di)\s+(?:l'app\s+|il\s+programma\s+)?([a-z0-9]+)/i.exec(userText + ' ' + parsed.reply);
           if (mApp) {
@@ -870,12 +931,31 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     const inAppVidM = !jarvisCore.isPcTarget(db, userText)
       ? /\b(?:fammi\s+vedere|mostra(?:mi)?|apri(?:mi)?|metti(?:mi)?|riproduci)\s+(?:qui\s+|in\s+app\s+|dentro\s+kestra\s+|sull['’]?hud\s+)?(?:un\s+|il\s+)?video\s+(?:di\s+|su\s+|del\s+|della\s+)?(.{2,100})/i.exec(userText)
       : null;
-    if (inAppVidM && inAppVidM[1]) {
-      const vid = await web.searchYoutubeVideo(deps.fetchFn, inAppVidM[1].trim());
+    // Rete di sicurezza (chat reali del 23/11: "video su doomsday", "video di thunderbolts" aprivano l'app YouTube):
+    // se il modello prova ad aprire YouTube sul telefono, il video si apre invece nel player di Kestra,
+    // a meno che il Capo non abbia chiesto proprio l'app esterna o il PC.
+    const ytDevice = (done.device || []).find(d => (d.type === 'open_app' && /you\s*tube/i.test(d.name || ''))
+      || (d.type === 'phone_task' && /you\s*tube/i.test(d.goal || '')) || (d.type === 'open_url' && /youtu\.?be/i.test(d.url || '')));
+    const externalYt = /\b(?:nell['’]?\s*app\s+(?:di\s+)?youtube|apri\s+l['’]?\s*app\s+(?:di\s+)?youtube|fuori\s+da\s+kestra)\b/i.test(userText);
+    if ((inAppVidM?.[1] || (ytDevice && !externalYt)) && !jarvisCore.isPcTarget(db, userText) && deviceKind !== 'pc') {
+      const fromGoal = String(ytDevice?.goal || ytDevice?.url || '')
+        .replace(/https?:\/\/\S+/g, ' ')
+        .replace(/\b(?:apri|apro|cerca|cerco|avvia|avvio|riproduci|metti|tocca|il|la|lo|e|primo|risultato|app|youtube|su|in|video|di)\b/gi, ' ')
+        .replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+      const fromUser = userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+        .replace(/\b(?:voglio|vedere|guardare|apri(?:mi)?|metti(?:mi)?|riproduci|fammi|mostra(?:mi)?|cerca(?:mi)?|un|il|lo|la|video|youtube|su|di|del|della|proprio|solo)\b/gi, ' ')
+        .replace(/\s+/g, ' ').trim();
+      const q = (inAppVidM?.[1] || fromGoal || fromUser || userText).trim();
+      const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
       done.video = { ...vid, clientId, updatedAt: ms };
       kvSet(db, 'latestVideo', done.video);
-      done.device = (done.device || []).filter(d => d.type !== 'phone_task');
+      done.device = (done.device || []).filter(d => d !== ytDevice && d.type !== 'phone_task');
       if (!done.applied.includes('play_video')) done.applied.push('play_video');
+      if (ytDevice) {
+        parsed = { ...parsed, reply: vid.videoId
+          ? `Ti apro "${vid.title || q}" qui nel player di Kestra, Capo.`
+          : `Non ho trovato "${q}" su YouTube in questo momento, Capo: riprova con altre parole.` };
+      }
     }
     if (deviceKind === 'pc') {
       done.device = (done.device || []).filter(d => d.type !== 'visual');
@@ -909,7 +989,15 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     const keepListening = !!(navActive || done.applied.includes('pc_action') || done.device.some(d => d.type === 'phone_task' || d.type === 'open_app')) && !parsed.actions.some(a => a?.kind === 'play_youtube');
     if (done.applied.includes('pc_action') && !parsed.actions.some(a => a?.kind === 'play_youtube')) jarvisCore.setNavMode(db, sessionId, true, 'pc', ms);
-    result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
+    // Totali del giorno calcolati dal diario, mai dal modello (23/11: "cena a 2202 kcal" e un minuto dopo "1452").
+    const DIARY_TOTAL_ACTIONS = ['add_meal', 'update_meal', 'delete_meal', 'add_activity', 'update_activity', 'delete_activity', 'set_steps'];
+    if (done.applied.some(a => DIARY_TOTAL_ACTIONS.includes(a))) {
+      try {
+        const sum = N.todaySummary(loadDiary(db), today);
+        parsed = { ...parsed, reply: realTotalsReply(parsed.reply, sum), card: parsed.card || `Oggi ${sum.eaten} kcal · restano ${sum.remaining} · bruciate ${sum.burned}` };
+      } catch { /* diario incompleto: resta la frase del modello */ }
+    }
+    result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, sources: webSources.slice(0, 4), clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
     sess.model = res.key;
   } catch (e) {
     logEvent(db, nowIso, 'error', `chat: ${e.message} ${(e.tried || []).join(' | ')}`);

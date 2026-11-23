@@ -592,7 +592,7 @@ test('onestà: se nemmeno al secondo tentativo salva, lo ammette invece di far f
   const db = makeDb();
   const out = await handleChat(db, ENV, deps(fakeFetch(() => reply({ reply: 'Ho aggiornato il piano, signore.', actions: [{ type: 'add_meal', meal: 'cena' }] }))), { text: 'ho mangiato una pizza' });
   assert.equal(loadDiary(db).meals.length, 0);
-  assert.match(out.reply, /non sono riuscito a salvarlo/);
+  assert.match(out.reply, /non sono riuscita a farlo davvero/i);
   assert.equal(out.expectReply, true);
   // Una risposta che parla solo dei dati, senza dichiarare azioni, non fa partire controlli.
   let calls = 0;

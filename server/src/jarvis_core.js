@@ -6,6 +6,7 @@
 // 3. Controllo autonomo di Antigravity / VS Code su progetti del PC con cattura e invio dello schermo PC in sovraimpressione;
 // 4. Esecuzione procedurale istantanea e orchestrazione multi-dispositivo (PC Ghideon + Smartphone).
 
+import * as hud from './hud.js';
 import { kvGet, kvSet, pushInbox, memGet, memSet } from './db.js';
 import * as flows from './flows.js';
 import * as devices from './devices.js';
@@ -741,6 +742,12 @@ export function dispatchPcPlayYoutube(db, rawQuery, nowMs = Date.now()) {
   if (!q || /^(?:un\s+video|qualcosa|un\s+film|una\s+musica|musica|video|film(?:\s+su)?)$/i.test(q)) {
     q = /film/i.test(q) ? 'film completo ita' : 'musica rilassante mix';
   }
+  // Con l'HUD acceso sul PC la musica e i video partono nel suo lettore (in sottofondo), non in una finestra di Chrome.
+  if (hud.online(db, 'pc', nowMs)) {
+    hud.push(db, 'pc', { type: hud.MUSIC_RE.test(rawQuery) ? 'music' : 'video', query: q }, nowMs);
+    memory.touchTopics(db, [{ area: 'intrattenimento', topic: q, parent: 'YouTube' }], new Date(nowMs).toISOString());
+    return { reply: `Metto "${q}" nel lettore di Kestra sul PC, Capo.`, device: [], actions: ['pc_action'], touched: ['intrattenimento'], touchedLeaves: [] };
+  }
   const reg = flows.registerAutoGoal(db, `PC YouTube: ${q}`, nowMs);
   devices.enqueueCommand(db, 'desktop', { kind: 'play_youtube', target: q }, nowMs);
   memory.touchTopics(db, [{ area: 'intrattenimento', topic: q, parent: 'YouTube' }], new Date(nowMs).toISOString());
@@ -1293,6 +1300,16 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       devices.enqueueCommand(db, 'desktop', { kind: 'close_app', target: norm }, nowMs);
       setFocus(db, sessionId, { domain: 'dispositivo', device: 'pc', target, action: 'chiudi' }, nowMs);
       return { reply: `Chiudo ${target} sul PC, signore.`, device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [] };
+    }
+
+    // Lavoro DENTRO un programma ("scrivi in Word una lista", "manda una mail su Outlook a Marco", "compila il modulo"):
+    // non è testo da battere così com'è, è un compito per l'agente del PC che legge la finestra e agisce passo passo.
+    const inProgram = /\b(?:in|su|nel|nella|con|dentro)\s+(?:word|excel|powerpoint|outlook|teams|blocco\s+note|notepad|chrome|edge|antigravity|vs\s*code|esplora\s+file|whatsapp(?:\s+web)?|telegram|gmail|discord)\b|\b(?:una\s+)?e?-?mail\b|\bcompila\b|\bmodulo\b|\bleggimi\s+(?:lo\s+)?schermo\b|\bcosa\s+c'è\s+sullo\s+schermo\b/i;
+    if (/^(?:per\s+favore\s+)?(?:scrivi|manda|invia|compila|leggimi|leggi|rispondi|rinomina|sposta|salva|cosa)\b/i.test(withoutPc) && inProgram.test(withoutPc)) {
+      const goal = withoutPc.replace(/[.!]+$/, '').trim();
+      devices.enqueueCommand(db, 'desktop', { kind: 'task', target: goal }, nowMs);
+      setFocus(db, sessionId, { domain: 'dispositivo', device: 'pc', target: goal.slice(0, 50), action: 'compito' }, nowMs);
+      return { reply: `Ci penso io sul PC, Capo: ${goal.slice(0, 80)}. Ti dico quando ho finito.`, device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [] };
     }
 
     // Scrittura / incolla testo sul PC ("scrivi ciao a tutti sul pc")

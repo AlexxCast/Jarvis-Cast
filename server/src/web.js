@@ -109,6 +109,9 @@ export async function searchYoutubeVideo(fetchFn, query) {
       headers: {
         'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         'accept-language': 'it-IT,it;q=0.9',
+        // Dall'Europa YouTube rimanda alla pagina dei cookie (consent.youtube.com) e i risultati non arrivano mai:
+        // questi cookie dicono "scelta già fatta" (solo i necessari), così arriva la pagina vera.
+        cookie: 'SOCS=CAI; CONSENT=PENDING+987',
       },
     });
     if (r?.ok) {
@@ -131,6 +134,8 @@ export async function searchYoutubeVideo(fetchFn, query) {
     title: q,
     query: q,
     watchUrl: searchUrl,
-    embedUrl: `https://www.youtube-nocookie.com/embed?listType=search&list=${encodeURIComponent(q)}&autoplay=1&playsinline=1`,
+    // Il vecchio player "listType=search" YouTube non lo supporta più: senza un id vero niente player finto.
+    embedUrl: '',
+    notFound: true,
   };
 }

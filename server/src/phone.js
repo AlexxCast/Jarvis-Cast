@@ -57,7 +57,7 @@ export function parseMove(text) {
 
 export const systemFor = (trusted, tapped = false) => SYSTEM.replace('{{CONFERMA}}', tapped ? CONFIRM_TAPPED : trusted ? CONFIRM_TRUSTED : CONFIRM_UNTRUSTED);
 
-const HOME_OR_SHELL_APP_RE = /(\blauncher\b|\bhome\b|trebuchet|nexuslauncher|miui\.home|oneui\.home|pixel|jarvisfit|\bkestra\b|systemui|recents|permissioncontroller)/i;
+const HOME_OR_SHELL_APP_RE = /(\blauncher\b|\bhome\b|trebuchet|nexuslauncher|miui\.home|oneui\.home|jarvisfit|\bkestra\b|systemui|recents)/i;
 const normMoveSig = (h) => String(h || '').replace(/\s*→\s*ERRORE:.*$/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** Una mossa: { goal, voiceTrusted, screen: {app, items:[{n, kind, text}]}, history: ["tap 3 Cerca", ...], step } */
@@ -77,16 +77,22 @@ export async function step(db, env, deps, b) {
 
   // 1. Se l'app era già stata aperta e l'utente ha chiuso la finestra (tornando alla Home/Launcher o a Kestra)
   // senza che l'ultima mossa fosse home, ci fermiamo subito senza MAI riaprire l'app a forza.
+  // Eccezione: se l'ULTIMA mossa era proprio open_app, l'app non si è ancora aperta (avvio lento o bloccato da Android):
+  // non è il Capo che l'ha chiusa. Si aspetta un attimo una volta, poi si dice onestamente che non si apre.
   if (opened && n >= 1 && !/^home\b/i.test(lastMove) && curApp && HOME_OR_SHELL_APP_RE.test(curApp)) {
+    if (/^(?:open_app|apro)\b/i.test(lastMove) && !/(?:ERRORE|non riuscito)/i.test(lastMove)) return { do: 'wait', say: 'Aspetto che si apra l\'app.' };
     kvSet(db, 'phonePending', null);
-    return { do: 'done', say: '' };
+    if (/^wait\b/i.test(lastMove) && /^(?:open_app|apro)\b/i.test(prevMove)) {
+      return { do: 'ask', say: 'L\'app non si è aperta, Capo: forse Android ha bloccato l\'apertura. Aprila tu e ridimmi cosa fare.' };
+    }
+    return { do: 'done', say: 'Hai chiuso l\'app, mi fermo qui.' };
   }
 
   // 2. Se le ultime due mosse hanno fallito entrambe o hanno ripetuto la stessa azione (non scroll) sullo stesso blocco,
   // evita di restare incastrata per 25 passi.
   if (rawHistory.length >= 2) {
     const bothFailed = /(?:ERRORE:|non riuscito)/i.test(lastMove) && /(?:ERRORE:|non riuscito)/i.test(prevMove);
-    const sameRepeated = !/^(scroll|wait)\b/i.test(lastMove) && normMoveSig(lastMove) && normMoveSig(lastMove) === normMoveSig(prevMove);
+    const sameRepeated = !/^(scroll|wait|back)\b/i.test(lastMove) && normMoveSig(lastMove) && normMoveSig(lastMove) === normMoveSig(prevMove);
     if (bothFailed || sameRepeated) {
       kvSet(db, 'phonePending', null);
       return { do: 'ask', say: 'La schermata non risponde come previsto, Capo: mi fermo qui.' };

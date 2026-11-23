@@ -16,6 +16,11 @@
     #say:empty { display: none; }
     #card { width: 100%; transition: opacity .35s; }
     #card.gone { opacity: 0; }
+    /* Dentro l'HUD del PC: solo il logo animato, il quadrato della finestra lo decide l'HUD. */
+    .hud #wrap { padding: 0; }
+    .hud #orbbox, .hud #orbbox.hide { background: transparent; border: 0; box-shadow: none; padding: 0; opacity: 1; transform: none; }
+    .hud #orb { width: 100vw; height: 100vw; }
+    .hud #say, .hud #card { display: none; }
   </style>
 </head>
 <body>
