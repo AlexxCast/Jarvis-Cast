@@ -860,6 +860,52 @@ def open_jarvis_webapp(cfg: dict) -> None:
     webbrowser.open(base)
 
 
+# ── Stile cyberpunk (come la web app e l'HUD): solo nero, verde neon e viola, font tecnico ──
+CY_BG = "#030204"
+CY_PANEL = "#06090a"
+CY_NEON = "#39ff14"
+CY_VIOLA = "#a855f7"
+CY_LILLA = "#d8b4fe"
+CY_TEXT = "#e9f7ec"
+CY_MUTED = "#8fd6a6"
+CY_ERR = "#ff4fd8"
+CY_MONO = "Consolas"  # diventa "Cascadia Code" se è installato (vedi JarvisDesktopApp.__init__)
+
+
+def cy_panel(root, title: str) -> tk.Frame:
+    """Riquadro con barra neon a sinistra, filo verde e titolo tecnico; ritorna l'area interna."""
+    outer = tk.Frame(root, bg=CY_BG, padx=14)
+    outer.pack(fill="x", pady=(0, 10))
+    tk.Label(outer, text=f"▍ {title}", font=(CY_MONO, 8, "bold"), fg=CY_LILLA, bg=CY_BG, anchor="w").pack(fill="x")
+    box = tk.Frame(outer, bg=CY_PANEL, highlightbackground="#1d5c12", highlightthickness=1)
+    box.pack(fill="x")
+    tk.Frame(box, bg=CY_NEON, width=3).pack(side="left", fill="y")
+    inner = tk.Frame(box, bg=CY_PANEL, padx=10, pady=8)
+    inner.pack(side="left", fill="both", expand=True)
+    return inner
+
+
+def cy_button(parent, text: str, command, primary: bool = True, neon: bool = False) -> tk.Button:
+    if neon:
+        bg, fg, abg, afg = CY_NEON, "#000000", "#7dff5a", "#000000"
+    elif primary:
+        bg, fg, abg, afg = CY_VIOLA, "#ffffff", "#c084fc", "#000000"
+    else:
+        bg, fg, abg, afg = "#000000", CY_NEON, CY_NEON, "#000000"
+    return tk.Button(parent, text=text, command=command, font=(CY_MONO, 9, "bold"), bg=bg, fg=fg, activebackground=abg,
+                     activeforeground=afg, relief="flat", bd=0, padx=12, pady=5, cursor="hand2",
+                     highlightthickness=1, highlightbackground=CY_NEON if not primary or neon else CY_LILLA)
+
+
+def cy_entry(parent, var, width=None, show=None, font=None) -> tk.Entry:
+    kw = {"width": width} if width else {}
+    if show:
+        kw["show"] = show
+    return tk.Entry(parent, textvariable=var, bg="#000000", fg=CY_NEON, insertbackground=CY_NEON, relief="flat", bd=0,
+                    highlightthickness=1, highlightbackground="#1d5c12", highlightcolor=CY_NEON,
+                    selectbackground=CY_VIOLA, font=font or (CY_MONO, 9), **kw)
+
+
 class JarvisDesktopApp:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -867,75 +913,75 @@ class JarvisDesktopApp:
         self.running = True
         self.online = False
 
-        self.root.title("KESTRA • Desktop System Manager")
-        self.root.geometry("650x520")
-        self.root.configure(bg="#05020a")
+        global CY_MONO
+        try:
+            from tkinter import font as tkfont
+            if "Cascadia Code" in tkfont.families(root):
+                CY_MONO = "Cascadia Code"
+        except Exception:
+            pass
+        self.root.title("KESTRA // Desktop")
+        self.root.geometry("680x560")
+        self.root.configure(bg=CY_BG)
 
-        # Header
-        hdr = tk.Frame(root, bg="#05020a", pady=10, padx=14)
+        # Testata: nome in font tecnico con l'ombra sfasata viola (glitch), filo neon sotto, stato a destra
+        hdr = tk.Canvas(root, height=50, bg=CY_BG, highlightthickness=0)
         hdr.pack(fill="x")
-        tk.Label(hdr, text="◉ KESTRA CORE • DESKTOP", font=("Consolas", 14, "bold"), fg="#a855f7", bg="#05020a").pack(side="left")
-        self.status_lbl = tk.Label(hdr, text="○ In attesa di connessione", font=("Segoe UI", 9, "bold"), fg="#39ff14", bg="#05020a")
-        self.status_lbl.pack(side="right")
+        self.hdr = hdr
+        self.status_lbl = tk.Label(hdr, text="○ IN ATTESA DI CONNESSIONE", font=(CY_MONO, 8, "bold"), fg=CY_NEON, bg=CY_BG)
+        hdr.bind("<Configure>", lambda e: self._draw_header())
+        self._draw_header()
 
         # Telemetria
-        tele = tk.Frame(root, bg="#000000", pady=8, padx=14, highlightbackground="#39ff14", highlightthickness=1)
-        tele.pack(fill="x", padx=14, pady=(0, 10))
-        self.tele_lbl = tk.Label(tele, text=f"PC: {socket.gethostname()} ({platform.system()} {platform.release()}) • RAM: --%", font=("Consolas", 9), fg="#39ff14", bg="#000000")
+        tele = cy_panel(root, "SISTEMA")
+        self.tele_lbl = tk.Label(tele, text=f"PC: {socket.gethostname()} ({platform.system()} {platform.release()}) • RAM: --%", font=(CY_MONO, 9), fg=CY_NEON, bg=CY_PANEL)
         self.tele_lbl.pack(side="left")
-        tk.Button(
-            tele, text="Apri Sfera 3D / Web App", font=("Segoe UI", 9, "bold"),
-            bg="#000000", fg="#39ff14", activebackground="#39ff14", activeforeground="#000000", highlightbackground="#39ff14", highlightthickness=1, relief="solid", bd=1, padx=10, pady=3,
-            command=lambda: open_jarvis_webapp(self.cfg),
-        ).pack(side="right")
+        cy_button(tele, "APRI SFERA / WEB APP", lambda: open_jarvis_webapp(self.cfg), primary=False).pack(side="right")
 
         # Configurazione Server
-        cfg_frame = tk.LabelFrame(root, text=" Connessione Jarvis Cloud ", font=("Segoe UI", 9, "bold"), fg="#39ff14", bg="#000000", padx=10, pady=8)
-        cfg_frame.pack(fill="x", padx=14, pady=(0, 10))
-
-        tk.Label(cfg_frame, text="Indirizzo Server:", fg="#39ff14", bg="#000000", font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+        cfg_frame = cy_panel(root, "CONNESSIONE KESTRA CLOUD")
+        tk.Label(cfg_frame, text="SERVER", fg=CY_MUTED, bg=CY_PANEL, font=(CY_MONO, 8, "bold")).grid(row=0, column=0, sticky="w")
         self.url_var = tk.StringVar(value=self.cfg.get("server_url", ""))
-        tk.Entry(cfg_frame, textvariable=self.url_var, bg="#000000", fg="#39ff14", insertbackground="#39ff14", relief="solid", bd=1, width=42).grid(row=0, column=1, padx=6, pady=3, sticky="ew")
+        cy_entry(cfg_frame, self.url_var, width=42).grid(row=0, column=1, padx=6, pady=3, sticky="ew", ipady=3)
 
-        tk.Label(cfg_frame, text="Token (JARVIS_TOKEN):", fg="#39ff14", bg="#000000", font=("Segoe UI", 9)).grid(row=1, column=0, sticky="w")
+        tk.Label(cfg_frame, text="TOKEN", fg=CY_MUTED, bg=CY_PANEL, font=(CY_MONO, 8, "bold")).grid(row=1, column=0, sticky="w")
         self.tok_var = tk.StringVar(value=self.cfg.get("server_token", ""))
-        tk.Entry(cfg_frame, textvariable=self.tok_var, show="*", bg="#000000", fg="#39ff14", insertbackground="#39ff14", relief="solid", bd=1, width=42).grid(row=1, column=1, padx=6, pady=3, sticky="ew")
+        cy_entry(cfg_frame, self.tok_var, width=42, show="*").grid(row=1, column=1, padx=6, pady=3, sticky="ew", ipady=3)
 
-        tk.Button(
-            cfg_frame, text="Salva e Connetti", font=("Segoe UI", 9, "bold"),
-            bg="#39ff14", fg="#000000", relief="flat", padx=8, pady=4, command=self.save_and_connect,
-        ).grid(row=0, column=2, rowspan=2, padx=4)
+        cy_button(cfg_frame, "SALVA E CONNETTI", self.save_and_connect).grid(row=0, column=2, rowspan=2, padx=4, sticky="ns", pady=3)
         cfg_frame.columnconfigure(1, weight=1)
 
         # Ascolto dal microfono del PC
         self.listen_var = tk.BooleanVar(value=bool(self.cfg.get("listen")))
         tk.Checkbutton(
             cfg_frame, text='Ascolta "Kestra" dal microfono del PC', variable=self.listen_var, command=self.toggle_listen,
-            fg="#39ff14", bg="#000000", selectcolor="#000000", activebackground="#000000", activeforeground="#39ff14",
-            font=("Segoe UI", 9),
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+            fg=CY_TEXT, bg=CY_PANEL, selectcolor="#000000", activebackground=CY_PANEL, activeforeground=CY_NEON,
+            font=(CY_MONO, 9), highlightthickness=0, bd=0,
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
-        # Chat / Barra di comando diretta
-        cmd_frame = tk.Frame(root, bg="#000000", padx=14)
+        # Barra di comando diretta
+        cmd_frame = tk.Frame(root, bg=CY_BG, padx=14)
         cmd_frame.pack(fill="x", pady=(0, 8))
+        tk.Label(cmd_frame, text=">", font=(CY_MONO, 12, "bold"), fg=CY_NEON, bg=CY_BG).pack(side="left", padx=(0, 6))
         self.cmd_var = tk.StringVar()
-        entry = tk.Entry(cmd_frame, textvariable=self.cmd_var, font=("Segoe UI", 10), bg="#000000", fg="#39ff14", insertbackground="#39ff14", relief="solid", bd=1)
+        entry = cy_entry(cmd_frame, self.cmd_var, font=(CY_MONO, 10))
         entry.pack(side="left", fill="x", expand=True, ipady=6, padx=(0, 8))
         entry.bind("<Return>", lambda e: self.send_command())
-        tk.Button(
-            cmd_frame, text="Invia a Jarvis →", font=("Segoe UI", 9, "bold"),
-            bg="#39ff14", fg="#000000", relief="flat", padx=12, pady=5, command=self.send_command,
-        ).pack(side="right")
+        cy_button(cmd_frame, "INVIA ▸", self.send_command, neon=True).pack(side="right")
 
-        # HUD Futuristico a Celle Curve + Log attività
-        mid = tk.Frame(root, bg="#000000", padx=14)
+        # Logo animato di Kestra + registro attività
+        mid = tk.Frame(root, bg=CY_BG, padx=14)
         mid.pack(fill="both", expand=True, pady=(0, 12))
-        self.hud = tk.Canvas(mid, width=180, height=180, bg="#000000", highlightthickness=1, highlightbackground="#1a4d1a")
+        self.hud = tk.Canvas(mid, width=180, height=180, bg="#000000", highlightthickness=0)
         self.hud.pack(side="left", padx=(0, 10), anchor="n")
         self.hud_speed = 0.75
-        self.log_box = tk.Text(mid, bg="#000000", fg="#39ff14", font=("Consolas", 9), relief="solid", bd=1, height=14, wrap="word")
-        self.log_box.pack(side="right", fill="both", expand=True)
-        self.log("Jarvis Desktop pronto. Chiudendo questa finestra il servizio continua in background.")
+        logf = tk.Frame(mid, bg=CY_VIOLA, padx=1, pady=1)
+        logf.pack(side="right", fill="both", expand=True)
+        tk.Label(logf, text=" ▍ REGISTRO ", font=(CY_MONO, 8, "bold"), fg=CY_LILLA, bg="#120a1c", anchor="w").pack(fill="x")
+        self.log_box = tk.Text(logf, bg="#000000", fg=CY_NEON, font=(CY_MONO, 9), relief="flat", bd=0, height=14, wrap="word",
+                               insertbackground=CY_NEON, selectbackground=CY_VIOLA, padx=8, pady=6)
+        self.log_box.pack(fill="both", expand=True)
+        self.log("Kestra Desktop pronto. Chiudendo questa finestra il servizio continua in background.")
 
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.draw_hud()
@@ -971,12 +1017,30 @@ class JarvisDesktopApp:
             pass
         self.root.after(2000, self.tail_bg_log)
 
+    def _draw_header(self) -> None:
+        c = self.hdr
+        c.delete("all")
+        w = max(c.winfo_width(), 680)
+        # titolo con l'alone sfasato (viola dietro, verde davanti), come il "glitch" della web app
+        c.create_text(16, 25, text="KESTRA // DESKTOP", anchor="w", font=(CY_MONO, 15, "bold"), fill=CY_VIOLA)
+        c.create_text(14, 24, text="KESTRA // DESKTOP", anchor="w", font=(CY_MONO, 15, "bold"), fill=CY_NEON)
+        c.create_line(0, 48, w, 48, fill="#123d12")
+        c.create_line(14, 48, 120, 48, fill=CY_NEON, width=2)
+        c.create_polygon(w - 30, 48, w - 14, 48, w - 14, 32, fill="", outline=CY_VIOLA)
+        c.create_window(w - 36, 24, window=self.status_lbl, anchor="e")
+
     def draw_hud(self) -> None:
         if not self.running:
             return
         c = self.hud
         c.delete("all")
         cx, cy = 90, 90
+        # cornice ad angoli tagliati e scanline (stile cyberpunk), sotto al logo
+        c.create_polygon(1, 1, 165, 1, 179, 15, 179, 179, 15, 179, 1, 165, outline="#1d5c12", fill="#000000")
+        c.create_line(165, 1, 179, 15, fill=CY_NEON, width=2)
+        c.create_line(1, 165, 15, 179, fill=CY_VIOLA, width=2)
+        for yy in range(3, 178, 4):
+            c.create_line(2, yy, 178, yy, fill="#050d05")
         t = time.time() * self.hud_speed
 
         def stepped(val, step_deg=22):
@@ -995,7 +1059,7 @@ class JarvisDesktopApp:
             rot = stepped(t * mult, 20) * d
             r_mid = (r_in + r_out) / 2
             col = "#39ff14" if idx_r % 2 == 0 else "#a855f7"
-            fill_c = "#072207" if idx_r % 2 == 0 else "#1a082e"
+            fill_c = "#061a06" if idx_r % 2 == 0 else "#160628"
             for start, span, kids in arcs:
                 a0 = math.radians(start + rot)
                 a1 = math.radians(start + span + rot)
@@ -1014,7 +1078,7 @@ class JarvisDesktopApp:
                     ky = cy + math.sin(ka) * r_mid
                     c.create_rectangle(kx - 3, ky - 3, kx + 3, ky + 3, outline="#39ff14", fill="#4c1d95")
 
-        c.create_oval(cx - 26, cy - 26, cx + 26, cy + 26, outline="#a855f7", fill="#040806", width=2)
+        c.create_oval(cx - 26, cy - 26, cx + 26, cy + 26, outline=CY_VIOLA, fill="#030204", width=2)
         # Simbolo pulito di Kestra a 3 punte
         c.create_line(cx - 12, cy - 3, cx, cy - 17, cx + 12, cy - 3, fill="#c084fc", width=1.8)
         c.create_line(cx - 12, cy - 3, cx - 8, cy + 4, cx - 8, cy + 16, fill="#c084fc", width=1.6)
@@ -1087,13 +1151,13 @@ class JarvisDesktopApp:
                 },
             )
             self.online = True
-            self.root.after(0, lambda: self.status_lbl.configure(text="● CONNESSO A JARVIS CLOUD", fg="#39ff14"))
+            self.root.after(0, lambda: self.status_lbl.configure(text="● CONNESSO A KESTRA CLOUD", fg=CY_NEON))
             self.log("Connesso con successo a Jarvis Cloud! Il PC è online.")
             for cmd in res.get("commands") or []:
                 run_and_report(cmd, self.log, self.cfg)
         except Exception as e:
             self.online = False
-            self.root.after(0, lambda: self.status_lbl.configure(text="○ Errore connessione", fg="#ef4444"))
+            self.root.after(0, lambda: self.status_lbl.configure(text="○ ERRORE DI CONNESSIONE", fg=CY_ERR))
             self.log(f"Connessione non riuscita: {e}")
 
     def send_command(self) -> None:
@@ -1149,7 +1213,7 @@ class JarvisDesktopApp:
                     )
                     if not self.online:
                         self.online = True
-                        self.root.after(0, lambda: self.status_lbl.configure(text="● CONNESSO A JARVIS CLOUD", fg="#39ff14"))
+                        self.root.after(0, lambda: self.status_lbl.configure(text="● CONNESSO A KESTRA CLOUD", fg=CY_NEON))
                         self.log("PC registrato e connesso al sistema multi-dispositivo di Jarvis.")
                     for cmd in res.get("commands") or []:
                         run_and_report(cmd, self.log, self.cfg)
@@ -1163,13 +1227,13 @@ class JarvisDesktopApp:
                     if err != last_err:
                         last_err = err
                         self.log(f"Connessione al server non riuscita: {err}")
-                        self.root.after(0, lambda m=err: self.status_lbl.configure(text=f"○ Errore: {m[:60]} (riprovo…)", fg="#f59e0b"))
+                        self.root.after(0, lambda m=err: self.status_lbl.configure(text=f"○ Errore: {m[:60]} (riprovo…)", fg=CY_LILLA))
             else:
                 wait = 5
                 if last_err != "token":
                     last_err = "token"
                     self.log("Manca l'indirizzo del server o il token: incollali e premi Salva e Connetti.")
-                    self.root.after(0, lambda: self.status_lbl.configure(text="○ Manca il token: incollalo e premi Salva e Connetti", fg="#f59e0b"))
+                    self.root.after(0, lambda: self.status_lbl.configure(text="○ Manca il token: incollalo e premi Salva e Connetti", fg=CY_LILLA))
             time.sleep(wait)
 
 

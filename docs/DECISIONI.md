@@ -839,3 +839,14 @@ Alessio vuole Kestra come una "periferica semi-autonoma": mentre lavora al PC, l
 - **Ogni PC è un dispositivo a sé** (id `desktop-<nome di Windows>`, nome da `pc_name` in config o "PC <nome>", forma `portatile`/`fisso` dalla batteria). Prima tutti i PC finivano in un solo record e i comandi andavano al primo che si collegava. Il vecchio record senza nome (`desktop`, `desktop-main`) viene assorbito.
 - **Quale PC (`devices.pickDesktop`):** quello nominato nella richiesta ("sul portatile", "sul fisso", nome), poi quello da cui arriva la richiesta (`deviceId` nella chat del PC), poi quello acceso con l'ultimo input (`metrics.idle` → `lastInputAt`). Con un solo PC resta `desktop` come prima. Il modello può indicare `device` in `pc_action`; il prompt glielo dice solo se ci sono più PC.
 - **HUD:** ogni HUD legge il suo canale (`/hud#…&d=<id>`); `hud.pcFeed` sceglie dove mandare finestrelle e musica, con ripiego sul canale comune `pc` dei vecchi HUD.
+
+## 2026-11-23 · Tutta la grafica in stile cyberpunk
+
+Alessio: "ridisegna tutta la grafica di Kestra in stile cyberpunk". Si parte dall'HUD del PC, che gli piaceva già.
+
+- **Web app (`web/style.css`, blocco finale "STILE CYBERPUNK"):** sfondo nero con griglia verde appena visibile e due bagliori fissi (viola in alto, verde in basso), scanline leggere su tutto lo schermo. Schede, finestre dell'HUD, riquadri e messaggi con angoli tagliati, barra neon verde a sinistra, filo verde in alto a destra e viola in basso a sinistra. Titoli e numeri in font tecnico (Cascadia Code/JetBrains Mono/Consolas), maiuscoli, con alone sfasato verde/viola; il nome in testata ha un piccolo glitch ogni 6 s. Pulsanti tagliati (principale viola pieno), sotto-schede a parallelogramma (attiva verde neon), barra delle calorie a segmenti, barra in basso con tacca neon sulla scheda attiva, pulsante invio verde neon.
+- **Solo nero, verde e viola:** lo sfondo perde il petrolio e il cuoio delle macchie del 19/11; errori in magenta (`#ff4fd8`), avvisi in lilla. Le grafiche (`visual.js`) usano solo tonalità di verde e viola.
+- **Sfera:** struttura, colori dei nodi (`KESTRA_PALETTE`) e umore invariati; solo le etichette sono in font tecnico. L'umore continua a colorare solo rete e raggi, mai lo sfondo.
+- **Finestra sopra le app (`overlay.html`):** fumetto tagliato con filo neon e testo tecnico preceduto da `>`; a riposo resta il cerchio col logo. Nell'HUD del PC resta trasparente.
+- **Kestra Desktop (`desktop/jarvis_desktop.py`):** testata "KESTRA // DESKTOP" con ombra viola sfasata, riquadri con barra neon e titoli tecnici, pulsanti viola/verde piatti, logo animato invariato dentro una cornice ad angoli tagliati con scanline. Font Cascadia Code se installato, altrimenti Consolas. Va riscaricato sul PC come le altre modifiche a `desktop/`.
+- Anteprime in `/mnt/project-files/jarvis/anteprime-cyberpunk/` (cartella del progetto Claude).

@@ -212,3 +212,171 @@ nav.tabs { border-top-color: rgba(57,255,20,.18); }
 .hud-video-frame { width: 100%; height: 100%; border: 0; display: block; }
 .hud-metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 .hud-metric-box { background: rgba(15, 26, 22, .75); border: 1px solid rgba(168, 85, 247, .22); border-radius: 9px; padding: 6px 8px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════════════
+   STILE CYBERPUNK (Alessio, 23/11/2026: "ridisegna tutta la grafica di Kestra in stile cyberpunk").
+   Parte dall'HUD del PC (hud.css): angoli tagliati, neon verde e viola, scanline, titoli in font tecnico
+   con leggero glitch, vetro scuro. Solo nero, verde e viola. L'umore colora solo rete e raggi della sfera,
+   mai lo sfondo. Questo blocco viene per ultimo e vince sulle regole sopra.
+   ══════════════════════════════════════════════════════════════════════════════════════════════════════ */
+:root {
+  --neon: #39ff14; --viola: #a855f7; --lilla: #d8b4fe; --neon-soft: rgba(57,255,20,.35); --viola-soft: rgba(168,85,247,.38);
+  --bg: #030204; --surface: rgba(6,10,8,.86); --surface2: rgba(14,22,17,.9); --line: rgba(168,85,247,.34); --divider: rgba(57,255,20,.12);
+  --text: #e9f7ec; --muted: #8fd6a6; --primary: #a855f7; --accent: #39ff14; --error: #ff4fd8; --warn: #d8b4fe;
+  --mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas, 'Roboto Mono', 'Courier New', monospace;
+  --cut: 12px; --cut-s: 8px;
+  /* Sfondo: nero, una griglia verde appena visibile e due bagliori (viola in alto, verde in basso). Fisso: l'umore non lo tocca. */
+  --bg-art:
+    radial-gradient(90% 55% at 0% 0%, rgba(168,85,247,.22), transparent 62%),
+    radial-gradient(80% 50% at 100% 100%, rgba(57,255,20,.10), transparent 60%),
+    radial-gradient(70% 45% at 100% 8%, rgba(120,40,200,.14), transparent 65%),
+    linear-gradient(rgba(57,255,20,.035) 1px, transparent 1px) 0 0 / 100% 28px,
+    linear-gradient(90deg, rgba(57,255,20,.035) 1px, transparent 1px) 0 0 / 28px 100%;
+}
+html, body { background: var(--bg-art), var(--bg); background-attachment: fixed; }
+/* scanline su tutto lo schermo, leggerissime, non prendono i tocchi */
+body::after { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 9998;
+  background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px); mix-blend-mode: multiply; }
+::selection { background: rgba(168,85,247,.55); color: #fff; }
+* { scrollbar-color: rgba(168,85,247,.5) transparent; scrollbar-width: thin; }
+
+/* Titoli in font tecnico, maiuscoli, con l'alone sfasato verde/viola */
+h1, h2, h3, .hud-win-title, .widget .wt, .live-card .wt, .orb-label, nav.tabs button, .tag, .chip, .live-pill {
+  font-family: var(--mono); letter-spacing: .06em; }
+h2 { font-size: .92rem; text-transform: uppercase; color: var(--lilla); font-weight: 700;
+  text-shadow: 1px 0 rgba(57,255,20,.35), -1px 0 rgba(168,85,247,.7), 0 0 10px rgba(168,85,247,.45); }
+h2::before { content: '▍'; color: var(--neon); margin-right: 6px; text-shadow: 0 0 8px var(--neon); }
+h3 { font-size: .8rem; text-transform: uppercase; color: var(--muted); }
+
+/* Testata: logo nel suo riquadro tagliato, nome con glitch */
+header.top { border-bottom: 1px solid rgba(57,255,20,.14); background: linear-gradient(180deg, rgba(0,0,0,.55), transparent); position: relative; }
+header.top::after { content: ''; position: absolute; left: 16px; bottom: -1px; width: 90px; height: 2px; background: var(--neon); box-shadow: 0 0 10px var(--neon); }
+.brand-logo { border-radius: 0; border: 1px solid var(--viola); background: #000; box-shadow: 0 0 10px rgba(168,85,247,.5);
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px)); }
+.brand-title { font-family: var(--mono); text-transform: uppercase; letter-spacing: .14em; font-size: 1.12rem; color: var(--neon);
+  text-shadow: 2px 0 rgba(168,85,247,.85), -1px 0 rgba(57,255,20,.6), 0 0 14px rgba(57,255,20,.55); animation: kx-glitch 6s steps(1) infinite; }
+.brand-title::after { content: ' //'; color: var(--viola); text-shadow: 0 0 10px var(--viola); }
+@keyframes kx-glitch { 0%, 93%, 100% { transform: none; clip-path: none; } 94% { transform: translateX(-2px); clip-path: inset(0 0 55% 0); } 95% { transform: translateX(2px); clip-path: inset(45% 0 0 0); } 96% { transform: translateX(-1px); } }
+.dot { border-radius: 0; transform: rotate(45deg); width: 8px; height: 8px; }
+
+/* Schede: vetro scuro, angoli tagliati, barra neon a sinistra, filo verde in alto a destra e viola in basso a sinistra */
+.card, .banner, .ws-panel, .hud-win, .live-card, .widget, .msg.assistant, .offline-banner {
+  position: relative; border-radius: 0; border: 1px solid rgba(57,255,20,.2);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+  background:
+    linear-gradient(225deg, transparent 8.1px, var(--neon) 8.1px 9.6px, transparent 9.6px) top right / var(--cut) var(--cut) no-repeat,
+    linear-gradient(45deg, transparent 8.1px, var(--viola) 8.1px 9.6px, transparent 9.6px) bottom left / var(--cut) var(--cut) no-repeat,
+    linear-gradient(180deg, rgba(57,255,20,.035), transparent 40%),
+    var(--surface);
+  box-shadow: inset 2px 0 0 var(--neon), inset 0 0 22px rgba(57,255,20,.05);
+  backdrop-filter: blur(8px);
+}
+.card { border-top-color: rgba(57,255,20,.3); }
+.banner, .ws-panel { border-left: 1px solid rgba(57,255,20,.2); box-shadow: inset 3px 0 0 var(--viola), inset 0 0 22px rgba(168,85,247,.07); }
+.offline-banner { color: var(--lilla); box-shadow: inset 3px 0 0 var(--viola); }
+.login { padding: 22px; }
+.login img { border-radius: 0; background: #000; box-shadow: 0 0 22px rgba(168,85,247,.55);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px)); }
+
+/* Pulsanti: angolo tagliato, maiuscoletto tecnico; il principale è viola pieno con alone */
+.btn { border-radius: 0; background: rgba(10,16,12,.85); border: 1px solid rgba(57,255,20,.28); color: var(--text);
+  clip-path: polygon(0 0, calc(100% - var(--cut-s)) 0, 100% var(--cut-s), 100% 100%, 0 100%); transition: background .15s, border-color .15s, box-shadow .15s, color .15s; }
+.btn:hover:not(:disabled) { border-color: var(--neon); color: #fff; background: rgba(57,255,20,.1); }
+.btn.primary { background: linear-gradient(135deg, #b46bff, #8b2be8); border-color: #c084fc; color: #fff; font-family: var(--mono); letter-spacing: .05em; text-transform: uppercase; font-size: .9em;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), 0 0 16px rgba(168,85,247,.45); text-shadow: 0 0 6px rgba(0,0,0,.5); }
+.btn.primary:hover:not(:disabled) { background: linear-gradient(135deg, #c084fc, #9d3ef0); color: #fff; }
+.btn.ghost { background: none; border-color: transparent; }
+.btn.icon { clip-path: none; }
+.btn.danger { color: var(--error); }
+.btn.danger:not(.ghost):not(.icon) { background: rgba(255,79,216,.14); border-color: var(--error); color: #ffd6f6; }
+.btn.ghost.danger { background: none; border-color: transparent; color: var(--error); }
+
+/* Sotto-schede: barra di "chip" tagliati, quella attiva verde neon */
+.subtabs > .btn { border-radius: 0; font-family: var(--mono); font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); padding: 7px 18px; background: rgba(8,14,10,.8); border-color: rgba(57,255,20,.18); }
+.subtabs > .btn.primary, .subtabs > .btn.primary:hover:not(:disabled) { background: rgba(57,255,20,.14); border-color: var(--neon); color: var(--neon); box-shadow: inset 0 -2px 0 var(--neon); text-shadow: 0 0 8px rgba(57,255,20,.7); }
+
+/* Campi: nero pieno, filo verde, cursore e segnaposto tecnici */
+input, select, textarea { border-radius: 0; background: rgba(0,0,0,.75); border: 1px solid rgba(57,255,20,.22); border-bottom-color: rgba(57,255,20,.55); caret-color: var(--neon); }
+input::placeholder, textarea::placeholder { color: rgba(143,214,166,.55); font-family: var(--mono); font-size: .92em; letter-spacing: .02em; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--neon); box-shadow: 0 0 0 1px rgba(57,255,20,.35), 0 0 14px rgba(57,255,20,.18); }
+.btn:focus-visible, nav.tabs button:focus-visible { outline: 1px solid var(--neon); outline-offset: 2px; }
+label.check input { accent-color: var(--neon); }
+
+/* Barre e numeri: barra a segmenti, numeri in font tecnico */
+.big, .live-big, .stat b, .item-kcal, .list > .item > .num, .widget b, .num { font-family: var(--mono); letter-spacing: .02em; }
+.big { color: #fff; text-shadow: 0 0 14px rgba(57,255,20,.45); }
+.item-kcal, .list > .item > .num, .widget b, .live-big { color: var(--lilla); text-shadow: 0 0 8px rgba(168,85,247,.6); }
+.bar { height: 10px; border-radius: 0; background: rgba(57,255,20,.06); border: 1px solid rgba(57,255,20,.2); }
+.bar > i { border-radius: 0; background: repeating-linear-gradient(90deg, var(--neon) 0 6px, transparent 6px 8px); box-shadow: 0 0 10px rgba(57,255,20,.6); }
+.bar.over > i { background: repeating-linear-gradient(90deg, var(--error) 0 6px, transparent 6px 8px); box-shadow: 0 0 10px rgba(255,79,216,.6); }
+.stat { border-radius: 0; background: rgba(0,0,0,.5); border: 1px solid rgba(57,255,20,.1); border-left: 2px solid var(--viola); }
+.stat { font-size: .8rem; color: var(--muted); }
+.stat b { color: var(--text); letter-spacing: -.02em; font-size: .9rem; white-space: nowrap; }
+.list > .item { border-top: 1px dashed rgba(57,255,20,.14); }
+.tag, .chip, .live-pill { border-radius: 0; background: rgba(168,85,247,.12); border: 1px solid rgba(168,85,247,.35); color: var(--lilla); font-size: .68rem; text-transform: uppercase; }
+.tag.ok { color: var(--neon); border-color: rgba(57,255,20,.4); background: rgba(57,255,20,.08); }
+.tag.warn { color: var(--lilla); } .tag.bad { color: var(--error); border-color: rgba(255,79,216,.45); }
+.block { border-radius: 0; background: rgba(0,0,0,.45); border: 1px solid rgba(57,255,20,.12); border-top: 1px solid rgba(168,85,247,.45);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%); }
+.block b, .block strong { font-family: var(--mono); color: var(--neon); letter-spacing: .03em; }
+.thumb { border-radius: 0; }
+
+/* Chat: messaggi tagliati, tuo in viola, di Kestra col filo verde */
+.msg { border-radius: 0; }
+.msg.user { background: linear-gradient(135deg, rgba(168,85,247,.28), rgba(110,30,180,.22)); border: 1px solid rgba(168,85,247,.5);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); }
+.msg .meta { font-family: var(--mono); letter-spacing: .04em; }
+.composer { border-top: 1px solid rgba(57,255,20,.1); }
+.composer textarea { border-radius: 0; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); background: rgba(0,0,0,.8); }
+.composer > .btn.primary.icon { border-radius: 0; clip-path: polygon(25% 0, 100% 0, 100% 75%, 75% 100%, 0 100%, 0 25%); background: var(--neon); border-color: var(--neon); color: #000; box-shadow: 0 0 18px rgba(57,255,20,.6); }
+.composer > .btn.icon:not(.primary) { color: var(--muted); }
+.composer > .btn.icon:not(.primary):hover, .composer > .btn.icon:not(.primary).on { color: var(--neon); background: none; filter: drop-shadow(0 0 5px var(--neon)); }
+.attach-chip { border-radius: 0; }
+
+/* Sfera: etichetta di stato tecnica con cursore che lampeggia; didascalia con barra viola */
+.orb-label { color: var(--muted); font-size: .7rem; letter-spacing: .3em; }
+.orb-label::before { content: '[ '; color: var(--viola); } .orb-label::after { content: ' ]'; color: var(--viola); }
+.orb[data-state="thinking"] .orb-label, .orb[data-state="speaking"] .orb-label, .orb[data-state="listening"] .orb-label { color: var(--neon); text-shadow: 0 0 8px var(--neon); }
+.caption { text-shadow: 0 1px 2px #000; }
+.caption .you { font-family: var(--mono); font-size: .78rem; color: var(--lilla); }
+.caption .you::before { content: '> '; color: var(--neon); }
+
+/* Barra in basso: linea neon, scheda attiva verde con tacca luminosa */
+nav.tabs { background: linear-gradient(180deg, rgba(4,6,5,.92), #000); border-top: 1px solid rgba(57,255,20,.35); box-shadow: 0 -1px 18px rgba(57,255,20,.08); position: relative; }
+nav.tabs button { font-size: .64rem; text-transform: uppercase; color: rgba(143,214,166,.7); position: relative; }
+nav.tabs button[aria-current="page"] { color: var(--neon); text-shadow: 0 0 8px rgba(57,255,20,.8); }
+nav.tabs button[aria-current="page"] svg { filter: drop-shadow(0 0 6px var(--neon)); }
+nav.tabs button[aria-current="page"]::before { content: ''; position: absolute; top: -1px; left: 28%; right: 28%; height: 3px; background: var(--neon); box-shadow: 0 0 12px var(--neon);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 100%, 3px 100%); }
+
+#toast { border-radius: 0; background: rgba(0,0,0,.92); border: 1px solid var(--neon); font-family: var(--mono); font-size: .85rem; box-shadow: 0 0 18px rgba(57,255,20,.3);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); }
+
+/* HUD della home: pillole tagliate, finestre olografiche coi titoli tecnici */
+.hud-pill { border-radius: 0; font-family: var(--mono); font-size: .72rem; letter-spacing: .03em; background: rgba(0,0,0,.7); border: 1px solid rgba(168,85,247,.4);
+  clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%); padding: 5px 14px; }
+.hud-pill.active { background: rgba(168,85,247,.25); border-color: var(--viola); color: #fff; box-shadow: inset 0 -2px 0 var(--viola); }
+.hud-pill.sweep { color: var(--neon); border-color: var(--neon); background: rgba(57,255,20,.08); }
+.hud-win { animation: hudMaterialize .24s cubic-bezier(.22,1,.36,1), kx-flicker .5s steps(2) 1; }
+.hud-win:hover { border-color: rgba(57,255,20,.45); }
+.hud-win.dragging { border-color: var(--neon); }
+.hud-win.minimized { border-radius: 0; }
+.hud-win-bar { border-radius: 0; background: linear-gradient(90deg, rgba(168,85,247,.22), rgba(57,255,20,.04) 70%); border-bottom: 1px solid rgba(57,255,20,.18); }
+.hud-win.minimized .hud-win-bar { border-radius: 0; }
+.hud-win-title { color: var(--lilla); font-weight: 700; font-size: .74rem; text-shadow: 1px 0 rgba(57,255,20,.35), -1px 0 rgba(168,85,247,.7); }
+.hud-dot { border-radius: 0; transform: rotate(45deg); width: 7px; height: 7px; }
+.hud-ctl { border-radius: 0; background: transparent; border: 1px solid rgba(57,255,20,.2); color: var(--neon); font-family: var(--mono); }
+.hud-ctl:hover { background: rgba(168,85,247,.25); border-color: var(--viola); }
+.hud-ctl.close:hover { background: rgba(255,79,216,.18); color: var(--error); border-color: var(--error); }
+.hud-item, .hud-check, .hud-metric-box, .ws-card { border-radius: 0; background: rgba(0,0,0,.5); border: 1px solid rgba(57,255,20,.12); border-left: 2px solid rgba(168,85,247,.6); }
+.hud-video-wrap, .live-stage, .doc-stage { border-radius: 0; }
+@keyframes kx-flicker { 0% { opacity: .3; } 50% { opacity: 1; } 75% { opacity: .6; } 100% { opacity: 1; } }
+
+/* Schede vive, riquadri e chiamata */
+.live-card { box-shadow: inset 2px 0 0 var(--neon), 0 0 0 transparent; }
+.widget .wx { color: var(--viola); }
+.live-overlay { background: radial-gradient(80% 50% at 50% 0%, rgba(168,85,247,.18), transparent 70%), #000; }
+.live-sub { border-radius: 0; font-family: var(--mono); font-size: .88rem; }
+
+@media (prefers-reduced-motion: reduce) { .brand-title, .hud-win { animation: none; } }
