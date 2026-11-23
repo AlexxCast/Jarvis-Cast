@@ -536,7 +536,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       .replace(/\b(?:qui|in\s+app|in\s+locale|dentro\s+kestra|sull['’]?hud|su\s+youtube|da\s+youtube|youtube|un\s+video|il\s+video|dei\s+video|video)\b/gi, ' ')
       .replace(/^(?:\s*(?:di|su|del|della|dello|dei|degli|delle|per|con)\b)+/i, '')
       .replace(/\s+/g, ' ').trim();
-    const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText);
+    const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText, env);
     const video = { ...vid, clientId, updatedAt: ms };
     kvSet(db, 'latestVideo', video);
     const vidReply = video.videoId
@@ -559,7 +559,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     && (deviceKind === 'pc' || (jarvisCore.isPcTarget(db, userText) && !!hud.pcFeed(db, ms)));
   if (pcMusic) {
     const q = hud.musicQuery(userText);
-    const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
+    const vid = await web.searchYoutubeVideo(deps.fetchFn, q, env);
     const music = { ...vid, query: q, background: true, clientId, updatedAt: ms };
     // Dal programma del PC la manda all'HUD api.js; da un'altra finestra la si manda all'HUD se è acceso.
     const fromDesktop = String(clientId).startsWith('desktop');
@@ -981,7 +981,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         .replace(/\b(?:voglio|vedere|guardare|apri(?:mi)?|metti(?:mi)?|riproduci|fammi|mostra(?:mi)?|cerca(?:mi)?|un|il|lo|la|video|youtube|su|di|del|della|proprio|solo)\b/gi, ' ')
         .replace(/\s+/g, ' ').trim();
       const q = (inAppVidM?.[1] || fromGoal || fromUser || userText).trim();
-      const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
+      const vid = await web.searchYoutubeVideo(deps.fetchFn, q, env);
       done.video = { ...vid, clientId, updatedAt: ms };
       kvSet(db, 'latestVideo', done.video);
       done.device = (done.device || []).filter(d => d !== ytDevice && d.type !== 'phone_task');

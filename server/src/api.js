@@ -139,7 +139,7 @@ export async function handleApi(db, env, deps, request) {
     }
     if (path === '/api/video/search' && method === 'POST') {
       const b = await body(request);
-      const vid = await web.searchYoutubeVideo(deps.fetchFn, b.query);
+      const vid = await web.searchYoutubeVideo(deps.fetchFn, b.query, env);
       const video = { ...vid, clientId: String(b.clientId || '').slice(0, 60), updatedAt: ms };
       kvSet(db, 'latestVideo', video);
       return json({ video });

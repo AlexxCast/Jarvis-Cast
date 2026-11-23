@@ -84,7 +84,7 @@ test('phone.step: se l\'app non si è ancora aperta aspetta, poi lo dice; due "b
 
 test('video: dall\'Europa si mandano i cookie di scelta fatta; senza risultati niente player finto', async () => {
   let sentCookie = '';
-  const v = await searchYoutubeVideo(async (url, init) => { sentCookie = init.headers.cookie; return new Response('<html>consent</html>', { status: 200 }); }, 'stacchi sumo');
+  const v = await searchYoutubeVideo(async (url, init) => { if (/youtube\.com\/results/.test(String(url))) sentCookie = init.headers.cookie; return new Response('<html>consent</html>', { status: 200 }); }, 'stacchi sumo');
   assert.match(sentCookie, /SOCS=/);
   assert.equal(v.videoId, null);
   assert.equal(v.embedUrl, '');
@@ -96,7 +96,7 @@ const ytPage = '<html>{"videoRenderer":{"videoId":"abc123XYZ01","title":{"runs":
 test('video (chat reali 23/11): "video di thunderbolts" senza verbo si apre nel player di Kestra, zero crediti', async () => {
   const db = makeDb();
   let llm = 0;
-  const f = async (url) => { if (/youtube\.com\/results/.test(String(url))) return new Response(ytPage); llm++; return new Response('{}'); };
+  const f = async (url) => { if (/youtube\.com\/results/.test(String(url))) return new Response(ytPage); if (/youtubei|duckduckgo/.test(String(url))) return new Response('{}'); llm++; return new Response('{}'); };
   const out = await handleChat(db, ENV, deps(f), { text: 'video di thunderbolts', clientId: 'tel', deviceKind: 'phone' });
   assert.equal(llm, 0);
   assert.equal(out.video?.videoId, 'abc123XYZ01');
@@ -168,7 +168,7 @@ import { handleApi } from '../src/api.js';
 test('HUD del PC: "metti musica dubstep" dal PC parte nel lettore dell\'HUD, senza modelli né telefono', async () => {
   const db = makeDb();
   let llm = 0;
-  const f = async (url) => { if (/youtube\.com\/results/.test(String(url))) return new Response(ytPage); llm++; return new Response('{}'); };
+  const f = async (url) => { if (/youtube\.com\/results/.test(String(url))) return new Response(ytPage); if (/youtubei|duckduckgo/.test(String(url))) return new Response('{}'); llm++; return new Response('{}'); };
   const out = await handleChat(db, ENV, deps(f), { text: 'Kestra metti un po di musica dubstep', clientId: 'desktop-voice', deviceKind: 'pc' });
   assert.equal(llm, 0);
   assert.equal(out.video?.background, true);

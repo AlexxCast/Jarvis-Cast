@@ -365,6 +365,7 @@ test('Video locale in-app prima del gatekeeper (0 crediti, mai YouTube esterno),
     if (/youtube\.com\/results/.test(String(url))) {
       return new Response('<html>{"videoRenderer":{"videoId":"abc123XYZ01","title":{"runs":[{"text":"Stacchi Sumo Tecnica Perfetta"}]}}}</html>', { status: 200 });
     }
+    if (/youtubei|duckduckgo/.test(String(url))) return new Response('{}', { status: 200 }); // altre strade della ricerca video, non modelli
     llmCalls++;
     return new Response('{}', { status: 200 });
   };

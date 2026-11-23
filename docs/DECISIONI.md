@@ -909,3 +909,9 @@ Alessio: "quando Kestra dice ti preparo la ricerca, finisce la frase e poi non f
 - **L'esito arriva in chat:** quando un compito sul PC finisce (fatto o domanda), quello che ha trovato o chiede viene scritto in chat e mostrato nell'HUD, non solo detto a voce.
 - **Regole nuove per il modello del PC:** ricerche dirette con l'indirizzo (YouTube, Google, Amazon), "il primo risultato" è il primo link di contenuto, in `done` va quello che ha trovato e non "fatto".
 - Test: `server/test/passi.test.js`, `server/test/pc_naviga.test.js`, `desktop/test_pc_agent.py` (finto albero UI Automation). Mai provato su un Windows vero: dopo `git pull` va riavviato Kestra Desktop.
+
+### Ricerca video dentro Kestra (23/11/2026, notte)
+
+- Alessio: "quando chiedo dei video devo avere la ricerca qui, non su YouTube o altri siti". Con "DOOM" il player diceva "Nessun video trovato": la pagina dei risultati di YouTube non rispondeva più al server.
+- `web.searchYoutubeVideos` prova quattro strade di fila: l'API interna di YouTube (`youtubei/v1/search`, solo video), la pagina dei risultati, DuckDuckGo (`site:youtube.com`), Google tramite Gemini. Gli id trovati via Gemini vengono controllati con oEmbed, così non ci sono mai id inventati.
+- Il player dentro Kestra mostra fino a 8 risultati (miniatura, titolo, canale) e si sceglie lì. Il pulsante "Apri in YouTube" è stato tolto.
