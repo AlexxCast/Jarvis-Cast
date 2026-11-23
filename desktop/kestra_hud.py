@@ -136,7 +136,7 @@ def main() -> None:
     # Usiamo il colore chiave #010203 (identico a html,body in web/hud.css) + Form.TransparencyKey: trasparenza reale al 100%.
     win = webview.create_window(
         "Kestra HUD", hud_url(cfg), js_api=api,
-        width=init_s, height=init_s,
+        width=init_s, height=init_s, min_size=(60, 60),
         x=max(MARGIN, logical_w - init_s - MARGIN),
         y=max(MARGIN, logical_h - init_s - MARGIN),
         frameless=True, easy_drag=True, on_top=True, transparent=False, resizable=False,
