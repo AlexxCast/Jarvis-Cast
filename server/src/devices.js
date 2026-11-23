@@ -32,7 +32,12 @@ export function pollDelay(db, nowMs, { poll = true, delivered = 0 } = {}) {
 function storedDevices(db) {
   const raw = kvGet(db, DEVICES_KEY, []);
   const mem = liveOf(db);
-  return raw.map(d => (mem.has(d.id) && Number(mem.get(d.id).lastSeen) > Number(d.lastSeen || 0) ? mem.get(d.id) : d));
+  const out = raw.map(d => (mem.has(d.id) && Number(mem.get(d.id).lastSeen) > Number(d.lastSeen || 0) ? mem.get(d.id) : d));
+  // Un PC appena collegato vive subito in memoria: se il salvataggio non è ancora avvenuto (o le scritture
+  // di Cloudflare sono finite per oggi) deve comparire lo stesso, altrimenti "vedi un PC solo".
+  const known = new Set(out.map(d => d.id));
+  for (const d of mem.values()) if (!known.has(d.id)) out.push(d);
+  return out;
 }
 
 export function listDevices(db, nowMs = Date.now()) {

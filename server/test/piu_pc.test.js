@@ -89,3 +89,14 @@ test('HUD: finestrelle e musica vanno solo all\'HUD del PC giusto, con ripiego s
   hud.feed(db2, 'pc', 0, T + 100);
   assert.equal(hud.pcFeed(db2, T + 200), 'pc');
 });
+
+test('un PC appena collegato compare anche se il salvataggio nel database non è riuscito', () => {
+  const db = makeDb();
+  beat(db, 'desktop-fisso1', 'PC FISSO1', 'fisso', 5, T);
+  // scritture finite: il registro salvato non cambia, il secondo PC resta solo in memoria
+  const run = db.run.bind(db);
+  db.run = (sql, ...a) => (/INSERT INTO kv/.test(sql) ? { changes: 0 } : run(sql, ...a));
+  beat(db, 'desktop-lap', 'PC LAP', 'portatile', 1, T + 1000);
+  db.run = run;
+  assert.equal(devices.listDevices(db, T + 2000).filter(d => d.kind === 'desktop').length, 2);
+});
