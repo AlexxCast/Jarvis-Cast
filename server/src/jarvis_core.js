@@ -649,6 +649,46 @@ export function creditsSummary(db, env = {}, nowMs = Date.now()) {
   };
 }
 
+// ── Film e serie sulle piattaforme (Prime Video, Netflix, Disney+, Crunchyroll) ─────────────────────────────
+// Chat reali: "apri prime video su helluva boss", "apri prime video e vai su helluvaBoss" aprivano solo la home;
+// il microfono capisce "l'uva boss" invece di "Helluva Boss".
+const STREAM_SVC = '(prime\\s+video|prime|netflix|disney\\s*(?:\\+|plus)?|crunchyroll)';
+const STREAM_NAME = { prime: 'Prime Video', netflix: 'Netflix', disney: 'Disney+', crunchyroll: 'Crunchyroll' };
+const svcKey = (s) => /^prime/i.test(s) ? 'prime' : /^disney/i.test(s) ? 'disney' : String(s).toLowerCase().replace(/\s+/g, '');
+
+// Titoli che il riconoscimento vocale storpia spesso: forma sentita → titolo vero.
+const SPOKEN_TITLES = [
+  [/^(?:e\s+)?(?:l['’]\s*|el\s+|il\s+|hel\s*)?l?uva\s*-?\s*bo(?:ss|s|sh)$|^helluva\s*boss$/i, 'Helluva Boss'],
+  [/^(?:as|has|hass|haz)\s*bin\s+(?:hotel|otel)$|^hazbin\s*hotel$/i, 'Hazbin Hotel'],
+];
+
+/** Titolo detto a voce → titolo vero quando è una storpiatura nota; altrimenti com'è. */
+export function fixSpokenTitle(title) {
+  const t = String(title || '').replace(/[.!?"“”]+/g, '').replace(/\s+/g, ' ').trim();
+  for (const [re, real] of SPOKEN_TITLES) if (re.test(t)) return real;
+  return t;
+}
+
+/** "apri X su prime video", "apri prime video su X", "apri prime video e vai su X", "metti X su netflix". */
+export function parseStreamingAsk(text) {
+  const t = String(text || '').replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim();
+  const VERB = '(?:apri(?:mi)?|metti(?:mi)?|guarda|cerca(?:mi)?|fammi\\s+vedere|vai\\s+su|voglio\\s+vedere)';
+  const KIND = '(?:(?:il\\s+film|la\\s+serie|la\\s+puntata|l[\'’]\\s*episodio|il\\s+cartone)\\s+(?:di\\s+)?)?';
+  let m = new RegExp(`^${VERB}\\s+${KIND}(.{2,80}?)\\s+(?:su|sul|in|da)\\s+${STREAM_SVC}$`, 'i').exec(t);
+  if (m) return { svc: svcKey(m[2]), title: m[1] };
+  m = new RegExp(`^${VERB}\\s+${STREAM_SVC}\\s+(?:e\\s+)?(?:(?:vai|andiamo)\\s+su|cerca(?:mi)?|metti(?:mi)?|apri(?:mi)?|guarda|fai\\s+partire|su|per|con)\\s+${KIND}(.{2,80})$`, 'i').exec(t);
+  if (m) return { svc: svcKey(m[1]), title: m[2] };
+  return null;
+}
+
+export function streamSearchUrl(svc, title) {
+  const q = encodeURIComponent(title);
+  if (svc === 'netflix') return `https://www.netflix.com/search?q=${q}`;
+  if (svc === 'disney') return `https://www.disneyplus.com/search?q=${q}`;
+  if (svc === 'crunchyroll') return `https://www.crunchyroll.com/search?q=${q}`;
+  return `https://www.primevideo.com/search/ref=atv_nb_sbox?phrase=${q}`;
+}
+
 /** Verifica se il testo si riferisce al PC Desktop (qualsiasi preposizione: "sul pc", "da pc", "al pc", "gideon", "ghideon", "antigravity"). */
 export function isPcTarget(db, text) {
   const s = String(text || '');
@@ -686,13 +726,13 @@ export function dispatchPcOpen(db, rawTarget, nowMs = Date.now()) {
   // "helluva boss su prime video": un titolo dentro un servizio → pagina di ricerca del servizio, non un'app inesistente.
   const inSvc = /^(.{2,80}?)\s+(?:su|sul|in|da)\s+(prime(?:\s+video)?|youtube|netflix)$/i.exec(clean);
   if (inSvc) {
-    const q = encodeURIComponent(inSvc[1].trim());
+    const q = encodeURIComponent(fixSpokenTitle(inSvc[1]));
     const svc = inSvc[2].toLowerCase();
     const url = svc.startsWith('prime') ? `https://www.primevideo.com/search/ref=atv_nb_sbox?phrase=${q}`
       : svc === 'youtube' ? `https://www.youtube.com/results?search_query=${q}` : `https://www.netflix.com/search?q=${q}`;
     devices.enqueueCommand(db, 'desktop', { kind: 'open_url', target: url }, nowMs);
     return {
-      reply: `Cerco ${inSvc[1].trim()} su ${inSvc[2]} sul PC: da lì scegli tu l'episodio, io non posso cliccare dentro la pagina.`,
+      reply: `Cerco ${fixSpokenTitle(inSvc[1])} su ${inSvc[2]} sul PC, Capo.`,
       device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [],
     };
   }
@@ -1215,6 +1255,24 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
     if (/\b(pausa|play|ferma\s+la\s+musica|riprendi\s+la\s+musica)\b/i.test(clean) && !/\b(video|film|youtube|canzone|chrome|prime|spotify|netflix|vscode|edge|google|whatsapp|discord|app|programma)\b/i.test(clean)) {
       const cmd = devices.enqueueCommand(db, 'desktop', { kind: 'system', target: 'play_pause', say: 'Play/Pausa sul PC.' }, nowMs);
       return { reply: 'Invio il comando multimediale al PC, signore.', device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: ['f:' + cmd.id] };
+    }
+    // Film o serie su una piattaforma, in qualunque ordine: con l'agente del PC la apre davvero (cerca e clicca),
+    // altrimenti apre la pagina di ricerca della piattaforma. Il titolo detto a voce viene corretto.
+    const stream = parseStreamingAsk(withoutPc);
+    if (stream) {
+      const title = fixSpokenTitle(stream.title);
+      const name = STREAM_NAME[stream.svc] || 'Prime Video';
+      const url = streamSearchUrl(stream.svc, title);
+      setFocus(db, sessionId, { domain: 'dispositivo', device: 'pc', target: name, action: 'guarda' }, nowMs);
+      if (devices.pcAgentReady(db, nowMs)) {
+        const goal = `Apri ${url} nel browser, trova "${title}" tra i risultati di ${name} e aprilo (la pagina della serie o del film, pronta da guardare). `
+          + `Il titolo è stato detto a voce e può essere storpiato ("${stream.title}"): se somiglia a un titolo vero, usa quello vero.`;
+        devices.enqueueCommand(db, 'desktop', { kind: 'task', target: goal }, nowMs);
+        setNavMode(db, sessionId, true, 'pc', nowMs);
+        return { reply: `Apro ${title} su ${name} sul PC, Capo.`, device: [], actions: ['pc_action'], touched: ['automazioni', 'intrattenimento'], touchedLeaves: [] };
+      }
+      devices.enqueueCommand(db, 'desktop', { kind: 'open_url', target: url }, nowMs);
+      return { reply: `Cerco ${title} su ${name} sul PC, Capo.`, device: [], actions: ['pc_action'], touched: ['automazioni', 'intrattenimento'], touchedLeaves: [] };
     }
     if (/^(?:play|apri)\s+(google\s+chrome|chrome|prime\s+video|prime|youtube|spotify|netflix|vscode|google)\b/i.test(withoutPc)) {
       const mPlayApp = /^(?:play|apri)\s+(google\s+chrome|chrome|prime\s+video|prime|youtube|spotify|netflix|vscode|google)\b/i.exec(withoutPc);
