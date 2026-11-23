@@ -97,6 +97,21 @@ class Ascolto(unittest.TestCase):
         )
         self.assertEqual(sent, [("ricordami di chiamare luca", False), ("alle otto", True)])
 
+    def test_domanda_iniziata_in_tempo_vale_anche_se_trascritta_dopo(self):
+        # Whisper lento: la frase finisce di essere trascritta dopo la fine della finestra, ma era iniziata dentro.
+        sent, states = [], []
+        texts = iter(["Kestra", "quante calorie mi restano"])
+        lst = ka.Listener(send=lambda t, f: sent.append(t) or {"reply": "764, Capo."}, speak=lambda t: None,
+                          log=lambda m: None, transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
+                          state=states.append)
+        lst.handle(np.zeros(16000, dtype=np.float32))
+        self.assertEqual(states[-1], "LISTENING")
+        inizio = time.time() + 1
+        lst.follow_until = time.time() - 0.5  # la finestra è già chiusa quando arriva il testo
+        lst.handle(np.zeros(16000, dtype=np.float32), started=inizio - 2)
+        self.assertEqual(sent, ["quante calorie mi restano"])
+        self.assertEqual(states[-3:], ["THINKING", "SPEAKING", "WAITING"])
+
     def test_la_tv_non_attiva_kestra(self):
         sent, _ = self.run_listener(["questa sera in prima serata", "gira a destra"], [])
         self.assertEqual(sent, [])

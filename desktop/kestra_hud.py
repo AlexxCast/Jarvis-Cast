@@ -121,7 +121,8 @@ def hud_url(cfg: dict) -> str:
 
 
 ORB_CSS = 92          # lato del logo in pixel logici (a 100% di scala)
-KEY = "#010203"       # colore chiave: diventa trasparente vero (Tk -transparentcolor)
+KEY = "#010203"
+STATE_FILE = DIR / "hud_state.json"  # scritto dall'ascolto del PC (jarvis_desktop.hud_state)       # colore chiave: diventa trasparente vero (Tk -transparentcolor)
 NEON, VIOLA, LILLA = "#39ff14", "#a855f7", "#c084fc"
 
 
@@ -136,7 +137,9 @@ class Orb:
         self.scale = max(1.0, float(scale or 1.0))
         self.size = int(round(ORB_CSS * self.scale))
         self.anchor = anchor if isinstance(anchor, dict) else None
-        self.state = "WAITING"
+        self.state = "WAITING"      # dalla pagina (domanda scritta)
+        self.voice = "WAITING"      # dall'ascolto del microfono (hud_state.json)
+        self._voice_check = 0.0
         self.pos = (0, 0)          # angolo in alto a sinistra, pixel fisici
         self.root = None
         self.ready = threading.Event()
@@ -230,7 +233,24 @@ class Orb:
         save_hud_anchor(self.anchor)
         self.api.follow(final=True)
 
+    def _read_voice(self) -> None:
+        now = time.time()
+        if now - self._voice_check < 0.15:
+            return
+        self._voice_check = now
+        try:
+            d = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            s, at = str(d.get("s", "WAITING")).upper(), float(d.get("at", 0))
+            # uno stato vecchio (ascolto spento a metà) non resta acceso per sempre
+            self.voice = s if now - at < (90 if s in ("THINKING", "SPEAKING") else 20) else "WAITING"
+        except Exception:
+            self.voice = "WAITING"
+
+    def current(self) -> str:
+        return self.voice if self.voice != "WAITING" else self.state
+
     def _tick(self) -> None:
+        self._read_voice()
         with self._lock:
             calls, self._calls = self._calls, []
         for fn in calls:
@@ -251,8 +271,11 @@ class Orb:
         c.delete("all")
         k = self.size / 180.0
         cx = cy = self.size / 2.0
-        busy = self.state in ("THINKING", "LISTENING", "SPEAKING")
-        t = time.time() * (1.6 if busy else 0.75)
+        st = self.current()
+        now = time.time()
+        busy = st in ("THINKING", "LISTENING", "SPEAKING")
+        # velocità degli anelli: fermi quasi a riposo, veloci quando pensa
+        t = now * {"THINKING": 2.4, "SPEAKING": 1.2, "LISTENING": 0.9}.get(st, 0.6)
 
         def stepped(val, step_deg=22):
             i = math.floor(val)
@@ -267,12 +290,12 @@ class Orb:
             (54, 68, [(40, 80, 3), (170, 90, 2), (290, 55, 2)], 1.35, -1),
             (73, 84, [(0, 65, 2), (110, 75, 2), (220, 85, 3)], 0.85, 1),
         ]
-        speak = self.state == "SPEAKING"
+        speak = st == "SPEAKING"
         for idx_r, (r_in, r_out, arcs, mult, d) in enumerate(rings):
             rot = stepped(t * mult, 20) * d
             r_in, r_out = r_in * k, r_out * k
             r_mid = (r_in + r_out) / 2
-            col = NEON if (idx_r % 2 == 0 or speak) else VIOLA
+            col = NEON if (idx_r % 2 == 0 or st in ("SPEAKING", "LISTENING")) else VIOLA
             fill_c = "#061a06" if idx_r % 2 == 0 else "#160628"
             for start, span, kids in arcs:
                 a0 = math.radians(start + rot)
@@ -290,8 +313,32 @@ class Orb:
                     kx, ky = cx + math.cos(ka) * r_mid, cy + math.sin(ka) * r_mid
                     q = max(1.5, 3 * k)
                     c.create_rectangle(kx - q, ky - q, kx + q, ky + q, outline=NEON, fill="#4c1d95")
-        glow = NEON if busy else VIOLA
-        c.create_oval(cx - 26 * k, cy - 26 * k, cx + 26 * k, cy + 26 * k, outline=glow, fill="#030204", width=max(1, 2 * k))
+        if st == "LISTENING":
+            # ascolta: onde verdi che partono dal simbolo e si allargano sopra gli anelli, come un radar
+            for ph in (0.0, 0.5):
+                f = ((now * 0.8) + ph) % 1.0
+                rr = (30 + f * 58) * k
+                shade = ["#39ff14", "#39ff14", "#2fd010", "#24a10c", "#1a7309"][min(4, int(f * 5))]
+                c.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, outline=shade, width=max(1, 3 * k * (1 - f) + 0.6))
+        glow = NEON if st in ("LISTENING", "SPEAKING") else VIOLA
+        core = 26
+        if speak:
+            # parla: barre del suono attorno al simbolo che si muovono con la voce (finta, ma viva)
+            for j in range(24):
+                ang = j / 24 * 2 * math.pi
+                amp = 0.35 + 0.65 * abs(math.sin(now * 9 + j * 1.7) * math.sin(now * 4.3 + j * 0.6))
+                r0, r1 = 29 * k, (31 + amp * 10) * k
+                c.create_line(cx + math.cos(ang) * r0, cy + math.sin(ang) * r0, cx + math.cos(ang) * r1, cy + math.sin(ang) * r1,
+                              fill=NEON if j % 2 == 0 else LILLA, width=max(1, 2 * k))
+            core = 26 + 1.5 * math.sin(now * 12)
+        elif st == "THINKING":
+            # pensa: un arco viola che gira veloce attorno al simbolo
+            a0 = (now * 420) % 360
+            c.create_arc(cx - 32 * k, cy - 32 * k, cx + 32 * k, cy + 32 * k, start=a0, extent=110, style="arc", outline=LILLA, width=max(1, 2.5 * k))
+            c.create_arc(cx - 32 * k, cy - 32 * k, cx + 32 * k, cy + 32 * k, start=a0 + 180, extent=60, style="arc", outline=NEON, width=max(1, 2 * k))
+        elif st == "LISTENING":
+            core = 26 + 2.5 * (0.5 + 0.5 * math.sin(now * 5))
+        c.create_oval(cx - core * k, cy - core * k, cx + core * k, cy + core * k, outline=glow, fill="#030204", width=max(1, (2.6 if busy else 2) * k))
         w = max(1, 1.7 * k)
 
         def ln(*pts, fill=LILLA, width=w):

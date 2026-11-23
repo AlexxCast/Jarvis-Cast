@@ -20,7 +20,7 @@ import time
 SR = 16000
 FRAME = 480  # 30 ms
 PROMPT = "Kestra. Ehi Kestra, che ore sono? Kestra, metti la musica."
-FOLLOW_S = 8.0
+FOLLOW_S = 10.0  # secondi per fare la domanda dopo "Eccomi, Capo" (contano dall'inizio della frase, non dalla fine della trascrizione)
 WAKE_REPLIES = ("Dimmi, Capo.", "Eccomi, Capo.", "Ti ascolto, Capo.", "Sì, Capo?")
 
 # ------------------------------------------------------------------ riconoscere la chiamata
@@ -209,8 +209,10 @@ class WhisperTranscriber:
 class Listener:
     """Thread che ascolta il microfono e parla con Kestra. send(text, followup) → risposta del server."""
 
-    def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None):
+    def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None):
         self.send, self.speak, self.log = send, speak, log
+        # state(s): WAITING / LISTENING / THINKING / SPEAKING, per l'animazione del logo dell'HUD
+        self.state = state or (lambda s: None)
         self.model_size, self.device = model_size, device
         self.transcriber = transcriber
         self.stream_factory = stream_factory
@@ -274,8 +276,14 @@ class Listener:
                             continue
                         audio = seg.push(frame)
                         if audio is not None:
-                            self.handle(audio)
+                            # quando è iniziata la frase: vale la finestra di ascolto di quel momento, anche se
+                            # la trascrizione finisce dopo (Whisper sul processore può metterci qualche secondo)
+                            self.handle(audio, started=time.time() - len(audio) / SR)
                             seg.reset()
+                        elif self.follow_until and time.time() > self.follow_until and not self.speaking:
+                            self.follow_until = 0.0
+                            self.awaiting = False
+                            self.state("WAITING")
             except Exception as e:
                 self.log(f"Ascolto interrotto ({e}). Riparto tra 5 secondi.")
                 self.stop_event.wait(5)
@@ -287,18 +295,26 @@ class Listener:
             except queue.Empty:
                 return
 
-    def handle(self, audio):
+    def handle(self, audio, started=None):
+        started = time.time() if started is None else started
+        in_follow = started < self.follow_until
+        if in_follow:
+            self.state("THINKING")  # ha sentito la domanda: la sta capendo
         try:
             text = self.transcriber(audio)
         except Exception as e:
             self.log(f"Trascrizione non riuscita: {e}")
-            return
+            text = ""
         if not text:
+            if in_follow:
+                self.log("Ascolto: non ho capito la frase, ripeti pure.")
+                self.state("LISTENING")
             return
-        in_follow = time.time() < self.follow_until
         cmd = wake_command(text)
         if cmd is None and not in_follow:
             return
+        if not in_follow:
+            self.state("THINKING")
         followup = cmd is None and in_follow and not self.awaiting
         if cmd is None:
             cmd = normalize(text)
@@ -309,6 +325,7 @@ class Listener:
             self._wake_idx += 1
             self.log(f"Kestra: {wake_msg}")
             self.speaking = True
+            self.state("SPEAKING")
             try:
                 self.speak(wake_msg)
             except Exception:
@@ -318,30 +335,42 @@ class Listener:
                 self.speaking = False
             self.awaiting = True
             self.follow_until = time.time() + FOLLOW_S
+            self.state("LISTENING")
+            self.log(f"Ascolto: ti sento per {int(FOLLOW_S)} secondi, fai pure la domanda.")
             return
         self.awaiting = False
         self.follow_until = 0.0
         if followup and is_cancel(cmd):
+            self.state("WAITING")
             return
         self.log(f"Tu (voce): {cmd}")
+        self.state("THINKING")
         try:
             out = self.send(cmd, followup) or {}
         except Exception as e:
             self.log(f"Kestra non risponde: {e}")
+            self.state("WAITING")
             return
         if out.get("ignored"):
+            self.state("WAITING")
             return
         reply = out.get("reply", "")
         if reply:
             self.log(f"Kestra: {reply}")
             self.speaking = True
+            self.state("SPEAKING")
             try:
                 self.speak(reply)
             finally:
                 self._drain()
                 self.speaking = False
+        elif not out.get("expectReply"):
+            self.log("Kestra: nessuna risposta dal server.")
         if out.get("expectReply"):
             self.follow_until = time.time() + FOLLOW_S
+            self.state("LISTENING")
+        else:
+            self.state("WAITING")
 
     def _beep(self):
         try:
