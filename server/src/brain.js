@@ -15,7 +15,7 @@ import { WEATHER_WORDS, weatherContext } from './weather.js';
 import * as web from './web.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
-import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
+import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
 import * as memory from './memory.js';
 import * as places from './places.js';
 import * as agenda from './agenda.js';
@@ -33,7 +33,82 @@ const CODE_WORDS = /(codice|server|comportament|ragion|impara a|migliora(?:ti)?\
 const UI_WORDS = /(mostra|vedere|vedo|visualizz|schermat|riquadr|togli|nascond|in vista|personalizz|interfaccia|nell'app|sull'app|home|pagina|funzion|modific|riprogramm|riscriv|programm|pulsant|bottone|anteprima|approv|unisci|scarta)/i;
 // Richieste di usare il telefono: solo allora il modello riceve l'elenco delle app installate.
 const DEVICE_WORDS = /(apri|app\b|applicazion|mand|invi|scriv|messagg|chiam|cerca|metti|music|canzon|playlist|ascolt|video|foto|leggi|whatsapp|telegram|instagram|telefono|impostazion|sveglia|naviga|mappa|portami|accendi|spegni|volume)/i;
-const SPORT_WORDS = /(allen|corsa|corr[eoi]|palestra|sport|cammin|bici|nuot|esercizi|pesi|passi)/i;
+const SPORT_WORDS = /(allen|corsa|corr[eoi]|palestra|sport|cammin|bici|nuot|esercizi|pesi|passi|scheda\s*[a-d1-4]|giorno\s*[a-d1-4])/i;
+const WORKOUT_PLAN_ASK_RE = /\b(?:scheda|giorno)\s*([a-d1-4])\b|\b(?:esercizi\s+(?:di\s+oggi|da\s+fare|della\s+scheda|del\s+giorno)|allenamento\s+di\s+oggi|cosa\s+c['’]?[eè]\s+da\s+fare\s+(?:oggi\s+)?(?:in\s+palestra|nella\s+scheda|nel\s+giorno)|apri(?:mi)?\s+(?:la\s+)?(?:finestra|scheda|lista|riquadro)\s+(?:con\s+|degli\s+|di\s+)?(?:tutti\s+)?gli\s+esercizi)\b/i;
+const WORKOUT_MEM_RE = /\b(?:scheda\s*[a-d1-4]|giorno\s*[a-d1-4]|esercizi|serie|ripetizioni|\d+\s*[x*×]\s*(?:\d+|sfinimento|max)|panca|squat|stacchi|affondi|trazioni|rematore|military|piegamenti|plank|curl|crunch|leg\s+press|lat\s+machine|croci|alzate|dip|spinte|pulley|pushdown|hip\s+thrust|calf|polpacci)\b/i;
+
+/** Isola ed estrae tutti gli esercizi di una scheda o giorno di allenamento da testo di memoria. */
+export function parseWorkoutExercises(rawText, dayCode = '') {
+  let txt = String(rawText || '').trim();
+  if (!txt) return [];
+  const d = String(dayCode || '').toUpperCase();
+  if (d) {
+    // Se un unico ricordo contiene più giorni (es. Giorno A ... Giorno B ... Giorno C ...), isola la sezione del giorno richiesto.
+    const daySectionRe = new RegExp(`(?:\\b(?:scheda|giorno)\\s*${d}\\b[^:\\n]*[:\\-–—]?\\s*)([\\s\\S]*?)(?=\\b(?:scheda|giorno)\\s*[a-d1-4]\\b|$)`, 'i');
+    const secMatch = daySectionRe.exec(txt);
+    if (secMatch && secMatch[1]?.trim()) txt = secMatch[1].trim();
+  }
+  txt = txt.replace(/^(?:scheda(?:\s+palestra|\s+allenamento|\s+fitness)?\s*[-–—:]?\s*)?(?:(?:scheda|giorno)\s*[a-d1-4]\b(?:\s*\([^)]*\))?\s*[-–—:]?\s*)?/i, '').trim();
+  const rawParts = txt
+    .split(/\n+|;\s*|\s+•\s+|\s+\|\s+|(?:^|\s)\d+[.)]\s+|,\s+(?=[A-ZÀ-Úa-z]{3,}[^,]{0,45}?(?:\d+\s*[x*×]\s*(?:\d+|sfinimento|max)|\d+(?:[.,]\d+)?\s*kg|\bserie\b|\brip\b|\bmin\b|\bsec\b))/i)
+    .map(s => s.replace(/^[-*•–—\s]+/, '').replace(/[.]+$/, '').trim())
+    .filter(s => s.length >= 3 && s.length <= 95 && !/^(?:ecco|signore|capo|vuole|ricorda|nota\b|obiettivo\b)/i.test(s));
+  const seen = new Set();
+  const out = [];
+  for (const p of rawParts) {
+    const key = p.toLowerCase().replace(/\s+/g, ' ');
+    if (!seen.has(key)) { seen.add(key); out.push(p); }
+  }
+  return out;
+}
+
+/** Carica dalla memoria la scheda di allenamento completa quando l'utente chiede scheda A/B/C o gli esercizi da fare. */
+function loadWorkoutPlanMemories(db, userText, history = []) {
+  if (!WORKOUT_PLAN_ASK_RE.test(userText)) return null;
+  // Non attivare se l'utente sta SALVANDO o modificando la scheda ("ricorda che la scheda C è...").
+  if (/\b(?:ricorda\s+che|salva\s+in\s+memoria|modifica\s+la\s+scheda|cambia\s+la\s+scheda)\b/i.test(userText) && userText.length > 80) return null;
+  const recentText = [userText, ...history.slice(-3).map(h => h.text || '')].join(' ');
+  const dayM = /\b(?:scheda|giorno)\s*([a-d1-4])\b/i.exec(userText) || /\b(?:scheda|giorno)\s*([a-d1-4])\b/i.exec(recentText);
+  const dayCode = dayM ? dayM[1].toUpperCase() : '';
+  const allMems = db.all('SELECT id, module, text FROM memories ORDER BY id DESC LIMIT 120');
+  const sportMems = allMems.filter(m => /(?:sport|palestr|allenament|fitness|eserciz|scheda)/i.test(m.module) || WORKOUT_MEM_RE.test(m.text));
+  if (!sportMems.length) return null;
+
+  let matched = sportMems;
+  if (dayCode) {
+    const dayRe = new RegExp(`\\b(?:scheda|giorno)\\s*${dayCode}\\b`, 'i');
+    const otherDayRe = new RegExp(`\\b(?:scheda|giorno)\\s*(?!${dayCode}\\b)[a-d1-4]\\b`, 'i');
+    const exactDay = sportMems.filter(m => dayRe.test(m.text) || dayRe.test(m.module));
+    if (exactDay.length) {
+      matched = exactDay;
+    } else {
+      matched = sportMems.filter(m => !otherDayRe.test(m.text));
+    }
+  }
+
+  const items = [];
+  const seen = new Set();
+  for (const m of [...matched].reverse()) {
+    for (const ex of parseWorkoutExercises(m.text, dayCode)) {
+      const k = ex.toLowerCase().replace(/[^a-z0-9àèéìòóù]/g, '');
+      if (k && !seen.has(k)) { seen.add(k); items.push(ex); }
+    }
+  }
+  const title = dayCode ? `Scheda ${dayCode} — Esercizi` : 'Scheda Allenamento — Esercizi';
+  const lines = matched.map(m => `- [${m.id}] (${m.module}) ${m.text}`).join('\n');
+  return {
+    dayCode,
+    title,
+    items,
+    mems: matched,
+    rule: `SCHEDA ALLENAMENTO RICHIESTA (${title}): elenca SEMPRE TUTTI gli esercizi presenti nella scheda senza dimenticarne o riassumerne nessuno (${items.length ? items.join(' · ') : 'vedi memoria'}) e apri SEMPRE la finestra interattiva con l'azione {"type":"live_card","op":"set","id":"workout-today","kind":"checklist","title":"${title}","badge":"Palestra","items":[...]}.`,
+    block: {
+      name: 'workout_schedule_full',
+      prio: 1,
+      text: `SCHEDA DI ALLENAMENTO COMPLETA IN MEMORIA (${title}):\n${lines}${items.length ? `\nELENCO ESERCIZI ESTRATTI (${items.length}):\n` + items.map((it, idx) => `${idx + 1}. ${it}`).join('\n') : ''}`,
+    },
+  };
+}
 const SUMMARIZE_AFTER = 24;   // messaggi non ancora riassunti oltre i quali si comprime
 const KEEP_VERBATIM = 10;     // messaggi recenti che restano sempre per intero
 const AGENDA_KEYWORDS = /(ricord|ogni (sera|mattina|giorno|settimana|mese|luned|marted|mercoled|gioved|venerd|sabato|domenica)|tutti i giorni|promemoria|quando (arriv|esc|torn|sono a|entro)|arrivo a|esco da|torno a casa|luogh|posizione|salva (questo|il) (posto|luogo)|appuntament|agenda|scadenz|sveglia|domani|dopodomani|stasera|settimana prossima|luned|marted|mercoled|gioved|venerd|sabato|domenica|alle \d|tra \d+ (minut|or))/i;
@@ -474,11 +549,13 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const focusLine = jarvisCore.focusPromptLine(db, sessionId, ms);
   const needDietHistory = HISTORY_DIET_RE.test(userText);
   const sportOnly = SPORT_WORDS.test(userText) && !/(mangi|pasto|pasti|colazione|pranzo|cena|spuntin|ricett|dispensa|frigo|cucin|spesa|ingredient|grammi|kcal|calori)/i.test(userText);
+  const workoutPlan = !lessonEn ? loadWorkoutPlanMemories(db, userText, history) : null;
+  const foodMath = dietOn && !sportOnly ? foodMathPrompt(userText, diary) : '';
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms)].filter(Boolean).join('\n\n'),
-    blocks: [...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
+    rules: [projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms)].filter(Boolean).join('\n\n'),
+    blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
       memory.topicsIndex(db, mods.map(m => m.name).slice(0, 30))].filter(Boolean).join('\n').slice(0, 1500),
@@ -712,6 +789,35 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
             jarvisCore.dispatchPcOpen(db, mApp[1], ms);
             done.applied.push('pc_action');
           }
+        }
+      }
+    }
+    // Scheda di allenamento richiesta ("dimmi la scheda C", "aprimi la finestra con tutti gli esercizi"):
+    // garantisce che la finestra checklist si apra sempre con TUTTI gli esercizi salvati e che nessuno venga dimenticato nella risposta.
+    if (workoutPlan) {
+      const exList = workoutPlan.items.length
+        ? workoutPlan.items
+        : parseWorkoutExercises(parsed.reply, workoutPlan.dayCode);
+      if (exList.length) {
+        if (!done.applied.includes('live_card')) {
+          jarvisCore.applyLiveCard(db, {
+            op: 'set',
+            id: 'workout-today',
+            kind: 'checklist',
+            title: workoutPlan.title,
+            subtitle: `${exList.length} esercizi in programma`,
+            badge: 'Palestra',
+            items: exList.map(label => ({ label, done: false })),
+          }, ms);
+          done.applied.push('live_card');
+        }
+        const lowReply = String(parsed.reply || '').toLowerCase();
+        const missing = workoutPlan.items.filter(it => {
+          const head = it.toLowerCase().replace(/[^a-zàèéìòóù\s]/g, ' ').trim().split(/\s+/).filter(w => w.length >= 4)[0];
+          return head && !lowReply.includes(head);
+        });
+        if (missing.length) {
+          parsed = { ...parsed, reply: `${parsed.reply.trim()}\n\nScheda completa (${workoutPlan.title}): ${workoutPlan.items.join(' · ')}.` };
         }
       }
     }

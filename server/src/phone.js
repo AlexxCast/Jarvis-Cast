@@ -29,7 +29,7 @@ Mosse:
 - ask {say}: fermati e chiedi conferma all'utente
 COME MUOVERTI BENE:
 - Le icone senza testo compaiono come "(icona: nome tecnico)", es. "(icona: send)" è il tasto invia, "(icona: search)" la ricerca. "[cursore qui]" indica il campo dove si sta scrivendo.
-- Se l'app giusta non è aperta, la prima mossa è open_app. Per trovare una chat, un contatto o un brano usa la ricerca dell'app (tocca la lente, poi type nel campo).
+- Se MOSSE GIÀ FATTE è vuota e l'app giusta non è aperta, la prima mossa è open_app. Se in MOSSE GIÀ FATTE hai GIÀ eseguito open_app e ora l'app non è più sullo schermo, significa che il Capo ha chiuso la finestra: usa SUBITO done senza riaprirla MAI. Per trovare una chat, un contatto o un brano usa la ricerca dell'app (tocca la lente, poi type nel campo).
 - Quando l'apertura dell'app e il tocco sulla ricerca sono già stati fatti in automatico, ti trovi direttamente sul campo di ricerca o davanti ai risultati sullo schermo:
   1) se il campo di ricerca è aperto e la richiesta dell'utente è vaga ("musica che mi piace", "qualcosa di rilassante") o contiene un nome storpiato dal microfono, usa type con il titolo/artista/genere corretto più adatto;
   2) se sullo schermo vedi già l'elenco dei risultati (brani, playlist, video, contatti), leggi i testi degli elementi [n] e tocca (tap) il risultato migliore che corrisponde all'intenzione dell'utente;
@@ -57,27 +57,59 @@ export function parseMove(text) {
 
 export const systemFor = (trusted, tapped = false) => SYSTEM.replace('{{CONFERMA}}', tapped ? CONFIRM_TAPPED : trusted ? CONFIRM_TRUSTED : CONFIRM_UNTRUSTED);
 
+const HOME_OR_SHELL_APP_RE = /(\blauncher\b|\bhome\b|trebuchet|nexuslauncher|miui\.home|oneui\.home|pixel|jarvisfit|\bkestra\b|systemui|recents|permissioncontroller)/i;
+const normMoveSig = (h) => String(h || '').replace(/\s*→\s*ERRORE:.*$/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
 /** Una mossa: { goal, voiceTrusted, screen: {app, items:[{n, kind, text}]}, history: ["tap 3 Cerca", ...], step } */
 export async function step(db, env, deps, b) {
   const goal = String(b.goal || '').trim().slice(0, 1000);
   if (!goal) return { do: 'done', say: 'Nessun obiettivo, signore.' };
-  const n = Number(b.step) || 0;
+  const rawHistory = Array.isArray(b.history)
+    ? b.history.map(h => String(h || ''))
+    : (Array.isArray(b.steps) ? b.steps.map(h => String(h || '')) : []);
+  const n = Number(b.step) || rawHistory.length || 0;
   if (n >= MAX_STEPS) return { do: 'ask', say: 'Ci sto mettendo troppi passaggi: mi fermo qui, signore.' };
   const screen = b.screen || {};
+  const opened = Boolean(b.opened) || rawHistory.some(h => /^(?:open_app|apro)\b/i.test(h) && !/(?:ERRORE|non riuscito)/i.test(h));
+  const lastMove = rawHistory[rawHistory.length - 1] || '';
+  const prevMove = rawHistory[rawHistory.length - 2] || '';
+  const curApp = String(screen.app || '').trim();
+
+  // 1. Se l'app era già stata aperta e l'utente ha chiuso la finestra (tornando alla Home/Launcher o a Kestra)
+  // senza che l'ultima mossa fosse home, ci fermiamo subito senza MAI riaprire l'app a forza.
+  if (opened && n >= 1 && !/^home\b/i.test(lastMove) && curApp && HOME_OR_SHELL_APP_RE.test(curApp)) {
+    kvSet(db, 'phonePending', null);
+    return { do: 'done', say: '' };
+  }
+
+  // 2. Se le ultime due mosse hanno fallito entrambe o hanno ripetuto la stessa azione (non scroll) sullo stesso blocco,
+  // evita di restare incastrata per 25 passi.
+  if (rawHistory.length >= 2) {
+    const bothFailed = /(?:ERRORE:|non riuscito)/i.test(lastMove) && /(?:ERRORE:|non riuscito)/i.test(prevMove);
+    const sameRepeated = !/^(scroll|wait)\b/i.test(lastMove) && normMoveSig(lastMove) && normMoveSig(lastMove) === normMoveSig(prevMove);
+    if (bothFailed || sameRepeated) {
+      kvSet(db, 'phonePending', null);
+      return { do: 'ask', say: 'La schermata non risponde come previsto, Capo: mi fermo qui.' };
+    }
+  }
+
   // Compito già imparato: la mossa la decide il flow salvato, senza chiamare il modello.
   const autoMove = flows.tryFlowStep(db, { goal, step: n, screen, nowMs: deps.now() });
   if (autoMove) {
+    if (opened && autoMove.do === 'open_app') {
+      kvSet(db, 'phonePending', null);
+      return { do: 'done', say: '' };
+    }
     flows.recordTrace(db, { goal, step: n, screen, move: autoMove, nowMs: deps.now() });
     if (autoMove.do === 'done') kvSet(db, 'phonePending', null);
     return autoMove;
   }
   const items = (Array.isArray(screen.items) ? screen.items : []).slice(0, 120)
     .map(i => `[${Number(i.n)}] ${String(i.kind || 'testo').slice(0, 12)}: ${String(i.text || '').replace(/\s+/g, ' ').slice(0, 120)}`).join('\n');
-  const history = (Array.isArray(b.history) ? b.history : []).slice(-12).map(h => '- ' + String(h).slice(0, 160)).join('\n');
+  const history = rawHistory.slice(-12).map(h => '- ' + h.slice(0, 160)).join('\n');
   // L'elenco delle app serve solo finché non ne ha aperta una: dopo sarebbero token sprecati a ogni mossa.
-  const opened = (Array.isArray(b.history) ? b.history : []).some(h => /^open_app/.test(String(h)) && !/ERRORE/.test(String(h)));
   const apps = opened ? [] : kvGet(db, 'apps', []);
-  const user = `${apps.length ? 'APP INSTALLATE (per open_app usa uno di questi nomi): ' + apps.join(', ').slice(0, 2500) + '\n\n' : ''}OBIETTIVO: ${goal}\n\nMOSSE GIÀ FATTE (${n}):\n${history || '- nessuna'}\n\nSCHERMO ATTUALE (app: ${String(screen.app || '?').slice(0, 80)}):\n${items || '(vuoto)'}`;
+  const user = `${apps.length ? 'APP INSTALLATE (per open_app usa uno di questi nomi): ' + apps.join(', ').slice(0, 2500) + '\n\n' : ''}OBIETTIVO: ${goal}\n\nMOSSE GIÀ FATTE (${n}):\n${history || '- nessuna'}\n\nSCHERMO ATTUALE (app: ${curApp.slice(0, 80) || '?'}):\n${items || '(vuoto)'}`;
   try {
     const stepTier = opened && n >= 1 ? 'fast' : 'smart';
     const res = await router.chat(db, env, {
@@ -85,6 +117,11 @@ export async function step(db, env, deps, b) {
       build: () => [{ role: 'system', content: systemFor(b.voiceTrusted === true, b.confirmed === true) }, { role: 'user', content: user }],
     });
     const move = parseMove(res.text);
+    // Mai riaprire a forza un'app già aperta in questa esecuzione.
+    if (opened && move.do === 'open_app') {
+      kvSet(db, 'phonePending', null);
+      return { do: 'done', say: '' };
+    }
     flows.recordTrace(db, { goal, step: n, screen, move, nowMs: deps.now() });
     // Se si ferma a chiedere, il compito resta in sospeso: alla risposta dell'utente ("sì, invia")
     // la chat lo riprende da dove era rimasto.

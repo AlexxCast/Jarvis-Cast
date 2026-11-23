@@ -198,6 +198,10 @@ export function applyLiveCard(db, a = {}, nowMs = Date.now()) {
   const list = kvGet(db, LIVE_CARDS_KEY, []).filter(c => !c.expiresAt || Number(c.expiresAt) > nowMs);
   const id = String(a.id || '').trim().slice(0, 60) || `card-${nowMs}`;
 
+  if (op === 'clear' || ((op === 'remove' || op === 'delete') && id === 'all')) {
+    kvSet(db, LIVE_CARDS_KEY, []);
+    return true;
+  }
   if (op === 'remove' || op === 'delete') {
     kvSet(db, LIVE_CARDS_KEY, list.filter(c => c.id !== id));
     return true;
@@ -736,6 +740,15 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       touched: ['automazioni', 'agenda'],
       touchedLeaves: reg ? ['f:' + reg.id] : [],
       scheduleAt: dueMs,
+    };
+  }
+
+  // 1d. Pulizia rapida finestre HUD / schede vive ("pulisci l'HUD", "chiudi tutte le finestre", "spazza via le schede")
+  if (/\b(?:pulisci|svuota|libera|spazza(?:\s+via)?|chiudi\s+tutte)\s+(?:l['’]?hud|lo\s+schermo|l['’]?interfaccia|le\s+finestre|le\s+schede|i\s+riquadri)\b/i.test(clean)) {
+    applyLiveCard(db, { op: 'clear' }, nowMs);
+    return {
+      reply: 'HUD pulito, signore. Tutte le finestre in sovraimpressione sono state chiuse.',
+      device: [], actions: ['live_card'], touched: ['automazioni'], touchedLeaves: [],
     };
   }
 

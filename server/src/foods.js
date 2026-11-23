@@ -61,6 +61,13 @@ export const FOODS = [
   F(/\bbanan[ae]\b/, 89, 1.1, 23, 0.3, { piece: 120 }),
   F(/\bmel[ae]\b/, 52, 0.3, 14, 0.2, { piece: 180 }),
   F(/\bavocado\b/, 160, 2, 9, 15, { piece: 150 }),
+  F(/\b(proteine in polvere|whey|proteine isolate|polvere proteica)\b/, 380, 80, 6, 4, { spoon: 15 }),
+  F(/\bcracker\b|\bcrackers\b/, 420, 10, 72, 10, { piece: 5 }),
+  F(/\b(gallette|gallette di riso|gallette di mais)\b/, 385, 8, 82, 2, { piece: 9 }),
+  F(/\b(fiocchi di latte|cottage)\b/, 98, 12, 3, 4.3, { piece: 200 }),
+  F(/\b(burro d'arachidi|burro di arachidi)\b/, 590, 25, 18, 50, { spoon: 15 }),
+  F(/\b(mandorl[ae]|noci|nocciole|anacardi|pistacchi|frutta secca)\b/, 600, 20, 15, 52),
+  F(/\b(cioccolato fondente|cioccolato)\b/, 545, 7, 50, 34, { piece: 10 }),
 ];
 
 const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
