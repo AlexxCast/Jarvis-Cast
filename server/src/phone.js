@@ -6,7 +6,7 @@ import * as flows from './flows.js';
 import { logEvent, kvGet, kvSet } from './db.js';
 import { nowIso } from './clock.js';
 
-export const MAX_STEPS = 25;
+export const MAX_STEPS = 14;
 const MOVES = new Set(['tap', 'type', 'paste', 'scroll', 'back', 'home', 'open_app', 'wait', 'done', 'ask']);
 
 // Conferma prima di inviare o chiamare: scelta del Capo (2026-11-18). Senza conferma solo quando il telefono
@@ -104,16 +104,16 @@ export async function step(db, env, deps, b) {
     if (autoMove.do === 'done') kvSet(db, 'phonePending', null);
     return autoMove;
   }
-  const items = (Array.isArray(screen.items) ? screen.items : []).slice(0, 120)
+  const rawItems = Array.isArray(screen.items) ? screen.items.slice(0, 120) : [];
+  const items = rawItems
     .map(i => `[${Number(i.n)}] ${String(i.kind || 'testo').slice(0, 12)}: ${String(i.text || '').replace(/\s+/g, ' ').slice(0, 120)}`).join('\n');
   const history = rawHistory.slice(-12).map(h => '- ' + h.slice(0, 160)).join('\n');
   // L'elenco delle app serve solo finché non ne ha aperta una: dopo sarebbero token sprecati a ogni mossa.
   const apps = opened ? [] : kvGet(db, 'apps', []);
   const user = `${apps.length ? 'APP INSTALLATE (per open_app usa uno di questi nomi): ' + apps.join(', ').slice(0, 2500) + '\n\n' : ''}OBIETTIVO: ${goal}\n\nMOSSE GIÀ FATTE (${n}):\n${history || '- nessuna'}\n\nSCHERMO ATTUALE (app: ${curApp.slice(0, 80) || '?'}):\n${items || '(vuoto)'}`;
   try {
-    const stepTier = opened && n >= 1 ? 'fast' : 'smart';
     const res = await router.chat(db, env, {
-      tier: stepTier, maxTokens: 300, fetchFn: deps.fetchFn, now: deps.now, tz: deps.tz,
+      tier: 'smart', maxTokens: 300, fetchFn: deps.fetchFn, now: deps.now, tz: deps.tz,
       build: () => [{ role: 'system', content: systemFor(b.voiceTrusted === true, b.confirmed === true) }, { role: 'user', content: user }],
     });
     const move = parseMove(res.text);
@@ -121,6 +121,23 @@ export async function step(db, env, deps, b) {
     if (opened && move.do === 'open_app') {
       kvSet(db, 'phonePending', null);
       return { do: 'done', say: '' };
+    }
+    // Convalida dell'ID elemento [n] sullo schermo reale: evita tocchi a vuoto o su nodi inventati dal modello.
+    if ((move.do === 'tap' || move.do === 'type' || move.do === 'paste') && rawItems.length > 0) {
+      const validIds = new Set(rawItems.map(i => Number(i.n)));
+      if (!validIds.has(move.n)) {
+        if (move.do === 'type' || move.do === 'paste') {
+          const field = rawItems.find(i => /campo|edit|input/i.test(String(i.kind || '')) || /\[cursore qui\]/i.test(String(i.text || '')));
+          if (field) move.n = Number(field.n);
+          else {
+            kvSet(db, 'phonePending', null);
+            return { do: 'ask', say: 'Non trovo il campo di testo giusto su questa schermata, Capo: mi fermo qui.' };
+          }
+        } else {
+          kvSet(db, 'phonePending', null);
+          return { do: 'ask', say: 'Non trovo l\'elemento esatto da toccare su questa schermata, Capo: mi fermo per evitare tocchi sbagliati.' };
+        }
+      }
     }
     flows.recordTrace(db, { goal, step: n, screen, move, nowMs: deps.now() });
     // Se si ferma a chiedere, il compito resta in sospeso: alla risposta dell'utente ("sì, invia")
@@ -149,8 +166,8 @@ export const PROMISE_WORDS = /\b(apro|mando|invio|scrivo|metto|cerco|avvio|ripro
 /** Cose da fare DENTRO un'app: aprirla soltanto non basta. */
 export const INSIDE_WORDS = /\b(manda|mandami|invia|scrivi|metti|cerca|leggi|leggimi|chiama|riproduci|imposta|rispondi|fai partire|avvia la|avvia il)\b/i;
 /** Richieste interne a Jarvis (grafo, dieta, memoria, agenda, meteo) che NON devono MAI far partire il controllo del telefono. */
-export const INTERNAL_JARVIS_WORDS = /\b(grafo|nod[io]|mappa|sfera|dieta|calori\w*|kcal|macro|proteine|carboidrati|grassi|pasto|pasti|pranzo|cena|colazion\w*|spuntin\w*|peso|pesata|allenament\w*|dispensa|ricett\w*|promemoria|agenda|ricord\w*|memoria|riquadr\w*|widget|codice|anteprima|meteo|tempo\s+fa)\b/i;
-const EXPLICIT_PHONE_TARGETS = /\b(whatsapp|telegram|instagram|spotify|joytify|joy\s*t\w*|joy\s*f\w*|youtube|tiktok|maps|waze|gmail|mail|messaggi|messaggio|sms|playlist|canzon\w*|musica|brano|sveglia|impostazioni|rubrica)\b/i;
+export const INTERNAL_JARVIS_WORDS = /\b(grafo|nod[io]|mappa|sfera|dieta|calori\w*|kcal|macro|proteine|carboidrati|grassi|pasto|pasti|pranzo|cena|colazion\w*|spuntin\w*|peso|pesata|allenament\w*|dispensa|ricett\w*|promemoria|agenda|ricord\w*|memoria|riquadr\w*|widget|codice|anteprima|meteo|tempo\s+fa|cerca\s+(?:su|in)\s+(?:internet|google|online|rete|web))\b/i;
+const EXPLICIT_PHONE_TARGETS = /\b(whatsapp|telegram|instagram|spotify|joytify|joy\s*t\w*|joy\s*f\w*|tiktok|maps|waze|gmail|mail|messaggi|messaggio|sms|playlist|canzon\w*|musica|brano|sveglia|impostazioni|rubrica)\b/i;
 
 /** Vero solo se il messaggio nomina davvero un'app o una funzione del telefono (e MAI quando è rivolto al PC/Desktop/Ghideon). */
 export function isPhoneTarget(db, text) {

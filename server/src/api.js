@@ -65,6 +65,7 @@ function statePayload(db, ms, tz, env = {}) {
     mood: mood.current(db, ms),
     latestAnalysis: kvGet(db, 'latestAnalysis', null),
     latestVideo: kvGet(db, 'latestVideo', null),
+    credits: safe(() => jarvisCore.creditsSummary(db, env, ms), null),
     code: coder.enabled(env) ? safe(() => coder.listProposals(db), []).filter(x => ['working', 'ready', 'testing'].includes(x.status)) : null,
     server: serverStatus(),
   };
@@ -138,15 +139,26 @@ export async function handleApi(db, env, deps, request) {
       res.clientId = String(b.clientId || '').slice(0, 60);
       return json({ ...res, state: statePayload(db, ms, tz, env) });
     }
-    if (path === '/api/claude/ingest' && method === 'POST') {
+    if ((path === '/api/claude/ingest' || path === '/api/ai/ingest') && method === 'POST') {
       const b = await body(request);
       const rawText = String(b.text || '').trim();
       if (!rawText) return bad('Testo analisi mancante');
-      const res = jarvisCore.ingestExternalAnalysis(db, rawText, { title: b.title || 'Analisi di Claude', nowMs: ms });
+      const src = b.source === 'antigravity' ? 'antigravity' : 'claude';
+      const defaultTitle = src === 'antigravity' ? 'Analisi di Antigravity' : 'Analisi di Claude';
+      const res = jarvisCore.ingestExternalAnalysis(db, rawText, { title: b.title || defaultTitle, source: src, nowMs: ms });
       res.clientId = String(b.clientId || '').slice(0, 60);
       const nowIso = nowIsoOf(ms, tz);
-      addMessage(db, 'main', 'assistant', res.reply, nowIso, { model: 'claude-bridge', visual: res.visual || undefined });
+      addMessage(db, 'main', 'assistant', res.reply, nowIso, { model: `${src}-bridge`, visual: res.visual || undefined });
       return json({ ...res, state: statePayload(db, ms, tz, env) });
+    }
+    if (path === '/api/antigravity/send' && method === 'POST') {
+      const b = await body(request);
+      const project = String(b.project || 'Jarvis-Cast').trim().slice(0, 80);
+      const prompt = String(b.prompt || '').trim().slice(0, 6000);
+      if (!prompt) return bad('Prompt mancante');
+      const pcOnline = devices.listDevices(db, ms).some(d => d.kind === 'desktop' && d.online);
+      devices.enqueueCommand(db, 'desktop', { kind: 'antigravity_task', target: project, args: prompt }, ms);
+      return json({ ok: true, pcOnline, project, prompt });
     }
     if (path === '/api/sync' && method === 'POST') {
       // Il telefono ripete qui quello che non si è potuto salvare (server irraggiungibile o scritture finite).
