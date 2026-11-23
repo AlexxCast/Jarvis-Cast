@@ -28,6 +28,7 @@ const store = {
   tab: 'chat', sub: 'storico', oggiSub: 'diario', state: null, messages: [], sending: false, pendingImage: null, pendingFiles: [],
   memory: null, models: null, inbox: [], openJob: null, error: '', chatOpen: false,
   voice: (nativeJson('getConfig') || {}).status || 'OFF', speakingUntil: 0,
+  webSpeak: (() => { try { return localStorage.getItem('kestra_web_speak') !== '0'; } catch { return true; } })(),
   hudPos: {}, hudMin: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true, video: false, analysis: false },
   localVideo: null, localAnalysis: null, localVisual: null, hudSwept: false, hudZ: 20,
 };
@@ -468,6 +469,7 @@ async function send(text) {
     if ((out.actions || []).some(a => String(a).startsWith('project_'))) { store.projects = null; store.projectDetail = null; await refresh(); await loadHistory(); }
     if (out.photoRequest) toast('Kestra chiede una foto: ' + out.photoRequest);
     if ((nativeJson('getConfig') || {}).speakReplies) nativeCall('speak', out.reply);
+    else if (!native && store.webSpeak && out.reply) speakBilingual(out.reply);
     markSpeaking(out.reply);
     runDeviceActions(out.device);
     await refresh();
@@ -1323,6 +1325,17 @@ function renderHudStage(lastReply, caption) {
       title: 'Mostra/nascondi grafica in sovraimpressione',
       onclick: () => { store.hudSwept = false; store.hudOpen.visual = !store.hudOpen.visual; delete store.hudMin['hud-visual']; render(); },
     }, '📊 Grafica') : null,
+    !native ? h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.webSpeak ? ' active' : ''),
+      title: store.webSpeak ? 'Voce web attiva: clicca per silenziare' : 'Voce web spenta: clicca per attivare',
+      onclick: () => {
+        store.webSpeak = !store.webSpeak;
+        try { localStorage.setItem('kestra_web_speak', store.webSpeak ? '1' : '0'); } catch {}
+        if (!store.webSpeak && window.speechSynthesis) try { window.speechSynthesis.cancel(); } catch {}
+        render();
+      },
+    }, store.webSpeak ? '🔊 Voce' : '🔇 Muto') : null,
     !native && document.fullscreenEnabled ? h('button', {
       type: 'button',
       class: 'hud-pill',

@@ -53,16 +53,17 @@ class Api:
     """Funzioni che la pagina dell'HUD può chiamare (window.pywebview.api)."""
 
     def __init__(self):
-        self.win = None
-        self.screen_w = 1920
+        # Prefisso _ obbligatorio in pywebview 6+: evita che pywebview serializzi win.native su un thread secondario (errore COM WebView2).
+        self._win = None
+        self._screen_w = 1920
 
     def fit(self, w, h):
-        if not self.win:
+        if not self._win:
             return
         w, h = max(60, min(int(w), 460)), max(60, min(int(h), 1000))
         try:
-            self.win.resize(w, h)
-            self.win.move(self.screen_w - w - MARGIN, TOP)
+            self._win.resize(w, h)
+            self._win.move(self._screen_w - w - MARGIN, TOP)
         except Exception:
             pass
 
@@ -89,15 +90,16 @@ def main() -> None:
 
     api = Api()
     try:
-        api.screen_w = webview.screens[0].width
+        api._screen_w = webview.screens[0].width
     except Exception:
         pass
+    # Su Windows WebView2 transparent=True genera spesso un riquadro bianco fisso: usiamo lo sfondo scuro Kestra (#050a08).
     win = webview.create_window(
         "Kestra HUD", hud_url(cfg), js_api=api,
-        width=92, height=92, x=api.screen_w - 92 - MARGIN, y=TOP,
-        frameless=True, on_top=True, transparent=True, resizable=False, background_color="#000000",
+        width=92, height=92, x=api._screen_w - 92 - MARGIN, y=TOP,
+        frameless=True, on_top=True, transparent=False, resizable=False, background_color="#050a08",
     )
-    api.win = win
+    api._win = win
 
     def hotkey():
         try:

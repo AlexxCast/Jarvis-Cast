@@ -225,12 +225,71 @@ def pc_label(cfg: dict) -> str:
     return (str(cfg.get("pc_name") or "").strip() or f"PC {socket.gethostname()}")[:80]
 
 
+def _play_mp3_windows(path: Path, wait: bool = True) -> bool:
+    """Riproduce un file MP3 silenziosamente in background su Windows tramite WPF MediaPlayer (zero finestre, zero dipendenze)."""
+    ps = (
+        "Add-Type -AssemblyName PresentationCore; "
+        "$p = New-Object System.Windows.Media.MediaPlayer; "
+        f"$p.Open([Uri]::new('{str(path).replace(chr(39), chr(39)*2)}')); "
+        "$p.Volume = 1.0; $p.Play(); "
+        "$t0 = Get-Date; "
+        "while (-not $p.NaturalDuration.HasTimeSpan -and ((Get-Date) - $t0).TotalSeconds -lt 4) { Start-Sleep -Milliseconds 60 }; "
+        "$dur = if ($p.NaturalDuration.HasTimeSpan) { $p.NaturalDuration.TimeSpan.TotalMilliseconds } else { 3000 }; "
+        "Start-Sleep -Milliseconds ([int]$dur + 180); $p.Close()"
+    )
+    args = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        if wait:
+            subprocess.run(args, creationflags=flags, timeout=90, check=False)
+        else:
+            subprocess.Popen(args, creationflags=flags)
+        return True
+    except Exception:
+        return False
+
+
+def _speak_edge_neural(clean: str, wait: bool = False) -> bool:
+    """Voce neurale italiana naturale (Microsoft Edge TTS it-IT-ElsaNeural, gratis e senza chiavi) con cache per frasi brevi."""
+    try:
+        import asyncio
+        import hashlib
+        import tempfile
+        import edge_tts
+    except Exception:
+        return False
+    try:
+        cache_dir = Path(tempfile.gettempdir()) / "kestra_tts_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        key = hashlib.md5(clean.encode("utf-8")).hexdigest()[:16]
+        mp3_path = cache_dir / f"{key}.mp3"
+        if not mp3_path.exists() or mp3_path.stat().st_size < 200:
+            async def _gen():
+                comm = edge_tts.Communicate(clean, voice="it-IT-ElsaNeural", rate="+4%")
+                await comm.save(str(mp3_path))
+            asyncio.run(_gen())
+        if mp3_path.exists() and mp3_path.stat().st_size >= 200:
+            return _play_mp3_windows(mp3_path, wait=wait)
+    except Exception:
+        return False
+    return False
+
+
 def speak_tts(text: str, wait: bool = False) -> None:
-    """Legge ad alta voce sul PC tramite il sintetizzatore vocale nativo di Windows (wait: aspetta che finisca)."""
+    """Legge ad alta voce sul PC: prima con voce neurale naturale (edge-tts ElsaNeural), poi ripiego SAPI femminile."""
     if not text or os.name != "nt":
         return
-    clean = text.replace('"', " ").replace("'", " ").replace("\n", " ").strip()[:400]
-    cmd = f'Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak("{clean}")'
+    clean = re.sub(r"[*_`#>]+", " ", str(text)).replace('"', " ").replace("'", " ").replace("\n", " ").strip()[:500]
+    if not clean:
+        return
+    if _speak_edge_neural(clean, wait=wait):
+        return
+    cmd = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female, [System.Speech.Synthesis.VoiceAge]::Adult, 0, (New-Object System.Globalization.CultureInfo('it-IT'))) } catch {}; "
+        f'$s.Rate = 1; $s.Speak("{clean}")'
+    )
     try:
         args = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)

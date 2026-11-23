@@ -21,6 +21,7 @@ SR = 16000
 FRAME = 480  # 30 ms
 PROMPT = "Kestra. Ehi Kestra, che ore sono? Kestra, metti la musica."
 FOLLOW_S = 8.0
+WAKE_REPLIES = ("Dimmi, Capo.", "Eccomi, Capo.", "Ti ascolto, Capo.", "Sì, Capo?")
 
 # ------------------------------------------------------------------ riconoscere la chiamata
 
@@ -219,6 +220,7 @@ class Listener:
         self.follow_until = 0.0
         self.awaiting = False
         self.speaking = False
+        self._wake_idx = 0
 
     def start(self):
         self.thread = threading.Thread(target=self.run, daemon=True)
@@ -301,9 +303,19 @@ class Listener:
         if cmd is None:
             cmd = normalize(text)
         if not cmd:
-            # Solo il nome: un bip e poi ascolta la richiesta senza bisogno di ripeterlo.
+            # Solo il nome: risponde con una frase standard ("Dimmi, Capo.", "Eccomi, Capo.", ...) e resta in ascolto.
             self.log(f"Sentito: {text}")
-            self._beep()
+            wake_msg = WAKE_REPLIES[self._wake_idx % len(WAKE_REPLIES)]
+            self._wake_idx += 1
+            self.log(f"Kestra: {wake_msg}")
+            self.speaking = True
+            try:
+                self.speak(wake_msg)
+            except Exception:
+                self._beep()
+            finally:
+                self._drain()
+                self.speaking = False
             self.awaiting = True
             self.follow_until = time.time() + FOLLOW_S
             return
