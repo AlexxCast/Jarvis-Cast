@@ -469,7 +469,10 @@ export function buildFullProfileAnalysis(db, nowMs = Date.now(), tz = 'Europe/Ro
   const p = diary.profile || {};
   const t = N.todaySummary(diary, today);
   const b = N.cumulativeBalance(diary, today);
-  const recentDays = N.recentDaysSummary(diary, today, 7);
+  const recentDays = Array.from({ length: 7 }, (_, i) => {
+    const date = N.addDays(today, -i);
+    return { date, ...N.totals(diary, date) };
+  });
   const loggedDays = recentDays.filter(d => d.kcal > 0 || d.burned > 0 || d.steps > 0);
   const avg7Kcal = loggedDays.length ? Math.round(loggedDays.reduce((s, d) => s + d.kcal, 0) / loggedDays.length) : t.eaten;
   const avg7Prot = loggedDays.length ? Math.round(loggedDays.reduce((s, d) => s + d.protein, 0) / loggedDays.length) : t.protein;
@@ -508,7 +511,7 @@ export function buildFullProfileAnalysis(db, nowMs = Date.now(), tz = 'Europe/Ro
     `Analizza in profondità il mio profilo e dammi indicazioni operative precise (con numeri e punti elenco chiari):`,
     `- Profilo: ${p.name || 'Utente'}, peso attuale ${t.weightKg || p.weightKg || '?'} kg, obiettivo ${p.targetWeightKg || '?'} kg (${p.goal || 'dimagrire'}), altezza ${p.heightCm || '?'} cm.`,
     `- Oggi (${today}): mangiate ${t.eaten} / ${t.target} kcal (restano ${t.remaining} kcal), P ${t.protein}/${t.proteinTarget}g, C ${t.carbs}g, G ${t.fat}g, passi ${t.steps || 0} (+${t.stepBonus || 0} kcal), allenamenti oggi ${t.burned || 0} kcal.`,
-    b ? `- Bilancio storico dal ${b.startDate} (${b.days} gg): deficit cumulativo ${Math.round(b.cumulativeDeficitVsMaintenance)} kcal, perdita stimata ${b.estimatedWeightLossKg.toFixed(2)} kg, media netta ${Math.round(b.avgNetKcalPerDay)} kcal/g, passi medi ${Math.round(b.avgStepsPerDay)}.` : '',
+    b ? `- Bilancio storico dal ${b.startDate} (${b.totalDays} gg): deficit cumulativo ${Math.round(b.cumulativeDeficitVsMaintenance)} kcal, perdita stimata ${b.estimatedWeightLossKg.toFixed(2)} kg, media netta ${Math.round(b.avgNetKcalPerDay)} kcal/g, passi medi ${Math.round(b.avgStepsPerDay)}.` : '',
     `- Ultimi 7 giorni: media ${avg7Kcal} kcal/g, proteine medie ${avg7Prot}g/g, ${weekActs.length} attività sportive (${weekBurned} kcal): ${weekActs.slice(-6).map(a => `${a.description || a.type} (${a.kcalBurned} kcal)`).join('; ') || 'nessuna'}.`,
     sportMems.length ? `- Schede e note in memoria:\n  ${sportMems.join('\n  ')}` : '',
   ].filter(Boolean).join('\n');
