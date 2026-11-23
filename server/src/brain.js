@@ -338,7 +338,7 @@ export function isReplayable(type) {
  * Gestisce un messaggio dell'utente.
  * deps: { now, fetchFn, tz, defer(promise), startJob({title, goal}) }
  */
-export async function handleChat(db, env, deps, { text, image = null, files = [], sessionId = 'main', source = 'app', followup = false, afterWake = false, media = false }) {
+export async function handleChat(db, env, deps, { text, image = null, files = [], sessionId = 'main', source = 'app', followup = false, afterWake = false, media = false, clientId = '', deviceKind = '' }) {
   const ms = deps.now();
   const tz = deps.tz;
   const today = todayOf(ms, tz);
@@ -495,9 +495,11 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       memory.noteUse(db, coreHit.touched, ms);
     }
     if (coreHit.reply) continuity.record(db, { ms, tz, sessionId, userText, reply: coreHit.reply, applied: coreHit.actions || [], device: coreHit.device || [], touched: coreHit.touched || [], expectReply: !!coreHit.expectReply });
+    const devActions = deviceKind === 'pc' ? (coreHit.device || []).filter(d => d.type !== 'visual') : (coreHit.device || []);
     return {
-      reply: coreHit.reply, expectReply: !!coreHit.expectReply, card: '', visual: coreHit.visual || null, photoRequest: null,
-      model: 'jarvis-core', switched: false, actions: coreHit.actions, device: coreHit.device,
+      reply: coreHit.reply, expectReply: !!coreHit.expectReply, card: '', visual: coreHit.visual || null,
+      analysis: coreHit.analysis || null, video: coreHit.video || null, clientId, deviceKind,
+      photoRequest: null, model: 'jarvis-core', switched: false, actions: coreHit.actions, device: devActions,
       tier: 'local', layoutChanged: false, touched: coreHit.touched, touchedLeaves: coreHit.touchedLeaves,
     };
   }
@@ -836,6 +838,21 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         done.applied.push('show');
       }
     }
+    // Video in-app dentro Kestra: se l'utente chiede di vedere/aprire un video (e non sul PC),
+    // cerca direttamente il video via HTTP (zero navigazione schermo!) e apre il player integrato nell'HUD.
+    const inAppVidM = !jarvisCore.isPcTarget(db, userText)
+      ? /\b(?:fammi\s+vedere|mostra(?:mi)?|apri(?:mi)?|metti(?:mi)?|riproduci)\s+(?:qui\s+|in\s+app\s+|dentro\s+kestra\s+|sull['’]?hud\s+)?(?:un\s+|il\s+)?video\s+(?:di\s+|su\s+|del\s+|della\s+)?(.{2,100})/i.exec(userText)
+      : null;
+    if (inAppVidM && inAppVidM[1]) {
+      const vid = await web.searchYoutubeVideo(deps.fetchFn, inAppVidM[1].trim());
+      done.video = { ...vid, clientId, updatedAt: ms };
+      kvSet(db, 'latestVideo', done.video);
+      done.device = (done.device || []).filter(d => d.type !== 'phone_task');
+      if (!done.applied.includes('play_video')) done.applied.push('play_video');
+    }
+    if (deviceKind === 'pc') {
+      done.device = (done.device || []).filter(d => d.type !== 'visual');
+    }
     const autoLeaves = [];
     if (done.device.some(d => d.type === 'phone_task')) {
       kvSet(db, 'phonePending', null);
@@ -865,7 +882,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     const keepListening = !!(navActive || done.applied.includes('pc_action') || done.device.some(d => d.type === 'phone_task' || d.type === 'open_app')) && !parsed.actions.some(a => a?.kind === 'play_youtube');
     if (done.applied.includes('pc_action') && !parsed.actions.some(a => a?.kind === 'play_youtube')) jarvisCore.setNavMode(db, sessionId, true, 'pc', ms);
-    result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
+    result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
     sess.model = res.key;
   } catch (e) {
     logEvent(db, nowIso, 'error', `chat: ${e.message} ${(e.tried || []).join(' | ')}`);

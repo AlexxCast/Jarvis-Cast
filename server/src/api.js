@@ -23,6 +23,7 @@ import * as mood from './mood.js';
 import * as jobs from './jobs.js';
 import * as social from './social.js';
 import * as router from './router.js';
+import * as web from './web.js';
 import { sanitizeModels, DEFAULT_MODELS, PROVIDERS } from './models.js';
 import { today as todayOf, nowIso as nowIsoOf, localToMs } from './clock.js';
 
@@ -62,6 +63,8 @@ function statePayload(db, ms, tz, env = {}) {
     legacyImported: kvGet(db, 'legacyImported', null),
     layout: ui.loadLayout(db),
     mood: mood.current(db, ms),
+    latestAnalysis: kvGet(db, 'latestAnalysis', null),
+    latestVideo: kvGet(db, 'latestVideo', null),
     code: coder.enabled(env) ? safe(() => coder.listProposals(db), []).filter(x => ['working', 'ready', 'testing'].includes(x.status)) : null,
     server: serverStatus(),
   };
@@ -103,7 +106,14 @@ export async function handleApi(db, env, deps, request) {
         encoding: f.encoding === 'base64' ? 'base64' : 'text',
         content: String(f.content).slice(0, f.encoding === 'base64' ? 4_000_000 : 60000),
       })) : [];
-      const out = await handleChat(db, env, chatDeps, { text: b.text, image, files, sessionId: String(b.session || 'main').slice(0, 40), source: b.source === 'voice' ? 'voice' : 'app', followup: b.followup === true, afterWake: b.afterWake === true, media: b.media === true });
+      const out = await handleChat(db, env, chatDeps, {
+        text: b.text, image, files,
+        sessionId: String(b.session || 'main').slice(0, 40),
+        source: b.source === 'voice' ? 'voice' : 'app',
+        followup: b.followup === true, afterWake: b.afterWake === true, media: b.media === true,
+        clientId: String(b.clientId || '').slice(0, 60),
+        deviceKind: String(b.deviceKind || '').slice(0, 20),
+      });
       // Come deve ascoltare il telefono la prossima frase (in inglese durante la lezione di inglese).
       out.listen = projects.listenMode(db);
       const nextDue = agenda.fireDue(db, deps.now(), tz);
@@ -114,6 +124,29 @@ export async function handleApi(db, env, deps, request) {
         if (out.reply) out.reply += pending.length ? OFFLINE_NOTE_SAVED : OFFLINE_NOTE_CHAT;
       }
       return json(out);
+    }
+    if (path === '/api/video/search' && method === 'POST') {
+      const b = await body(request);
+      const vid = await web.searchYoutubeVideo(deps.fetchFn, b.query);
+      const video = { ...vid, clientId: String(b.clientId || '').slice(0, 60), updatedAt: ms };
+      kvSet(db, 'latestVideo', video);
+      return json({ video });
+    }
+    if (path === '/api/analysis/profile' && method === 'POST') {
+      const b = await body(request);
+      const res = jarvisCore.buildFullProfileAnalysis(db, ms, tz);
+      res.clientId = String(b.clientId || '').slice(0, 60);
+      return json({ ...res, state: statePayload(db, ms, tz, env) });
+    }
+    if (path === '/api/claude/ingest' && method === 'POST') {
+      const b = await body(request);
+      const rawText = String(b.text || '').trim();
+      if (!rawText) return bad('Testo analisi mancante');
+      const res = jarvisCore.ingestExternalAnalysis(db, rawText, { title: b.title || 'Analisi di Claude', nowMs: ms });
+      res.clientId = String(b.clientId || '').slice(0, 60);
+      const nowIso = nowIsoOf(ms, tz);
+      addMessage(db, 'main', 'assistant', res.reply, nowIso, { model: 'claude-bridge', visual: res.visual || undefined });
+      return json({ ...res, state: statePayload(db, ms, tz, env) });
     }
     if (path === '/api/sync' && method === 'POST') {
       // Il telefono ripete qui quello che non si è potuto salvare (server irraggiungibile o scritture finite).

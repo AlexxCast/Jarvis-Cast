@@ -14,12 +14,22 @@ const native = window.JarvisNative || null;
 const nativeCall = (name, ...args) => { try { return native && typeof native[name] === 'function' ? native[name](...args) : null; } catch { return null; } };
 const nativeJson = (name, ...args) => { try { return JSON.parse(nativeCall(name, ...args) || 'null'); } catch { return null; } };
 
+const CLIENT_ID = (() => {
+  try {
+    let id = localStorage.getItem('kestra_client_id');
+    if (!id) { id = 'dev-' + Math.random().toString(36).slice(2, 10); localStorage.setItem('kestra_client_id', id); }
+    return id;
+  } catch { return 'dev-local'; }
+})();
+
 const store = {
   token: (nativeJson('getConfig') || {}).token || localStorage.getItem('jarvis_token') || '',
-  tab: 'chat', sub: 'storico', state: null, messages: [], sending: false, pendingImage: null, pendingFiles: [],
+  clientId: CLIENT_ID, deviceKind: native ? 'phone' : 'pc',
+  tab: 'chat', sub: 'storico', oggiSub: 'diario', state: null, messages: [], sending: false, pendingImage: null, pendingFiles: [],
   memory: null, models: null, inbox: [], openJob: null, error: '', chatOpen: false,
   voice: (nativeJson('getConfig') || {}).status || 'OFF', speakingUntil: 0,
-  hudPos: {}, hudMin: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true }, hudSwept: false, hudZ: 20,
+  hudPos: {}, hudMin: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true, video: false, analysis: false },
+  localVideo: null, localAnalysis: null, localVisual: null, hudSwept: false, hudZ: 20,
 };
 
 // La sfera vive fuori dal ridisegno della pagina, così l'animazione non riparte a ogni aggiornamento.
@@ -432,7 +442,7 @@ async function send(text) {
   render(); scrollChat();
   orb.highlight(guessTopics(text));
   try {
-    const out = await api('POST', '/chat', { text, image, files });
+    const out = await api('POST', '/chat', { text, image, files, clientId: store.clientId, deviceKind: store.deviceKind });
     store.mind = null; store.memory = null;
     // Prima la mappa aggiornata (possono essere nati rami e nodi nuovi), poi si accendono.
     loadGraph(false).then(() => orb.highlight(out.touched || [], out.touchedLeaves || []));
@@ -442,7 +452,9 @@ async function send(text) {
     }
     store.messages.push({ role: 'assistant', text: out.reply, card: out.card, model: out.model, visual: out.visual || null });
     const acts = out.actions || [];
-    if (out.visual) { store.hudOpen.visual = true; store.hudSwept = false; delete store.hudMin['hud-visual']; }
+    if (out.visual) { store.localVisual = out.visual; store.hudOpen.visual = true; store.hudSwept = false; delete store.hudMin['hud-visual']; }
+    if (out.video) { store.localVideo = out.video; store.hudOpen.video = true; store.hudSwept = false; delete store.hudMin['hud-video']; }
+    if (out.analysis) { store.localAnalysis = out.analysis; store.hudOpen.analysis = true; store.hudSwept = false; delete store.hudMin['hud-analysis']; }
     if (acts.includes('live_card')) store.hudSwept = false;
     if (acts.some(a => a === 'add_meal' || a === 'update_meal' || a === 'delete_meal')) { store.hudOpen.diet = true; store.hudSwept = false; delete store.hudMin['hud-diet']; }
     if (acts.some(a => a === 'add_activity' || a === 'update_activity' || a === 'delete_activity')) { store.hudOpen.sport = true; store.hudSwept = false; delete store.hudMin['hud-sport']; }
@@ -976,6 +988,147 @@ function renderHudSportWindow() {
   });
 }
 
+/** Finestra HUD flottante con Player Video YouTube integrato dentro Kestra (zero navigazione schermo). */
+function renderHudVideoWindow() {
+  const s = store.state;
+  const v = store.localVideo || (s?.latestVideo?.clientId === store.clientId ? s.latestVideo : null) || s?.latestVideo || null;
+  const qInput = h('input', {
+    placeholder: 'Cerca video o musica in Kestra…',
+    value: v?.query || '',
+    style: 'min-height:32px;padding:4px 10px;font-size:.82rem',
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } },
+  });
+  const doSearch = guard(async () => {
+    const q = qInput.value.trim();
+    if (!q) return;
+    toast(`Cerco video "${q}"…`);
+    const res = await api('POST', '/video/search', { query: q, clientId: store.clientId });
+    store.localVideo = res.video;
+    store.hudOpen.video = true;
+    render();
+  });
+  const embedSrc = v?.embedUrl || (v?.videoId ? `https://www.youtube-nocookie.com/embed/${v.videoId}?autoplay=1&playsinline=1&rel=0` : '');
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+    h('div', { class: 'row', style: 'gap:6px' },
+      qInput,
+      h('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 12px;font-size:.82rem', onclick: doSearch }, '▶')),
+    embedSrc ? h('div', { class: 'hud-video-wrap' },
+      h('iframe', {
+        class: 'hud-video-frame',
+        src: embedSrc,
+        title: v?.title || 'Player Video Kestra',
+        allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
+        allowfullscreen: 'true',
+      })) : h('div', { class: 'muted small' }, 'Scrivi un titolo sopra o di\' "Kestra, fammi vedere un video di…" per riprodurlo direttamente qui.'),
+    v ? h('div', { class: 'row', style: 'justify-content:space-between' },
+      h('span', { class: 'muted small clip grow' }, v.title || v.query),
+      v.watchUrl ? h('button', {
+        type: 'button', class: 'btn ghost', style: 'min-height:26px;padding:2px 8px;font-size:.75rem',
+        onclick: () => { if (native) nativeCall('openUrl', v.watchUrl); else window.open(v.watchUrl, '_blank', 'noopener'); },
+      }, 'Apri in YouTube ↗') : null) : null);
+
+  return createHudWindow({
+    id: 'hud-video',
+    title: '🎬 Player Video Kestra',
+    badge: v?.videoId ? 'In Riproduzione' : 'Video',
+    wing: 'left',
+    body,
+    onClose: () => { store.hudOpen.video = false; render(); },
+  });
+}
+
+/**
+ * Finestra HUD dinamica di Analisi a 360° (Profilo, Dieta, Sport, Progressi) + Ponte Diretto Claude:
+ * invia il dossier a Claude e trasforma la risposta di Claude direttamente in grafica + voce (zero altri modelli per riformulare).
+ */
+function renderHudAnalysisWindow() {
+  const s = store.state;
+  const a = store.localAnalysis || (s?.latestAnalysis?.clientId === store.clientId ? s.latestAnalysis : null) || s?.latestAnalysis || null;
+  const refreshAnalysis = guard(async () => {
+    toast('Analizzo profilo, dieta e allenamenti…');
+    const res = await api('POST', '/analysis/profile', { clientId: store.clientId });
+    store.state = res.state;
+    store.localAnalysis = res.analysis;
+    if (res.visual) { store.localVisual = res.visual; store.hudOpen.visual = true; }
+    store.hudOpen.analysis = true;
+    render();
+    speakBilingual(res.reply);
+  });
+  const claudeInput = h('textarea', {
+    rows: 3,
+    placeholder: 'Incolla qui la risposta di Claude: Kestra la leggerà a voce così com\'è (senza altri modelli) e la trasformerà subito in grafica e checklist…',
+    style: 'font-size:.8rem;min-height:68px',
+  });
+  const ingestClaude = guard(async () => {
+    const txt = claudeInput.value.trim();
+    if (!txt) return toast('Incolla prima il testo di Claude.');
+    const res = await api('POST', '/claude/ingest', { text: txt, title: 'Analisi di Claude', clientId: store.clientId });
+    store.state = res.state;
+    store.localAnalysis = res.analysis;
+    if (res.visual) { store.localVisual = res.visual; store.hudOpen.visual = true; }
+    store.messages.push({ role: 'assistant', text: res.reply, model: 'claude-bridge', visual: res.visual || null });
+    claudeInput.value = '';
+    render();
+    speakBilingual(res.reply);
+    toast('Analisi di Claude trasformata in grafica e letta a voce!');
+  });
+  const sendToClaude = async () => {
+    let promptTxt = a?.claudePrompt || '';
+    if (!promptTxt) {
+      const res = await api('POST', '/analysis/profile', { clientId: store.clientId });
+      store.state = res.state;
+      store.localAnalysis = res.analysis;
+      promptTxt = res.analysis?.claudePrompt || '';
+    }
+    try { await navigator.clipboard.writeText(promptTxt); toast('Dossier completo copiato negli appunti per Claude!'); } catch { toast('Dossier pronto.'); }
+    if (native) {
+      if (nativeCall('openApp', 'Claude') !== true) nativeCall('openUrl', 'https://claude.ai/new');
+    } else {
+      window.open('https://claude.ai/new', '_blank', 'noopener');
+    }
+    render();
+  };
+
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+    h('div', { class: 'row wrap', style: 'gap:6px' },
+      h('button', { type: 'button', class: 'btn primary', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: refreshAnalysis }, '🔄 Analizza Profilo 360°'),
+      h('button', { type: 'button', class: 'btn', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: guard(sendToClaude) }, '🧠 Manda Dossier a Claude')),
+    a ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+      (a.metrics || []).length ? h('div', { class: 'hud-metrics-grid' }, a.metrics.map(m =>
+        h('div', { class: 'hud-metric-box' },
+          h('span', { class: 'muted small' }, m.label),
+          h('b', { class: 'num', style: 'color:var(--accent);font-size:.92rem' }, m.value),
+          m.sub ? h('span', { class: 'muted', style: 'font-size:.72rem' }, m.sub) : null))) : null,
+      (a.notes || []).length ? h('div', { class: 'hud-list' }, a.notes.map(n =>
+        h('div', { class: 'hud-item small' }, h('span', { style: 'color:var(--accent)' }, '▸'), h('span', { class: 'grow item-desc' }, n)))) : null)
+      : h('div', { class: 'muted small' }, 'Premi "Analizza Profilo 360°" o chiedi a voce "Kestra, analizza il mio profilo".'),
+    h('details', { style: 'border-top:1px solid rgba(168,85,247,.2);padding-top:6px' },
+      h('summary', { class: 'small', style: 'color:var(--accent);font-weight:600' }, '📥 Ricevi da Claude → Grafica + Voce diretta'),
+      h('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:6px' },
+        claudeInput,
+        h('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 10px;font-size:.8rem', onclick: ingestClaude }, '⚡ Trasforma in Grafica e Leggi a Voce'))));
+
+  return createHudWindow({
+    id: 'hud-analysis',
+    title: a?.title || '📈 Analisi 360° & Ponte Claude',
+    badge: a?.source === 'claude' ? 'Claude' : '360°',
+    wing: 'right',
+    body,
+    onClose: () => { store.hudOpen.analysis = false; render(); },
+  });
+}
+
+// Scorciatoia da tastiera su PC: Esc pulisce o ripristina le finestre HUD.
+if (!window.__kestraHudKeys) {
+  window.__kestraHudKeys = true;
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && store.tab === 'chat' && !store.chatOpen && document.activeElement?.tagName !== 'TEXTAREA' && document.activeElement?.tagName !== 'INPUT') {
+      store.hudSwept = !store.hudSwept;
+      render();
+    }
+  });
+}
+
 /** Palcoscenico HUD dinamico intorno alla sfera 3D di Kestra: finestre flottanti, dock rapido e gesto "Pulisci HUD". */
 function renderHudStage(lastReply, caption) {
   const s = store.state;
@@ -1034,12 +1187,21 @@ function renderHudStage(lastReply, caption) {
         }));
       }
     }
-    // 5. Grafica / Visual in sovraimpressione dell'ultima risposta
-    const visNode = lastReply?.visual && store.hudOpen.visual ? visualOf(lastReply) : null;
+    // 4b. Finestra Player Video in-app (aperta sul dispositivo corrente o dal dock)
+    if (store.hudOpen.video) {
+      leftWins.push(renderHudVideoWindow());
+    }
+    // 4c. Finestra Dinamica di Analisi 360° & Ponte Claude (aperta sul dispositivo corrente o dal dock)
+    if (store.hudOpen.analysis) {
+      rightWins.push(renderHudAnalysisWindow());
+    }
+    // 5. Grafica / Visual in sovraimpressione (isolata sul dispositivo esatto in cui è stata fatta la richiesta)
+    const activeVisualOwner = store.localVisual ? { visual: store.localVisual } : lastReply;
+    const visNode = activeVisualOwner?.visual && store.hudOpen.visual ? visualOf(activeVisualOwner) : null;
     if (visNode) {
       rightWins.push(createHudWindow({
         id: 'hud-visual',
-        title: lastReply.visual.title || '📊 Analisi in Sovraimpressione',
+        title: activeVisualOwner.visual.title || '📊 Analisi in Sovraimpressione',
         badge: 'Live',
         wing: 'right',
         body: visNode,
@@ -1097,7 +1259,7 @@ function renderHudStage(lastReply, caption) {
   }
 
   const totalOpenWins = leftWins.length + rightWins.length;
-  const hasAnyRestorable = userLive.length > 0 || !!s?.cooking || !!lastReply?.visual || store.hudOpen.diet || store.hudOpen.sport || store.hudOpen.devices || pinnedWidgets.length > 0;
+  const hasAnyRestorable = userLive.length > 0 || !!s?.cooking || !!(store.localVisual || lastReply?.visual) || store.hudOpen.diet || store.hudOpen.sport || store.hudOpen.video || store.hudOpen.analysis || store.hudOpen.devices || pinnedWidgets.length > 0;
 
   // Dock rapido olografico sopra la sfera: pillole interattive per aprire/chiudere finestre al volo o spazzare via tutto.
   const dock = t ? h('div', { class: 'hud-dock', role: 'toolbar', 'aria-label': 'Controlli rapidi HUD' },
@@ -1113,22 +1275,40 @@ function renderHudStage(lastReply, caption) {
       title: 'Apri/chiudi finestra Allenamento e Calorie bruciate',
       onclick: () => { store.hudSwept = false; store.hudOpen.sport = !store.hudOpen.sport; delete store.hudMin['hud-sport']; render(); },
     }, `🏋️ ${fmt(t.burned || 0)} kcal · ${fmt(t.steps || 0)} passi`),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.video && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi Player Video dentro Kestra',
+      onclick: () => { store.hudSwept = false; store.hudOpen.video = !store.hudOpen.video; delete store.hudMin['hud-video']; render(); },
+    }, '🎬 Video'),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.analysis && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi Finestra Analisi 360° & Ponte Claude',
+      onclick: () => { store.hudSwept = false; store.hudOpen.analysis = !store.hudOpen.analysis; delete store.hudMin['hud-analysis']; render(); },
+    }, '📈 Analisi'),
     sysLive.length ? h('button', {
       type: 'button',
       class: 'hud-pill' + (store.hudOpen.devices && !store.hudSwept ? ' active' : ''),
       title: 'Mostra/nascondi stato PC e dispositivi',
       onclick: () => { store.hudSwept = false; store.hudOpen.devices = !store.hudOpen.devices; render(); },
     }, `🖥️ ${sysLive[0].title.split(' ')[0]}`) : null,
-    lastReply?.visual ? h('button', {
+    (store.localVisual || lastReply?.visual) ? h('button', {
       type: 'button',
       class: 'hud-pill' + (store.hudOpen.visual && !store.hudSwept ? ' active' : ''),
       title: 'Mostra/nascondi grafica in sovraimpressione',
       onclick: () => { store.hudSwept = false; store.hudOpen.visual = !store.hudOpen.visual; delete store.hudMin['hud-visual']; render(); },
     }, '📊 Grafica') : null,
+    !native && document.fullscreenEnabled ? h('button', {
+      type: 'button',
+      class: 'hud-pill',
+      title: 'Schermo intero HUD su PC',
+      onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); },
+    }, '⛶') : null,
     (totalOpenWins > 0 || (store.hudSwept && hasAnyRestorable)) ? h('button', {
       type: 'button',
       class: 'hud-pill sweep' + (store.hudSwept ? ' active' : ''),
-      title: store.hudSwept ? 'Ripristina le finestre HUD sullo schermo' : 'Spazza via tutte le finestre per lasciare solo la sfera 3D (oppure fai doppio tocco sullo sfondo)',
+      title: store.hudSwept ? 'Ripristina le finestre HUD sullo schermo (Esc)' : 'Spazza via tutte le finestre per lasciare solo la sfera 3D (oppure premi Esc o fai doppio tocco sullo sfondo)',
       onclick: () => {
         store.hudSwept = !store.hudSwept;
         if (!store.hudSwept) store.hudPos = {};
@@ -1403,8 +1583,17 @@ function renderAdaptiveWorkspace(ws) {
 
 function viewOggi() {
   const s = store.state, t = s.today, d = s.diary;
+  const subBar = h('div', { class: 'row wrap', style: 'gap:6px' },
+    [['diario', '📋 Diario Oggi'], ['cucina', '🍳 Cucina & Dispensa'], ['attivita', '⏰ Attività & Timer']].map(([id, label]) =>
+      h('button', {
+        class: 'btn' + ((store.oggiSub || 'diario') === id ? ' primary' : ''),
+        style: 'flex:1;min-height:36px;padding:6px 10px;font-size:.84rem',
+        onclick: () => { store.oggiSub = id; render(); },
+      }, label)));
+  if (store.oggiSub === 'cucina') return [subBar, ...viewCucina()];
+  if (store.oggiSub === 'attivita') return [subBar, ...viewAttivita()];
   if (!t.profileComplete) {
-    return [h('div', { class: 'card' }, h('h2', {}, 'Completa il profilo'), h('p', { class: 'muted' }, 'Servono data di nascita, altezza e peso per calcolare il target calorico.'),
+    return [subBar, h('div', { class: 'card' }, h('h2', {}, 'Completa il profilo'), h('p', { class: 'muted' }, 'Servono data di nascita, altezza e peso per calcolare il target calorico.'),
       h('button', { class: 'btn primary', onclick: () => go('altro', 'profilo') }, 'Apri il profilo'))];
   }
   const pct = Math.min(100, Math.round((t.eaten / Math.max(t.target, 1)) * 100));
@@ -1412,6 +1601,7 @@ function viewOggi() {
   const acts = d.activities.filter(a => a.date === t.date);
   const kcalOf = (m) => (m.items || []).reduce((x, i) => x + (Number(i.kcal) || 0), 0);
   return [
+    subBar,
     widgets('oggi'),
     renderCooking(),
     !store.state.cooking && d.activeRecipeSession ? h('div', { class: 'banner' }, h('h2', {}, '🍳 In cucina: ' + d.activeRecipeSession.title),
@@ -1430,13 +1620,17 @@ function viewOggi() {
         h('div', { class: 'stat' }, h('span', { class: 'muted small' }, 'Allenamenti'), h('b', {}, `${fmt(t.burned)} kcal`)))),
     h('div', { class: 'card' }, h('h2', {}, 'Pasti di oggi'),
       meals.length ? h('div', { class: 'list' }, meals.map(m => h('div', { class: 'item' },
-        h('div', { class: 'grow' }, h('div', {}, m.meal), h('div', { class: 'muted clip' }, (m.items || []).map(i => i.name).join(', ') || m.description)),
-        h('span', { class: 'num' }, fmt(kcalOf(m)) + ' kcal'),
+        h('div', { class: 'grow' },
+          h('div', { style: 'font-weight:600;text-transform:capitalize' }, m.meal),
+          h('div', { class: 'muted small item-desc' }, (m.items || []).map(i => `${i.name}${i.grams ? ` (${i.grams}g)` : ''}`).join(', ') || m.description)),
+        h('span', { class: 'num item-kcal' }, fmt(kcalOf(m)) + ' kcal'),
         h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina ' + m.meal, onclick: guard(() => act({ type: 'delete_meal', id: m.id })) }, icon(ICONS.trash)))))
         : h('p', { class: 'empty' }, 'Nessun pasto registrato. Di\' a Kestra cosa hai mangiato.')),
     acts.length ? h('div', { class: 'card' }, h('h2', {}, 'Attività di oggi'), h('div', { class: 'list' }, acts.map(a => h('div', { class: 'item' },
-      h('div', { class: 'grow' }, h('div', {}, a.type), h('div', { class: 'muted clip' }, `${fmt(a.durationMin)} min · ${a.description}`)),
-      h('span', { class: 'num' }, fmt(a.kcalBurned) + ' kcal'),
+      h('div', { class: 'grow' },
+        h('div', { style: 'font-weight:600' }, a.type),
+        h('div', { class: 'muted small item-desc' }, `${fmt(a.durationMin)} min · ${a.description}`)),
+      h('span', { class: 'num item-kcal' }, fmt(a.kcalBurned) + ' kcal'),
       h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina attività', onclick: guard(() => act({ type: 'delete_activity', id: a.id })) }, icon(ICONS.trash)))))) : null,
     weightCard(),
   ];
@@ -2165,8 +2359,23 @@ function viewLogin() {
     h('p', { class: 'muted', style: 'text-align:center' }, 'Inserisci il token scelto durante l\'installazione (JARVIS_TOKEN).'), input, h('button', { class: 'btn primary', onclick: submit }, 'Entra'));
 }
 
-const TABS = [['chat', 'Kestra'], ['progetti', 'Claude'], ['oggi', 'Oggi'], ['cucina', 'Cucina'], ['attivita', 'Attività'], ['altro', 'Altro']];
-function go(tab, sub) { store.tab = tab; if (sub) { if (sub !== store.sub) { store.mind = null; store.memory = null; } store.sub = sub; } render(); if (tab === 'chat') scrollChat(); }
+const TABS = [['chat', 'Kestra'], ['oggi', 'Oggi'], ['progetti', 'Claude'], ['altro', 'Altro']];
+function go(tab, sub) {
+  if (tab === 'cucina' || tab === 'attivita') {
+    store.tab = 'oggi';
+    store.oggiSub = tab;
+  } else {
+    store.tab = tab;
+    if (tab === 'oggi' && !sub) store.oggiSub = 'diario';
+    else if (tab === 'oggi' && sub) store.oggiSub = sub;
+  }
+  if (sub && tab !== 'oggi') {
+    if (sub !== store.sub) { store.mind = null; store.memory = null; }
+    store.sub = sub;
+  }
+  render();
+  if (store.tab === 'chat') scrollChat();
+}
 
 function render() {
   const app = document.getElementById('app');

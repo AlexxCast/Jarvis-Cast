@@ -8,6 +8,7 @@ import { EMPTY_DIARY, loadDiary, saveDiary, applyDietAction, findActivity, dietC
 import * as phone from '../src/phone.js';
 import * as jarvisCore from '../src/jarvis_core.js';
 import * as memory from '../src/memory.js';
+import * as web from '../src/web.js';
 import * as lessons from '../src/lessons.js';
 import { handleApi } from '../src/api.js';
 import { addDays } from '../src/nutrition.js';
@@ -307,4 +308,50 @@ test('Scheda C di allenamento: carica tutti gli esercizi dalla memoria, completa
   assert.match(workoutCard.items.map(i => i.label).join(' | '), /Affondi indietro/i);
   assert.match(workoutCard.items.map(i => i.label).join(' | '), /Ab roller/i);
   assert.match(out.reply, /Affondi indietro/i, 'la risposta testuale deve includere anche gli esercizi dimenticati dal modello');
+});
+
+test('Player Video in-app (searchYoutubeVideo), Analisi 360° Profilo, Ponte Claude senza LLM e isolamento grafica per dispositivo', async () => {
+  const db = seededDiary('2026-11-12');
+
+  // 1. Ricerca video diretta via HTTP (zero navigazione schermo)
+  const ytFetch = async () => new Response('<html>{"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"Esercizi Stacchi Sumo Tutorial"}]}}}</html>', { status: 200 });
+  const vid = await web.searchYoutubeVideo(ytFetch, 'tutorial stacchi sumo');
+  assert.equal(vid.videoId, 'dQw4w9WgXcQ');
+  assert.equal(vid.title, 'Esercizi Stacchi Sumo Tutorial');
+  assert.match(vid.embedUrl, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+
+  // 2. "analizza il mio profilo" su PC (deviceKind: 'pc') apre la finestra analisi 360° a zero crediti LLM
+  // e NON invia visual overlay al telefono (out.device vuoto)
+  let llmCalls = 0;
+  const noLlmFetch = fakeFetch(() => { llmCalls++; return reply({}); });
+  const profOut = await handleChat(db, ENV, deps(noLlmFetch), {
+    text: 'Kestra analizza il mio profilo',
+    clientId: 'dev-pc-1',
+    deviceKind: 'pc',
+  });
+  assert.equal(llmCalls, 0, 'l\'analisi profilo 360° deve essere istantanea a zero chiamate LLM');
+  assert.equal(profOut.clientId, 'dev-pc-1');
+  assert.ok(profOut.visual && profOut.visual.kind === 'bars');
+  assert.ok(profOut.analysis && profOut.analysis.claudePrompt.includes('Analizza in profondità'));
+  assert.equal(profOut.device.length, 0, 'richiesta fatta da PC non deve aprire overlay sul telefono');
+
+  // 3. Ponte Claude -> Kestra: riceve l'analisi di Claude, NON chiama altri modelli per riformulare,
+  // mantiene la risposta esatta per la lettura vocale e genera grafica + checklist
+  const claudeText = `[CLAUDE] Ottimo andamento settimanale.
+- Deficit calorico: 82%
+- Quota proteica: 95%
+- Aumentare acqua a 2.5 litri nei giorni di Scheda C
+- Mantenere 60 kg sugli stacchi sumo per altre 2 sessioni`;
+  const claudeOut = await handleChat(db, ENV, deps(noLlmFetch), {
+    text: claudeText,
+    clientId: 'dev-phone-1',
+    deviceKind: 'phone',
+  });
+  assert.equal(llmCalls, 0, 'la risposta di Claude non deve MAI scomodare altri modelli per essere riformulata');
+  assert.match(claudeOut.reply, /Ottimo andamento settimanale/);
+  assert.ok(claudeOut.visual && claudeOut.visual.kind === 'bars');
+  assert.ok(claudeOut.actions.includes('claude_analysis'));
+  assert.ok(claudeOut.actions.includes('live_card'));
+  const claudeCard = jarvisCore.listLiveCards(db, T0).find(c => c.id === 'claude-plan');
+  assert.ok(claudeCard && claudeCard.items.length >= 2);
 });

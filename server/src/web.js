@@ -4,7 +4,7 @@
 const WEB_TIMEOUT_MS = 15_000;
 
 /** Frasi che chiedono informazioni fresche o esplicitamente una ricerca online. */
-export const WEB_WORDS = /(cerca (su |in )?(internet|google|online|in rete|sul web)|su internet|online|in rete|notizi|ultime news|news|cosa (è|e') successo|che succede|attualit|ultim[oa] (versione|uscit|risultat|partit)|risultat[oi] (della|di|del)|chi ha vinto|classifica|quando esce|quando gioca|prezzo d|quanto costa|quotazion|borsa|bitcoin|cambio (euro|dollar)|orari[o]? d|aperto (oggi|adesso|ora)|recension|trailer|uscit[oa] (oggi|ieri)|elezion|governo|guerra|sciopero|traffico|voli|treni|(quali|che|nuovi|migliori) (altri )?modell[oi]|modell[oi] (gratis|gratuit|nuov|ai\b|ia\b)|nuovo link|link (ufficiale|aggiornat))/i;
+export const WEB_WORDS = /(cerca (su |in )?(internet|google|online|in rete|sul web|sul sito)|cercami (su |in )?(internet|google|online|in rete|sul web)|su internet|online|in rete|notizi|ultime news|news|cosa (è|e') successo|che succede|attualit|ultim[oa] (versione|uscit|risultat|partit)|risultat[oi] (della|di|del)|chi ha vinto|classifica|quando esce|quando gioca|prezzo d|quanto costa|quotazion|borsa|bitcoin|cambio (euro|dollar)|orari[o]? d|aperto (oggi|adesso|ora)|recension|trailer|uscit[oa] (oggi|ieri)|elezion|governo|guerra|sciopero|traffico|voli|treni|(quali|che|nuovi|migliori) (altri )?modell[oi]|modell[oi] (gratis|gratuit|nuov|ai\b|ia\b)|nuovo link|link (ufficiale|aggiornat)|informazioni su|documentazione di)/i;
 
 async function fetchJson(fetchFn, url, init) {
   const ctl = new AbortController();
@@ -82,4 +82,55 @@ export async function readUrl(fetchFn, url) {
 export function webBlock(query, res) {
   if (!res) return `RICERCA SU INTERNET per "${query}": nessun risultato (servizio non raggiungibile). Dillo all'utente invece di inventare.`;
   return `RISULTATI DA INTERNET (${res.via === 'page' ? 'pagina letta' : 'ricerca'} per "${String(query).slice(0, 120)}", aggiornati ad adesso: usali e non dire che non hai accesso a internet)\n${res.text}\nFONTI: ${res.sources.map(s => `${s.title} (${s.url})`).join('; ') || 'nessuna'}`;
+}
+
+/**
+ * Cerca un video su YouTube direttamente via HTTP (zero navigazione schermo!) e restituisce
+ * { videoId, title, query, watchUrl, embedUrl } pronto per la finestra player dentro Kestra.
+ */
+export async function searchYoutubeVideo(fetchFn, query) {
+  const q = String(query || '').replace(/^\b(?:apri|metti|riproduci|cerca|fammi\s+vedere|mostrami|video(?:\s+di|\s+su)?|su\s+youtube|in\s+app|dentro\s+kestra)\b\s*/gi, '').trim().slice(0, 160) || 'musica rilassante';
+  const directId = /(?:v=|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{11})/.exec(q)?.[1] || (/^[a-zA-Z0-9_-]{11}$/.test(q) ? q : null);
+  if (directId) {
+    return {
+      videoId: directId,
+      title: q,
+      query: q,
+      watchUrl: `https://www.youtube.com/watch?v=${directId}`,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${directId}?autoplay=1&playsinline=1&rel=0`,
+    };
+  }
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=it`;
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetchFn(searchUrl, {
+      signal: ctl.signal,
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'accept-language': 'it-IT,it;q=0.9',
+      },
+    });
+    if (r?.ok) {
+      const html = (await r.text()).slice(0, 500_000);
+      const vr = /"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"([^"\\]{2,120})"/i.exec(html);
+      const vid = vr?.[1] || /"videoId":"([a-zA-Z0-9_-]{11})"/.exec(html)?.[1];
+      if (vid) {
+        return {
+          videoId: vid,
+          title: vr?.[2] || q,
+          query: q,
+          watchUrl: `https://www.youtube.com/watch?v=${vid}`,
+          embedUrl: `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&playsinline=1&rel=0`,
+        };
+      }
+    }
+  } catch { /* fallback sotto */ } finally { clearTimeout(t); }
+  return {
+    videoId: null,
+    title: q,
+    query: q,
+    watchUrl: searchUrl,
+    embedUrl: `https://www.youtube-nocookie.com/embed?listType=search&list=${encodeURIComponent(q)}&autoplay=1&playsinline=1`,
+  };
 }

@@ -14,10 +14,14 @@ import * as router from './router.js';
 import * as agents from './agents.js';
 import * as selfHeal from './self_heal.js';
 import * as initiative from './initiative.js';
-import { nowIso as nowIsoOf } from './clock.js';
+import { loadDiary } from './diet.js';
+import * as N from './nutrition.js';
+import { today as todayOf, nowIso as nowIsoOf } from './clock.js';
 
 const BASE_PC_RE = /\b(pc|computer|desktop|portatile|windows|gh?ideon|antigravit\w*|chrome|profilo\s+chrome|account\s+chrome)\b/i;
 const DIAGNOSTIC_RE = /\b(diagnostic\w*|stato\s+del\s+(?:pc|computer|sistema|gh?ideon|jarvis)|dispositiv[io]\s+conness\w*|come\s+sta\s+il\s+(?:pc|sistema)|quanta\s+ram|cpu\s+del\s+pc|controllo\s+sistema|report\s+sistema)\b/i;
+const PROFILE_ANALYSIS_RE = /\b(?:analizz\w*|fammi\s+un['’]?analisi|analisi\s+completa|valuta\w*|bilancio\s+completo|punto\s+della\s+situazione)\s+(?:il\s+mio\s+|la\s+mia\s+|i\s+miei\s+|del\s+mio\s+|della\s+mia\s+|dei\s+miei\s+|su\s+|di\s+)?(?:profilo|dieta|alimentazione|allenament\w*|palestra|progress\w*|fisico|salute|tutto)\b/i;
+const CLAUDE_INGEST_RE = /^(?:\[CLAUDE[^\]]*\]|(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+claude\s*[:\-–—])\s*([\s\S]{15,})$/i;
 const PC_SCREEN_RE = /\b(mostra(?:mi)?\s+lo\s+schermo|fa(?:mmi|i)\s+vedere\s+lo\s+schermo|screenshot\s+(?:del\s+)?(?:pc|computer|gh?ideon)|schermo\s+del\s+(?:pc|computer|gh?ideon)|cosa\s+c'[eè]\s+sullo\s+schermo)\b/i;
 const SELF_HEAL_RE = /\b(auto[\s-]*(?:diagnos\w*|corregg\w*|ripar\w*|heal\w*)|sistema\s+i\s+problemi|impara\s+dagli\s+errori|analizza\s+(?:i\s+)?fix\s+latenti|stato\s+apprendimento)\b/i;
 const LIVE_CALL_RE = /\b(video\s*chiamat\w*|video\s*call|modalit[aà]\s+live|live\s+vision|in\s+diretta|dal\s+vivo|ti\s+devo\s+far\s+vedere|devo\s+farti\s+vedere|guarda\s+con\s+la\s+(?:tele)?camera)\b/i;
@@ -455,6 +459,175 @@ export function buildDiagnosticReport(db, env = {}, nowMs = Date.now()) {
   };
 }
 
+/**
+ * Costruisce un'analisi a 360° del profilo dell'utente (metabolismo, dieta, deficit, allenamenti, memoria)
+ * con finestra grafica dinamica sull'HUD e dossier già pronto per l'analisi profonda con Claude.
+ */
+export function buildFullProfileAnalysis(db, nowMs = Date.now(), tz = 'Europe/Rome') {
+  const today = todayOf(nowMs, tz);
+  const diary = loadDiary(db);
+  const p = diary.profile || {};
+  const t = N.todaySummary(diary, today);
+  const b = N.cumulativeBalance(diary, today);
+  const recentDays = Array.from({ length: 7 }, (_, i) => {
+    const date = N.addDays(today, -i);
+    return { date, ...N.totals(diary, date) };
+  });
+  const loggedDays = recentDays.filter(d => d.kcal > 0 || d.burned > 0 || d.steps > 0);
+  const avg7Kcal = loggedDays.length ? Math.round(loggedDays.reduce((s, d) => s + d.kcal, 0) / loggedDays.length) : t.eaten;
+  const avg7Prot = loggedDays.length ? Math.round(loggedDays.reduce((s, d) => s + d.protein, 0) / loggedDays.length) : t.protein;
+  const weekActs = (diary.activities || []).filter(a => a.date >= (recentDays[recentDays.length - 1]?.date || today));
+  const weekBurned = weekActs.reduce((s, a) => s + (Number(a.kcalBurned) || 0), 0);
+  const sportMems = db.all("SELECT text FROM memories WHERE module IN ('sport','palestra','allenamento','dieta','salute') ORDER BY id DESC LIMIT 10").map(r => r.text);
+
+  const kcalPct = Math.min(100, Math.round((t.eaten / Math.max(1, t.target || 1800)) * 100));
+  const protPct = Math.min(100, Math.round((t.protein / Math.max(1, t.proteinTarget || 140)) * 100));
+  const stepPct = Math.min(100, Math.round(((t.steps || 0) / 10000) * 100));
+  const workoutPct = Math.min(100, Math.round((weekActs.length / 4) * 100));
+
+  const items = [
+    { label: `Calorie oggi (${t.eaten}/${t.target} kcal)`, value: kcalPct },
+    { label: `Proteine oggi (${t.protein}/${t.proteinTarget} g)`, value: protPct },
+    { label: `Passi oggi (${t.steps || 0} / 10.000)`, value: stepPct },
+    { label: `Allenamenti 7gg (${weekActs.length} sessioni · ${weekBurned} kcal)`, value: workoutPct },
+  ];
+
+  const notes = [];
+  if (t.protein < (t.proteinTarget || 140) * 0.75) {
+    notes.push(`Proteine sotto obiettivo: mancano ${Math.max(0, (t.proteinTarget || 140) - t.protein)} g di proteine oggi.`);
+  } else {
+    notes.push(`Ottima quota proteica oggi (${t.protein}/${t.proteinTarget} g).`);
+  }
+  if (b) {
+    notes.push(`Deficit cumulativo dal ${b.startDate}: ${Math.round(b.cumulativeDeficitVsMaintenance)} kcal (perdita teorica ${b.estimatedWeightLossKg.toFixed(2)} kg${b.actualWeightLossKg != null ? `, bilancia ${b.actualWeightLossKg >= 0 ? '-' : '+'}${Math.abs(b.actualWeightLossKg).toFixed(1)} kg` : ''}).`);
+  }
+  if (weekActs.length) {
+    notes.push(`Ultimi 7 giorni: ${weekActs.length} esercizi registrati (${weekBurned} kcal bruciate), media ${avg7Kcal} kcal/giorno e ${avg7Prot} g proteine.`);
+  } else {
+    notes.push('Nessun allenamento registrato negli ultimi 7 giorni.');
+  }
+
+  const claudePrompt = [
+    `Analizza in profondità il mio profilo e dammi indicazioni operative precise (con numeri e punti elenco chiari):`,
+    `- Profilo: ${p.name || 'Utente'}, peso attuale ${t.weightKg || p.weightKg || '?'} kg, obiettivo ${p.targetWeightKg || '?'} kg (${p.goal || 'dimagrire'}), altezza ${p.heightCm || '?'} cm.`,
+    `- Oggi (${today}): mangiate ${t.eaten} / ${t.target} kcal (restano ${t.remaining} kcal), P ${t.protein}/${t.proteinTarget}g, C ${t.carbs}g, G ${t.fat}g, passi ${t.steps || 0} (+${t.stepBonus || 0} kcal), allenamenti oggi ${t.burned || 0} kcal.`,
+    b ? `- Bilancio storico dal ${b.startDate} (${b.totalDays} gg): deficit cumulativo ${Math.round(b.cumulativeDeficitVsMaintenance)} kcal, perdita stimata ${b.estimatedWeightLossKg.toFixed(2)} kg, media netta ${Math.round(b.avgNetKcalPerDay)} kcal/g, passi medi ${Math.round(b.avgStepsPerDay)}.` : '',
+    `- Ultimi 7 giorni: media ${avg7Kcal} kcal/g, proteine medie ${avg7Prot}g/g, ${weekActs.length} attività sportive (${weekBurned} kcal): ${weekActs.slice(-6).map(a => `${a.description || a.type} (${a.kcalBurned} kcal)`).join('; ') || 'nessuna'}.`,
+    sportMems.length ? `- Schede e note in memoria:\n  ${sportMems.join('\n  ')}` : '',
+  ].filter(Boolean).join('\n');
+
+  const analysis = {
+    id: `analysis-${nowMs}`,
+    title: `Analisi Profilo • ${p.name || 'Capo'}`,
+    source: 'kestra',
+    updatedAt: nowMs,
+    metrics: [
+      { label: 'Target Oggi', value: `${t.eaten} / ${t.target} kcal`, sub: t.remaining >= 0 ? `Restano ${t.remaining} kcal` : `Oltre di ${-t.remaining} kcal` },
+      { label: 'Macro Oggi', value: `P ${t.protein}g · C ${t.carbs}g · G ${t.fat}g`, sub: `Target P: ${t.proteinTarget} g` },
+      { label: 'Sport & Passi', value: `${t.burned || 0} kcal · ${t.steps || 0} passi`, sub: `${weekActs.length} sessioni negli ultimi 7gg` },
+      b ? { label: 'Deficit Totale', value: `${Math.round(b.cumulativeDeficitVsMaintenance)} kcal`, sub: `≈ -${b.estimatedWeightLossKg.toFixed(2)} kg dal ${b.startDate}` } : { label: 'Peso', value: `${t.weightKg || p.weightKg || '—'} kg`, sub: `Obiettivo ${p.targetWeightKg || '—'} kg` },
+    ],
+    notes,
+    claudePrompt,
+  };
+  kvSet(db, 'latestAnalysis', analysis);
+
+  const visual = {
+    kind: 'bars',
+    title: analysis.title,
+    unit: '%',
+    seconds: 25,
+    items,
+    text: notes.join(' · '),
+  };
+
+  const reply = `Ecco l'analisi del tuo profilo, Capo: oggi sei a ${t.eaten} su ${t.target} kcal con ${t.protein} g di proteine su ${t.proteinTarget} g e ${t.burned || 0} kcal bruciate. ${notes.join(' ')} Ho aperto la finestra dinamica sull'HUD, da cui puoi anche inviare il dossier completo a Claude con un tocco.`;
+  return {
+    reply,
+    visual,
+    analysis,
+    device: [{ type: 'visual', data: visual }],
+    actions: ['profile_analysis', 'show'],
+    touched: ['dieta', 'sport'],
+    touchedLeaves: [],
+  };
+}
+
+/**
+ * Riceve un'analisi testuale direttamente da Claude (o incollata dall'utente / ponte PC),
+ * NON chiama nessun altro modello LLM per riformulare la frase (così Kestra la legge a voce così com'è)
+ * e la trasforma deterministicamente in grafica + finestra dinamica + checklist sull'HUD.
+ */
+export function ingestExternalAnalysis(db, rawText, { title = 'Analisi di Claude', source = 'claude', nowMs = Date.now() } = {}) {
+  const clean = String(rawText || '').replace(/^\s*\[CLAUDE[^\]]*\]\s*/i, '').replace(/^(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+claude\s*[:\-–—]\s*/i, '').trim();
+  const lines = clean.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const metrics = [];
+  const barItems = [];
+  const bullets = [];
+
+  for (const line of lines) {
+    const plain = line.replace(/^[-*•\d.)+\s]+/, '').replace(/\*\*/g, '').trim();
+    if (!plain) continue;
+    const mNum = /^([^:–—]{3,38})\s*[:–—]\s*(\d+(?:[.,]\d+)?)\s*(%|kcal|g|kg|min|passi)?\b(.*)$/i.exec(plain);
+    if (mNum && metrics.length < 8) {
+      const numVal = Number(mNum[2].replace(',', '.'));
+      const unit = (mNum[3] || '').trim();
+      metrics.push({ label: mNum[1].trim(), value: `${mNum[2]}${unit ? ' ' + unit : ''}`, sub: (mNum[4] || '').replace(/^[·\-–—,\s]+/, '').trim().slice(0, 60) });
+      const pct = unit === '%' ? Math.min(100, numVal) : unit.toLowerCase() === 'kcal' ? Math.min(100, Math.round((numVal / 2200) * 100)) : Math.min(100, Math.round(numVal));
+      barItems.push({ label: `${mNum[1].trim()} (${mNum[2]}${unit})`.slice(0, 42), value: Math.max(5, pct) });
+      continue;
+    }
+    if (/^[-*•]|\d+[.)]\s/.test(line) && plain.length >= 6 && plain.length <= 160) {
+      bullets.push(plain);
+    }
+  }
+
+  if (!bullets.length) {
+    for (const s of clean.split(/(?<=[.!?])\s+/)) {
+      const st = s.replace(/\*\*/g, '').trim();
+      if (st.length >= 12 && st.length <= 160 && bullets.length < 6) bullets.push(st);
+    }
+  }
+
+  const visual = barItems.length >= 2
+    ? { kind: 'bars', title: `🧠 ${title}`, unit: '%', seconds: 30, items: barItems.slice(0, 6), text: bullets.slice(0, 3).join(' · ').slice(0, 300) }
+    : { kind: 'list', title: `🧠 ${title}`, seconds: 30, items: bullets.slice(0, 6).map(b => ({ label: b.slice(0, 48), value: '' })), text: clean.slice(0, 320) };
+
+  const analysis = {
+    id: `claude-${nowMs}`,
+    title: `🧠 ${title}`,
+    source,
+    updatedAt: nowMs,
+    metrics: metrics.slice(0, 6),
+    notes: bullets.slice(0, 8),
+    rawText: clean.slice(0, 6000),
+  };
+  kvSet(db, 'latestAnalysis', analysis);
+
+  if (bullets.length) {
+    applyLiveCard(db, {
+      op: 'set',
+      id: 'claude-plan',
+      kind: 'checklist',
+      title: `🧠 Piano ${title}`,
+      subtitle: 'Punti operativi estratti senza riformulazione',
+      badge: 'Claude',
+      items: bullets.slice(0, 10).map(b => ({ label: b.slice(0, 80), done: false })),
+    }, nowMs);
+  }
+
+  const spoken = clean.replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim();
+  return {
+    reply: spoken,
+    visual,
+    analysis,
+    device: [{ type: 'visual', data: visual }],
+    actions: ['claude_analysis', 'show', ...(bullets.length ? ['live_card'] : [])],
+    touched: ['progetti', 'dieta'],
+    touchedLeaves: [],
+  };
+}
+
 /** Verifica se il testo si riferisce al PC Desktop (qualsiasi preposizione: "sul pc", "da pc", "al pc", "gideon", "ghideon", "antigravity"). */
 export function isPcTarget(db, text) {
   const s = String(text || '');
@@ -750,6 +923,17 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       reply: 'HUD pulito, signore. Tutte le finestre in sovraimpressione sono state chiuse.',
       device: [], actions: ['live_card'], touched: ['automazioni'], touchedLeaves: [],
     };
+  }
+
+  // 1e. Ingestione diretta di una risposta di Claude senza riformulazione LLM: Kestra la legge a voce così com'è e apre la finestra grafica + checklist
+  const claudeM = CLAUDE_INGEST_RE.exec(userText);
+  if (claudeM && claudeM[1]) {
+    return ingestExternalAnalysis(db, claudeM[1], { title: 'Analisi di Claude', source: 'claude', nowMs });
+  }
+
+  // 1f. Analisi completa a 360° del profilo, dieta, allenamenti e progressi ("analizza il mio profilo", "fammi un'analisi della dieta")
+  if (PROFILE_ANALYSIS_RE.test(clean)) {
+    return buildFullProfileAnalysis(db, nowMs, tz);
   }
 
   // 2. Diagnostica completa del sistema / stato PC / stato modelli (con grafica in sovraimpressione!)
