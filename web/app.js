@@ -1022,12 +1022,15 @@ function renderHudVideoWindow() {
         allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
         allowfullscreen: 'true',
       })) : h('div', { class: 'muted small' }, v?.notFound ? `Nessun video trovato per "${v.query || ''}": prova con altre parole.` : 'Scrivi un titolo sopra o di\' "Kestra, fammi vedere un video di…" per riprodurlo direttamente qui.'),
-    v ? h('div', { class: 'row', style: 'justify-content:space-between' },
-      h('span', { class: 'muted small clip grow' }, v.title || v.query),
-      v.watchUrl ? h('button', {
-        type: 'button', class: 'btn ghost', style: 'min-height:26px;padding:2px 8px;font-size:.75rem',
-        onclick: () => { if (native) nativeCall('openUrl', v.watchUrl); else window.open(v.watchUrl, '_blank', 'noopener'); },
-      }, 'Apri in YouTube ↗') : null) : null);
+    v?.videoId ? h('div', { class: 'muted small clip' }, `${v.title || v.query}${v.channel ? ' · ' + v.channel : ''}`) : null,
+    // Risultati della ricerca dentro Kestra: si sceglie qui, senza aprire YouTube o altri siti.
+    (v?.results || []).length > 1 ? h('div', { class: 'hud-video-results' },
+      ...v.results.map(r => h('button', {
+        type: 'button', class: 'hud-video-result' + (r.videoId === v.videoId ? ' on' : ''),
+        onclick: () => { store.localVideo = { ...r, query: v.query, results: v.results }; render(); },
+      },
+      h('img', { src: r.thumb || `https://i.ytimg.com/vi/${r.videoId}/mqdefault.jpg`, alt: '', loading: 'lazy' }),
+      h('span', { class: 'hud-video-rtext' }, h('b', {}, r.title || v.query), r.channel ? h('small', {}, r.channel) : null)))) : null);
 
   return createHudWindow({
     id: 'hud-video',

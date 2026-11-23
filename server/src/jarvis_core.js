@@ -1105,7 +1105,7 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
   }
 
   // 5. Comandi verso il PC Desktop (espliciti oppure ereditati dal contesto attivo "dispositivo(pc(...))")
-  const PC_CONTINUATION_RE = /^(?:per\s+favore\s+)?(?:(?:ok|no|s[iì]|ora|adesso|poi|invece|dai)\s+){0,3}(?:apri|aprire|aprilo|aprila|avvia|avviare|lancia|chiudi|chiudere|chiudilo|chiudila|termina|cerca|cercare|trova|vai\s+su|scrivi|digita|nuova\s+scheda|chiudi\s+(?:la\s+)?(?:scheda|pagina)|ricarica|aggiorna|schermo\s+intero|scorri|cambia\s+finestra|mostra\s+desktop|minimizza|alza\s+il\s+volume|abbassa\s+il\s+volume|muto|pausa|play|prossim[ao]|precedente|blocca|fallo|falla|seleziona\s+(?:il\s+)?(?:profilo|account)|usa\s+(?:il\s+|l')?(?:profilo|account))\b/i;
+  const PC_CONTINUATION_RE = /^(?:per\s+favore\s+)?(?:(?:ok|no|s[iì]|ora|adesso|poi|invece|dai)\s+){0,3}(?:apri|aprire|aprilo|aprila|avvia|avviare|lancia|chiudi|chiudere|chiudilo|chiudila|termina|cerca|cercare|trova|vai\s+su|scrivi|digita|nuova\s+scheda|chiudi\s+(?:la\s+)?(?:scheda|pagina)|ricarica|aggiorna|schermo\s+intero|scorri|cambia\s+finestra|mostra\s+desktop|minimizza|alza\s+il\s+volume|abbassa\s+il\s+volume|muto|pausa|play|prossim[ao]|precedente|blocca|fallo|falla|clicca|cliccami|premi|scegli|seleziona|fai\s+partire|seleziona\s+(?:il\s+)?(?:profilo|account)|usa\s+(?:il\s+|l')?(?:profilo|account))\b/i;
   const PC_EXPLICIT_APP_RE = /^(?:per\s+favore\s+)?(?:(?:ok|no|s[iì]|ora|adesso|poi|invece|dai)\s+){0,3}(?:chiudi|chiudere|termina|apri|aprire|avvia)\s+(?:google\s+chrome|chrome|prime\s+video|prime|vscode|vs\s+code|esplora\s+file|blocco\s+note|task\s+manager)\b/i;
   const inheritPc = !isPcTarget(db, clean) && !PHONE_REF_RE.test(clean) && ((focus?.domain === 'dispositivo' && focus?.device === 'pc' && PC_CONTINUATION_RE.test(clean)) || PC_EXPLICIT_APP_RE.test(clean));
 
@@ -1279,6 +1279,19 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       devices.enqueueCommand(db, 'desktop', { kind: 'hotkey', target: 'tab' }, nowMs);
       setNavMode(db, sessionId, true, 'pc', nowMs);
       return { reply: 'Passo al prossimo elemento, signore.', expectReply: true, device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [] };
+    }
+    // Navigazione DENTRO la pagina o la finestra ("clicca sul primo video", "apri il secondo risultato", "vai sul link
+    // delle offerte"): se il PC ha l'agente passo passo, lo fa lui guardando la finestra vera (elenco + screenshot),
+    // invece di Ctrl+F e Invio alla cieca che spesso non aprivano niente.
+    const IN_PAGE_RE = /^(?:per\s+favore\s+)?(?:(?:ok|ora|adesso|poi|dai)\s+)?(?:clicca(?:mi)?|premi|seleziona|scegli|apri(?:mi)?|fai\s+partire|guarda|vai\s+(?:sul|sulla|sullo|nel|nella|al|alla|all'))\b.*\b(?:prim[oa]|second[oa]|terz[oa]|quart[oa]|ultim[oa]|risultat\w*|link|video|voce|pulsante|bottone|tasto|titolo|scheda|canale|post|articolo|immagine|miniatura|quest[oa]|quell[oa])\b/i;
+    const pageAsk = IN_PAGE_RE.test(withoutPc) || /^(?:cerca\s+nella\s+pagina|clicca(?:\s+su)?|seleziona(?:\s+su)?|su\s+questa\s+pagina\s+(?:cerca|clicca|apri))\s+\S/i.test(withoutPc);
+    if (pageAsk && devices.pcAgentReady(db, nowMs)) {
+      const where = focus?.device === 'pc' && focus?.target ? ` (stavamo usando ${String(focus.target).slice(0, 40)})` : '';
+      const goal = `Nella finestra già aperta sul PC${where}: ${withoutPc.replace(/[.!]+$/, '').trim()}`;
+      devices.enqueueCommand(db, 'desktop', { kind: 'task', target: goal }, nowMs);
+      setFocus(db, sessionId, { domain: 'dispositivo', device: 'pc', target: focus?.target || withoutPc.slice(0, 40), action: 'naviga' }, nowMs);
+      setNavMode(db, sessionId, true, 'pc', nowMs);
+      return { reply: 'Ci guardo e lo faccio sul PC, Capo.', expectReply: false, device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [] };
     }
     const findPageMatch = /^(?:cerca\s+nella\s+pagina|clicca(?:\s+su)?|apri\s+(?:il\s+link|la\s+voce|il\s+risultato)|vai\s+sul\s+titolo|seleziona(?:\s+su)?|su\s+questa\s+pagina\s+(?:cerca|clicca|apri))\s+(.+)$/i.exec(withoutPc);
     if (findPageMatch) {

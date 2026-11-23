@@ -13,6 +13,7 @@ import * as semantic from './semantic.js';
 import * as continuity from './continuity.js';
 import { WEATHER_WORDS, weatherContext } from './weather.js';
 import * as web from './web.js';
+import * as passi from './passi.js';
 import * as hud from './hud.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
@@ -535,7 +536,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       .replace(/\b(?:qui|in\s+app|in\s+locale|dentro\s+kestra|sull['’]?hud|su\s+youtube|da\s+youtube|youtube|un\s+video|il\s+video|dei\s+video|video)\b/gi, ' ')
       .replace(/^(?:\s*(?:di|su|del|della|dello|dei|degli|delle|per|con)\b)+/i, '')
       .replace(/\s+/g, ' ').trim();
-    const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText);
+    const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText, env);
     const video = { ...vid, clientId, updatedAt: ms };
     kvSet(db, 'latestVideo', video);
     const vidReply = video.videoId
@@ -558,7 +559,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     && (deviceKind === 'pc' || (jarvisCore.isPcTarget(db, userText) && !!hud.pcFeed(db, ms)));
   if (pcMusic) {
     const q = hud.musicQuery(userText);
-    const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
+    const vid = await web.searchYoutubeVideo(deps.fetchFn, q, env);
     const music = { ...vid, query: q, background: true, clientId, updatedAt: ms };
     // Dal programma del PC la manda all'HUD api.js; da un'altra finestra la si manda all'HUD se è acceso.
     const fromDesktop = String(clientId).startsWith('desktop');
@@ -681,34 +682,65 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     });
     let parsed = parseReply(res.text);
     saveContextReport(db, { at: nowIso, session: sessionId, tier, project: projCtx?.report || null, recalled: recalled.entries.length, ...parts.report });
-    // Il modello chiede di cercare su internet o leggere una pagina: lo facciamo e gli ridiamo la parola.
-    // Oppure chiede un cassetto di memoria che non è entrato nel contesto: glielo diamo e rispondiamo di nuovo.
-    const webAsk = parsed.actions.filter(a => a.type === 'web_search' || a.type === 'read_url').slice(0, 2);
-    const memAsk = parsed.actions.filter(a => a.type === 'recall').slice(0, 3);
-    if (webAsk.length || memAsk.length) {
+    // Ragionamento a più passi (passi.js): il modello chiede di cercare, leggere una pagina o aprire un cassetto
+    // di memoria, oppure annuncia soltanto ("ti preparo la ricerca") senza fare niente. Eseguiamo il passo e gli
+    // ridiamo la parola dicendogli di FINIRE, fino a MAX_ROUNDS volte. Le azioni dei giri prima non si perdono.
+    let carried = [];
+    const doneInfo = new Set();
+    // Le promesse su telefono/PC e i lavori "in background" hanno già le loro reti di sicurezza più sotto
+    // (l'azione viene aggiunta o diventa un compito vero): lì un annuncio non va trasformato in una risposta.
+    const deviceWanted = !!phone.calleeOf(userText) || (phone.DOING_WORDS.test(userText) && phone.isPhoneTarget(db, userText)) || jarvisCore.isPcTarget(db, userText);
+    const canAnnounce = (r) => !lessonEn && !deviceWanted && !LATER_RE.test(r) && !LOCAL_FILE_ASK_RE.test(userText);
+    for (let round = 0; round < passi.MAX_ROUNDS; round++) {
+      const { info, other } = passi.splitActions(parsed.actions);
+      const fresh = info.filter(a => !doneInfo.has(passi.infoKey(a))).slice(0, 2);
+      const announced = !info.length && canAnnounce(parsed.reply) && passi.isAnnounceOnly(parsed.reply, parsed.actions);
+      if (!fresh.length && !announced) break;
       const found = [];
-      for (const a of webAsk) {
+      for (const a of fresh) {
+        doneInfo.add(passi.infoKey(a));
+        found.push(passi.infoLabel(a));
+        if (a.type === 'recall') {
+          const have = new Set(parts.memories);
+          const extra = memory.recallFor(db, { module: a.module, query: a.query || '' }, 15)
+            .map(m => `- [${m.id}] (${m.module}) ${m.text}`).filter(l => !have.has(l));
+          parts.memories = [...extra, ...parts.memories];
+          if (!extra.length) parts.rules = [parts.rules, 'MEMORIA: il cassetto richiesto è vuoto o non esiste; rispondi con quello che sai senza inventare.'].filter(Boolean).join('\n\n');
+          continue;
+        }
         const q = a.type === 'read_url' ? String(a.url || '') : String(a.query || userText);
         const got = a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today);
         if (got?.sources) webSources.push(...got.sources);
-        found.push(web.webBlock(q, got));
+        parts.web = [parts.web, web.webBlock(q, got)].filter(Boolean).join('\n\n');
       }
-      parts.web = [parts.web, ...found].filter(Boolean).join('\n\n');
-      if (memAsk.length) {
-        const have = new Set(parts.memories);
-        const extra = memAsk.flatMap(a => memory.recallFor(db, { module: a.module, query: a.query || '' }, 15))
-          .map(m => `- [${m.id}] (${m.module}) ${m.text}`).filter(l => !have.has(l));
-        parts.memories = [...extra, ...parts.memories];
-        if (!extra.length) parts.rules = [parts.rules, 'MEMORIA: il cassetto richiesto è vuoto o non esiste; rispondi con quello che sai senza inventare.'].filter(Boolean).join('\n\n');
+      // Annuncio senza azione e nessun risultato web ancora: la ricerca la facciamo noi sulla domanda del Capo.
+      if (announced && !parts.web && passi.wantsWeb(parsed.reply, userText) && !doneInfo.has('auto')) {
+        doneInfo.add('auto');
+        const got = await web.search(env, deps.fetchFn, userText, today);
+        if (got?.sources) webSources.push(...got.sources);
+        parts.web = web.webBlock(userText, got);
+        found.push(`ricerca "${userText.slice(0, 80)}"`);
       }
+      carried = passi.mergeActions(carried, other);
+      const prevText = res.text;
       try {
         res = await router.chat(db, env, {
-          tier, needsVision: !!image, preferKey: res.key, maxTokens: 2000,
-          build: (model) => buildMessages(model, parts), fetchFn: deps.fetchFn, now: deps.now, tz,
+          tier, needsVision: !!image, preferKey: res.key, needsActions, maxTokens: 2000,
+          build: (model) => [...buildMessages(model, parts), { role: 'assistant', content: String(prevText).slice(0, 3000) },
+            { role: 'user', content: passi.continuePrompt({ found, announced, round, last: round === passi.MAX_ROUNDS - 1, pending: carried }) }],
+          fetchFn: deps.fetchFn, now: deps.now, tz,
         });
         parsed = parseReply(res.text);
-      } catch { parsed = { ...parsed, reply: 'Ho cercato, ma non riesco a elaborare i risultati in questo momento, signore.', actions: [] }; }
-      parsed.actions = parsed.actions.filter(a => a.type !== 'web_search' && a.type !== 'read_url' && a.type !== 'recall');
+      } catch {
+        parsed = { ...parsed, reply: found.length ? 'Ho cercato, ma non riesco a elaborare i risultati in questo momento, Capo. Riprova tra un attimo.' : 'Non riesco a completare la risposta adesso, Capo. Riprova tra un attimo.', actions: [] };
+        break;
+      }
+    }
+    parsed.actions = passi.mergeActions(carried, parsed.actions);
+    // Dopo tutti i passi resta solo un annuncio: meglio dirlo che lasciare il Capo in attesa di qualcosa che non arriva.
+    if (canAnnounce(parsed.reply) && passi.isAnnounceOnly(parsed.reply, parsed.actions)) {
+      logEvent(db, nowIso, 'error', `annuncio senza seguito dopo i passi: ${parsed.reply.slice(0, 120)}`);
+      parsed = { ...parsed, reply: 'Non sono riuscita a completare la ricerca adesso, Capo. Me la richiedi tra un attimo o mi dai qualche dettaglio in più?', expectReply: true };
     }
     if (lessonEn) parsed.actions = parsed.actions.filter(a => a && !LESSON_BLOCKED.has(a.type) && !DIET_ACTIONS.has(a.type) && !(a.type === 'remember' && !projects.isProjectMemory(proj.project, a.module)));
     if (!lessonEn && !parsed.actions.some(a => a && a.type === 'remember')) {
@@ -949,7 +981,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         .replace(/\b(?:voglio|vedere|guardare|apri(?:mi)?|metti(?:mi)?|riproduci|fammi|mostra(?:mi)?|cerca(?:mi)?|un|il|lo|la|video|youtube|su|di|del|della|proprio|solo)\b/gi, ' ')
         .replace(/\s+/g, ' ').trim();
       const q = (inAppVidM?.[1] || fromGoal || fromUser || userText).trim();
-      const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
+      const vid = await web.searchYoutubeVideo(deps.fetchFn, q, env);
       done.video = { ...vid, clientId, updatedAt: ms };
       kvSet(db, 'latestVideo', done.video);
       done.device = (done.device || []).filter(d => d !== ytDevice && d.type !== 'phone_task');

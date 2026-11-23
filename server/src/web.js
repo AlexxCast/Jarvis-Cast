@@ -84,58 +84,135 @@ export function webBlock(query, res) {
   return `RISULTATI DA INTERNET (${res.via === 'page' ? 'pagina letta' : 'ricerca'} per "${String(query).slice(0, 120)}", aggiornati ad adesso: usali e non dire che non hai accesso a internet)\n${res.text}\nFONTI: ${res.sources.map(s => `${s.title} (${s.url})`).join('; ') || 'nessuna'}`;
 }
 
-/**
- * Cerca un video su YouTube direttamente via HTTP (zero navigazione schermo!) e restituisce
- * { videoId, title, query, watchUrl, embedUrl } pronto per la finestra player dentro Kestra.
- */
-export async function searchYoutubeVideo(fetchFn, query) {
-  const q = String(query || '').replace(/^\b(?:apri|metti|riproduci|cerca|fammi\s+vedere|mostrami|video(?:\s+di|\s+su)?|su\s+youtube|in\s+app|dentro\s+kestra)\b\s*/gi, '').trim().slice(0, 160) || 'musica rilassante';
-  const directId = /(?:v=|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{11})/.exec(q)?.[1] || (/^[a-zA-Z0-9_-]{11}$/.test(q) ? q : null);
-  if (directId) {
-    return {
-      videoId: directId,
-      title: q,
-      query: q,
-      watchUrl: `https://www.youtube.com/watch?v=${directId}`,
-      embedUrl: `https://www.youtube-nocookie.com/embed/${directId}?autoplay=1&playsinline=1&rel=0`,
-    };
-  }
-  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=it`;
+const YT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const YT_ID = /^[a-zA-Z0-9_-]{11}$/;
+
+/** Un risultato pronto per il player di Kestra. */
+export function ytItem(id, title = '', channel = '') {
+  return {
+    videoId: id,
+    title: String(title || '').slice(0, 140),
+    channel: String(channel || '').slice(0, 80),
+    thumb: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+    watchUrl: `https://www.youtube.com/watch?v=${id}`,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0`,
+  };
+}
+
+async function ytFetch(fetchFn, url, init = {}, ms = 7000) {
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 8000);
-  try {
-    const r = await fetchFn(searchUrl, {
-      signal: ctl.signal,
-      headers: {
-        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        'accept-language': 'it-IT,it;q=0.9',
-        // Dall'Europa YouTube rimanda alla pagina dei cookie (consent.youtube.com) e i risultati non arrivano mai:
-        // questi cookie dicono "scelta già fatta" (solo i necessari), così arriva la pagina vera.
-        cookie: 'SOCS=CAI; CONSENT=PENDING+987',
-      },
-    });
-    if (r?.ok) {
-      const html = (await r.text()).slice(0, 500_000);
-      const vr = /"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"([^"\\]{2,120})"/i.exec(html);
-      const vid = vr?.[1] || /"videoId":"([a-zA-Z0-9_-]{11})"/.exec(html)?.[1];
-      if (vid) {
-        return {
-          videoId: vid,
-          title: vr?.[2] || q,
-          query: q,
-          watchUrl: `https://www.youtube.com/watch?v=${vid}`,
-          embedUrl: `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&playsinline=1&rel=0`,
-        };
-      }
-    }
-  } catch { /* fallback sotto */ } finally { clearTimeout(t); }
+  const t = setTimeout(() => ctl.abort(), ms);
+  try { return await fetchFn(url, { ...init, signal: ctl.signal }); } catch { return null; } finally { clearTimeout(t); }
+}
+
+const runsText = (t) => String(t?.simpleText || (t?.runs || []).map(r => r.text || '').join('') || '');
+
+/** Tutti i videoRenderer di una risposta di YouTube (JSON), in ordine. */
+export function collectVideos(node, out = [], max = 8) {
+  if (!node || typeof node !== 'object' || out.length >= max) return out;
+  if (Array.isArray(node)) { for (const n of node) collectVideos(n, out, max); return out; }
+  const v = node.videoRenderer;
+  if (v && YT_ID.test(v.videoId || '') && !out.some(o => o.videoId === v.videoId)) {
+    out.push(ytItem(v.videoId, runsText(v.title), runsText(v.ownerText || v.longBylineText)));
+  }
+  for (const k of Object.keys(node)) if (k !== 'videoRenderer' && out.length < max) collectVideos(node[k], out, max);
+  return out;
+}
+
+/** 1) L'API interna della pagina di YouTube: niente pagina dei cookie, risponde anche ai server. */
+async function ytInnertube(fetchFn, q) {
+  const r = await ytFetch(fetchFn, 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'user-agent': YT_UA, 'accept-language': 'it-IT,it;q=0.9', origin: 'https://www.youtube.com', cookie: 'SOCS=CAI' },
+    body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: '2.20251120.01.00', hl: 'it', gl: 'IT' } }, query: q, params: 'EgIQAQ%3D%3D' }), // solo video
+  });
+  if (!r?.ok) return [];
+  try { return collectVideos(await r.json()); } catch { return []; }
+}
+
+/** 2) La pagina dei risultati (con i cookie di "scelta fatta" per l'Europa). */
+async function ytHtml(fetchFn, q) {
+  const r = await ytFetch(fetchFn, `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=it`, {
+    headers: { 'user-agent': YT_UA, 'accept-language': 'it-IT,it;q=0.9', cookie: 'SOCS=CAI; CONSENT=PENDING+987' },
+  });
+  if (!r?.ok) return [];
+  const html = (await r.text()).slice(0, 900_000);
+  const m = /var ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/.exec(html);
+  if (m) { try { const got = collectVideos(JSON.parse(m[1])); if (got.length) return got; } catch { /* sotto */ } }
+  const out = [];
+  for (const x of html.matchAll(/"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"([^"\\]{2,120})"/g)) {
+    if (!out.some(o => o.videoId === x[1])) out.push(ytItem(x[1], x[2]));
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/** 3) Un motore di ricerca qualsiasi che trova pagine youtube.com/watch. */
+async function ytDuck(fetchFn, q) {
+  const r = await ytFetch(fetchFn, `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q + ' site:youtube.com')}`, { headers: { 'user-agent': YT_UA, 'accept-language': 'it-IT,it;q=0.9' } });
+  if (!r?.ok) return [];
+  const html = (await r.text()).slice(0, 400_000);
+  const out = [];
+  for (const x of html.matchAll(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    const href = decodeURIComponent(x[1].replace(/&amp;/g, '&'));
+    const id = /youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})|youtu\.be\/([a-zA-Z0-9_-]{11})/.exec(href);
+    const vid = id?.[1] || id?.[2];
+    if (!vid || out.some(o => o.videoId === vid)) continue;
+    out.push(ytItem(vid, x[2].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s*-\s*YouTube\s*$/i, '').trim()));
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/** 4) Google tramite Gemini (chiave che c'è già): gli id trovati si controllano con oEmbed, mai id inventati. */
+async function ytGemini(env, fetchFn, q) {
+  if (!env?.GEMINI_API_KEY) return [];
+  const j = await fetchJson(fetchFn, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: `Cerca su Google i video YouTube più pertinenti per: ${q}. Rispondi solo con un elenco di link completi https://www.youtube.com/watch?v=... (massimo 5), uno per riga.` }] }],
+      tools: [{ google_search: {} }],
+      generationConfig: { maxOutputTokens: 400, temperature: 0 },
+    }),
+  });
+  const text = (j?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(' ');
+  const ids = [...new Set([...text.matchAll(/(?:watch\?v=|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{11})/g)].map(m => m[1]))].slice(0, 5);
+  const out = [];
+  for (const id of ids) {
+    const o = await fetchJson(fetchFn, `https://www.youtube.com/oembed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}&format=json`);
+    if (o?.title) out.push(ytItem(id, o.title, o.author_name));
+  }
+  return out;
+}
+
+/**
+ * Cerca video su YouTube senza aprire niente sullo schermo e li restituisce pronti per il player di Kestra.
+ * Prova più strade di fila (chat reale 23/11: "DOOM" → "Nessun video trovato", perché YouTube non rispondeva
+ * più alla pagina dei risultati chiesta dal server). Restituisce il primo video più l'elenco dei risultati.
+ */
+export async function searchYoutubeVideos(fetchFn, query, env = {}) {
+  const q = String(query || '').replace(/^\b(?:apri|metti|riproduci|cerca|fammi\s+vedere|mostrami|video(?:\s+di|\s+su)?|su\s+youtube|in\s+app|dentro\s+kestra)\b\s*/gi, '').trim().slice(0, 160) || 'musica rilassante';
+  const directId = /(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/.exec(q)?.[1] || (YT_ID.test(q) && /\d|[A-Z].*[a-z]|_|-/.test(q) ? q : null);
+  if (directId) return { query: q, results: [ytItem(directId, q)], via: 'link' };
+  for (const [via, fn] of [['youtube', () => ytInnertube(fetchFn, q)], ['pagina', () => ytHtml(fetchFn, q)], ['motore', () => ytDuck(fetchFn, q)], ['google', () => ytGemini(env, fetchFn, q)]]) {
+    const results = await fn().catch(() => []);
+    if (results.length) return { query: q, results: results.map(r => ({ ...r, title: r.title || q })), via };
+  }
+  return { query: q, results: [], via: 'nessuno' };
+}
+
+export async function searchYoutubeVideo(fetchFn, query, env = {}) {
+  const { query: q, results } = await searchYoutubeVideos(fetchFn, query, env);
+  if (results.length) return { ...results[0], query: q, results };
   return {
     videoId: null,
     title: q,
     query: q,
-    watchUrl: searchUrl,
+    watchUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
     // Il vecchio player "listType=search" YouTube non lo supporta più: senza un id vero niente player finto.
     embedUrl: '',
+    results: [],
     notFound: true,
   };
 }

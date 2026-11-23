@@ -9,16 +9,18 @@ import { logEvent, kvSet } from './db.js';
 import { nowIso } from './clock.js';
 
 export const MAX_STEPS = 20;
-const MOVES = new Set(['click', 'double_click', 'right_click', 'type', 'key', 'scroll', 'open_app', 'open_url', 'focus', 'wait', 'done', 'ask']);
+const MOVES = new Set(['click', 'double_click', 'right_click', 'click_xy', 'type', 'key', 'scroll', 'open_app', 'open_url', 'focus', 'wait', 'look', 'done', 'ask']);
 // Tasti e combinazioni ammessi: niente Win+R, niente shell, niente scorciatoie di sistema pericolose.
 const KEY_RE = /^(?:(?:ctrl|alt|shift)\+)*(?:enter|esc|tab|space|backspace|delete|up|down|left|right|pageup|pagedown|home|end|f5|f11|[a-z0-9])$/i;
 const BLOCKED_KEYS = /^(?:alt\+f4|ctrl\+alt\+delete|ctrl\+shift\+esc)$/i;
 
 const SYSTEM = `Sei Kestra e stai usando il PC Windows del tuo utente al posto suo, una mossa alla volta.
 Ricevi l'obiettivo, le mosse già fatte, la finestra in primo piano e i suoi elementi numerati [n] (tipo e testo), più l'elenco delle finestre aperte.
-Rispondi SOLO con JSON: {"do": "...", "n": numero elemento, "text": "...", "dir": "giu|su", "say": "frase breve per il Capo"}
+A volte ricevi anche lo SCREENSHOT della finestra: guardalo per capire dove sono le cose.
+Rispondi SOLO con JSON: {"do": "...", "n": numero elemento, "text": "...", "dir": "giu|su", "x": 0-1000, "y": 0-1000, "say": "frase breve per il Capo"}
 Mosse:
 - click {n} · double_click {n} · right_click {n}: clic sull'elemento n
+- click_xy {x, y}: SOLO se hai lo screenshot: clic nel punto x,y dello screenshot in millesimi (0,0 in alto a sinistra, 1000,1000 in basso a destra). Usalo quando quello che ti serve si vede ma non è nell'elenco [n] (video, miniature, pulsanti disegnati)
 - type {n, text}: scrive text nel campo n (sostituisce il contenuto)
 - key {text}: un tasto o una combinazione, es. "enter", "ctrl+l", "ctrl+t", "esc", "tab"
 - scroll {n?, dir}: scorre l'elemento n (o la finestra) verso giu o su
@@ -26,13 +28,18 @@ Mosse:
 - open_app {text}: apre un programma (es. "chrome", "esplora file", "word", "vs code", "antigravity")
 - open_url {text}: apre un indirizzo web nel browser
 - wait: la finestra sta caricando
+- look: l'elenco non basta per capire la finestra: al passo dopo ricevi lo screenshot
 - done {say}: obiettivo raggiunto; se l'obiettivo era leggere qualcosa, metti in say ciò che hai letto
 - ask {say}: fermati e chiedi al Capo
 COME MUOVERTI BENE:
 - Se l'obiettivo riguarda un programma che non è in primo piano, prima focus (se è tra le finestre aperte) o open_app.
 - Nei browser la barra degli indirizzi si raggiunge con key "ctrl+l", poi type e key "enter".
 - Guarda MOSSE GIÀ FATTE: se una mossa ha dato ERRORE o la finestra non è cambiata, prova un'altra strada invece di ripeterla.
-- Quando l'obiettivo è raggiunto usa subito done, con una frase breve.
+- Per cercare dentro un sito usa direttamente l'indirizzo di ricerca con open_url: YouTube https://www.youtube.com/results?search_query=..., Google https://www.google.com/search?q=..., Amazon https://www.amazon.it/s?k=...
+- Per aprire un risultato, un video o un link cerca nell'elenco il link/voce con quel titolo e cliccalo; se non c'è, scroll e poi guarda di nuovo, o look per lo screenshot, poi click_xy.
+- "Il primo risultato" è il primo link di contenuto della pagina, non i pulsanti del browser, le schede o la barra degli indirizzi.
+- Se la finestra in primo piano non è quella giusta (per esempio è Kestra stessa), usa focus o open_app prima di tutto.
+- Quando l'obiettivo è raggiunto usa subito done, con una frase breve. Se l'obiettivo era trovare o leggere informazioni, in say metti le informazioni trovate (non "fatto").
 REGOLE DI SICUREZZA (non si discutono):
 - {{CONFERMA}}
 - Mai scrivere in campi password o PIN (sono segnati "password"): fermati con ask.
@@ -54,6 +61,11 @@ export function parseMove(text) {
   if (o.text != null) move.text = String(o.text).slice(0, 500);
   if (o.do === 'scroll') move.dir = o.dir === 'su' ? 'su' : 'giu';
   if (/^(?:click|double_click|right_click|type)$/.test(move.do) && move.n == null) return { do: 'ask', say: 'Non trovo l\'elemento da usare, Capo.' };
+  if (move.do === 'click_xy') {
+    const x = Number(o.x), y = Number(o.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 1000 || y > 1000) return { do: 'look', say: '' };
+    move.x = Math.round(x); move.y = Math.round(y);
+  }
   if (move.do === 'key') {
     const k = String(move.text || '').trim().toLowerCase().replace(/\s+/g, '');
     if (!KEY_RE.test(k) || BLOCKED_KEYS.test(k)) return { do: 'ask', say: `Il tasto "${move.text || ''}" non lo premo da sola, Capo.` };
@@ -108,18 +120,26 @@ export async function step(db, env, deps, b) {
   const rawItems = (Array.isArray(screen.items) ? screen.items : []).slice(0, 150);
   const items = rawItems.map(i => `[${Number(i.n)}] ${String(i.kind || 'testo').slice(0, 14)}${i.password ? ' (password)' : ''}: ${String(i.text || '').replace(/\s+/g, ' ').slice(0, 120)}`).join('\n');
   const windows = (Array.isArray(screen.windows) ? screen.windows : []).slice(0, 15).map(w => '- ' + String(w).slice(0, 80)).join('\n');
+  // Screenshot (JPEG base64) quando il PC lo manda: elenco povero, pagina web disegnata, mossa precedente "look".
+  const image = typeof screen.image === 'string' && screen.image.length > 100 && screen.image.length < 3_000_000 ? screen.image.replace(/^data:image\/\w+;base64,/, '') : '';
   const user = `OBIETTIVO: ${goal}\n\nMOSSE GIÀ FATTE (${n}):\n${history.slice(-12).map(h => '- ' + h.slice(0, 160)).join('\n') || '- nessuna'}`
     + `\n\nFINESTRE APERTE:\n${windows || '- (nessuna)'}`
-    + `\n\nFINESTRA IN PRIMO PIANO (programma: ${String(screen.app || '?').slice(0, 60)} · titolo: ${String(screen.title || '?').slice(0, 100)}):\n${items || '(nessun elemento leggibile)'}`;
+    + `\n\nFINESTRA IN PRIMO PIANO (programma: ${String(screen.app || '?').slice(0, 60)} · titolo: ${String(screen.title || '?').slice(0, 100)}):\n${items || '(nessun elemento leggibile)'}`
+    + (image ? '\n\nSCREENSHOT: allegato qui sotto (puoi usare click_xy).' : '\n\nSCREENSHOT: non disponibile in questo passo (click_xy non ammesso; usa look se ti serve).');
   try {
     const failedLast = /ERRORE:/i.test(last);
     const res = await router.chat(db, env, {
       // Mossa semplice → modello veloce; dopo un errore → modello che ragiona di più.
-      tier: failedLast || n === 0 ? 'smart' : 'fast', maxTokens: 300, needsActions: true,
+      tier: image ? 'vision' : failedLast || n === 0 ? 'smart' : 'fast', needsVision: !!image, maxTokens: 300, needsActions: true,
       fetchFn: deps.fetchFn, now: deps.now, tz: deps.tz,
-      build: () => [{ role: 'system', content: systemFor(b.confirmed === true) }, { role: 'user', content: user }],
+      build: () => [{ role: 'system', content: systemFor(b.confirmed === true) },
+        { role: 'user', content: image ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image}` } }] : user }],
     });
     let move = guardMove(parseMove(res.text), rawItems);
+    // Clic su un punto dello schermo solo guardando lo screenshot vero, mai a occhi chiusi.
+    if (move.do === 'click_xy' && !image) move = { do: 'look', say: '' };
+    // Due "look" di fila senza mosse in mezzo: lo screenshot c'era già, deve decidere.
+    if (move.do === 'look' && /^look\b/i.test(last) && image) move = { do: 'ask', say: 'Non riesco a capire come proseguire su questa finestra, Capo: dimmi tu dove andare.' };
     // Una seconda open_app dello stesso programma riaprirebbe la finestra a metà lavoro.
     if (move.do === 'open_app' && history.some(h => normSig(h) === normSig(`open_app ${move.text}`))) {
       move = { do: 'focus', text: move.text, say: move.say };
