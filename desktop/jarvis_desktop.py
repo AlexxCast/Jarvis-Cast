@@ -1039,6 +1039,7 @@ class JarvisDesktopApp:
         pc_name = pc_label(self.cfg)
         plat = f"{platform.system()} {platform.release()}"
         apps = ["Chrome", "Edge", "VS Code", "Esplora File", "PowerShell", "Blocco Note", "Calcolatrice", "Spotify"]
+        last_err = None
         while self.running:
             metrics = get_pc_metrics()
             self.root.after(
@@ -1072,13 +1073,22 @@ class JarvisDesktopApp:
                     for cmd in res.get("commands") or []:
                         run_and_report(cmd, self.log, self.cfg)
                     wait = poll_wait(res)
-                except Exception:
+                    last_err = ""
+                except Exception as e:
                     wait = 10
-                    if self.online:
-                        self.online = False
-                        self.root.after(0, lambda: self.status_lbl.configure(text="○ Disconnesso (riprovo...)", fg="#f59e0b"))
+                    self.online = False
+                    # Mai fermi in silenzio su "In attesa di connessione": il motivo si vede e finisce nel registro.
+                    err = str(e)[:140] or e.__class__.__name__
+                    if err != last_err:
+                        last_err = err
+                        self.log(f"Connessione al server non riuscita: {err}")
+                        self.root.after(0, lambda m=err: self.status_lbl.configure(text=f"○ Errore: {m[:60]} (riprovo…)", fg="#f59e0b"))
             else:
                 wait = 5
+                if last_err != "token":
+                    last_err = "token"
+                    self.log("Manca l'indirizzo del server o il token: incollali e premi Salva e Connetti.")
+                    self.root.after(0, lambda: self.status_lbl.configure(text="○ Manca il token: incollalo e premi Salva e Connetti", fg="#f59e0b"))
             time.sleep(wait)
 
 
