@@ -1,7 +1,8 @@
 /* HUD di Kestra sul PC: trasparente, sempre sopra, a destra dello schermo. Solo nero, verde e viola.
    Schede in trasparenza (vetro): si vede il lavoro sotto; col mouse sopra diventano più scure per leggere meglio. */
 :root { --glass: rgba(4,10,6,.42); --glass-hover: rgba(4,10,6,.82); }
-html, body { margin: 0; background: transparent; overflow: hidden; font: 13px/1.35 'Segoe UI', system-ui, sans-serif; color: #e5f6e5; }
+/* #010203 è il colore chiave reso 100% trasparente da Windows TransparencyKey in desktop/kestra_hud.py */
+html, body { margin: 0; background: #010203; overflow: hidden; font: 13px/1.35 'Segoe UI', system-ui, sans-serif; color: #e5f6e5; }
 * { box-sizing: border-box; }
 #wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 8px; width: 100%; }
 #top { display: flex; align-items: center; gap: 8px; flex-direction: row-reverse; }

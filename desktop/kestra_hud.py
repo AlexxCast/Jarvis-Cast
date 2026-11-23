@@ -132,14 +132,41 @@ def main() -> None:
     import webview
 
     api = Api(logical_w=logical_w, logical_h=logical_h)
+    # Su Windows WinForms transparent=True lascia lo sfondo bianco/grigio dietro WebView2 perché non imposta TransparencyKey.
+    # Usiamo il colore chiave #010203 (identico a html,body in web/hud.css) + Form.TransparencyKey: trasparenza reale al 100%.
     win = webview.create_window(
         "Kestra HUD", hud_url(cfg), js_api=api,
         width=init_s, height=init_s,
         x=max(MARGIN, logical_w - init_s - MARGIN),
         y=max(MARGIN, logical_h - init_s - MARGIN),
-        frameless=True, easy_drag=True, on_top=True, transparent=True, resizable=False,
+        frameless=True, easy_drag=True, on_top=True, transparent=False, resizable=False,
+        background_color="#010203",
     )
     api._win = win
+
+    def _apply_colorkey():
+        if os.name != "nt":
+            return
+        try:
+            import clr
+            clr.AddReference("System.Drawing")
+            from System.Drawing import Color
+            from System import Action
+
+            def _set():
+                key = Color.FromArgb(1, 2, 3)
+                win.native.BackColor = key
+                win.native.TransparencyKey = key
+
+            if getattr(win, "native", None) is not None:
+                if win.native.InvokeRequired:
+                    win.native.Invoke(Action(_set))
+                else:
+                    _set()
+        except Exception:
+            pass
+
+    win.events.shown += _apply_colorkey
 
     def hotkey():
         try:
