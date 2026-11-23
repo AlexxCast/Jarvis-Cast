@@ -43,3 +43,12 @@ Kestra può fare cose dentro i programmi del PC come fa sul telefono: legge la f
 - Prima di inviare, pubblicare, pagare o cancellare si ferma e chiede: rispondi "sì, procedi" o "no".
 - Non scrive mai nei campi password.
 - Si ferma da sola dopo 20 passi o se la finestra non risponde come previsto.
+
+## Kestra sempre sopra lo schermo (HUD)
+
+1. Una volta sola: doppio clic su **`Installa_HUD.bat`** (installa `pywebview` e `keyboard`).
+2. Riavvia Kestra Desktop: il logo di Kestra compare in alto a destra, sopra tutte le finestre.
+3. Quando chiedi qualcosa dal PC (a voce o con un clic sul logo / Ctrl+Spazio) la risposta compare in una finestrella con fonti, immagini e grafici, e sparisce da sola.
+4. "Kestra, metti musica lo-fi" la fa partire in sottofondo nel mini-lettore (⏸ pausa, ▣ mostra il video, ✕ chiudi).
+
+Per spegnerlo: in `config.local.json` metti `"hud": false`.

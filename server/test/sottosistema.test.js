@@ -160,3 +160,49 @@ test('domanda dell\'agente del PC: "no" la chiude senza ripartire', async () => 
   assert.match(out.reply, /mi fermo/);
   assert.ok(!devices.listCommandHistory(db).some(h => h.args === 'confirmed'));
 });
+
+// --- HUD del PC ---
+import * as hudMod from '../src/hud.js';
+import { handleApi } from '../src/api.js';
+
+test('HUD del PC: "metti musica dubstep" dal PC parte nel lettore dell\'HUD, senza modelli né telefono', async () => {
+  const db = makeDb();
+  let llm = 0;
+  const f = async (url) => { if (/youtube\.com\/results/.test(String(url))) return new Response(ytPage); llm++; return new Response('{}'); };
+  const out = await handleChat(db, ENV, deps(f), { text: 'Kestra metti un po di musica dubstep', clientId: 'desktop-voice', deviceKind: 'pc' });
+  assert.equal(llm, 0);
+  assert.equal(out.video?.background, true);
+  assert.equal(out.device.length, 0);
+  assert.match(out.reply, /sottofondo sul PC/);
+  assert.equal(hudMod.musicQuery('metti un po di musica dubstep'), 'musica dubstep');
+});
+
+test('HUD del PC: con l\'HUD acceso "metti musica sul PC" dal telefono va nel lettore dell\'HUD, non in Chrome', async () => {
+  const db = makeDb();
+  const d = deps(fakeFetch(() => '{}'));
+  hudMod.feed(db, 'pc', 0, d.now());
+  assert.ok(hudMod.online(db, 'pc', d.now()));
+  await handleChat(db, ENV, d, { text: 'metti musica rock sul pc', clientId: 'tel', deviceKind: 'phone' });
+  const ev = hudMod.feed(db, 'pc', 0, d.now()).events;
+  assert.ok(ev.some(e => e.type === 'music'), JSON.stringify(ev));
+  assert.ok(!devices.listCommandHistory(db).some(h => h.kind === 'play_youtube'));
+});
+
+test('HUD del PC: una risposta chiesta dal PC diventa una finestrella con testo, grafico e fonti', async () => {
+  const c = hudMod.cardFromChat('quanto costa il bitcoin', { reply: 'Oggi il bitcoin vale circa 90.000 dollari, in calo del 2% rispetto a ieri secondo le quotazioni.', visual: { kind: 'line', items: [{ label: 'lun', value: 1 }] }, sources: [{ title: 'CoinDesk', url: 'https://coindesk.com' }] });
+  assert.equal(c.type, 'card');
+  assert.equal(c.sources.length, 1);
+  assert.equal(hudMod.cardFromChat('ok', { reply: 'Fatto, Capo.' }).type, 'say');
+});
+
+test('HUD del PC: /api/chat dal programma del PC manda la finestrella all\'HUD, /api/hud/feed la restituisce', async () => {
+  const db = makeDb();
+  const env = { ...ENV, JARVIS_TOKEN: 't' };
+  const d = deps(fakeFetch(() => JSON.stringify({ reply: 'Roma ha circa 2,7 milioni di abitanti, Milano 1,4 milioni: Roma è quasi il doppio.', expect_reply: false, card: '', actions: [{ type: 'show', kind: 'bars', title: 'Abitanti', items: [{ label: 'Roma', value: 2.7 }, { label: 'Milano', value: 1.4 }] }] })));
+  const req = (path, method = 'GET', body) => new Request('https://x' + path, { method, headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  await (await handleApi(db, env, d, req('/api/chat', 'POST', { text: 'confronta abitanti di Roma e Milano', deviceKind: 'pc', clientId: 'desktop-voice' }))).json();
+  const feed = await (await handleApi(db, env, d, req('/api/hud/feed?device=pc&after=0'))).json();
+  const card = feed.events.find(e => e.type === 'card');
+  assert.ok(card, JSON.stringify(feed));
+  assert.equal(card.visual?.kind, 'bars');
+});

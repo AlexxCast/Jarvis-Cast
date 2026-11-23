@@ -6,6 +6,7 @@
 // 3. Controllo autonomo di Antigravity / VS Code su progetti del PC con cattura e invio dello schermo PC in sovraimpressione;
 // 4. Esecuzione procedurale istantanea e orchestrazione multi-dispositivo (PC Ghideon + Smartphone).
 
+import * as hud from './hud.js';
 import { kvGet, kvSet, pushInbox, memGet, memSet } from './db.js';
 import * as flows from './flows.js';
 import * as devices from './devices.js';
@@ -740,6 +741,12 @@ export function dispatchPcPlayYoutube(db, rawQuery, nowMs = Date.now()) {
   if (/\b(prime|netflix|chrome|google|telefono|cellulare|whatsapp|instagram|joytify|spotify|account|profilo|pagina|scheda)\b/i.test(q) || q.split(' ').length > 8) return null;
   if (!q || /^(?:un\s+video|qualcosa|un\s+film|una\s+musica|musica|video|film(?:\s+su)?)$/i.test(q)) {
     q = /film/i.test(q) ? 'film completo ita' : 'musica rilassante mix';
+  }
+  // Con l'HUD acceso sul PC la musica e i video partono nel suo lettore (in sottofondo), non in una finestra di Chrome.
+  if (hud.online(db, 'pc', nowMs)) {
+    hud.push(db, 'pc', { type: hud.MUSIC_RE.test(rawQuery) ? 'music' : 'video', query: q }, nowMs);
+    memory.touchTopics(db, [{ area: 'intrattenimento', topic: q, parent: 'YouTube' }], new Date(nowMs).toISOString());
+    return { reply: `Metto "${q}" nel lettore di Kestra sul PC, Capo.`, device: [], actions: ['pc_action'], touched: ['intrattenimento'], touchedLeaves: [] };
   }
   const reg = flows.registerAutoGoal(db, `PC YouTube: ${q}`, nowMs);
   devices.enqueueCommand(db, 'desktop', { kind: 'play_youtube', target: q }, nowMs);

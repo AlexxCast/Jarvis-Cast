@@ -983,7 +983,7 @@ class JarvisDesktopApp:
 
         def work():
             try:
-                out = api_call(self.cfg, "POST", "/chat", {"text": text, "session": "main", "source": "app"})
+                out = api_call(self.cfg, "POST", "/chat", {"text": text, "session": "main", "source": "app", "deviceKind": "pc", "clientId": "desktop-app"})
                 reply = out.get("reply", "")
                 model = out.get("model", "")
                 self.log(f"Jarvis ({model}): {reply}")
@@ -1125,7 +1125,7 @@ def manage_listener(listener, cfg: dict):
                 return None
 
             def send(text, followup):
-                return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup}, timeout=60)
+                return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice"}, timeout=60)
 
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log,
@@ -1136,6 +1136,33 @@ def manage_listener(listener, cfg: dict):
             bg_log(f"Ascolto non avviato: {e}")
             return None
     return listener
+
+
+def manage_hud(proc, tried: float, cfg: dict):
+    """Tiene acceso l'HUD di Kestra sopra lo schermo (config "hud", acceso di base se c'è pywebview)."""
+    want = cfg.get("hud", True) and bool(cfg.get("server_url")) and bool(cfg.get("server_token"))
+    if proc is not None and proc.poll() is None:
+        if not want:
+            proc.terminate()
+            bg_log("HUD spento.")
+            return None, tried
+        return proc, tried
+    if not want or time.time() - tried < 60:
+        return None, tried
+    tried = time.time()
+    try:
+        import importlib.util
+        if importlib.util.find_spec("webview") is None:
+            return None, tried  # manca pywebview: si installa con Installa_HUD.bat
+        exe = sys.executable
+        if exe.lower().endswith("python.exe") and os.path.exists(exe[:-10] + "pythonw.exe"):
+            exe = exe[:-10] + "pythonw.exe"
+        proc = subprocess.Popen([exe, str(DIR / "kestra_hud.py")], cwd=str(DIR))
+        bg_log("HUD di Kestra acceso sopra lo schermo.")
+        return proc, tried
+    except Exception as e:
+        bg_log(f"HUD non avviato: {e}")
+        return None, tried
 
 
 def run_background_daemon() -> None:
@@ -1167,9 +1194,11 @@ def run_background_daemon() -> None:
 
     last_err = ""
     listener = None
+    hud_proc, hud_tried = None, 0.0
     while True:
         cfg = load_config()
         listener = manage_listener(listener, cfg)
+        hud_proc, hud_tried = manage_hud(hud_proc, hud_tried, cfg)
         if cfg.get("server_url") and cfg.get("server_token"):
             try:
                 res = api_call(

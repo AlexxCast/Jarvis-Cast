@@ -13,6 +13,7 @@ import * as semantic from './semantic.js';
 import * as continuity from './continuity.js';
 import { WEATHER_WORDS, weatherContext } from './weather.js';
 import * as web from './web.js';
+import * as hud from './hud.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
 import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
@@ -548,6 +549,29 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     };
   }
 
+  // 1b-bis. Musica chiesta dal PC (o "sul PC" con l'HUD acceso): parte nel lettore dell'HUD in sottofondo,
+  // senza aprire Chrome sopra quello su cui il Capo sta lavorando e senza toccare il telefono.
+  const pcMusic = !image && !fileList.length && !lessonEn && hud.MUSIC_RE.test(userText)
+    && !/\b(?:telefono|cellulare|joytify|spotify)\b/i.test(userText)
+    && (deviceKind === 'pc' || (jarvisCore.isPcTarget(db, userText) && hud.online(db, 'pc', ms)));
+  if (pcMusic) {
+    const q = hud.musicQuery(userText);
+    const vid = await web.searchYoutubeVideo(deps.fetchFn, q);
+    const music = { ...vid, query: q, background: true, clientId, updatedAt: ms };
+    // Dal programma del PC la manda all'HUD api.js; da un'altra finestra la si manda all'HUD se è acceso.
+    const fromDesktop = String(clientId).startsWith('desktop');
+    const toHud = !fromDesktop && hud.online(db, 'pc', ms);
+    if (toHud) hud.push(db, 'pc', { type: 'music', video: music }, ms);
+    const mReply = vid.videoId ? `Metto "${vid.title || q}" in sottofondo sul PC, Capo.` : `Non trovo "${q}" in questo momento, Capo: dimmi un titolo o un artista.`;
+    addMessage(db, sessionId, 'user', userText, nowIso, null);
+    addMessage(db, sessionId, 'assistant', mReply, nowIso, { model: 'jarvis-core' });
+    return {
+      reply: mReply, expectReply: false, card: '', visual: null, analysis: null, video: deviceKind === 'pc' && !toHud ? music : null, clientId, deviceKind,
+      photoRequest: null, model: 'jarvis-core', switched: false, actions: ['play_music'], device: [],
+      tier: 'local', layoutChanged: false, touched: ['intrattenimento'], touchedLeaves: [],
+    };
+  }
+
   // 1c. Risposta a una domanda dell'agente del PC ("Invio la mail a Marco. Procedo?" → "sì vai").
   const pcQ = !image && userText.split(/\s+/).length <= 6 ? devices.pendingPcQuestion(db, ms) : null;
   if (pcQ && /^\W*(?:s[iì]|ok|okay|vai|procedi|conferm\w*|fallo|certo|esatto|no|annulla|lascia\s+stare|fermati|stop)(?=[\s,.!]|$)/i.test(userText.replace(/^\W*(?:kestra|chestra)\W*/i, ''))) {
@@ -608,10 +632,13 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const sportOnly = SPORT_WORDS.test(userText) && !/(mangi|pasto|pasti|colazione|pranzo|cena|spuntin|ricett|dispensa|frigo|cucin|spesa|ingredient|grammi|kcal|calori)/i.test(userText);
   const workoutPlan = !lessonEn ? loadWorkoutPlanMemories(db, userText, history) : null;
   const foodMath = dietOn && !sportOnly ? foodMathPrompt(userText, diary) : '';
+  // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda (le fonti vanno anche nell'HUD del PC).
+  const firstWeb = web.WEB_WORDS.test(userText) && !WEATHER_WORDS.test(userText) ? await web.search(env, deps.fetchFn, userText, today) : undefined;
+  const webSources = [...(firstWeb?.sources || [])];
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms)].filter(Boolean).join('\n\n'),
+    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms)].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -619,7 +646,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     agenda: agendaOn ? agenda.agendaContext(db, tz) : '',
     weather: WEATHER_WORDS.test(userText) ? await weatherContext(db, deps.fetchFn, userText) : '',
     // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda.
-    web: web.WEB_WORDS.test(userText) && !WEATHER_WORDS.test(userText) ? web.webBlock(userText, await web.search(env, deps.fetchFn, userText, today)) : '',
+    web: firstWeb !== undefined ? web.webBlock(userText, firstWeb) : '',
     summary: sess.summary,
     continuity: continuity.block(db, { ms, tz, sessionId, userText }),
     history,
@@ -659,7 +686,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       const found = [];
       for (const a of webAsk) {
         const q = a.type === 'read_url' ? String(a.url || '') : String(a.query || userText);
-        found.push(web.webBlock(q, a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today)));
+        const got = a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today);
+        if (got?.sources) webSources.push(...got.sources);
+        found.push(web.webBlock(q, got));
       }
       parts.web = [parts.web, ...found].filter(Boolean).join('\n\n');
       if (memAsk.length) {
@@ -968,7 +997,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         parsed = { ...parsed, reply: realTotalsReply(parsed.reply, sum), card: parsed.card || `Oggi ${sum.eaten} kcal · restano ${sum.remaining} · bruciate ${sum.burned}` };
       } catch { /* diario incompleto: resta la frase del modello */ }
     }
-    result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
+    result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, sources: webSources.slice(0, 4), clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
     sess.model = res.key;
   } catch (e) {
     logEvent(db, nowIso, 'error', `chat: ${e.message} ${(e.tried || []).join(' | ')}`);

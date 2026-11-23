@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+HUD di Kestra sul PC: una finestra trasparente, senza bordi e sempre sopra le altre, sul lato destro dello schermo.
+
+- A riposo è solo il logo di Kestra (74x74 px): il resto dello schermo resta libero e cliccabile.
+- Quando chiedi qualcosa dal PC (a voce o scrivendo) compare una finestrella con la risposta, le fonti,
+  le immagini e i grafici; sparisce da sola dopo qualche secondo.
+- "Metti musica…" parte nel mini-lettore dell'HUD, in sottofondo.
+- Clic sul logo (o Ctrl+Spazio, se c'è il pacchetto "keyboard") per scriverle.
+
+La pagina è web/hud.html sul server: si aggiorna con il sito, senza reinstallare niente.
+Richiede "pywebview" (Installa_HUD.bat). Il token passa nel frammento #t= dell'indirizzo: non viaggia in rete.
+"""
+
+import json
+import os
+import socket
+import sys
+import webbrowser
+from pathlib import Path
+
+DIR = Path(__file__).resolve().parent
+HUD_PORT = 47833  # un solo HUD per PC
+MARGIN = 10
+TOP = 70
+
+
+def load_cfg() -> dict:
+    for name in ("config.local.json", "config.json"):
+        p = DIR / name
+        if p.exists():
+            try:
+                cfg = json.loads(p.read_text(encoding="utf-8"))
+                if cfg.get("server_url") and cfg.get("server_token"):
+                    return cfg
+            except Exception:
+                pass
+    return {}
+
+
+def hud_url(cfg: dict) -> str:
+    base = cfg.get("server_url", "").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        base = "https://" + base
+    return f"{base}/hud#t={cfg.get('server_token', '').strip()}"
+
+
+class Api:
+    """Funzioni che la pagina dell'HUD può chiamare (window.pywebview.api)."""
+
+    def __init__(self):
+        self.win = None
+        self.screen_w = 1920
+
+    def fit(self, w, h):
+        if not self.win:
+            return
+        w, h = max(60, min(int(w), 460)), max(60, min(int(h), 1000))
+        try:
+            self.win.resize(w, h)
+            self.win.move(self.screen_w - w - MARGIN, TOP)
+        except Exception:
+            pass
+
+    def open(self, url):
+        if str(url).startswith("https://"):
+            webbrowser.open(url)
+
+
+def main() -> None:
+    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        lock.bind(("127.0.0.1", HUD_PORT))
+        lock.listen(1)
+    except OSError:
+        return  # c'è già un HUD acceso
+    cfg = load_cfg()
+    if not cfg:
+        print("Configura prima Kestra Desktop (indirizzo del server e token).")
+        return
+    # La musica deve poter partire senza un clic sulla pagina.
+    os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required")
+    import webview
+
+    api = Api()
+    try:
+        api.screen_w = webview.screens[0].width
+    except Exception:
+        pass
+    win = webview.create_window(
+        "Kestra HUD", hud_url(cfg), js_api=api,
+        width=74, height=74, x=api.screen_w - 74 - MARGIN, y=TOP,
+        frameless=True, on_top=True, transparent=True, resizable=False, background_color="#000000",
+    )
+    api.win = win
+
+    def hotkey():
+        try:
+            import keyboard  # facoltativo
+            keyboard.add_hotkey("ctrl+space", lambda: win.evaluate_js("window.hud && window.hud.ask()"))
+        except Exception:
+            pass
+
+    webview.start(hotkey, private_mode=False)
+
+
+if __name__ == "__main__":
+    if "--check" in sys.argv:
+        print(hud_url({"server_url": "esempio.workers.dev", "server_token": "x"}))
+    else:
+        main()

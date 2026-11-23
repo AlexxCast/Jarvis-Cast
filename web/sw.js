@@ -1,7 +1,7 @@
 // Prima la rete (così ogni aggiornamento pubblicato arriva subito), la copia locale se si è offline
 // o se il server non risponde entro pochi secondi: l'app si apre sempre, anche col server bloccato.
-const CACHE = 'kestra-shell-v73';
-const SHELL = ['/', '/style.css', '/app.js', '/orb.js', '/visual.js', '/offline.js', '/net2d.js', '/overlay.html', '/overlay.js', '/logo.png', '/manifest.webmanifest'];
+const CACHE = 'kestra-shell-v74';
+const SHELL = ['/', '/style.css', '/app.js', '/orb.js', '/visual.js', '/offline.js', '/net2d.js', '/overlay.html', '/overlay.js', '/hud.html', '/hud.js', '/hud.css', '/logo.png', '/manifest.webmanifest'];
 const WAIT_MS = 4000;
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
