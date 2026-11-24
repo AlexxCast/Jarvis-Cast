@@ -139,6 +139,26 @@ class JarvisService : LifecycleService(), SensorEventListener {
         if (sessionActive) runCatching { recognizer?.stopListening() }
     }
 
+    // Lezione di inglese (24/11): il riconoscitore di Google chiude la frase alla prima pausa anche se gli si chiede
+    // di aspettare, e la risposta partiva a metà ("mi taglia le parole"). In lezione i pezzi si mettono insieme:
+    // si riascolta subito e la frase parte solo dopo una pausa vera (ListenMode.silenceMs) senza parole nuove.
+    private val lessonBuf = StringBuilder()
+    private val lessonFlushRunnable = Runnable { flushLesson() }
+    private fun lessonJoin(): Boolean = ListenMode.silenceMs > 0 && !ClaudeBridge.active && !awaitingPassphrase
+
+    private fun flushLesson() {
+        main.removeCallbacks(lessonFlushRunnable)
+        val text = lessonBuf.toString().trim()
+        lessonBuf.setLength(0)
+        if (text.isEmpty()) return
+        main.removeCallbacks(commandStopRunnable)
+        if (sessionActive) { runCatching { recognizer?.cancel() }; sessionActive = false; guard?.sessionStopped() }
+        hushRelease()
+        lastCommandPartial = ""
+        lastConversationActivityTime = System.currentTimeMillis()
+        process(text)
+    }
+
     // Anti-eco: qualunque voce di Kestra (servizio, app aperta, promemoria, agente del telefono) spegne il microfono.
     private var commandSession = false          // la sessione accesa è l'ascolto di un comando (non della parola chiave)
     private var pausedForSpeech: String? = null // "wake" | "command": cosa riaccendere quando la voce finisce
@@ -906,7 +926,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (text.isNotBlank() && !isSelfSpeechEcho(text)) {
                     lastCommandPartial = text
-                    JarvisState.partial.value = text
+                    main.removeCallbacks(lessonFlushRunnable)
+                    JarvisState.partial.value = if (lessonBuf.isNotEmpty()) "$lessonBuf $text" else text
                     main.removeCallbacks(commandStopRunnable)
                     // Modalità Claude o lezione di inglese: si aspetta di più, chi parla una lingua nuova si ferma a pensare.
                     main.postDelayed(commandStopRunnable, if (ClaudeBridge.active) 2_600L else if (ListenMode.silenceMs > 0) ListenMode.silenceMs else 1400L)
@@ -934,7 +955,19 @@ class JarvisService : LifecycleService(), SensorEventListener {
                         return
                     }
                     lastConversationActivityTime = System.currentTimeMillis()
+                    if (lessonJoin()) {
+                        if (lessonBuf.isNotEmpty()) lessonBuf.append(' ')
+                        lessonBuf.append(chosen.trim())
+                        main.removeCallbacks(lessonFlushRunnable)
+                        main.postDelayed(lessonFlushRunnable, ListenMode.silenceMs)
+                        busy = false
+                        listenForCommand()
+                        JarvisState.partial.value = lessonBuf.toString()
+                        return
+                    }
                     process(chosen)
+                } else if (lessonBuf.isNotEmpty()) {
+                    flushLesson()
                 } else {
                     handleSilence()
                 }
@@ -950,9 +983,11 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 lastCommandPartial = ""
                 if (recovered.length >= 2 && !isSelfSpeechEcho(recovered)) {
                     lastConversationActivityTime = System.currentTimeMillis()
+                    if (lessonBuf.isNotEmpty()) { lessonBuf.append(' ').append(recovered.trim()); flushLesson(); return }
                     process(recovered)
                     return
                 }
+                if (lessonBuf.isNotEmpty()) { flushLesson(); return }
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> handleSilence()

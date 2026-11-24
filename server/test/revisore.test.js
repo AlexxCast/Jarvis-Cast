@@ -63,3 +63,12 @@ test('prova del 24/11: niente asterischi Markdown nelle risposte, azioni scritte
   assert.deepEqual(p.actions, [{ type: 'phone_task', goal: 'Apri Joytify, cerca playlist rock e avviala' }]);
   assert.equal(parseReply(JSON.stringify({ reply: 'Le parentesi [così] restano.' })).reply, 'Le parentesi [così] restano.');
 });
+
+test('lezione: la tutor deve variare gli esercizi, non solo traduzioni (richiesta del 24/11)', async () => {
+  const db = makeDb();
+  const id = projects.createProject(db, { name: 'Inglese B2' }, '2026-11-24T12:00', 1);
+  projects.enterProject(db, id, {}, '2026-11-24T12:00', 2);
+  const f = fakeFetch(() => reply({ reply: 'Let\'s start.' }));
+  await handleChat(db, ENV, deps(f, { ms: T }), { text: 'iniziamo la lezione' });
+  assert.match(sysOf(f.calls[0].body), /VARIA gli esercizi[\s\S]*dall'inglese all'italiano solo se il Capo la chiede/);
+});
