@@ -15,6 +15,7 @@ def hand(cx=0.5, cy=0.5, shape="point", s=0.1):
         lm[pip] = [x, cy + s * 0.4]
         up = shape == "palm" or (shape == "point" and i == 0)
         lm[tip] = [x, cy - s * 0.6] if up else [x, cy + s * 0.9]
+    lm[5] = [cx - s * 0.6, cy + s * 0.9]  # nocca dell'indice: il puntatore
     lm[4] = [cx - s * 0.9, cy + s * 0.5]  # pollice lontano dall'indice
     if shape == "pinch":
         lm[8] = [cx - s * 0.6, cy]
@@ -94,6 +95,27 @@ class Gesti(unittest.TestCase):
         frames = [(i * 0.04, [hand(0.25 + i * 0.07, 0.5, "palm")]) for i in range(8)]
         ev = self.run_seq(frames)
         self.assertEqual([e for e in ev if e["type"] == "swipe"][0]["dir"], "right")
+
+    def test_puntatore_fermo_e_pronto(self):
+        import random
+        random.seed(1)
+        g, xs = kg.Gestures(), []
+        for i in range(60):  # mano ferma con il tremolio della webcam
+            ev = g.feed([hand(0.5 + random.uniform(-0.004, 0.004), 0.5)], i / 30)
+            xs.append([e for e in ev if e["type"] == "cursor"][0]["x"])
+        self.assertLess(max(xs[20:]) - min(xs[20:]), 0.006)  # il tremolio grezzo è 0.008 sullo schermo ×1.43
+        for i in range(60, 75):  # mossa veloce: il puntatore arriva quasi subito
+            ev = g.feed([hand(0.8, 0.5)], i / 30)
+        x = [e for e in ev if e["type"] == "cursor"][0]["x"]
+        self.assertAlmostEqual(x, kg.to_screen((0.8 - 0.06, 0))[0], delta=0.01)
+
+    def test_clic_dove_era_il_puntatore(self):
+        g = kg.Gestures()
+        for i in range(10):
+            g.feed([hand(0.5, 0.5)], i / 30)
+        ev = g.feed([hand(0.53, 0.5, "pinch")], 10 / 30)  # chiudendo le dita la mano scivola
+        start = [e for e in ev if e["type"] == "pinch_start"][0]
+        self.assertAlmostEqual(start["x"], kg.to_screen((0.5 - 0.06, 0))[0], delta=0.005)
 
     def test_puntatore_ai_bordi(self):
         self.assertEqual(kg.to_screen((0.1, 0.9)), (0.0, 1.0))

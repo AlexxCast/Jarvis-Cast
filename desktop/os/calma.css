@@ -1,0 +1,11 @@
+/* Kestra OS calma (Alessio, 24/11/2026: "ci sono troppi movimenti a schermo, riduci i led mobili").
+   Vale per il desktop e per l'app al centro (kestra_os.py la aggiunge alla pagina): si fermano le luci che girano da
+   sole (sfondo che deriva, scintille sui bordi, barre che respirano, glitch del titolo, pulsanti che brillano).
+   Resta solo quello che dice cosa fa Kestra: il velo verde quando ascolta, il fascio quando pensa, la luce quando
+   parla, e la sfera, che a riposo va piano e si accende quando le parli. */
+body::before, .bar > i, .dot.on, .btn.primary, .composer > .btn.primary.icon, header.top::after, nav.tabs::after, nav.tabs,
+:is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before, :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::after,
+#app.kx-enter main > *, nav.tabs button[aria-current="page"]::before, .composer textarea, .brand-title, .hud-win {
+  animation: none !important; }
+:is(.card, .hud-win, .widget, .live-card, .msg.assistant)::after { opacity: 0 !important; }
+:is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before { opacity: .35; }

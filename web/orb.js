@@ -227,7 +227,10 @@ export function createOrb() {
     const target = MODES[mode];
     const ease = 1 - Math.exp(-dt * 4);
     for (const k of ['spin', 'rate', 'glow', 'breathe', 'wobble', 'wspd', 'syn']) cur[k] += (target[k] - cur[k]) * ease;
-    const slow = reduced ? 0.25 : 1;
+    // Su Kestra OS (window.KESTRA_CALM) a riposo la sfera va piano e senza pulviscolo; quando ascolta, pensa o parla
+    // si accende come sempre (Alessio, 24/11/2026: "riduci i led mobili, la sfera deve attivarsi quando ci parlo").
+    const calmIdle = window.KESTRA_CALM && mode === 'idle';
+    const slow = reduced || calmIdle ? 0.25 : 1;
     const focused = focus && branches.find(b => b.id === focus);
     const camEase = 1 - Math.exp(-dt * 3);
     cur.zoom += ((focused ? ZOOM : 1) - cur.zoom) * camEase;
@@ -337,7 +340,7 @@ export function createOrb() {
       ctx.strokeStyle = `rgba(${mix(tintAt(rad / R), [255, 255, 255], 0.25).map(Math.round).join(',')},${al})`;
       ctx.beginPath(); ctx.ellipse(center.sx, center.sy, rad, rad * (0.92 + 0.08 * Math.cos(tilt)), 0, 0, Math.PI * 2); ctx.stroke();
     }
-    if (!compact) {
+    if (!compact && !calmIdle) {
       for (const m of motes) {
         m.lon += m.v * dt * (1 + thinkAmt * 2.5) * slow;
         const p = onSphere(m.lat + Math.sin(time * 0.3 + m.ph) * 0.12, m.lon, m.r * (1 + 0.04 * Math.sin(time * 0.7 + m.ph)) * maxRad);

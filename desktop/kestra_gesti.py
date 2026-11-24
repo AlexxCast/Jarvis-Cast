@@ -20,14 +20,17 @@ la presa non salta per un tremolio.
 import math
 import time
 
-WRIST, THUMB_TIP, INDEX_PIP, INDEX_TIP, MIDDLE_MCP = 0, 4, 6, 8, 9
+WRIST, THUMB_TIP, INDEX_MCP, INDEX_PIP, INDEX_TIP, MIDDLE_MCP = 0, 4, 5, 6, 8, 9
 FINGERS = ((8, 6), (12, 10), (16, 14), (20, 18))  # (punta, falange) di indice, medio, anulare, mignolo
 
 PINCH_ON, PINCH_OFF = 0.33, 0.5
 PALM_HOLD_S, FIST_HOLD_S = 1.0, 0.7
 DOUBLE_PINCH_S = 0.45
 SWIPE_SPEED = 1.6      # larghezze di schermo al secondo
-SMOOTH = 0.45          # 0 = fermo, 1 = nessuna morbidezza
+# Puntatore fermo e preciso (Alessio, 24/11/2026: "la mano non corrisponde esattamente al cursore"): filtro One Euro,
+# molto morbido quando la mano è quasi ferma (niente tremolio), pronto quando si muove veloce (niente ritardo).
+EURO_MIN_CUTOFF, EURO_BETA, EURO_D_CUTOFF = 1.2, 6.0, 1.0
+CLICK_BACK_S = 0.15    # il clic va dove era il puntatore poco prima di chiudere le dita (chiudendole la mano si sposta)
 MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo schermo (si arriva ai bordi senza sforzo)
 
 
@@ -55,6 +58,29 @@ def to_screen(p) -> tuple:
     return f(p[0]), f(p[1])
 
 
+class Euro:
+    """Filtro One Euro su un valore (Casiez 2012): taglio basso da fermi, alto in movimento."""
+
+    def __init__(self):
+        self.x = self.dx = self.t = None
+
+    @staticmethod
+    def _a(cutoff, dt):
+        r = 2 * math.pi * cutoff * dt
+        return r / (r + 1)
+
+    def __call__(self, x, t):
+        if self.x is None or t <= self.t:
+            self.x, self.dx, self.t = x, 0.0, t
+            return x
+        dt = min(0.2, t - self.t)
+        dx = (x - self.x) / dt
+        self.dx += self._a(EURO_D_CUTOFF, dt) * (dx - self.dx)
+        self.x += self._a(EURO_MIN_CUTOFF + EURO_BETA * abs(self.dx), dt) * (x - self.x)
+        self.t = t
+        return self.x
+
+
 class Hand:
     def __init__(self):
         self.pinch = False
@@ -63,6 +89,8 @@ class Hand:
         self.shape_since = 0.0
         self.fired = False       # il gesto tenuto fermo è già partito
         self.hist = []           # (t, x) per lo scorrimento
+        self.trail = []          # (t, pos) dell'ultimo istante, per il punto del clic
+        self.fx, self.fy = Euro(), Euro()
 
 
 class Gestures:
@@ -100,13 +128,11 @@ class Gestures:
                 key = f"{key}{i}"
             seen.add(key)
             st = self.hands.setdefault(key, Hand())
-            # puntatore: fra pollice e indice durante il pizzico (non salta quando le dita si chiudono), indice se no
-            raw = to_screen(((lm[THUMB_TIP][0] + lm[INDEX_TIP][0]) / 2, (lm[THUMB_TIP][1] + lm[INDEX_TIP][1]) / 2)
-                            if st.pinch else lm[INDEX_TIP])
-            if st.pos is None:
-                st.pos = raw
-            else:
-                st.pos = (st.pos[0] + (raw[0] - st.pos[0]) * SMOOTH, st.pos[1] + (raw[1] - st.pos[1]) * SMOOTH)
+            # puntatore: la nocca dell'indice. Prima era la punta (o il punto fra pollice e indice nel pizzico): saltava
+            # ogni volta che le dita si chiudevano e il clic finiva fuori posto. La nocca resta ferma mentre si pizzica.
+            raw = to_screen(lm[INDEX_MCP])
+            st.pos = (st.fx(raw[0], t), st.fy(raw[1], t))
+            st.trail = [(ht, hp) for ht, hp in st.trail if t - ht < 0.4] + [(t, st.pos)]
             r = pinch_ratio(lm)
             was = st.pinch
             st.pinch = r < PINCH_ON if not was else r < PINCH_OFF
@@ -152,7 +178,8 @@ class Gestures:
                 ignore = getattr(st, "ignore", False)
                 if st.pinch and st.shape_since == t and not ignore:
                     double = t - self.last_pinch_end < DOUBLE_PINCH_S
-                    ev.append({"type": "double_pinch" if double else "pinch_start", "x": st.pos[0], "y": st.pos[1], "hand": key})
+                    back = next((hp for ht, hp in st.trail if ht >= t - CLICK_BACK_S), st.pos)
+                    ev.append({"type": "double_pinch" if double else "pinch_start", "x": back[0], "y": back[1], "hand": key})
                 elif st.pinch and not ignore:
                     ev.append({"type": "pinch_move", "x": st.pos[0], "y": st.pos[1], "hand": key})
                 elif not st.pinch and st.shape_since == t and getattr(st, "_was_pinch", False):

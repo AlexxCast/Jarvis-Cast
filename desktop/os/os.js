@@ -177,7 +177,11 @@ const KOS = {
   zoom() {},
   face(info) { store.face = info || {}; renderFace(); },
   windows(list) { store.wins = list || []; renderWins(); },
-  state(s) { setState(VOICE[s] || 'idle'); },
+  state(s) {
+    setState(VOICE[s] || 'idle');
+    // la sfera dell'app al centro si accende quando il PC ti ascolta, pensa o parla
+    try { $('kapp').contentWindow?.postMessage({ kestraOS: 'status', status: String(s || 'WAITING') }, '*'); } catch (e) {}
+  },
   toast,
 };
 window.KOS = KOS;
