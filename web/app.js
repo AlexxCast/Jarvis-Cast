@@ -263,9 +263,22 @@ function logout(clear = true) {
 
 async function refresh() {
   store.state = await api('GET', '/state');
+  openNewVideo(store.state.latestVideo);
   applyMood(store.state.mood);
   syncPlaces(store.state.places);
   store.error = '';
+}
+/**
+ * Un video nuovo (chiesto a voce, dal PC o collegato a notizie/studio) apre da solo il player:
+ * il Capo non deve andarlo a cercare. Al primo avvio si apre solo se è appena arrivato (< 60 s).
+ */
+function openNewVideo(v) {
+  const at = Number(v?.updatedAt || 0);
+  if (!v?.videoId || !at) return;
+  const seen = store.videoSeenAt;
+  store.videoSeenAt = Math.max(at, seen || 0);
+  if (seen === undefined ? Date.now() - at > 60000 : at <= seen) return;
+  store.localVideo = v; store.hudOpen.video = true; store.hudSwept = false; delete store.hudMin['hud-video'];
 }
 async function loadHistory() {
   // In fondo, quello che è ancora solo sul telefono (detto mentre il server era bloccato).
@@ -454,7 +467,7 @@ async function send(text) {
     store.messages.push({ role: 'assistant', text: out.reply, card: out.card, model: out.model, visual: out.visual || null });
     const acts = out.actions || [];
     if (out.visual) { store.localVisual = out.visual; store.hudOpen.visual = true; store.hudSwept = false; delete store.hudMin['hud-visual']; }
-    if (out.video) { store.localVideo = out.video; store.hudOpen.video = true; store.hudSwept = false; delete store.hudMin['hud-video']; }
+    if (out.video) { store.videoSeenAt = Math.max(Number(out.video.updatedAt || 0), store.videoSeenAt || 0); store.localVideo = out.video; store.hudOpen.video = true; store.hudSwept = false; delete store.hudMin['hud-video']; }
     if (out.analysis) { store.localAnalysis = out.analysis; store.hudOpen.analysis = true; store.hudSwept = false; delete store.hudMin['hud-analysis']; }
     if (acts.includes('live_card')) store.hudSwept = false;
     if (acts.some(a => a === 'add_meal' || a === 'update_meal' || a === 'delete_meal')) { store.hudOpen.diet = true; store.hudSwept = false; delete store.hudMin['hud-diet']; }

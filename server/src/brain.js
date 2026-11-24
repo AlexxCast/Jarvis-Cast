@@ -168,6 +168,20 @@ const FAIL_LABELS = { show: 'mostrare la grafica', web_search: 'cercare su inter
 const failLabel = (t) => FAIL_LABELS[t] || `completare l'operazione "${t}"`;
 const REPAIR_PROMPT = (failed) => `CONTROLLO AUTOMATICO: nella tua risposta ${failed.length ? `queste azioni non erano valide e NON sono state eseguite: ${failed.join(', ')}` : 'dichiari di aver fatto qualcosa ma il campo "actions" è vuoto o incompleto'}. Finora NON è stato salvato nulla. Rimanda SOLO il JSON completo, con in "actions" tutte le azioni corrette e complete (per un pasto: items con name, grams, kcal, protein, carbs, fat; per update/delete: l'id esatto preso dal contesto). Se davvero non c'è nulla da salvare, lascia "actions" vuoto e scrivi una reply che NON dica di aver salvato o fatto qualcosa.`;
 
+// Domande dove un video aiuta: notizie, studio, spiegazioni, tutorial.
+export const RELATED_VIDEO_RE = /\b(?:notizi\w*|news|ultim['’]ora|telegiornale|tg\b|cosa\s+(?:è|e')\s+successo|studia(?:mi|re)?|studiamo|spiegami|spiegazione|insegnami|impara(?:re)?|lezione\s+(?:su|di)|tutorial)\b/i;
+
+/** "dammi le notizie su Trump e i dazi" → "Trump e i dazi notizie": cosa cercare su YouTube. */
+export function relatedVideoQuery(text) {
+  const t = String(text || '').replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+    .replace(/\b(?:dammi|dimmi|fammi|mostrami|cercami|trovami|vorrei|voglio|puoi|per\s+favore|le\s+ultime|ultime|gli\s+ultimi|un\s+po['’]?\s+di|qualche|sapere|leggere|vedere)\b/gi, ' ')
+    .replace(/[?!.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const isNews = /\b(?:notizi\w*|news|ultim['’]ora|telegiornale|tg|successo)\b/i.test(t);
+  const core = t.replace(/\b(?:le|la|il|lo|i|gli|delle|degli|dei|del|della|sulle|sui|sul|sulla|su|di|notizi\w*|news|ultim['’]ora|telegiornale|tg|oggi|spiegami|insegnami|studia(?:mi|re)?|studiamo|impara(?:re)?|lezione|tutorial|cosa\s+(?:è|e')\s+successo)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (core.length < 3) return isNews ? 'notizie di oggi telegiornale' : '';
+  return (isNews ? `${core} notizie` : `${core} spiegazione`).slice(0, 120);
+}
+
 /** Il modello rimanda a dopo ("in background", "ti avviso appena pronto", "sto elaborando"). */
 export const LATER_RE = /\b(in\s+background|ti\s+avviser[oò]|la\s+avviser[oò]|vi\s+avviser[oò]|appena\s+(?:sar[aà]\s+|è\s+)?pront[oa]|sto\s+(?:elaborando|preparando|completando|lavorando|analizzando)|avvio\s+(?:subito\s+)?(?:la|il|l')\s*(?:preparazione|creazione|elaborazione|raccolta|modifica|lavoro|analisi)|(?:le|ti|vi)\s+riporter[oò]|un\s+istante\s+e)\b/i;
 const LATER_SENTENCE_RE = /[^.!?]*\b(in\s+background|ti\s+avviser[oò]|la\s+avviser[oò]|appena\s+(?:sar[aà]\s+)?pront[oa]|avvio\s+(?:subito\s+)?(?:la|il|l')\s*modifica)\b[^.!?]*[.!?]?/gi;
@@ -642,6 +656,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda (le fonti vanno anche nell'HUD del PC).
   const firstWeb = web.WEB_WORDS.test(userText) && !WEATHER_WORDS.test(userText) ? await web.search(env, deps.fetchFn, userText, today) : undefined;
   const webSources = [...(firstWeb?.sources || [])];
+  const pageVideos = []; // video allegati alle pagine lette (read_url)
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
@@ -714,6 +729,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         const q = a.type === 'read_url' ? String(a.url || '') : String(a.query || userText);
         const got = a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today);
         if (got?.sources) webSources.push(...got.sources);
+        if (got?.videos) pageVideos.push(...got.videos);
         parts.web = [parts.web, web.webBlock(q, got)].filter(Boolean).join('\n\n');
       }
       // Annuncio senza azione e nessun risultato web ancora: la ricerca la facciamo noi sulla domanda del Capo.
@@ -997,6 +1013,26 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     if (deviceKind === 'pc') {
       done.device = (done.device || []).filter(d => d.type !== 'visual');
+    }
+    // Notizie, studio e spiegazioni: i video allegati alle fonti (o, se mancano, quelli più pertinenti su YouTube)
+    // si aprono da soli nel player di Kestra (Alessio, 24/11). Mai su un'altra pagina web.
+    if (!done.video && !lessonEn && !image && !(done.device || []).some(d => d.type !== 'visual') && (RELATED_VIDEO_RE.test(userText) || pageVideos.length || webSources.some(src => web.videoIdsIn(src.url).length))) {
+      try {
+        const ids = [...new Set([...pageVideos, ...webSources.flatMap(src => web.videoIdsIn(src.url))])].slice(0, 6);
+        let rel = null;
+        if (ids.length) {
+          const first = await web.searchYoutubeVideo(deps.fetchFn, `https://youtu.be/${ids[0]}`, env);
+          rel = { ...first, results: ids.map(id => web.ytItem(id, id === ids[0] ? first.title : '')), from: 'fonti' };
+        } else if (RELATED_VIDEO_RE.test(userText)) {
+          const topic = relatedVideoQuery(userText);
+          if (topic) rel = await web.searchYoutubeVideo(deps.fetchFn, topic, env);
+        }
+        if (rel?.videoId) {
+          done.video = { ...rel, clientId, updatedAt: ms, related: true };
+          kvSet(db, 'latestVideo', done.video);
+          if (!done.applied.includes('play_video')) done.applied.push('play_video');
+        }
+      } catch { /* senza video la risposta resta valida */ }
     }
     const autoLeaves = [];
     if (done.device.some(d => d.type === 'phone_task')) {
