@@ -243,6 +243,44 @@ class MicrofonoCondiviso(unittest.TestCase):
         self.assertEqual(sent, ["che ore sono"])
 
 
+class ComandiVeloci(unittest.TestCase):
+    """"Apri Steam" lo fa il PC all'istante: niente server, niente attesa del microfono (Alessio, 24/11)."""
+
+    def make(self, heard, session=False):
+        sent, spoken, calls = [], [], []
+        texts = iter(heard)
+        local = lambda t: {"reply": "Apro Steam."} if "steam" in t else None
+        lst = ka.Listener(send=lambda t, f: sent.append(t) or {"reply": "Sono le 5, Capo."}, speak=spoken.append,
+                          log=lambda m: None, transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
+                          claim=lambda: calls.append("claim") or True, release=lambda: None, local=local)
+        lst._beep = lambda: None
+        lst.session = session
+        for _ in heard:
+            lst.handle(np.zeros(16000, dtype=np.float32))
+        time.sleep(0.05)  # il microfono si prende in sottofondo
+        return lst, sent, spoken, calls
+
+    def test_apri_app_subito_senza_server(self):
+        lst, sent, spoken, calls = self.make(["Kestra apri Steam"])
+        self.assertEqual(sent, [])
+        self.assertEqual(spoken, ["Apro Steam."])
+        self.assertEqual(calls, ["claim"])
+        self.assertGreater(lst.follow_until, time.time())
+
+    def test_il_resto_va_a_kestra(self):
+        _, sent, spoken, _ = self.make(["Kestra che ore sono"])
+        self.assertEqual(sent, ["che ore sono"])
+        self.assertEqual(spoken, ["Sono le 5, Capo."])
+
+    def test_anche_dopo_il_nome_e_in_sessione(self):
+        _, sent, spoken, _ = self.make(["Kestra", "apri steam"])
+        self.assertEqual(sent, [])
+        self.assertEqual(spoken[-1], "Apro Steam.")
+        _, sent, spoken, _ = self.make(["apri steam"], session=True)
+        self.assertEqual(sent, [])
+        self.assertEqual(spoken, ["Apro Steam."])
+
+
 if __name__ == "__main__":
     unittest.main()
 

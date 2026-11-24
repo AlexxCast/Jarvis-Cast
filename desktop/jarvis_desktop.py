@@ -1455,11 +1455,6 @@ def manage_listener(listener, cfg: dict):
                 return None
 
             def send(text, followup):
-                # Kestra OS acceso: i comandi del desktop ("apri Steam", "passa a WhatsApp", "mi vedi?") li fa lui,
-                # subito e senza server. Il resto va a Kestra come sempre.
-                local = kestra_os_command(text)
-                if local:
-                    return local
                 return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}, timeout=60)
 
             def claim():
@@ -1472,10 +1467,11 @@ def manage_listener(listener, cfg: dict):
 
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
-                claim=claim, release=release,
+                claim=claim, release=release, local=local_command,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
             )
             listener.start()
+            local_apps()  # l'elenco delle app si prepara subito, così il primo "apri ..." è già istantaneo
             # Sessione di lavoro: un tasto globale tiene Kestra sempre in ascolto (config "session_hotkey").
             listener.hotkey = kestra_ascolto.Hotkey(cfg.get("session_hotkey") or "ctrl+alt+k", listener.request_session_toggle, bg_log)
             listener.hotkey.start()
@@ -1483,6 +1479,74 @@ def manage_listener(listener, cfg: dict):
             bg_log(f"Ascolto non avviato: {e}")
             return None
     return listener
+
+
+def local_command(text: str):
+    """'Apri Steam', 'passa a WhatsApp': lo fa il PC all'istante, senza server né modello (Alessio, 24/11:
+    "se dico apri ... app lo deve fare all'istante"). Con Kestra OS acceso decide lui (cartelle, "mi vedi?");
+    senza, si aprono le app installate e si passa alle finestre aperte. None = la frase va a Kestra."""
+    out = kestra_os_command(text)
+    if out:
+        return out
+    return desktop_app_command(text)
+
+
+_LOCAL_APPS = {"apps": None, "at": 0.0, "busy": False}
+
+
+def _refresh_local_apps():
+    try:
+        import kestra_app_catalogo as catalogo
+        _LOCAL_APPS["apps"] = catalogo.installed_apps() or []
+        _LOCAL_APPS["at"] = time.time()
+    except Exception as e:
+        bg_log(f"Elenco app per i comandi veloci non riuscito: {e}")
+        _LOCAL_APPS["apps"] = _LOCAL_APPS["apps"] or []
+    finally:
+        _LOCAL_APPS["busy"] = False
+
+
+def local_apps(wait: float = 0.0) -> list:
+    """App installate (cache 10 minuti, si rilegge in sottofondo: PowerShell può metterci qualche secondo)."""
+    stale = _LOCAL_APPS["apps"] is None or time.time() - _LOCAL_APPS["at"] > 600
+    if stale and not _LOCAL_APPS["busy"]:
+        _LOCAL_APPS["busy"] = True
+        t = threading.Thread(target=_refresh_local_apps, daemon=True)
+        t.start()
+        if _LOCAL_APPS["apps"] is None and wait:
+            t.join(wait)
+    return _LOCAL_APPS["apps"] or []
+
+
+def desktop_app_command(text: str):
+    try:
+        import kestra_os_comandi as comandi
+        import kestra_app_catalogo as catalogo
+    except Exception:
+        return None
+    try:
+        import kestra_finestre as fin
+        wins = [{"id": int(h), "title": t[:80]} for h, t in fin.app_windows()][:14]
+    except Exception:
+        fin, wins = None, []
+    c = comandi.parse(text, local_apps(wait=4.0), [], wins)
+    if not c:
+        return None
+    if c["do"] == "launch":
+        name = c["app"].get("name", "")
+        try:
+            catalogo.launch(c["app"].get("id"))
+            return {"reply": f"Apro {name}."}
+        except Exception as e:
+            bg_log(f"Apertura veloce non riuscita ({name}): {e}")
+            return None  # ci prova Kestra
+    if c["do"] == "focus" and fin and c.get("win"):
+        fin.focus(int(c["win"]["id"]))
+        return {"reply": "Eccola."}
+    if c["do"] == "close" and fin and c.get("win"):
+        fin.close(int(c["win"]["id"]))
+        return {"reply": "Chiusa."}
+    return None  # cartelle, "mi vedi?", calibrazione: solo con Kestra OS
 
 
 def kestra_os_command(text: str):

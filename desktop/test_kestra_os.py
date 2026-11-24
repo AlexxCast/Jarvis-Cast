@@ -190,6 +190,8 @@ class Comandi(unittest.TestCase):
         self.assertIsNone(self.p("apri prime video su the mentalist"))
         self.assertIsNone(self.p("apri youtube"))
         self.assertIsNone(self.p("che tempo fa domani"))
+        import kestra_os_comandi as kc  # i video restano nel player di Kestra anche con un'app YouTube installata
+        self.assertIsNone(kc.parse("apri youtube", [{"name": "YouTube", "id": "yt"}]))
 
     def test_cartelle_finestre_e_vista(self):
         self.assertEqual(self.p("apri la cartella giochi"), {"do": "folder", "name": "Giochi"})
