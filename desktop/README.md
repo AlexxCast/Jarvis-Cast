@@ -74,3 +74,7 @@ Avvia una volta **`Installa_Kestra_OS.bat`**: installa i componenti, accende Kes
 - Con la webcam: mano dominante = puntatore, pizzica e lascia = clic (il puntatore resta fermo), pugno e muovi = sposta la finestra, due pizzichi = doppio clic, due mani = ingrandisci/rimpicciolisci, mano che scorre = cambia finestra; riduci la finestra a voce ("riduci").
 - Impostazioni (ingranaggio): registra il tuo volto (resta solo su questo PC), gesti solo quando vede te, blocco del PC se vai via, modalità totale (senza barra delle applicazioni).
 - Windows resta sotto: programmi, file e driver non cambiano. Uscita di sicurezza **Ctrl+Alt+Fine**; per toglierlo del tutto **`Disinstalla_Kestra_OS.bat`**.
+
+## Debug (registra schermo e trascrizione)
+
+Di' "Kestra, avvia debug" (o premi Ctrl+Alt+D): Kestra registra lo schermo (una foto al secondo) e scrive tutto quello che succede, cioè le frasi sentite dal microfono, le risposte, i comandi e gli errori di Kestra Desktop, Kestra OS e HUD. Per finire di' "ferma debug" (o ripremi Ctrl+Alt+D); si ferma da sola dopo 15 minuti. Il risultato va in `desktop/debug/`: uno zip da mandare e una cartella con `guarda.html`, dove si scorrono le schermate con il testo dello stesso momento. Resta sul PC finché non lo mandi tu.

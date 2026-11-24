@@ -1417,6 +1417,9 @@ def bg_log(msg: str) -> None:
             f.write(f"[{ts}] {msg}\n")
     except Exception:
         pass
+    dbg = sys.modules.get("kestra_debug")
+    if dbg:
+        dbg.note(msg)  # col debug acceso finisce anche nella trascrizione, al secondo giusto
 
 
 HUD_STATE = DIR / "hud_state.json"
@@ -1439,11 +1442,15 @@ def manage_listener(listener, cfg: dict):
         listener.stop()
         if getattr(listener, "hotkey", None):
             listener.hotkey.stop()
+        if getattr(listener, "debug_hotkey", None):
+            listener.debug_hotkey.stop()
         bg_log("Ascolto dal microfono spento.")
         return None
     if want and not (listener and listener.alive):
         if listener and getattr(listener, "hotkey", None):
             listener.hotkey.stop()  # il tasto del vecchio ascolto si libera prima di registrarlo di nuovo
+            if getattr(listener, "debug_hotkey", None):
+                listener.debug_hotkey.stop()
             time.sleep(0.2)
         try:
             import kestra_ascolto
@@ -1475,6 +1482,9 @@ def manage_listener(listener, cfg: dict):
             # Sessione di lavoro: un tasto globale tiene Kestra sempre in ascolto (config "session_hotkey").
             listener.hotkey = kestra_ascolto.Hotkey(cfg.get("session_hotkey") or "ctrl+alt+k", listener.request_session_toggle, bg_log)
             listener.hotkey.start()
+            # Debug: Ctrl+Alt+D accende/spegne la registrazione di schermo e trascrizione (config "debug_hotkey").
+            listener.debug_hotkey = kestra_ascolto.Hotkey(cfg.get("debug_hotkey") or "ctrl+alt+d", debug_toggle, bg_log, what="Debug")
+            listener.debug_hotkey.start()
         except Exception as e:
             bg_log(f"Ascolto non avviato: {e}")
             return None
@@ -1485,10 +1495,38 @@ def local_command(text: str):
     """'Apri Steam', 'passa a WhatsApp': lo fa il PC all'istante, senza server né modello (Alessio, 24/11:
     "se dico apri ... app lo deve fare all'istante"). Con Kestra OS acceso decide lui (cartelle, "mi vedi?");
     senza, si aprono le app installate e si passa alle finestre aperte. None = la frase va a Kestra."""
+    dbg = debug_voice(text)
+    if dbg:
+        return dbg
     out = kestra_os_command(text)
     if out:
         return out
     return desktop_app_command(text)
+
+
+def debug_voice(text: str):
+    """'Kestra, avvia debug' / 'ferma debug': registra schermo e trascrizione in desktop/debug (kestra_debug.py)."""
+    try:
+        import kestra_os_comandi as comandi
+        import kestra_debug
+    except Exception:
+        return None
+    what = comandi.debug_command(text)
+    if what == "on":
+        return {"reply": kestra_debug.start(bg_log)[1]}
+    if what == "off":
+        return {"reply": kestra_debug.stop()[1]}
+    return None
+
+
+def debug_toggle():
+    try:
+        import kestra_debug
+        msg = kestra_debug.toggle(bg_log)
+        bg_log(f"Kestra: {msg}")
+        speak_tts(msg, wait=False)
+    except Exception as e:
+        bg_log(f"Debug non disponibile: {e}")
 
 
 _LOCAL_APPS = {"apps": None, "at": 0.0, "busy": False}
