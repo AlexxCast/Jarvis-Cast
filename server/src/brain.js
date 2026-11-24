@@ -44,6 +44,46 @@ const UI_WORDS = /(mostra|vedere|vedo|visualizz|schermat|riquadr|togli|nascond|i
 // Richieste di usare il telefono: solo allora il modello riceve l'elenco delle app installate.
 const DEVICE_WORDS = /(apri|app\b|applicazion|mand|invi|scriv|messagg|chiam|cerca|metti|music|canzon|playlist|ascolt|video|foto|leggi|whatsapp|telegram|instagram|telefono|impostazion|sveglia|naviga|mappa|portami|accendi|spegni|volume)/i;
 const SPORT_WORDS = /(allen|corsa|corr[eoi]|palestra|sport|cammin|bici|nuot|esercizi|pesi|passi|scheda\s*[a-d1-4]|giorno\s*[a-d1-4])/i;
+// Argomenti chiaramente non legati a dieta/palestra: impediscono che il contesto dieta "sticky" invada chiacchierate su altro.
+const NON_DIET_TOPIC_RE = /\b(?:robot\w*|hardware|esp32|microfono|telecamera|webcam|sensore|sensori|motore|motori|corpo\s+(?:fisico|robotico|tuo|per\s+te)|costruir(?:ti|[oò]|e)\s+un\s+corpo|codice|server|programmaz\w*|computer|pc\b|lezione|inglese|film|serie|video|musica|canzon\w*|meteo|notizi\w*|whatsapp|telegram)\b/i;
+// Frasi brevi o di prosecuzione che continuano naturalmente un discorso dieta/palestra già aperto nei turni precedenti.
+const DIET_CONTINUATION_RE = /^(?:e\s+|ma\s+|anche\s+|aggiung\w*|togli\w*|cambi\w*|correg\w*|mett\w*|segn\w*|quant[oiae]\b|riman\w*|restan\w*|invece\b|s[iì]\b|ok\b|okay\b|no\b|pi[uù]\b|meno\b|\d)/i;
+// Verbi o parole-comando che indicano una richiesta chiara anche in frasi di 1-2 parole.
+const SHORT_COMMAND_RE = /\b(?:s[iì]|no|ok|okay|avanti|indietro|ripeti|stop|fermati|basta|grazie|ciao|buongiorno|buonasera|buonanotte|aiuto|stato|inizia\w*|riprend\w*|continua\w*|prepara\w*|cerca\w*|studia\w*|spiega\w*|riassum\w*|scriv\w*|crea\w*|fai|fammi|fallo|apri\w*|mett\w*|chiama\w*|manda\w*|invia\w*|salva\w*|segna\w*|ricorda\w*|calcola\w*|dimmi|mostra\w*|leggi\w*)\b/i;
+
+/**
+ * Decide se caricare il contesto completo Dieta & Palestra (Profilo, Diario, Dispensa, Ricettario).
+ * Evita che il trascinamento "sticky" inietti 2.000+ token di dieta in una chiacchierata su tutt'altro
+ * (es. "se io ti costruirò un corpo fisico" subito dopo aver parlato di pasti/palestra).
+ */
+export function shouldLoadDiet(userText, recentMsgs = '', { image = false, lessonEn = false, stickyDieta = false, activeRecipeSession = false, pendingPhotoRequest = false } = {}) {
+  if (image || activeRecipeSession || pendingPhotoRequest) return true;
+  if (lessonEn) return false;
+  const txt = String(userText || '').trim();
+  if (DIET_KEYWORDS.test(txt) || SPORT_WORDS.test(txt)) return true;
+  if (!stickyDieta && !DIET_KEYWORDS.test(String(recentMsgs || ''))) return false;
+  if (NON_DIET_TOPIC_RE.test(txt)) return false;
+  const clean = txt.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim();
+  const words = clean ? clean.split(/\s+/) : [];
+  return words.length <= 6 || DIET_CONTINUATION_RE.test(clean);
+}
+
+/**
+ * Riconosce frammenti vocali troppo brevi e ambigui (1-2 parole senza verbo d'azione, es. "fisico"),
+ * per evitare che Kestra avvii compiti in background (start_job) o inventi lezioni fuori contesto.
+ */
+export function isAmbiguousFragment(text) {
+  const clean = String(text || '')
+    .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+    .replace(/[?!.,;:…]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return false;
+  const words = clean.split(' ');
+  if (words.length > 2 || clean.length > 22) return false;
+  if (SHORT_COMMAND_RE.test(clean) || ACTION_ASK.test(clean)) return false;
+  return true;
+}
 const WORKOUT_PLAN_ASK_RE = /\b(?:scheda|giorno)\s*([a-d1-4])\b|\b(?:esercizi\s+(?:di\s+oggi|da\s+fare|della\s+scheda|del\s+giorno)|allenamento\s+di\s+oggi|cosa\s+c['’]?[eè]\s+da\s+fare\s+(?:oggi\s+)?(?:in\s+palestra|nella\s+scheda|nel\s+giorno)|apri(?:mi)?\s+(?:la\s+)?(?:finestra|scheda|lista|riquadro)\s+(?:con\s+|degli\s+|di\s+)?(?:tutti\s+)?gli\s+esercizi)\b/i;
 const WORKOUT_MEM_RE = /\b(?:scheda\s*[a-d1-4]|giorno\s*[a-d1-4]|esercizi|serie|ripetizioni|\d+\s*[x*×]\s*(?:\d+|sfinimento|max)|panca|squat|stacchi|affondi|trazioni|rematore|military|piegamenti|plank|curl|crunch|leg\s+press|lat\s+machine|croci|alzate|dip|spinte|pulley|pushdown|hip\s+thrust|calf|polpacci)\b/i;
 
@@ -329,7 +369,10 @@ export function applyActions(db, actions, ctx) {
       else if (a.type === 'done_reminder') agenda.doneReminder(db, a.id);
       else if (coder.CODE_ACTIONS.has(a.type)) out.code.push({ type: a.type, id: String(a.id || ''), request: String(a.request || '').trim().slice(0, 2000) });
       else if (ui.UI_ACTIONS.has(a.type)) { if (!ui.applyUiAction(db, a, ctx.nowIso)) { out.failed.push(a.type); continue; } out.ui = true; }
-      else if (a.type === 'start_job') { if (String(a.goal || '').trim()) out.jobs.push({ title: String(a.title || 'Compito').slice(0, 80), goal: String(a.goal).slice(0, 2000) }); }
+      else if (a.type === 'start_job') {
+        if (isAmbiguousFragment(ctx.userText)) continue;
+        if (String(a.goal || '').trim()) out.jobs.push({ title: String(a.title || 'Compito').slice(0, 80), goal: String(a.goal).slice(0, 2000) });
+      }
       else if (cooking.COOKING_ACTIONS.has(a.type)) { if (!cooking.apply(db, a, ctx.ms)) { out.failed.push(a.type); continue; } }
       else if (a.type === 'live_card') { if (!jarvisCore.applyLiveCard(db, a, ctx.ms)) { out.failed.push(a.type); continue; } }
       else if (a.type === 'pc_action') {
@@ -712,7 +755,14 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const sticky = Object.entries(sess.modules).filter(([, ttl]) => ttl > 0).map(([k]) => k);
   const recentMsgs = db.all('SELECT text FROM messages WHERE session = ? ORDER BY id DESC LIMIT 4', sessionId).map(r => r.text.slice(0, 250)).join(' ');
   const probe = userText + ' ' + recentMsgs;
-  const dietOn = !!image || (!lessonEn && DIET_KEYWORDS.test(probe)) || sticky.includes('dieta') || !!diary.activeRecipeSession || !!diary.pendingPhotoRequest;
+  const dietOn = shouldLoadDiet(userText, recentMsgs, {
+    image: !!image,
+    lessonEn,
+    stickyDieta: sticky.includes('dieta'),
+    activeRecipeSession: !!diary.activeRecipeSession,
+    pendingPhotoRequest: !!diary.pendingPhotoRequest,
+  });
+  const ambiguousFragment = !image && !fileList.length && !lessonEn && isAmbiguousFragment(userText);
   const agendaOn = AGENDA_KEYWORDS.test(probe) || sticky.includes('agenda');
   // Impronta di significato del messaggio (Gemini, ~0,1 s, tetto 1,5 s): se manca si usa solo la ricerca per parole.
   const qvec = await semantic.embedQuery(env, deps.fetchFn, userText).catch(() => null);
@@ -745,7 +795,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
+    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -900,6 +950,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       } else if (!proj && LOCAL_FILE_ASK_RE.test(userText)) {
         // Dal cloud non può cercare file locali su telefono o PC: evita un job destinato a fallire.
         parsed = { ...parsed, reply: 'Non posso cercare file locali salvati sul telefono o sul PC dal cloud, Capo. Se me lo alleghi qui (o lo metti in un progetto) lo leggo subito.', expectReply: true, actions: [] };
+      } else if (ambiguousFragment) {
+        // Frammento di 1-2 parole senza richiesta chiara: mai avviare un compito in background a caso.
+        parsed = { ...parsed, reply: `Mi sa che ho sentito solo "${userText}", Capo: di cosa parliamo?`, expectReply: true, actions: [] };
       } else {
         // Lavoro lungo: parte un compito vero in background, così l'avviso a fine lavoro arriva davvero.
         const recent = history.slice(-4).map(h => `${h.role === 'user' ? 'Utente' : 'Kestra'}: ${h.text}`).join('\n');
