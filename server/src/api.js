@@ -118,6 +118,8 @@ export async function handleApi(db, env, deps, request) {
         encoding: f.encoding === 'base64' ? 'base64' : 'text',
         content: String(f.content).slice(0, f.encoding === 'base64' ? 4_000_000 : 60000),
       })) : [];
+      // Frase a voce dal dispositivo che tiene il microfono: la conversazione resta sua.
+      if (b.source === 'voice' && b.deviceId) devices.touchVoice(db, String(b.deviceId).slice(0, 60), ms);
       const out = await handleChat(db, env, chatDeps, {
         text: b.text, image, files,
         sessionId: String(b.session || 'main').slice(0, 40),

@@ -1012,3 +1012,12 @@ Alessio vuole dare a Kestra due corpi fisici collegati allo stesso cervello, eli
 - **Hardware 2-in-1 ottimizzato (~55 €):** riutilizzando dal kit già posseduto da Alessio OLED, L9110S Motor Driver, 1× motore TT giallo, 1× IR Obstacle, SG90, Laser Ranging, MPU6050, Buzzer, Touch, Hall Switch, Vibration, PIR e LED RGB, bastano **Seeed XIAO ESP32-S3 Sense** (`SE-113991115`, testa/occhio staccabile magnetica 2-in-1) + **1× ESP32 DevKit** per il corpo + 1× `ADA3777` + 2× `ADA3757` + 1× `KY-033` + LiPo 500/1200 mAh + `TP4056` + magneti al neodimio.
 - Documento completo con lista della spesa e roadmap: **[docs/KESTRA_VIVA_HARDWARE.md](KESTRA_VIVA_HARDWARE.md)**.
 
+
+## 2026-11-24 · Scelta automatica del microfono (telefono ↔ PC)
+
+Alessio: "la funzionalità di selezione microfono automatica non funziona". L'arbitro `/api/voice/*` (PR #88) c'era, ma nessun dispositivo lo chiamava, e con la regola "priorità più alta ruba il microfono" il telefono (che sente il nome subito) e il PC (Whisper, 1-3 s dopo) avrebbero risposto comunque tutti e due.
+- Chi sente "Kestra" chiede il microfono (`POST /api/voice/claim`) prima di salutare. Se un altro dispositivo sta già rispondendo (ultimi 20 s, rinnovati a ogni frase a voce con `deviceId` in `/api/chat`), tace. A fine conversazione `POST /api/voice/release`.
+- Il telefono cede al PC quando il Capo sta usando il PC: il demone del PC manda `listening: true` nel battito e tastiera/mouse sono stati usati negli ultimi 3 minuti (`devices.presentPc`). Altrimenti risponde chi sente per primo.
+- Niente "furto" del microfono a conversazione iniziata: chi ha già iniziato non lo saprebbe e parlerebbero in due.
+- Server lento o irraggiungibile (telefono: tetto ~1,5 s): si risponde comunque. Il tocco sul pulsante e la risposta a una domanda di Kestra non chiedono il microfono.
+- Lato client: `Cloud.claimVoice/releaseVoice` + gate in `JarvisService.onWakeWordDetected` (APK nuovo), `Listener(claim, release)` in `desktop/kestra_ascolto.py` + `listening` nel battito di `jarvis_desktop.py`. L'orologio (modulo wear, PR #32) non è su main e non è collegato.

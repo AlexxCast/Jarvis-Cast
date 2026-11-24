@@ -78,40 +78,48 @@ test('handleChat: "se io ti costruirò un corpo fisico" dopo un pasto non iniett
 test('devices: arbiter microfoni multi-dispositivo (Pin > Bot > PC > Telefono) e API /api/voice/*', async () => {
   const db = makeDb();
   let now = T0;
-  // 1. Telefono chiede il microfono → concesso
+  // 1. Telefono chiede il microfono → concesso (nessun PC in uso)
   const c1 = devices.claimVoice(db, { deviceId: 'android-1', kind: 'android', rms: 0.4 }, now);
   assert.equal(c1.granted, true);
   assert.equal(c1.winner, 'android-1');
 
-  // 2. PC chiede nello stesso istante → priorità più alta del telefono, vince PC
-  const c2 = devices.claimVoice(db, { deviceId: 'pc-casa', kind: 'desktop', rms: 0.3 }, now + 50);
-  assert.equal(c2.granted, true);
-  assert.equal(c2.winner, 'pc-casa');
-  assert.equal(c2.reason, 'higher_priority');
+  // 2. Il PC sente lo stesso "Kestra" un attimo dopo (Whisper è più lento): il telefono sta già rispondendo → il PC tace
+  const c2 = devices.claimVoice(db, { deviceId: 'pc-casa', kind: 'desktop', rms: 0.3 }, now + 1500);
+  assert.equal(c2.granted, false);
+  assert.equal(c2.winner, 'android-1');
+  assert.equal(c2.reason, 'busy');
 
-  // 3. Kestra Bot sulla scrivania chiede → priorità più alta del PC, vince Bot
-  const c3 = devices.claimVoice(db, { deviceId: 'kestra-bot-1', kind: 'bot', rms: 0.5 }, now + 100);
-  assert.equal(c3.granted, true);
-  assert.equal(c3.winner, 'kestra-bot-1');
+  // 3. Il telefono rinnova (frase successiva della stessa conversazione) → resta suo
+  assert.equal(devices.claimVoice(db, { deviceId: 'android-1', kind: 'android' }, now + 2000).reason, 'renewed');
 
-  // 4. Telefono riprova mentre il Bot sta ascoltando → negato (busy)
-  const c4 = devices.claimVoice(db, { deviceId: 'android-1', kind: 'android', rms: 0.9 }, now + 200);
-  assert.equal(c4.granted, false);
-  assert.equal(c4.winner, 'kestra-bot-1');
-  assert.equal(c4.reason, 'busy');
+  // 4. Rilascio a fine conversazione → canale libero; il rilascio di un altro dispositivo non lo toglie
+  assert.equal(devices.releaseVoice(db, 'pc-casa', now + 2100).released, false);
+  assert.equal(devices.releaseVoice(db, 'android-1', now + 2200).released, true);
+  assert.equal(devices.voiceStatus(db, now + 2300).active, false);
 
-  // 5. Kestra Pin indossabile → priorità massima, vince anche sul Bot
-  const c5 = devices.claimVoice(db, { deviceId: 'kestra-pin-1', kind: 'pin', rms: 0.4 }, now + 300);
-  assert.equal(c5.granted, true);
-  assert.equal(c5.winner, 'kestra-pin-1');
+  // 5. Il Capo sta usando il PC (tasto premuto 20 s fa, ascolto acceso): il telefono cede, il PC risponde
+  devices.heartbeat(db, { id: 'pc-casa', kind: 'desktop', listening: true, metrics: { idle: 20 } }, now + 3000);
+  const c5 = devices.claimVoice(db, { deviceId: 'android-1', kind: 'android' }, now + 3100);
+  assert.equal(c5.granted, false);
+  assert.equal(c5.reason, 'pc_in_uso');
+  assert.equal(devices.claimVoice(db, { deviceId: 'pc-casa', kind: 'desktop' }, now + 4000).granted, true);
+  devices.releaseVoice(db, 'pc-casa', now + 5000);
 
-  // 6. Rilascio del Pin → canale libero
-  const rel = devices.releaseVoice(db, 'kestra-pin-1', now + 400);
-  assert.equal(rel.released, true);
-  assert.equal(devices.voiceStatus(db, now + 450).active, false);
+  // 6. La finestra di Kestra Desktop (senza "listening") non spegne l'ascolto segnato dal demone;
+  //    dopo 3 minuti senza tastiera/mouse il PC non conta più come "in uso"
+  devices.heartbeat(db, { id: 'pc-casa', kind: 'desktop', poll: false, metrics: { idle: 0 } }, now + 6000);
+  assert.equal(devices.voiceStatus(db, now + 6100).pcPresent, true);
+  devices.heartbeat(db, { id: 'pc-casa', kind: 'desktop', listening: true, metrics: { idle: 400 } }, now + 7000);
+  assert.equal(devices.claimVoice(db, { deviceId: 'android-1', kind: 'android' }, now + 7100).granted, true);
+  devices.releaseVoice(db, 'android-1', now + 7200);
+  // PC con il microfono spento: il telefono non cede mai
+  devices.heartbeat(db, { id: 'pc-casa', kind: 'desktop', listening: false, metrics: { idle: 0 } }, now + 8000);
+  assert.equal(devices.claimVoice(db, { deviceId: 'android-1', kind: 'android' }, now + 8100).granted, true);
+  devices.releaseVoice(db, 'android-1', now + 8200);
+  now += 10_000;
 
   // 7. Verifica endpoint HTTP /api/voice/claim, /status, /release
-  const clock = { ms: now + 500 };
+  const clock = { ms: now };
   const d = deps(fakeFetch(() => reply({})), clock);
   const req = (path, method = 'GET', bodyObj = null) => new Request(`https://kestra.local${path}`, {
     method,
@@ -180,4 +188,14 @@ test('temperature: 0.65 solo per la chat dal vivo, 0.4 per gli altri usi', async
   const f2 = fakeFetch(() => reply({ reply: 'ok' }));
   await chat(makeDb(), ENV, { tier: 'smart', maxTokens: 800, fetchFn: f2, now: () => T0, build: () => [{ role: 'user', content: 'x' }] });
   assert.equal(f2.calls[0].body.temperature, 0.4);
+});
+
+test('/api/chat a voce rinnova il microfono di chi lo tiene', async () => {
+  const db = makeDb();
+  const clock = { ms: T0 };
+  const d = deps(fakeFetch(() => reply({ reply: 'Fatto, Capo.' })), clock);
+  assert.equal(devices.claimVoice(db, { deviceId: 'android', kind: 'android' }, T0).granted, true);
+  clock.ms = T0 + 8000;
+  await handleApi(db, ENV, d, new Request('https://kestra.local/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'che ore sono', source: 'voice', deviceId: 'android' }) }));
+  assert.equal(devices.voiceStatus(db, T0 + 15_000).winner, 'android');
 });

@@ -43,10 +43,11 @@ object Cloud {
         baseUrl: String = Settings.serverUrl,
         token: String = Settings.serverToken,
         readTimeoutMs: Int = 75_000,
+        connectTimeoutMs: Int = 15_000,
     ): JsonObject {
         val conn = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 15_000
+            connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             setRequestProperty("authorization", "Bearer $token")
             setRequestProperty("accept", "application/json")
@@ -81,6 +82,8 @@ object Cloud {
             val o = request("POST", "/api/chat", buildJsonObject {
                 put("text", text)
                 put("source", "voice")
+                // Ogni frase rinnova il microfono di questo telefono sul server (niente doppie risposte dal PC).
+                put("deviceId", VOICE_ID)
                 if (followup) put("followup", true)
                 // Prima frase dopo il nome sentito dal modello: il server scarta TV/video (falso allarme).
                 if (afterWake) put("afterWake", true)
@@ -116,6 +119,28 @@ object Cloud {
         } catch (e: Exception) {
             Brain.Reply("Non riesco a contattare il server, signore: ${e.message ?: "errore di rete"}.", false, null, null)
         }
+    }
+
+    /** Nome del telefono per l'arbitro del microfono sul server (uno solo tra telefono e PC risponde). */
+    const val VOICE_ID = "android"
+
+    /**
+     * Ha sentito "Kestra": chiede al server se deve rispondere il telefono. false solo se il server dice di no
+     * (stai usando il PC, o un altro dispositivo sta già rispondendo); rete lenta o errore = true.
+     */
+    suspend fun claimVoice(): Boolean = withContext(Dispatchers.IO) {
+        // Tetto di ~1,5 s in tutto: il saluto non deve aspettare la rete.
+        val o = runCatching {
+            request("POST", "/api/voice/claim", buildJsonObject { put("deviceId", VOICE_ID); put("kind", "android"); put("ttlMs", 20_000) },
+                readTimeoutMs = 1000, connectTimeoutMs = 700)
+        }.getOrNull()
+        (o?.get("granted") as? JsonPrimitive)?.booleanOrNull != false
+    }
+
+    /** Fine conversazione: libera il microfono sul server. Silenzioso. */
+    suspend fun releaseVoice() = withContext(Dispatchers.IO) {
+        runCatching { request("POST", "/api/voice/release", buildJsonObject { put("deviceId", VOICE_ID) }, readTimeoutMs = 5000) }
+        Unit
     }
 
     /** "Jarvis" detto in mezzo a una frase: chiede al server se l'utente si sta rivolgendo a lui. */
