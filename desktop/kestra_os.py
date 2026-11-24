@@ -59,7 +59,8 @@ DEFAULTS = {
 
 def log(msg: str) -> None:
     line = time.strftime("%H:%M:%S ") + str(msg)
-    print(line, flush=True)
+    if not getattr(sys.stdout, "_kestra_log", False):  # con pythonw stdout è già il registro: niente righe doppie
+        print(line, flush=True)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(line + "\n")
@@ -572,6 +573,7 @@ def main() -> None:
         return
     if sys.stdout is None or sys.stderr is None:  # pythonw: niente console, gli errori vanno nel registro
         f = open(LOG, "a", encoding="utf-8", buffering=1)
+        f._kestra_log = True
         sys.stdout = sys.stdout or f
         sys.stderr = sys.stderr or f
     log(f"Avvio: Python {sys.version.split()[0]}")
@@ -591,7 +593,10 @@ def main() -> None:
     shell._win.events.loaded += shell.on_loaded
     shell._win.events.closed += shell.restore
     log(f"Kestra OS acceso (pywebview {getattr(webview, '__version__', '?')}).")
-    webview.start(private_mode=False)
+    # Cartella dati di WebView2 SOLO di Kestra OS. Con quella predefinita (una per pythonw.exe) l'HUD di Kestra,
+    # già acceso con altre opzioni (autoplay), la tiene occupata e WebView2 non parte: errore 0x8007139F e
+    # finestra nera (provato sui PC di Alessio il 24/11/2026).
+    webview.start(private_mode=False, storage_path=str(DIR / "os_webview"))
     shell.restore()
 
 
