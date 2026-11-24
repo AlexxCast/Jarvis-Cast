@@ -20,7 +20,7 @@ import time
 SR = 16000
 FRAME = 480  # 30 ms
 PROMPT = "Kestra. Ehi Kestra, che ore sono? Kestra, metti la musica."
-FOLLOW_S = 10.0  # secondi per fare la domanda dopo "Eccomi, Capo" (contano dall'inizio della frase, non dalla fine della trascrizione)
+FOLLOW_S = 60.0  # minimo 1 minuto di ascolto garantito dopo ogni chiamata/risposta (poi si spegne da sola)
 WAKE_REPLIES = ("Dimmi, Capo.", "Eccomi, Capo.", "Ti ascolto, Capo.", "Sì, Capo?")
 
 # ------------------------------------------------------------------ riconoscere la chiamata
@@ -388,6 +388,16 @@ class Listener:
         self.state("WAITING")
         self._release()
 
+    def _check_follow_timeout(self, now=None) -> bool:
+        """Chiude da sola l'ascolto quando scade il minuto minimo senza nuove richieste."""
+        now = time.time() if now is None else now
+        if self.follow_until and now > self.follow_until and not self.speaking:
+            self.follow_until = 0.0
+            self.awaiting = False
+            self._idle()
+            return True
+        return False
+
     @property
     def alive(self):
         return bool(self.thread and self.thread.is_alive())
@@ -433,6 +443,8 @@ class Listener:
                             seg.reset()
                         if self.session and time.time() - self.session_last > SESSION_IDLE_S and not self.speaking:
                             self.set_session(False, "Chiudo la sessione di lavoro, Capo: non ti sento da un po'.")
+                        if not self.session and seg.buf is None:
+                            self._check_follow_timeout()
                         try:
                             frame = self.frames.get(timeout=0.5)
                         except queue.Empty:
@@ -443,10 +455,8 @@ class Listener:
                             # la trascrizione finisce dopo (Whisper sul processore può metterci qualche secondo)
                             self.handle(audio, started=time.time() - len(audio) / SR)
                             seg.reset()
-                        elif self.follow_until and time.time() > self.follow_until and not self.speaking:
-                            self.follow_until = 0.0
-                            self.awaiting = False
-                            self._idle()
+                        elif not self.session and seg.buf is None:
+                            self._check_follow_timeout()
             except Exception as e:
                 self.log(f"Ascolto interrotto ({e}). Riparto tra 5 secondi.")
                 self.stop_event.wait(5)
@@ -491,59 +501,67 @@ class Listener:
         followup = cmd is None and in_follow and not self.awaiting
         if cmd is None:
             cmd = normalize(text)
+        if in_follow and is_cancel(text):
+            self.awaiting = False
+            self.follow_until = 0.0
+            self._idle()
+            return
         if not cmd:
-            # Solo il nome: risponde con una frase standard ("Dimmi, Capo.", "Eccomi, Capo.", ...) e resta in ascolto.
+            # Solo il nome: risponde con una frase standard ("Dimmi, Capo.", "Eccomi, Capo.", ...) e resta in ascolto almeno 1 minuto.
             self.log(f"Sentito: {text}")
             wake_msg = WAKE_REPLIES[self._wake_idx % len(WAKE_REPLIES)]
             self._wake_idx += 1
             self.log(f"Kestra: {wake_msg}")
-            self.speaking = True
-            self.state("SPEAKING")
-            try:
-                self.speak(wake_msg)
-            except Exception:
-                self._beep()
-            finally:
-                self._drain()
-                self.speaking = False
+            self._say(wake_msg)
             self.awaiting = True
             self.follow_until = time.time() + FOLLOW_S
             self.state("LISTENING")
             self.log(f"Ascolto: ti sento per {int(FOLLOW_S)} secondi, fai pure la domanda.")
             return
-        self.awaiting = False
-        self.follow_until = 0.0
         if followup and is_cancel(cmd):
+            self.awaiting = False
+            self.follow_until = 0.0
             self._idle()
             return
+        prev_awaiting = self.awaiting
+        prev_follow_until = self.follow_until
         self.log(f"Tu (voce): {cmd}")
         self.state("THINKING")
         try:
             out = self.send(cmd, followup) or {}
         except Exception as e:
             self.log(f"Kestra non risponde: {e}")
-            self._idle()
+            # Non spegne l'ascolto prima dello scadere del minuto minimo garantito.
+            self.awaiting = prev_awaiting if in_follow else False
+            self.follow_until = prev_follow_until if in_follow else (time.time() + FOLLOW_S)
+            if time.time() < self.follow_until:
+                self.state("LISTENING")
+            else:
+                self.follow_until = 0.0
+                self.awaiting = False
+                self._idle()
             return
         if out.get("ignored"):
-            self._idle()
+            # Rumore/TV o frase non rivolta a Kestra: resta in ascolto fino allo scadere del minuto.
+            self.awaiting = prev_awaiting
+            self.follow_until = prev_follow_until
+            if time.time() < self.follow_until:
+                self.state("LISTENING")
+            else:
+                self.follow_until = 0.0
+                self.awaiting = False
+                self._idle()
             return
         reply = out.get("reply", "")
         if reply:
             self.log(f"Kestra: {reply}")
-            self.speaking = True
-            self.state("SPEAKING")
-            try:
-                self.speak(reply)
-            finally:
-                self._drain()
-                self.speaking = False
+            self._say(reply)
         elif not out.get("expectReply"):
             self.log("Kestra: nessuna risposta dal server.")
-        if out.get("expectReply"):
-            self.follow_until = time.time() + FOLLOW_S
-            self.state("LISTENING")
-        else:
-            self._idle()
+        # A prescindere dalla risposta, resta in ascolto almeno 1 minuto (poi si spegne da sola).
+        self.awaiting = False
+        self.follow_until = time.time() + FOLLOW_S
+        self.state("LISTENING")
 
     def _handle_session(self, audio):
         """In sessione ogni frase va a Kestra, senza il nome. Il server scarta quello che non è per lei (TV, altre persone)."""

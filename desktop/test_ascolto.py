@@ -90,12 +90,22 @@ class Ascolto(unittest.TestCase):
         self.assertIn(spoken[0], ka.WAKE_REPLIES)
         self.assertEqual(spoken[1], "Sole, Capo.")
 
-    def test_replica_senza_nome_dopo_una_domanda(self):
+    def test_replica_senza_nome_dopo_una_risposta_per_almeno_un_minuto(self):
+        self.assertGreaterEqual(ka.FOLLOW_S, 60.0)
         sent, _ = self.run_listener(
             ["Kestra ricordami di chiamare Luca", "alle otto", "e poi un'altra cosa"],
-            [{"reply": "A che ora?", "expectReply": True}, {"reply": "Fatto.", "expectReply": False}],
+            [
+                {"reply": "A che ora?", "expectReply": True},
+                {"reply": "Fatto.", "expectReply": False},
+                {"reply": "Dimmi pure.", "expectReply": False},
+            ],
         )
-        self.assertEqual(sent, [("ricordami di chiamare luca", False), ("alle otto", True)])
+        # Anche dopo expectReply=False resta in ascolto per almeno 1 minuto (segue la terza frase senza nome).
+        self.assertEqual(sent, [
+            ("ricordami di chiamare luca", False),
+            ("alle otto", True),
+            ("e poi un altra cosa", True),
+        ])
 
     def test_domanda_iniziata_in_tempo_vale_anche_se_trascritta_dopo(self):
         # Whisper lento: la frase finisce di essere trascritta dopo la fine della finestra, ma era iniziata dentro.
@@ -110,7 +120,42 @@ class Ascolto(unittest.TestCase):
         lst.follow_until = time.time() - 0.5  # la finestra è già chiusa quando arriva il testo
         lst.handle(np.zeros(16000, dtype=np.float32), started=inizio - 2)
         self.assertEqual(sent, ["quante calorie mi restano"])
-        self.assertEqual(states[-3:], ["THINKING", "SPEAKING", "WAITING"])
+        # Dopo la risposta resta in ascolto almeno 1 minuto, poi si spegne da sola allo scadere.
+        self.assertEqual(states[-3:], ["THINKING", "SPEAKING", "LISTENING"])
+        self.assertGreaterEqual(lst.follow_until - time.time(), 55.0)
+        self.assertFalse(lst._check_follow_timeout(now=lst.follow_until - 1.0))
+        self.assertTrue(lst._check_follow_timeout(now=lst.follow_until + 0.1))
+        self.assertEqual(states[-1], "WAITING")
+
+    def test_frase_ignorata_non_spegne_ascolto_prima_del_minuto(self):
+        states, calls = [], []
+        texts = iter(["Kestra che ore sono", "dialogo dalla tv", "e domani che tempo fa"])
+        replies = iter([
+            {"reply": "Sono le 5, Capo.", "expectReply": False},
+            {"reply": "", "ignored": True},
+            {"reply": "Sole, Capo.", "expectReply": False},
+        ])
+        sent = []
+        lst = ka.Listener(
+            send=lambda t, f: sent.append((t, f)) or next(replies),
+            speak=lambda t: None, log=lambda m: None,
+            transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
+            state=states.append, claim=lambda: calls.append("claim") or True, release=lambda: calls.append("release"),
+        )
+        lst.handle(np.zeros(16000, dtype=np.float32))
+        deadline = lst.follow_until
+        self.assertEqual(states[-1], "LISTENING")
+        lst.handle(np.zeros(16000, dtype=np.float32))  # ignorata dalla TV: non spegne e non allunga il timer
+        self.assertEqual(states[-1], "LISTENING")
+        self.assertEqual(lst.follow_until, deadline)
+        self.assertEqual(calls, ["claim"])
+        lst.handle(np.zeros(16000, dtype=np.float32))  # seconda domanda vera dentro il minuto
+        self.assertEqual(sent[-1], ("e domani che tempo fa", True))
+        self.assertEqual(states[-1], "LISTENING")
+        # Allo scadere del minuto si spegne da sola e libera il microfono.
+        self.assertTrue(lst._check_follow_timeout(now=lst.follow_until + 1.0))
+        self.assertEqual(states[-1], "WAITING")
+        self.assertEqual(calls, ["claim", "release"])
 
     def test_la_tv_non_attiva_kestra(self):
         sent, _ = self.run_listener(["questa sera in prima serata", "gira a destra"], [])
@@ -152,7 +197,7 @@ class Ascolto(unittest.TestCase):
 class MicrofonoCondiviso(unittest.TestCase):
     """PC e telefono sentono lo stesso "Kestra": il server sceglie chi risponde, l'altro tace."""
 
-    def make(self, heard, granted=True, claim_error=False):
+    def make(self, heard, granted=True, claim_error=False, expire_after=False):
         sent, spoken, calls = [], [], []
         texts = iter(heard)
 
@@ -168,6 +213,8 @@ class MicrofonoCondiviso(unittest.TestCase):
         lst._beep = lambda: None
         for _ in heard:
             lst.handle(np.zeros(16000, dtype=np.float32))
+        if expire_after and lst.follow_until:
+            lst._check_follow_timeout(now=lst.follow_until + 1.0)
         return sent, spoken, calls
 
     def test_risponde_il_telefono_il_pc_tace(self):
@@ -176,13 +223,18 @@ class MicrofonoCondiviso(unittest.TestCase):
         self.assertEqual(spoken, [])
         self.assertEqual(calls, ["claim"])
 
-    def test_risponde_il_pc_e_poi_libera_il_microfono(self):
-        sent, spoken, calls = self.make(["Kestra che ore sono"])
+    def test_risponde_il_pc_e_libera_il_microfono_allo_scadere_del_minuto(self):
+        sent, spoken, calls = self.make(["Kestra che ore sono"], expire_after=True)
         self.assertEqual(sent, ["che ore sono"])
         self.assertEqual(calls, ["claim", "release"])
 
     def test_solo_il_nome_chiede_una_volta_e_tiene_il_microfono_per_la_domanda(self):
-        sent, spoken, calls = self.make(["Kestra", "che ore sono"])
+        sent, spoken, calls = self.make(["Kestra", "che ore sono"], expire_after=True)
+        self.assertEqual(sent, ["che ore sono"])
+        self.assertEqual(calls, ["claim", "release"])
+
+    def test_chiusura_esplicita_libera_subito(self):
+        sent, _, calls = self.make(["Kestra che ore sono", "grazie Kestra"])
         self.assertEqual(sent, ["che ore sono"])
         self.assertEqual(calls, ["claim", "release"])
 
