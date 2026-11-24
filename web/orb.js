@@ -173,7 +173,7 @@ export function createOrb() {
   const motes = Array.from({ length: 34 }, (_, i) => ({ r: 0.35 + Math.random() * 0.95, lat: (Math.random() - 0.5) * 2.6, lon: Math.random() * 6.3, v: 0.04 + Math.random() * 0.12, ph: Math.random() * 6.3, violet: i % 3 === 0 }));
 
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, window.KESTRA_CALM ? 1 : 2);  // Kestra OS: meno pixel, meno GPU
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
     w = r.width; hgt = r.height;
@@ -222,7 +222,10 @@ export function createOrb() {
     raf = requestAnimationFrame(frame);
     if (!w) resize();
     if (!w) return;
-    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000 || 0.016));
+    // Kestra OS (Alessio, 24/11/2026: "utilizza troppa GPU"): 15 immagini al secondo a riposo, 30 quando ascolta,
+    // pensa o parla. Sul telefono resta tutto com'era.
+    if (window.KESTRA_CALM && now - last < (mode === 'idle' ? 66 : 33)) return;
+    const dt = Math.max(0, Math.min(0.07, (now - last) / 1000 || 0.016));
     last = now;
     const target = MODES[mode];
     const ease = 1 - Math.exp(-dt * 4);
