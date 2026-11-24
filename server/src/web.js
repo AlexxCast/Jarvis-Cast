@@ -34,6 +34,15 @@ async function googleSearch(env, fetchFn, query, today) {
     if (!text) continue;
     const sources = (c?.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w && w.uri)
       .slice(0, 5).map(w => ({ title: String(w.title || '').slice(0, 80), url: w.uri }));
+    // Fonti che sono video di YouTube: il link di Google è un reindirizzamento, si prende quello vero (per il player di Kestra).
+    for (const src of sources) {
+      if (!/youtube|youtu\.be/i.test(src.title + src.url) || /youtube\.com\/watch|youtu\.be\//.test(src.url)) continue;
+      try {
+        const r = await fetchFn(src.url, { redirect: 'manual' });
+        const loc = r?.headers?.get?.('location') || '';
+        if (/youtube\.com\/(?:watch|shorts)|youtu\.be\//.test(loc)) src.url = loc;
+      } catch { /* resta il link di Google */ }
+    }
     return { text: text.slice(0, 4000), sources, via: 'google' };
   }
   return null;
@@ -70,12 +79,24 @@ export async function readUrl(fetchFn, url) {
     if (!/text|html|json|xml/i.test(type)) return null;
     const raw = (await r.text()).slice(0, 400_000);
     const title = (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw)?.[1] || '').trim();
+    // Video allegati alla pagina (YouTube incorporato o linkato): Kestra li apre nel suo player.
+    const videos = videoIdsIn(raw);
     const text = raw.replace(/<(script|style|noscript|svg|nav|footer|header)[\s\S]*?<\/\1>/gi, ' ')
       .replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '\n').replace(/<[^>]+>/g, ' ')
       .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
       .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
-    return { text: text.slice(0, 6000), sources: [{ title: title.slice(0, 80) || url, url }], via: 'page' };
+    return { text: text.slice(0, 6000), sources: [{ title: title.slice(0, 80) || url, url }], via: 'page', videos };
   } catch { return null; } finally { clearTimeout(t); }
+}
+
+/** Id dei video di YouTube citati in un testo o in una pagina (link, incorporati, shorts), senza doppioni. */
+export function videoIdsIn(text, max = 6) {
+  const out = [];
+  for (const m of String(text || '').matchAll(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^"'\s<>]*?&(?:amp;)?)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/g)) {
+    if (!out.includes(m[1])) out.push(m[1]);
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 /** Blocco di contesto con i risultati, da dare al modello. */

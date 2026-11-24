@@ -373,7 +373,8 @@ fun WebShell(onDisconnect: () -> Unit) {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = true
+            // Il player di Kestra parte da solo quando il Capo chiede un video a voce.
+            settings.mediaPlaybackRequiresUserGesture = false
             setBackgroundColor(0xFF000000.toInt())
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

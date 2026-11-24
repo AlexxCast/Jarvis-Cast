@@ -40,6 +40,12 @@ const WEB_SERVICES = {
   instagram: 'https://www.instagram.com',
   whatsapp: 'https://web.whatsapp.com',
   netflix: 'https://www.netflix.com',
+  disney: 'https://www.disneyplus.com',
+  'disney plus': 'https://www.disneyplus.com',
+  'disney+': 'https://www.disneyplus.com',
+  crunchyroll: 'https://www.crunchyroll.com',
+  raiplay: 'https://www.raiplay.it',
+  'rai play': 'https://www.raiplay.it',
   twitch: 'https://www.twitch.com',
   github: 'https://github.com',
   chatgpt: 'https://chatgpt.com',
@@ -736,6 +742,14 @@ export function dispatchPcOpen(db, rawTarget, nowMs = Date.now()) {
       device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [],
     };
   }
+  // "apri YouTube": niente pagina di YouTube, si apre il player di Kestra sull'HUD per cercare (Alessio, 24/11).
+  if (/^you\s*tube$/i.test(clean)) {
+    devices.videoToPc(db, '', nowMs);
+    return {
+      reply: 'Ti apro il player di Kestra sul PC, Capo: dimmi cosa vuoi vedere.', expectReply: true,
+      device: [], actions: ['pc_action'], touched: ['intrattenimento'], touchedLeaves: [],
+    };
+  }
   const webUrl = WEB_SERVICES[low];
   const reg = flows.registerAutoGoal(db, `PC: apri ${clean}`, nowMs);
   if (webUrl) {
@@ -1427,7 +1441,7 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       const lowT = targetName.toLowerCase();
       const webUrl = WEB_SERVICES[lowT];
       const accounts = flows.listAccounts(db);
-      if ((lowT === 'chrome' || webUrl) && accounts.length >= 2) {
+      if ((lowT === 'chrome' || webUrl) && lowT !== 'youtube' && accounts.length >= 2) {
         flows.setPendingAccountPrompt(db, sessionId, {
           mode: 'choose',
           service: lowT,

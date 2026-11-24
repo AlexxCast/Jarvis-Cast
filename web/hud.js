@@ -88,8 +88,19 @@ const embed = (id, extra = '') => `https://www.youtube-nocookie.com/embed/${id}?
 let cardSeq = 0;
 function closeCard(c) { c.classList.add('out'); setTimeout(() => { c.remove(); fit(); }, 280); }
 
+// Più video insieme (Alessio, 24/11): fino a 4 player; le risposte di testo sono al massimo 3 e se ne vanno per prime.
+const MAX_VIDEOS = 4, MAX_TEXT = 3;
+function makeRoom(isVideo) {
+  const all = [...cards.children];
+  const vids = all.filter(c => c.classList.contains('vid'));
+  const texts = all.filter(c => !c.classList.contains('vid'));
+  if (isVideo && vids.length >= MAX_VIDEOS) vids[0].remove();
+  if (!isVideo && texts.length >= MAX_TEXT) texts[0].remove();
+}
+
 function addCard({ title, text, visual, sources, videoId, seconds = 25 }) {
-  while (cards.children.length >= 3) cards.firstChild.remove();
+  if (videoId) return addVideoCard({ videoId, title });
+  makeRoom(false);
   let timer = 0;
   const ttlSec = Math.max(8, Math.min(120, seconds));
   const hexTag = videoId ? 'VID' : (visual ? 'VIS' : '0x' + ((++cardSeq) % 256).toString(16).toUpperCase().padStart(2, '0'));
@@ -113,6 +124,34 @@ function addCard({ title, text, visual, sources, videoId, seconds = 25 }) {
   // I video restano finché non li chiudi; le risposte spariscono da sole (si fermano col mouse sopra).
   if (!videoId) timer = setTimeout(() => closeCard(c), ttlSec * 1000);
   fit();
+}
+
+/** Un player dell'HUD: con la ricerca dentro, così si cambia video senza aprire YouTube. */
+function addVideoCard(v) {
+  makeRoom(true);
+  const frame = el('div', { class: 'vframe' });
+  const t = el('span', { class: 'title' }, v?.title || 'Player Kestra');
+  const show = (x) => {
+    if (x?.videoId) { t.textContent = x.title || x.query || 'Video'; frame.replaceChildren(el('iframe', { class: x.vertical ? 'vertical' : '', src: x.embedUrl || embed(x.videoId), allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: 'true' })); }
+    else frame.replaceChildren(el('div', { class: 'text' }, x?.query ? `Non ho trovato "${x.query}".` : 'Scrivi qui sopra cosa vuoi vedere.'));
+    fit();
+  };
+  const q = el('input', {
+    class: 'vq', placeholder: 'Cerca un video in Kestra…', value: v?.query && !/^https?:/.test(v.query) ? v.query : '',
+    onkeydown: async (e) => {
+      if (e.key !== 'Enter' || !q.value.trim()) return;
+      e.preventDefault();
+      show(await resolve({ query: q.value.trim() }) || { query: q.value.trim() });
+    },
+  });
+  const head = el('div', { class: 'head', title: 'Trascina per spostare Kestra HUD' },
+    t, el('span', { class: 'fui-tag' }, 'VID'),
+    el('button', { class: 'x', type: 'button', title: 'Chiudi', onclick: () => closeCard(c) }, '✕'));
+  attachDragHandle(head);
+  const c = el('div', { class: 'card vid new' }, head, q, frame);
+  cards.append(c);
+  show(v);
+  if (!v?.videoId) setTimeout(() => q.focus(), 60);
 }
 
 async function resolve(ev) {
@@ -143,7 +182,8 @@ async function handle(ev) {
   else if (ev.type === 'music') playMusic(await resolve(ev));
   else if (ev.type === 'video') {
     const v = await resolve(ev);
-    if (v?.videoId) addCard({ title: v.title || 'Video', videoId: v.videoId });
+    // "apri YouTube" senza titolo: player vuoto con la ricerca, mai la pagina di YouTube.
+    if (v?.videoId || !(ev.query || ev.video?.query)) addVideoCard(v || { query: '' });
     else addCard({ title: 'Video', text: `Non ho trovato "${ev.query || v?.query || ''}".`, seconds: 8 });
   } else if (ev.type === 'stop_music') $('pclose').onclick();
 }

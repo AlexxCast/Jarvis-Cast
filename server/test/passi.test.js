@@ -15,6 +15,8 @@ function world(replies, web = 'Risultato dal web.') {
   let n = 0, searches = 0;
   const fn = async (url, init) => {
     if (String(url).includes(':batchEmbedContents')) return new Response('{}', { status: 404 });
+    // Ricerca dei video collegati (YouTube, motori): non sono modelli.
+    if (/youtube|duckduckgo|bing\.com/.test(String(url))) return new Response('', { status: 404 });
     if (String(url).includes(':generateContent')) {
       searches++;
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: web }] } }] }));

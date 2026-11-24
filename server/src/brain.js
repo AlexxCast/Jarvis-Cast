@@ -13,6 +13,7 @@ import * as semantic from './semantic.js';
 import * as continuity from './continuity.js';
 import { WEATHER_WORDS, weatherContext } from './weather.js';
 import * as web from './web.js';
+import * as videoSiti from './video_siti.js';
 import * as passi from './passi.js';
 import * as hud from './hud.js';
 import * as router from './router.js';
@@ -167,6 +168,20 @@ export const CLAIM_WORDS = /\b(ho|l'ho|li ho|le ho|te l'ho|gliel'ho)\s+(appena\s
 const FAIL_LABELS = { show: 'mostrare la grafica', web_search: 'cercare su internet', read_url: 'leggere la pagina', add_meal: 'registrare il pasto (mancano gli alimenti)', update_meal: 'modificare il pasto (non l\'ho trovato)', delete_meal: 'eliminare il pasto (non l\'ho trovato)', add_weight: 'registrare il peso', add_activity: 'registrare l\'allenamento', update_activity: 'modificare l\'allenamento (non l\'ho trovato)', add_reminder: 'creare il promemoria (data non valida)', remember: 'salvare il ricordo', call: 'avviare la chiamata (manca il nome)', update_profile: 'aggiornare il profilo', delete_activity: 'eliminare l\'attività (non l\'ho trovata)' };
 const failLabel = (t) => FAIL_LABELS[t] || `completare l'operazione "${t}"`;
 const REPAIR_PROMPT = (failed) => `CONTROLLO AUTOMATICO: nella tua risposta ${failed.length ? `queste azioni non erano valide e NON sono state eseguite: ${failed.join(', ')}` : 'dichiari di aver fatto qualcosa ma il campo "actions" è vuoto o incompleto'}. Finora NON è stato salvato nulla. Rimanda SOLO il JSON completo, con in "actions" tutte le azioni corrette e complete (per un pasto: items con name, grams, kcal, protein, carbs, fat; per update/delete: l'id esatto preso dal contesto). Se davvero non c'è nulla da salvare, lascia "actions" vuoto e scrivi una reply che NON dica di aver salvato o fatto qualcosa.`;
+
+// Domande dove un video aiuta: notizie, studio, spiegazioni, tutorial.
+export const RELATED_VIDEO_RE = /\b(?:notizi\w*|news|ultim['’]ora|telegiornale|tg\b|cosa\s+(?:è|e')\s+successo|studia(?:mi|re)?|studiamo|spiegami|spiegazione|insegnami|impara(?:re)?|lezione\s+(?:su|di)|tutorial)\b/i;
+
+/** "dammi le notizie su Trump e i dazi" → "Trump e i dazi notizie": cosa cercare su YouTube. */
+export function relatedVideoQuery(text) {
+  const t = String(text || '').replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+    .replace(/\b(?:dammi|dimmi|fammi|mostrami|cercami|trovami|vorrei|voglio|puoi|per\s+favore|le\s+ultime|ultime|gli\s+ultimi|un\s+po['’]?\s+di|qualche|sapere|leggere|vedere)\b/gi, ' ')
+    .replace(/[?!.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const isNews = /\b(?:notizi\w*|news|ultim['’]ora|telegiornale|tg|successo)\b/i.test(t);
+  const core = t.replace(/\b(?:le|la|il|lo|i|gli|delle|degli|dei|del|della|sulle|sui|sul|sulla|su|di|notizi\w*|news|ultim['’]ora|telegiornale|tg|oggi|spiegami|insegnami|studia(?:mi|re)?|studiamo|impara(?:re)?|lezione|tutorial|cosa\s+(?:è|e')\s+successo)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (core.length < 3) return isNews ? 'notizie di oggi telegiornale' : '';
+  return (isNews ? `${core} notizie` : `${core} spiegazione`).slice(0, 120);
+}
 
 /** Il modello rimanda a dopo ("in background", "ti avviso appena pronto", "sto elaborando"). */
 export const LATER_RE = /\b(in\s+background|ti\s+avviser[oò]|la\s+avviser[oò]|vi\s+avviser[oò]|appena\s+(?:sar[aà]\s+|è\s+)?pront[oa]|sto\s+(?:elaborando|preparando|completando|lavorando|analizzando)|avvio\s+(?:subito\s+)?(?:la|il|l')\s*(?:preparazione|creazione|elaborazione|raccolta|modifica|lavoro|analisi)|(?:le|ti|vi)\s+riporter[oò]|un\s+istante\s+e)\b/i;
@@ -526,12 +541,25 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
 
   // 1b. Player Video locale dentro Kestra (zero crediti LLM, zero navigazione schermo, MAI apre l'app esterna YouTube se non chiesta esplicitamente).
   const wantsExternalYt = /\b(?:nell['’]?\s*app\s+youtube|apri\s+l['’]?\s*app\s+youtube|fuori\s+da\s+kestra)\b/i.test(userText);
-  const wantsVideoInApp = !image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
-    && !/\b(joytify|spotify|prime\s*video|netflix|tiktok|instagram)\b/i.test(userText)
-    && /\b(?:video|youtube|tutorial|trailer|clip)\b/i.test(userText)
+  // Dopo "apri YouTube" il player aspetta: la frase dopo (corta) è cosa vedere ("DOOM", "il trailer di Thunderbolts").
+  const videoAsk = kvGet(db, 'videoAsk');
+  const answersVideoAsk = !!videoAsk && ms - Number(videoAsk.at || 0) < 180_000 && !image && !fileList.length
+    && userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 8
+    && !/\b(?:no|niente|lascia\s+stare|annulla|chiudi|telefono|pc|computer|calorie|pasto|promemoria|ricordami|chiama)\b/i.test(userText);
+  if (videoAsk) kvSet(db, 'videoAsk', null);
+  // Altri siti con un player incorporabile (TikTok, Instagram, Vimeo, Dailymotion…): un link incollato
+  // o "video di X su TikTok" si apre nel player di Kestra come YouTube (Alessio, 24/11).
+  const videoSite = videoSiti.siteOf(userText);
+  const pastedVideo = !image && !fileList.length ? videoSiti.embedsIn(userText, 1)[0] : null;
+  // "apri TikTok" da solo: il feed non si può incorporare, resta l'app (decide il modello come prima).
+  const bareSite = !!videoSite && !pastedVideo && videoSiti.stripSite(userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+    .replace(/\b(?:apri(?:mi)?|metti(?:mi)?|vai\s+su|avvia|l['’]?\s*app|app)\b/gi, ' ')).replace(/[^\p{L}\p{N}]+/gu, '').length < 2;
+  const wantsVideoInApp = !bareSite && (answersVideoAsk || (!!pastedVideo && !jarvisCore.isPcTarget(db, userText)) || (!image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
+    && !/\b(joytify|spotify|prime\s*video|netflix)\b/i.test(userText)
+    && /\b(?:video|youtube|tutorial|trailer|clip|reels?|tik\s*tok)\b/i.test(userText)
     // Con un verbo ("metti un video di…") oppure frase corta ("video di thunderbolts", "un video di dubstep").
     && (/\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|vedere|guardare|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/i.test(userText)
-      || userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 7);
+      || userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 7)));
   if (wantsVideoInApp) {
     const cleanVidQuery = userText
       .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
@@ -539,17 +567,24 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       .replace(/\b(?:qui|in\s+app|in\s+locale|dentro\s+kestra|sull['’]?hud|su\s+youtube|da\s+youtube|youtube|un\s+video|il\s+video|dei\s+video|video)\b/gi, ' ')
       .replace(/^(?:\s*(?:di|su|del|della|dello|dei|degli|delle|per|con)\b)+/i, '')
       .replace(/\s+/g, ' ').trim();
-    const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText, env);
+    const siteQuery = videoSite ? videoSiti.stripSite(cleanVidQuery).replace(/^(?:\s*(?:di|su|del|della|dei|delle|per|con)\b)+/i, '').trim() : '';
+    // Solo "apri YouTube": niente app esterna e niente video a caso, si apre il player di Kestra pronto per cercare.
+    const bare = !pastedVideo && (videoSite ? siteQuery : cleanVidQuery).replace(/[^\p{L}\p{N}]+/gu, '').length < 2;
+    const vid = bare ? { open: true, videoId: null, query: '', results: [] }
+      : pastedVideo ? await videoSiti.searchVideo(deps.fetchFn, userText, env)
+      : videoSite ? await videoSiti.searchSiteVideo(deps.fetchFn, siteQuery, videoSite, env)
+      : await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery, env);
     const video = { ...vid, clientId, updatedAt: ms };
     kvSet(db, 'latestVideo', video);
-    const vidReply = video.videoId
+    if (bare) kvSet(db, 'videoAsk', { at: ms });
+    const vidReply = bare ? 'Ti ho aperto il player di Kestra, Capo: cosa vuoi vedere?' : video.videoId
       ? `Apro "${video.title || cleanVidQuery || 'il video'}" direttamente nel player video dentro Kestra, Capo.`
-      : `Non sono riuscita a trovare "${cleanVidQuery || 'il video'}" su YouTube in questo momento, Capo: ti ho aperto il player con la ricerca, riprova o cambia le parole.`;
+      : `Non sono riuscita a trovare "${(videoSite ? siteQuery : cleanVidQuery) || 'il video'}" su ${videoSite ? videoSiti.SITES[videoSite].name : 'YouTube'} in questo momento, Capo: ti ho aperto il player con la ricerca, riprova o cambia le parole.`;
     addMessage(db, sessionId, 'user', userText, nowIso, null);
     addMessage(db, sessionId, 'assistant', vidReply, nowIso, { model: 'jarvis-core' });
     continuity.record(db, { ms, tz, sessionId, userText, reply: vidReply, applied: ['play_video'], device: [], touched: ['intrattenimento'], expectReply: false });
     return {
-      reply: vidReply, expectReply: false, card: '', visual: null, analysis: null, video, clientId, deviceKind,
+      reply: vidReply, expectReply: bare, card: '', visual: null, analysis: null, video, clientId, deviceKind,
       photoRequest: null, model: 'jarvis-core', switched: false, actions: ['play_video'], device: [],
       tier: 'local', layoutChanged: false, touched: ['intrattenimento'], touchedLeaves: [],
     };
@@ -642,6 +677,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda (le fonti vanno anche nell'HUD del PC).
   const firstWeb = web.WEB_WORDS.test(userText) && !WEATHER_WORDS.test(userText) ? await web.search(env, deps.fetchFn, userText, today) : undefined;
   const webSources = [...(firstWeb?.sources || [])];
+  const pageVideos = []; // video allegati alle pagine lette (read_url)
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
@@ -714,6 +750,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         const q = a.type === 'read_url' ? String(a.url || '') : String(a.query || userText);
         const got = a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today);
         if (got?.sources) webSources.push(...got.sources);
+        if (got?.videos) pageVideos.push(...got.videos);
         parts.web = [parts.web, web.webBlock(q, got)].filter(Boolean).join('\n\n');
       }
       // Annuncio senza azione e nessun risultato web ancora: la ricerca la facciamo noi sulla domanda del Capo.
@@ -997,6 +1034,26 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     if (deviceKind === 'pc') {
       done.device = (done.device || []).filter(d => d.type !== 'visual');
+    }
+    // Notizie, studio e spiegazioni: i video allegati alle fonti (o, se mancano, quelli più pertinenti su YouTube)
+    // si aprono da soli nel player di Kestra (Alessio, 24/11). Mai su un'altra pagina web.
+    if (!done.video && !lessonEn && !image && !(done.device || []).some(d => d.type !== 'visual') && (RELATED_VIDEO_RE.test(userText) || pageVideos.length || webSources.some(src => web.videoIdsIn(src.url).length))) {
+      try {
+        const ids = [...new Set([...pageVideos, ...webSources.flatMap(src => web.videoIdsIn(src.url))])].slice(0, 6);
+        let rel = null;
+        if (ids.length) {
+          const first = await web.searchYoutubeVideo(deps.fetchFn, `https://youtu.be/${ids[0]}`, env);
+          rel = { ...first, results: ids.map(id => web.ytItem(id, id === ids[0] ? first.title : '')), from: 'fonti' };
+        } else if (RELATED_VIDEO_RE.test(userText)) {
+          const topic = relatedVideoQuery(userText);
+          if (topic) rel = await web.searchYoutubeVideo(deps.fetchFn, topic, env);
+        }
+        if (rel?.videoId) {
+          done.video = { ...rel, clientId, updatedAt: ms, related: true };
+          kvSet(db, 'latestVideo', done.video);
+          if (!done.applied.includes('play_video')) done.applied.push('play_video');
+        }
+      } catch { /* senza video la risposta resta valida */ }
     }
     const autoLeaves = [];
     if (done.device.some(d => d.type === 'phone_task')) {

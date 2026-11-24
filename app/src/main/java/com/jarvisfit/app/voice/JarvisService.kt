@@ -1050,6 +1050,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 "open_app" -> AppLauncher.open(this@JarvisService, value)
                 "open_url" -> AppLauncher.openUrl(this@JarvisService, value)
                 "phone_task" -> PhoneAgent.start(this@JarvisService, value)
+                "kestra_video" -> showKestraVideo()
                 "save_place" -> when (Places.saveHere(this@JarvisService, value)) {
                     "permesso" -> notifyInfoPopup("Per salvare \"$value\" apri Jarvis e concedi la posizione (Consenti sempre).", 12)
                     "spento" -> notifyInfoPopup("Accendi la posizione del telefono e ripeti.", 12)
@@ -1057,6 +1058,14 @@ class JarvisService : LifecycleService(), SensorEventListener {
             }
         }
         return callWho
+    }
+
+    /** Porta davanti l'app: la pagina, ricaricata dopo lo scambio, apre il player col video nuovo. */
+    private fun showKestraVideo() {
+        runCatching {
+            startActivity(Intent(this, com.jarvisfit.app.ui.MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        }
     }
 
     // ---------------------------------------------------------------- brain
@@ -1346,6 +1355,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 }
                 return@launch
             }
+            // Parte un video nel player: il microfono non deve restare aperto sopra l'audio.
+            // ("open" = player vuoto dopo "apri YouTube": lì invece Kestra aspetta cosa vuoi vedere.)
+            if (reply.device.any { it.first == "kestra_video" && it.second != "open" }) inConversationMode = false
             if (sensitive) {
                 wakeFromScreenOff = false
                 // Quando parte un'azione sul telefono (es. musica su Joytify), chiude la conversazione vocale

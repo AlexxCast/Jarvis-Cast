@@ -189,6 +189,9 @@ function resolveTarget(db, targetDevice, nowMs) {
 export function videoQueryOf(kind, target) {
   const t = String(target || '').trim();
   if (kind === 'play_youtube') return t;
+  // "apri YouTube" (app o pagina iniziale): player di Kestra vuoto, pronto per cercare.
+  if (kind === 'open_app' && /^you\s*tube$/i.test(t)) return '';
+  if (kind === 'open_url' && /^(?:https?:\/\/)?(?:www\.|m\.)?youtube\.com\/?$/i.test(t)) return '';
   if (kind !== 'open_url' && kind !== 'search_web') return null;
   const id = /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/.exec(t)?.[1];
   if (id) return `https://youtu.be/${id}`;
@@ -211,7 +214,7 @@ export function enqueueCommand(db, targetDevice, cmd, nowMs = Date.now()) {
   const cmdTarget = String(cmd.target || '').trim().slice(0, 300);
   // Alessio (24/11): i video partono SEMPRE dentro Kestra, mai pagine web di YouTube aperte sul PC.
   const vq = target !== 'android' ? videoQueryOf(kind, cmdTarget) : null;
-  if (vq) {
+  if (vq !== null) {
     const ev = videoToPc(db, vq, nowMs);
     return { id: `hud-${ev.id}`, targetDevice: target, kind: 'hud_video', target: vq, createdAt: nowMs };
   }

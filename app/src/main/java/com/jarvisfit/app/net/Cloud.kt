@@ -106,7 +106,10 @@ object Cloud {
                         "visual" -> (a["data"] as? JsonObject)?.let { type to it.toString() }
                         else -> null
                     }
-                } ?: emptyList(),
+                }.orEmpty() + listOfNotNull(
+                    // Un video trovato da Kestra: l'app si porta davanti e il player si apre da solo.
+                    (o["video"] as? JsonObject)?.takeIf { (it["background"] as? JsonPrimitive)?.booleanOrNull != true }?.let { v -> str(v, "videoId").ifBlank { if ((v["open"] as? JsonPrimitive)?.booleanOrNull == true) "open" else "" } }?.ifBlank { null }?.let { "kestra_video" to it },
+                ),
             )
         } catch (e: Exception) {
             Brain.Reply("Non riesco a contattare il server, signore: ${e.message ?: "errore di rete"}.", false, null, null)
