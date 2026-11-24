@@ -994,3 +994,4 @@ Alessio: "la grafica mi piace ma la vedo statica, la voglio più viva, organica,
   - Campo di testo: respira mentre ascolta.
 
   `--kt` (impostato a ogni `render`) tiene le animazioni continue allo stesso punto del tempo, così il ridisegno non le fa scattare. `prefers-reduced-motion` spegne tutto.
+- Prova Kestra con i modelli veri (24/11, 32 su 34). I 2 controlli falliti erano troppo severi: un esercizio proposto in italiano ("Ti propongo di tradurre…") e una domanda sul pasto senza punto interrogativo. Dalla prova sono emersi anche due problemi veri, ora corretti: il Markdown (`**`, `*`) veniva mostrato e letto così com'è (`tidyReply` ora lo toglie), e un modello aveva scritto le azioni dentro la reply (`[{"type":"phone_task"…}]`, che `parseReply` ora sposta tra le azioni).

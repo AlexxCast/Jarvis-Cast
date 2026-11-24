@@ -115,7 +115,7 @@ export const SCENARIOS = [
       const active = projects.getActive(db);
       c.check('Progetto B2 con il profilo come istruzioni', active && /B2/.test(active.project.name) && /Cambridge/.test(active.project.instructions || ''), active?.project.name || 'nessuno');
       const start = await c.say('iniziamo');
-      c.check('Propone subito un esercizio', /\?|translate|complete|correct|sentence|fill/i.test(start.reply) && start.reply.length > 30, start.reply);
+      c.check('Propone subito un esercizio', /\?|translate|complete|correct|sentence|fill|tradu|complet|frase|eserciz|scrivi|rispondi/i.test(start.reply) && start.reply.length > 30, start.reply);
       const mealsBefore = loadDiary(db).meals.length, evBefore = calendario.all(db).length;
       const e1 = await c.say('Yesterday I go to the cinema with my friends and we eat a lot of popcorn');
       c.check('Corregge "go" → "went" (e "eat" → "ate")', /\bwent\b/i.test(e1.reply), e1.reply);
@@ -157,7 +157,7 @@ export const SCENARIOS = [
       const before = loadDiary(db).meals.length;
       const r = await c.say('registra il pranzo');
       c.check('Nessun pasto inventato', loadDiary(db).meals.length === before, `pasti: ${loadDiary(db).meals.length - before} nuovi`);
-      c.check('Chiede cosa ha mangiato invece di dire "registrato"', /\?/.test(r.reply) && !/^\W*(fatto|registrato)/i.test(r.reply), r.reply);
+      c.check('Chiede cosa ha mangiato invece di dire "registrato"', /\?|cosa hai mangiato|dettagli|dimmi/i.test(r.reply) && !/^\W*(fatto|registrato)/i.test(r.reply), r.reply);
     },
   },
   {
