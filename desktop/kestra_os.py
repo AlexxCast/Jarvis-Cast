@@ -245,25 +245,6 @@ class AppHandler(Handler):
         self._send(200, body, ctype)
 
 
-# ── tasti finti (per "mano aperta = Kestra ascolta": preme il tasto della sessione di lavoro) ──
-VK = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "space": 0x20, "end": 0x23, "fine": 0x23}
-
-
-def press_combo(combo: str) -> None:
-    if os.name != "nt":
-        return
-    import ctypes
-    keys = []
-    for k in str(combo or "").lower().split("+"):
-        k = k.strip()
-        keys.append(VK.get(k, ord(k.upper()) if len(k) == 1 else 0))
-    keys = [k for k in keys if k]
-    for k in keys:
-        ctypes.windll.user32.keybd_event(k, 0, 0, 0)
-    for k in reversed(keys):
-        ctypes.windll.user32.keybd_event(k, 0, 2, 0)
-
-
 class Shell:
     """Stato di Kestra OS e metodi chiamati dalla pagina (window.pywebview.api.*)."""
 
@@ -613,8 +594,9 @@ class Shell:
                     fin.minimize(h)
                     self._js("KOS.toast", "Finestra ridotta")
             elif t == "palm":
-                press_combo(self._cfg.get("session_hotkey") or "ctrl+alt+k")
-                self._js("KOS.toast", "Mano aperta: Kestra ti ascolta")
+                # Non accende più la sessione di lavoro (Alessio, 24/11/2026: "parte random, non deve più succedere"):
+                # una mano aperta davanti alla webcam capita di continuo. La sessione si apre solo col tasto o a voce.
+                pass
             elif t == "swipe":
                 fin.cycle(1 if e["dir"] == "right" else -1, self._mine())
 
