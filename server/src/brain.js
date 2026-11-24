@@ -30,6 +30,7 @@ import * as spesa from './spesa.js';
 import * as calendario from './calendario.js';
 import * as pensiero from './pensiero.js';
 import * as claudePonte from './claude_ponte.js';
+import * as revisore from './revisore.js';
 import * as mood from './mood.js';
 import * as N from './nutrition.js';
 import { today as todayOf, nowIso as nowIsoOf, nowHuman } from './clock.js';
@@ -774,6 +775,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // Richiesta che chiede di FARE qualcosa (PC, telefono, diario, agenda, sessioni): niente modelli lite,
   // che rispondono "ci penso io" senza mettere l'azione nel JSON.
   const needsActions = ACTION_ASK.test(userText) || phone.DOING_WORDS.test(userText) || jarvisCore.isPcTarget(db, userText);
+  // Lezione di inglese: mentre la tutor risponde, il revisore controlla la frase del Capo (revisore.js).
+  const lessonCheck = lessonEn ? revisore.check(db, env, { text: userText, lastTutor: [...history].reverse().find(h => h.role === 'assistant')?.text || '', voice: source === 'voice', fetchFn: deps.fetchFn, now: deps.now, tz }).catch(() => null) : null;
   try {
     let res = await router.chat(db, env, {
       tier, needsVision: !!image || !!pdfBase64, preferKey: sess.model, needsActions, maxTokens: 2000,
@@ -846,6 +849,15 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     if (!lessonEn && !parsed.actions.some(a => a && a.type === 'remember')) {
       const explicitMem = agents.MemoryAgent.extractExplicit(userText);
       if (explicitMem) parsed.actions.push({ type: 'remember', module: explicitMem.module, text: explicitMem.text });
+    }
+    if (lessonCheck) {
+      const errs = await lessonCheck;
+      if (errs?.length) {
+        const m = revisore.merge(parsed.reply, errs);
+        if (m.added.length) parsed = { ...parsed, reply: m.reply };
+        // I progressi si salvano anche se la tutor si dimentica project_log.
+        if (!parsed.actions.some(a => a?.type === 'project_log' && (a.errors || a.mistakes))) parsed.actions.push({ type: 'project_log', kind: 'errore', topic: 'correzioni', text: userText.slice(0, 200), errors: errs.map(e => `${e.wrong} → ${e.right}`) });
+      }
     }
     let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, project: proj?.project || null, rxEvents: rx?.events || [] });
     // Quello che i riflessi hanno già fatto conta come fatto (controllo di onestà).

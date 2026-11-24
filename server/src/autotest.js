@@ -119,6 +119,7 @@ export const SCENARIOS = [
       const mealsBefore = loadDiary(db).meals.length, evBefore = calendario.all(db).length;
       const e1 = await c.say('Yesterday I go to the cinema with my friends and we eat a lot of popcorn');
       c.check('Corregge "go" → "went" (e "eat" → "ate")', /\bwent\b/i.test(e1.reply), e1.reply);
+      c.check('Non dice "bravo" a una frase sbagliata', !/^\W*(great|perfect|excellent|well done|correct|bravo|ottimo|perfetto|esatto)\b/i.test(e1.reply), e1.reply);
       c.check('La frase inglese NON diventa un pasto né un impegno', loadDiary(db).meals.length === mealsBefore && calendario.all(db).length === evBefore, `pasti ${loadDiary(db).meals.length}, impegni ${calendario.all(db).length}`);
       const e2 = await c.say('Last week I have finished my exam and tomorrow I will meet my teacher at 10');
       c.check('Corregge il present perfect con "last week"', /\bfinished\b/i.test(e2.reply) && !/\bI have finished my exam\b(?![^.]*\b(wrong|incorrect|non)\b)/i.test(e2.reply.replace(/["“][^"”]*["”]/g, '')), e2.reply);
