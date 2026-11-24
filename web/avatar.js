@@ -1,95 +1,143 @@
-// Kestra come ologramma: la figura del disegno di Alessio (vista frontale) diventa migliaia di punti di luce verdi e
-// viola, con profondità ricavata dalla sagoma (più spessa al centro del corpo, sottile sui bordi). Niente modello 3D:
-// la nuvola di punti ruota appena, respira, scorre di dati quando pensa e pulsa sulle sillabe quando parla.
+// Kestra come ologramma a 360°: le viste del disegno di Alessio (davanti, dietro, posa col pugnale) diventano decine di
+// migliaia di punti di luce verdi e viola. Davanti e dietro formano un corpo chiuso: lo spessore viene dalla sagoma
+// (più spesso al centro, sottile sui bordi), il guscio davanti ha i colori della vista frontale e quello dietro i colori
+// della vista da dietro. Così la figura gira tutta intorno. Toccandola, le particelle si staccano e si ricompongono
+// nella posa col pugnale (e viceversa). Niente modello 3D.
 // Stessa interfaccia della sfera per gli stati (setState, setLevel, setTint, sync), così app.js le scambia.
 
-const SRC = '/kestra-ologramma.png';
+const SRC = { front: '/kestra-ologramma.png', back: '/kestra-retro.png', act: '/kestra-azione.png' };
 const MODES = {
-  idle:      { glow: 0.8,  sway: 0.3,  flick: 0.05, label: 'Pronto' },
-  listening: { glow: 1,    sway: 0.18, flick: 0.04, label: 'In ascolto' },
-  thinking:  { glow: 1.05, sway: 0.42, flick: 0.1,  label: 'Sto pensando' },
-  speaking:  { glow: 1.1,  sway: 0.24, flick: 0.06, label: 'Sto parlando' },
-  off:       { glow: 0.4,  sway: 0.12, flick: 0.12, label: 'Ascolto spento' },
+  idle:      { glow: 0.8,  spin: 0.16, flick: 0.05, label: 'Pronto' },
+  listening: { glow: 1,    spin: 0,    flick: 0.04, label: 'In ascolto' },
+  thinking:  { glow: 1.05, spin: 0.5,  flick: 0.1,  label: 'Sto pensando' },
+  speaking:  { glow: 1.1,  spin: 0,    flick: 0.06, label: 'Sto parlando' },
+  off:       { glow: 0.4,  spin: 0.05, flick: 0.12, label: 'Ascolto spento' },
 };
-// Punti del viso nel disegno (frazioni di larghezza e altezza): la voce parte dalla bocca.
-const MOUTH = { u: 0.49, v: 0.112 };
+// Un'unità = 280 px delle immagini (metà altezza della figura in piedi). I piedi stanno a y = 1.
+const UNIT = 280;
+// Bocca nelle immagini (pixel): da lì parte la luce quando parla.
+const MOUTH = { front: [119, 66], act: [138, 52] };
 const GREEN = [57, 255, 120], TEAL = [60, 255, 200], VIOLET = [168, 85, 247], PALE = [200, 255, 225];
+const POSE_MS = 1700;          // durata del cambio di posa
+const POSE_BACK_S = 25;        // dopo quanto torna in piedi da sola
 
-/** Nuvola di punti dall'immagine: posizione (-1..1 in altezza), profondità, colore, bordo. */
-function buildCloud(img) {
+function pixels(img) {
   const W = img.naturalWidth, H = img.naturalHeight;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(img, 0, 0);
-  const px = g.getImageData(0, 0, W, H).data;
-  // Distanza dal bordo della sagoma (chamfer a due passate): dà lo "spessore" del corpo.
-  const INF = 1e6, d = new Float32Array(W * H);
-  for (let i = 0; i < W * H; i++) d[i] = px[i * 4 + 3] > 120 ? INF : 0;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x; if (!d[i]) continue;
-    let v = d[i];
-    if (x > 0) v = Math.min(v, d[i - 1] + 1);
-    if (y > 0) { v = Math.min(v, d[i - W] + 1); if (x > 0) v = Math.min(v, d[i - W - 1] + 1.414); if (x < W - 1) v = Math.min(v, d[i - W + 1] + 1.414); }
-    d[i] = v;
-  }
-  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
-    const i = y * W + x; if (!d[i]) continue;
-    let v = d[i];
-    if (x < W - 1) v = Math.min(v, d[i + 1] + 1);
-    if (y < H - 1) { v = Math.min(v, d[i + W] + 1); if (x < W - 1) v = Math.min(v, d[i + W + 1] + 1.414); if (x > 0) v = Math.min(v, d[i + W - 1] + 1.414); }
-    d[i] = v;
-  }
-  let dmax = 1; for (let i = 0; i < W * H; i++) if (d[i] > dmax) dmax = d[i];
+  return { W, H, px: g.getImageData(0, 0, W, H).data };
+}
 
-  // Strato "proiettato": il disegno stesso ricolorato nei colori dell'ologramma, così il viso e i dettagli si leggono.
-  const tex = document.createElement('canvas'); tex.width = W; tex.height = H;
-  const tg = tex.getContext('2d');
-  const tim = tg.createImageData(W, H);
-  const pts = [];
-  const step = 1.25;
+/** Distanza dal bordo della sagoma (chamfer a due passate): dà lo spessore del corpo. */
+function distance(inside, W, H) {
+  const d = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) d[i] = inside(i) ? 1e6 : 0;
+  const pass = (y0, y1, dy, x0, x1, dx) => {
+    for (let y = y0; y !== y1; y += dy) for (let x = x0; x !== x1; x += dx) {
+      const i = y * W + x; if (!d[i]) continue;
+      let v = d[i];
+      const xp = x - dx, yp = y - dy;
+      if (xp >= 0 && xp < W) v = Math.min(v, d[i - dx] + 1);
+      if (yp >= 0 && yp < H) {
+        v = Math.min(v, d[i - dy * W] + 1);
+        if (xp >= 0 && xp < W) v = Math.min(v, d[i - dy * W - dx] + 1.414);
+        const xn = x + dx; if (xn >= 0 && xn < W) v = Math.min(v, d[i - dy * W + dx] + 1.414);
+      }
+      d[i] = v;
+    }
+  };
+  pass(0, H, 1, 0, W, 1);
+  pass(H - 1, -1, -1, W - 1, -1, -1);
+  let max = 1; for (let i = 0; i < W * H; i++) if (d[i] > max) max = d[i];
+  return { d, max };
+}
+
+/** Colore dell'ologramma da un pixel del disegno: viola resta viola, verde acqua → verde Kestra, pelle → luce chiara. */
+function holo(px, o) {
+  const r = px[o] / 255, g = px[o + 1] / 255, b = px[o + 2] / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), lum = 0.3 * r + 0.55 * g + 0.15 * b;
+  const sat = mx ? (mx - mn) / mx : 0;
+  let hue = 0;
+  if (mx !== mn) hue = mx === r ? ((g - b) / (mx - mn)) % 6 : mx === g ? (b - r) / (mx - mn) + 2 : (r - g) / (mx - mn) + 4;
+  hue = (hue * 60 + 360) % 360;
+  const col = sat > 0.18 && (hue > 255 || hue < 15) ? VIOLET : sat > 0.15 && hue > 140 && hue < 215 ? TEAL : lum > 0.55 ? PALE : GREEN;
+  return { col, lum };
+}
+
+/** Il disegno ricolorato nei colori dell'ologramma (strato tenue sotto i punti, così viso e dettagli si leggono). */
+function texture({ W, H, px }) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); const im = g.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) {
+    const o = i * 4; if (px[o + 3] < 20) continue;
+    const { col, lum } = holo(px, o); const k = Math.min(1, 0.15 + lum * 1.25);
+    im.data[o] = col[0] * k; im.data[o + 1] = col[1] * k; im.data[o + 2] = col[2] * k; im.data[o + 3] = px[o + 3];
+  }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+
+/**
+ * Punti di una posa: guscio davanti e guscio dietro sulla stessa sagoma.
+ * frontImg dà i colori davanti, backImg (già specchiata) quelli dietro; senza backImg il dietro è il davanti più scuro.
+ */
+function shells(frontImg, backImg, cxPx, mouthPx, step) {
+  const { W, H, px } = frontImg, bp = backImg?.px;
+  const a = (p, i) => p && p[i * 4 + 3] > 120;
+  const { d, max } = distance(i => a(px, i) || a(bp, i), W, H);
+  const front = [], back = [];
+  const mx = (mouthPx[0] - cxPx) / UNIT, my = (mouthPx[1] - H) / UNIT + 1;
   for (let fy = 0; fy < H; fy += step) for (let fx = 0; fx < W; fx += step) {
     const x = Math.min(W - 1, Math.round(fx + (Math.random() - 0.5) * step)), y = Math.min(H - 1, Math.round(fy + (Math.random() - 0.5) * step));
-    const i = y * W + x;
-    if (!d[i]) continue;
-    const r = px[i * 4] / 255, gg = px[i * 4 + 1] / 255, b = px[i * 4 + 2] / 255;
-    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), lum = 0.3 * r + 0.55 * gg + 0.15 * b;
-    const sat = mx ? (mx - mn) / mx : 0;
-    let hue = 0;
-    if (mx !== mn) hue = mx === r ? ((gg - b) / (mx - mn)) % 6 : mx === gg ? (b - r) / (mx - mn) + 2 : (r - gg) / (mx - mn) + 4;
-    hue = (hue * 60 + 360) % 360;
-    // Mantello e pantaloni viola restano viola, i capelli e la giacca verde acqua diventano verde Kestra, la pelle luce chiara.
-    const violet = sat > 0.18 && (hue > 255 || hue < 15);
-    const teal = sat > 0.15 && hue > 140 && hue < 215;
-    const col = violet ? VIOLET : teal ? TEAL : lum > 0.55 ? PALE : GREEN;
+    const i = y * W + x; if (!d[i]) continue;
     const edge = Math.max(0, 1 - d[i] / 3.5);
-    {
-      const o = i * 4, k = Math.min(1, 0.15 + lum * 1.25);
-      tim.data[o] = col[0] * k; tim.data[o + 1] = col[1] * k; tim.data[o + 2] = col[2] * k; tim.data[o + 3] = px[o + 3];
+    const T = 0.005 + Math.sqrt(d[i] / max) * 0.19;
+    const X = (x - cxPx) / UNIT, Y = (y - H) / UNIT + 1;
+    const mouth = Math.hypot(X - mx, Y - my);
+    for (const side of [1, -1]) {
+      // Da che vista prendere il colore: la propria se c'è, altrimenti l'altra (più scura).
+      const own = side > 0 ? (a(px, i) ? px : null) : (bp ? (a(bp, i) ? bp : null) : null);
+      const src = own || (a(px, i) ? px : bp);
+      const dim = own ? 1 : side > 0 ? 0.5 : bp ? 0.5 : 0.45;
+      const { col, lum } = holo(src, i * 4);
+      if (lum < 0.13 && edge < 0.5 && Math.random() < 0.6) continue; // le linee d'inchiostro restano vuote
+      const p = { x: X, y: Y, z: side * T + (lum - 0.4) * 0.02 * side, col, bright: (0.1 + Math.pow(lum, 1.3) * 1.3 + edge * 0.6) * dim, edge, mouth: side > 0 ? mouth : 9 };
+      (side > 0 ? front : back).push(p);
     }
-    if (lum < 0.13 && edge < 0.5 && Math.random() < 0.6) continue; // le linee dell'inchiostro restano "vuote", come nel disegno
-    const z = Math.sqrt(d[i] / dmax) * 0.2 + (lum - 0.4) * 0.03;
-    const p = { x: (x - W / 2) / (H / 2), y: (y - H / 2) / (H / 2), z, col, bright: 0.1 + Math.pow(lum, 1.3) * 1.3 + edge * 0.6, edge, u: x / W, v: y / H, back: false };
-    pts.push(p);
-    // Un guscio posteriore più tenue dà volume quando la figura ruota.
-    if (d[i] > 3 && Math.random() < 0.22) pts.push({ ...p, z: -z * 0.85, bright: p.bright * 0.35, edge: 0, back: true });
   }
-  tg.putImageData(tim, 0, 0);
-  const n = pts.length;
-  const cloud = { tex, n, aspect: W / H, x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), r: new Float32Array(n), g: new Float32Array(n), b: new Float32Array(n),
-    bright: new Float32Array(n), edge: new Float32Array(n), mouth: new Float32Array(n), lane: new Float32Array(n), seed: new Float32Array(n) };
-  const mouthY = (MOUTH.v * H - H / 2) / (H / 2), mouthX = (MOUTH.u * W - W / 2) / (H / 2);
-  pts.forEach((p, i) => {
-    cloud.x[i] = p.x; cloud.y[i] = p.y; cloud.z[i] = p.z;
-    cloud.r[i] = p.col[0]; cloud.g[i] = p.col[1]; cloud.b[i] = p.col[2];
-    cloud.bright[i] = p.bright; cloud.edge[i] = p.edge;
-    cloud.mouth[i] = Math.hypot(p.x - mouthX, p.y - mouthY);
-    cloud.lane[i] = Math.floor((p.x + 1) * 26) * 0.6180339 % 1; // colonne di dati con fase diversa
-    cloud.seed[i] = Math.random();
+  return { front, back };
+}
+
+/** Accoppia i punti di due pose (testa con testa, piedi con piedi) così il cambio di posa resta leggibile. */
+function pair(a, b) {
+  const key = (p) => Math.round(p.y * 40) * 1000 + p.x;
+  a.sort((p, q) => key(p) - key(q)); b.sort((p, q) => key(p) - key(q));
+  return a.map((p, i) => [p, b[Math.min(b.length - 1, Math.floor(i * b.length / a.length))]]);
+}
+
+function buildCloud(imgs) {
+  const F = pixels(imgs.front), B = pixels(imgs.back), A = pixels(imgs.act);
+  const stand = shells(F, B, F.W / 2, MOUTH.front, 1.55);
+  const act = shells(A, null, 114, MOUTH.act, 1.4);
+  const pairs = [...pair(stand.front, act.front), ...pair(stand.back, act.back)];
+  const n = pairs.length;
+  const f32 = () => new Float32Array(n);
+  const c = { n, ax: f32(), ay: f32(), az: f32(), bx: f32(), by: f32(), bz: f32(), ar: f32(), ag: f32(), ab: f32(), br: f32(), bg: f32(), bb: f32(),
+    abr: f32(), bbr: f32(), edge: f32(), am: f32(), bm: f32(), lane: f32(), seed: f32(), sx: f32(), sy: f32(), sz: f32() };
+  pairs.forEach(([p, q], i) => {
+    c.ax[i] = p.x; c.ay[i] = p.y; c.az[i] = p.z; c.bx[i] = q.x; c.by[i] = q.y; c.bz[i] = q.z;
+    c.ar[i] = p.col[0]; c.ag[i] = p.col[1]; c.ab[i] = p.col[2]; c.br[i] = q.col[0]; c.bg[i] = q.col[1]; c.bb[i] = q.col[2];
+    c.abr[i] = p.bright; c.bbr[i] = q.bright; c.edge[i] = (p.edge + q.edge) / 2; c.am[i] = p.mouth; c.bm[i] = q.mouth;
+    c.lane[i] = Math.floor((p.x + 1) * 26) * 0.6180339 % 1;
+    c.seed[i] = Math.random();
+    // Direzione in cui la particella vola via durante il cambio di posa.
+    const th = Math.random() * 6.283, ph = Math.random() * 3.14;
+    c.sx[i] = Math.cos(th) * Math.sin(ph); c.sy[i] = Math.cos(ph) * 0.6 - 0.25; c.sz[i] = Math.sin(th) * Math.sin(ph);
   });
-  cloud.mouthX = mouthX; cloud.mouthY = mouthY;
-  let zs = 0, zn = 0; pts.forEach(p => { if (!p.back) { zs += p.z; zn++; } });
-  cloud.zMean = zn ? zs / zn : 0;
-  return cloud;
+  c.tex = { front: texture(F), back: texture(B), act: texture(A) };
+  c.size = { front: [F.W, F.H, F.W / 2], act: [A.W, A.H, 114] };
+  return c;
 }
 
 export function createAvatar() {
@@ -108,22 +156,28 @@ export function createAvatar() {
   let img = null, data = null, u32 = null, bw = 0, bh = 0;
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-  let cloud = null, mode = 'idle', raf = 0, last = 0, w = 0, hgt = 0, dpr = 1;
+  let cloud = null, mode = 'idle', raf = 0, last = 0, w = 0, hgt = 0;
   const cur = { ...MODES.idle };
-  let listenAmt = 0, speakAmt = 0, thinkAmt = 0, offAmt = 0, t = 0, yaw = 0, drag = 0, dragTo = 0;
+  let listenAmt = 0, speakAmt = 0, thinkAmt = 0, offAmt = 0, t = 0, yaw = 0, spinV = 0.16;
   let voice = 0, voiceTo = 0, voiceNext = 0, level = 0, levelAt = -1e9;
   let glitchUntil = 0, glitchY = 0, glitchH = 0, glitchDx = 0, nextGlitch = 2;
   let tint = [40, 255, 110], tintA = 0;
+  let pose = 0, poseTo = 0, poseAt = -1e9;                // 0 = in piedi, 1 = posa col pugnale
+  let dragging = false;
   const ripples = [];                                    // anelli che partono dalla bocca quando parla
   const motes = [];                                      // particelle che si staccano e salgono
 
-  const im = new Image();
-  im.decoding = 'async';
-  im.onload = () => { try { cloud = buildCloud(im); } catch { cloud = null; } };
-  im.src = SRC;
+  // Le tre immagini si caricano insieme; la nuvola si costruisce quando ci sono tutte.
+  const imgs = {};
+  let loaded = 0;
+  for (const [k, src] of Object.entries(SRC)) {
+    const im = new Image(); im.decoding = 'async';
+    im.onload = () => { imgs[k] = im; if (++loaded === 3) { try { cloud = buildCloud(imgs); } catch { cloud = null; } } };
+    im.src = src;
+  }
 
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
     w = r.width; hgt = r.height;
@@ -138,6 +192,7 @@ export function createAvatar() {
 
   const toward = (v, to, k, dt) => v + (to - v) * (1 - Math.exp(-dt * k));
   const mixc = (a, b, k) => [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * k);
+  const TAU = Math.PI * 2;
 
   function frame(now) {
     if (!el.isConnected) { raf = 0; return; }
@@ -149,11 +204,27 @@ export function createAvatar() {
     const slow = reduced ? 0.3 : 1;
     t += dt * slow;
     const target = MODES[mode];
-    for (const k of ['glow', 'sway', 'flick']) cur[k] = toward(cur[k], target[k], 4, dt);
+    for (const k of ['glow', 'flick']) cur[k] = toward(cur[k], target[k], 4, dt);
     listenAmt = toward(listenAmt, mode === 'listening' ? 1 : 0, 3, dt);
     speakAmt = toward(speakAmt, mode === 'speaking' ? 1 : 0, 4, dt);
     thinkAmt = toward(thinkAmt, mode === 'thinking' ? 1 : 0, 3, dt);
     offAmt = toward(offAmt, mode === 'off' ? 1 : 0, 2, dt);
+
+    // Posa: avanza verso quella chiesta; dopo un po' torna in piedi da sola.
+    if (poseTo === 1 && now - poseAt > POSE_BACK_S * 1000) { poseTo = 0; poseAt = now; }
+    pose += Math.sign(poseTo - pose) * Math.min(Math.abs(poseTo - pose), dt * 1000 / POSE_MS);
+
+    // Rotazione: a riposo gira tutta intorno, quando ascolta o parla si volta verso di te.
+    if (!dragging) {
+      const face = mode === 'listening' || mode === 'speaking' || pose > 0.02;
+      if (face) {
+        const home = Math.round(yaw / TAU) * TAU + Math.sin(t * 0.4) * (pose > 0.5 ? 0.3 : 0.12);
+        yaw = toward(yaw, home, 2.2, dt); spinV = 0;
+      } else {
+        spinV = toward(spinV, target.spin, 1.5, dt);
+        yaw += spinV * dt * slow;
+      }
+    }
 
     // Voce: volume vero se arriva (setLevel), altrimenti sillabe e pause verosimili.
     if (now - levelAt < 400) voiceTo = level;
@@ -167,81 +238,92 @@ export function createAvatar() {
 
     ctx.clearRect(0, 0, w, hgt);
     if (!cloud) return;
+    const c = cloud;
 
-    // Dimensioni: la figura occupa quasi tutta l'altezza, con lo spazio per il proiettore ai piedi.
     const breathe = 1 + Math.sin(t * (1.6 + listenAmt * 0.8)) * (0.006 + listenAmt * 0.012) + voice * speakAmt * 0.008;
-    const S = Math.min(hgt * 0.44, w * 0.95 / cloud.aspect) * breathe;  // metà altezza della figura in px
-    const cx = w / 2, cy = hgt * 0.47;
-    drag = toward(drag, dragTo, 5, dt);
-    if (Math.abs(dragTo) > 0.001) dragTo *= Math.exp(-dt * 0.6);       // torna da sola verso il centro
-    yaw = Math.sin(t * 0.32) * cur.sway + Math.sin(t * 0.11) * 0.08 + drag;
+    const S = Math.min(hgt * 0.44, w * 0.5) * breathe;    // px per unità
+    const cx = w / 2, feetY = hgt * 0.47 + S, cy = feetY - S; // y = 1 sono i piedi
     const cs = Math.cos(yaw), sn = Math.sin(yaw), FOV = 3.2;
     const flicker = 1 - cur.flick * (Math.random() * 0.6 + (Math.sin(t * 37) > 0.97 ? 1.5 : 0)) - offAmt * 0.2;
     const G = cur.glow * flicker;
-    const scanY = ((t * (0.35 + thinkAmt * 0.9)) % 1.6) * 2 - 1.3;   // banda luminosa che scende
-    const listenWave = ((t * 0.8) % 1.4) * 2 - 1.2;                  // in ascolto: onda che sale dai piedi
+    const scanY = ((t * (0.35 + thinkAmt * 0.9)) % 1.6) * 2 - 1.3;
+    const listenWave = ((t * 0.8) % 1.4) * 2 - 1.2;
     if (t > nextGlitch) { glitchUntil = t + 0.06 + Math.random() * 0.08; glitchY = Math.random() * 2 - 1; glitchH = 0.02 + Math.random() * 0.06; glitchDx = (Math.random() - 0.5) * 0.08; nextGlitch = t + 1.5 + Math.random() * (thinkAmt > 0.5 ? 1.5 : 5); }
     const glitching = t < glitchUntil;
     for (const rp of ripples) rp.r += dt * 1.6;
     while (ripples.length && ripples[0].r > 2.2) ripples.shift();
 
     u32.fill(0);
-    const n = cloud.n, X = cloud.x, Y = cloud.y, Z = cloud.z;
     const tr = tint[0], tg = tint[1], tb = tint[2], tk = tintA * 0.25;
-    for (let i = 0; i < n; i++) {
-      let x = X[i], y = Y[i];
-      const z0 = Z[i];
+    const moving = pose > 0.001 && pose < 0.999;
+    const P = pose;
+    for (let i = 0; i < c.n; i++) {
+      // Cambio di posa: ogni particella parte con un piccolo ritardo, vola via e si ricompone.
+      let k = P;
+      let x, y, z;
+      if (moving) {
+        k = Math.max(0, Math.min(1, P * 1.6 - c.seed[i] * 0.6));
+        k = k * k * (3 - 2 * k);
+        const fly = Math.sin(Math.PI * k) * 0.38;
+        x = c.ax[i] + (c.bx[i] - c.ax[i]) * k + c.sx[i] * fly;
+        y = c.ay[i] + (c.by[i] - c.ay[i]) * k + c.sy[i] * fly;
+        z = c.az[i] + (c.bz[i] - c.az[i]) * k + c.sz[i] * fly;
+      } else if (P < 0.5) { x = c.ax[i]; y = c.ay[i]; z = c.az[i]; }
+      else { x = c.bx[i]; y = c.by[i]; z = c.bz[i]; }
       if (glitching && Math.abs(y - glitchY) < glitchH) x += glitchDx;
-      // Parla: la testa vibra appena con la voce.
       if (speakAmt > 0.01 && y < -0.72) x += Math.sin(t * 40 + y * 30) * voice * speakAmt * 0.004;
-      const xr = x * cs + z0 * sn, zr = -x * sn + z0 * cs;
+      const xr = x * cs + z * sn, zr = -x * sn + z * cs;
       const p = FOV / (FOV - zr);
       const sx = (cx + xr * S * p) | 0, sy = (cy + y * S * p) | 0;
       if (sx < 0 || sy < 0 || sx >= bw - 1 || sy >= bh - 1) continue;
-      let b = cloud.bright[i];
-      // Bordo che brilla (effetto fresnel): più forte quando la figura è girata.
-      b += cloud.edge[i] * (0.35 + Math.abs(sn) * 1.2);
-      // Banda di scansione.
+      let b = c.abr[i] + (c.bbr[i] - c.abr[i]) * k;
+      // I punti girati dall'altra parte si vedono attraverso, ma più tenui (come un ologramma vero).
+      if (zr < 0) b *= 0.55;
+      b += c.edge[i] * (0.35 + Math.abs(sn) * 0.9);
       const dy = y - scanY; b += Math.exp(-dy * dy * 220) * 1.1;
-      // In ascolto: un'onda morbida sale dai piedi alla testa.
       if (listenAmt > 0.01) { const dl = y + listenWave; b += listenAmt * Math.exp(-dl * dl * 60) * 0.9; }
-      // Pensa: colonne di dati che salgono, sfasate.
       if (thinkAmt > 0.01) {
-        const f = (cloud.lane[i] * 7 - y * 2.2 - t * 1.8) % 1;
+        const f = (c.lane[i] * 7 - y * 2.2 - t * 1.8) % 1;
         const ff = f < 0 ? f + 1 : f;
         b += thinkAmt * (ff < 0.12 ? (0.12 - ff) * 14 : 0);
       }
-      // Parla: luce dalla bocca proporzionale alla voce, più gli anelli delle sillabe forti.
       if (speakAmt > 0.01) {
-        const dm = cloud.mouth[i];
+        const dm = c.am[i] + (c.bm[i] - c.am[i]) * k;
         b += speakAmt * voice * (Math.exp(-dm * dm * 260) * 1.3 + 0.1); // la bocca si accende, tutto il corpo appena
         for (const rp of ripples) { const dd = dm - rp.r; b += speakAmt * rp.a * Math.exp(-dd * dd * 300) * (1 - rp.r / 2.2) * 0.7; }
       }
-      // Scintillio dei singoli punti.
-      b *= 0.82 + 0.18 * Math.sin(t * 6 + cloud.seed[i] * 40);
+      if (moving) b += Math.sin(Math.PI * k) * 0.8;     // in volo brillano di più
+      b *= 0.82 + 0.18 * Math.sin(t * 6 + c.seed[i] * 40);
       b *= G * (0.7 + p * 0.3);
       if (b < 0.04) continue;
-      let r = cloud.r[i], g = cloud.g[i], bl = cloud.b[i];
-      if (thinkAmt > 0.01) { const k = thinkAmt * 0.3; r += (VIOLET[0] - r) * k; g += (VIOLET[1] - g) * k; bl += (VIOLET[2] - bl) * k; }
+      let r = c.ar[i] + (c.br[i] - c.ar[i]) * k, g = c.ag[i] + (c.bg[i] - c.ag[i]) * k, bl = c.ab[i] + (c.bb[i] - c.ab[i]) * k;
+      if (thinkAmt > 0.01) { const q = thinkAmt * 0.3; r += (VIOLET[0] - r) * q; g += (VIOLET[1] - g) * q; bl += (VIOLET[2] - bl) * q; }
       if (tk > 0.01) { r += (tr - r) * tk; g += (tg - g) * tk; bl += (tb - bl) * tk; }
       const a = Math.min(1.4, b) * 0.6;
       const o = (sy * bw + sx) * 4;
-      // Punto 2x1 sommato (le luci si sommano come in un ologramma vero).
       data[o] += r * a; data[o + 1] += g * a; data[o + 2] += bl * a; data[o + 3] += 255 * Math.min(1, a * 1.3);
       data[o + 4] += r * a * 0.55; data[o + 5] += g * a * 0.55; data[o + 6] += bl * a * 0.55; data[o + 7] += 255 * Math.min(1, a * 0.8);
     }
     bctx.putImageData(img, 0, 0);
 
-    const feetY = cy + S * 1.0, footW = S * cloud.aspect * 0.9;
+    const footW = S * 0.32;
     const tc = mixc([57, 255, 120], tint, tintA * 0.6).map(Math.round).join(',');
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    // Il disegno proiettato, sottile, ruota con la figura (si stringe di lato).
-    ctx.globalAlpha = 0.32 * G;
-    // Stessa proiezione dei punti alla profondità media, così disegno e punti combaciano.
-    const zm = cloud.zMean, pm = FOV / (FOV - zm * cs), tw = S * 2 * cloud.aspect * cs * pm;
-    ctx.drawImage(cloud.tex, cx - tw / 2 + zm * sn * S * pm, cy - S * pm, tw, S * 2 * pm);
-    // Alone morbido (punti sfocati) e poi i punti nitidi sopra.
+    // Il disegno proiettato, tenue: si vede bene di fronte e di spalle, sparisce di profilo e durante il cambio di posa.
+    const settle = Math.abs(P - 0.5) * 2;
+    const texA = 0.32 * G * cs * cs * settle * settle;
+    if (texA > 0.02) {
+      const which = P > 0.5 ? 'act' : cs >= 0 ? 'front' : 'back';
+      const [tw, th, tcx] = P > 0.5 ? c.size.act : c.size.front;
+      const zm = 0.1 * Math.sign(cs), pm = FOV / (FOV - Math.abs(zm));
+      ctx.globalAlpha = texA;
+      ctx.save();
+      ctx.translate(cx + zm * sn * S * pm, feetY);
+      ctx.scale(cs * pm * S / UNIT, pm * S / UNIT);
+      ctx.drawImage(c.tex[which], -tcx, -th, tw, th);
+      ctx.restore();
+    }
     // Alone senza filtri costosi: il buffer rimpicciolito e poi ingrandito diventa morbido da solo.
     gctx.clearRect(0, 0, glow.width, glow.height);
     gctx.drawImage(buf, 0, 0, glow.width, glow.height);
@@ -251,33 +333,33 @@ export function createAvatar() {
     ctx.drawImage(buf, 0, 0, w, hgt);
 
     // Piattaforma del proiettore: anelli che girano; in ascolto si stringono verso il centro.
-    const ring = (rx, a, lw, col) => { ctx.strokeStyle = `rgba(${col},${a})`; ctx.lineWidth = lw; ctx.beginPath(); ctx.ellipse(cx, feetY, rx, rx * 0.22, 0, 0, Math.PI * 2); ctx.stroke(); };
+    const ring = (rx, a, lw, col) => { ctx.strokeStyle = `rgba(${col},${a})`; ctx.lineWidth = lw; ctx.beginPath(); ctx.ellipse(cx, feetY, rx, rx * 0.22, 0, 0, TAU); ctx.stroke(); };
     ring(footW * 1.1, 0.5 * G, 1.5, tc);
     ring(footW * 0.75, 0.35 * G, 1, '168,85,247');
-    for (let k = 0; k < 3; k++) {
-      const f = ((t * (0.5 + listenAmt * 0.6) + k / 3) % 1);
+    for (let q = 0; q < 3; q++) {
+      const f = ((t * (0.5 + listenAmt * 0.6) + q / 3) % 1);
       const rx = listenAmt > 0.3 ? footW * (1.6 - f * 1.2) : footW * (0.6 + f * 1.1);
       ring(rx, (listenAmt > 0.3 ? f : 1 - f) * 0.35 * G, 1, tc);
     }
     ctx.save();
     ctx.translate(cx, feetY); ctx.scale(1, 0.22);
-    const spin = t * (0.6 + thinkAmt * 3);
+    const spin = t * (0.6 + thinkAmt * 3) + yaw;
     ctx.strokeStyle = `rgba(${tc},${0.75 * G})`; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(0, 0, footW * 0.95, spin, spin + 1.1); ctx.stroke();
     ctx.strokeStyle = `rgba(168,85,247,${0.7 * G})`;
     ctx.beginPath(); ctx.arc(0, 0, footW * 0.95, spin + Math.PI, spin + Math.PI + 0.8); ctx.stroke();
     ctx.restore();
 
-    // Particelle che si staccano dalla figura e salgono (di più quando pensa).
-    const want = (reduced ? 10 : 46) + thinkAmt * 40;
+    // Particelle che si staccano dalla figura e salgono (di più quando pensa o cambia posa).
+    const want = (reduced ? 10 : 46) + thinkAmt * 40 + (moving ? 60 : 0);
     while (motes.length < want) {
-      const j = (Math.random() * n) | 0;
-      motes.push({ x: X[j], y: Y[j], z: Z[j], vy: -(0.05 + Math.random() * 0.14), vx: (Math.random() - 0.5) * 0.03, life: 0, max: 1.5 + Math.random() * 2.5, violet: cloud.r[j] > 150 && cloud.g[j] < 150 });
+      const j = (Math.random() * c.n) | 0, q = P > 0.5;
+      motes.push({ x: q ? c.bx[j] : c.ax[j], y: q ? c.by[j] : c.ay[j], z: q ? c.bz[j] : c.az[j], vy: -(0.05 + Math.random() * 0.14), vx: (Math.random() - 0.5) * 0.03, life: 0, max: 1.5 + Math.random() * 2.5, violet: (q ? c.br[j] : c.ar[j]) > 150 });
     }
-    for (let k = motes.length - 1; k >= 0; k--) {
-      const m = motes[k];
-      m.life += dt; m.y += m.vy * dt * (1 + thinkAmt); m.x += m.vx * dt + Math.sin(t * 2 + k) * 0.002;
-      if (m.life > m.max) { motes.splice(k, 1); continue; }
+    for (let q = motes.length - 1; q >= 0; q--) {
+      const m = motes[q];
+      m.life += dt; m.y += m.vy * dt * (1 + thinkAmt); m.x += m.vx * dt + Math.sin(t * 2 + q) * 0.002;
+      if (m.life > m.max) { motes.splice(q, 1); continue; }
       const xr = m.x * cs + m.z * sn;
       const a = Math.sin(Math.PI * m.life / m.max) * 0.8 * G;
       ctx.fillStyle = m.violet ? `rgba(190,130,255,${a})` : `rgba(${tc},${a})`;
@@ -295,12 +377,22 @@ export function createAvatar() {
   new ResizeObserver(() => resize()).observe(canvas);
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : el.isConnected && start()));
 
-  // Trascinando col dito la figura si gira un po' (e poi torna da sola).
-  let px0 = null;
-  canvas.addEventListener('pointerdown', (e) => { px0 = e.clientX; });
-  canvas.addEventListener('pointermove', (e) => { if (px0 === null) return; dragTo = Math.max(-0.9, Math.min(0.9, dragTo + (e.clientX - px0) / 180)); px0 = e.clientX; });
-  const up = () => { px0 = null; };
-  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('pointerleave', up);
+  // Trascinando col dito la figura gira tutta intorno; un tocco senza trascinare cambia posa.
+  let px0 = null, moved = 0;
+  canvas.addEventListener('pointerdown', (e) => { px0 = e.clientX; moved = 0; dragging = true; });
+  canvas.addEventListener('pointermove', (e) => {
+    if (px0 === null) return;
+    const dx = e.clientX - px0; moved += Math.abs(dx); px0 = e.clientX;
+    yaw += dx / 120;
+  });
+  const up = () => {
+    if (px0 !== null && moved < 6) setPose(poseTo ? 0 : 1);
+    px0 = null; dragging = false;
+  };
+  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', () => { px0 = null; dragging = false; });
+  canvas.addEventListener('pointerleave', () => { px0 = null; dragging = false; });
+
+  function setPose(v) { poseTo = v ? 1 : 0; poseAt = performance.now(); }
 
   function setState(next) {
     if (!MODES[next]) next = 'idle';
@@ -315,8 +407,10 @@ export function createAvatar() {
   return {
     el, setState,
     setLevel(v) { level = Math.max(0, Math.min(1, Number(v) || 0)); levelAt = performance.now(); },
-    /** Umore: colora appena la luce del proiettore e i bordi, come i raggi della sfera. */
+    /** Umore: colora appena la luce del proiettore e i punti, come i raggi della sfera. */
     setTint(rgb, amount) { tint = rgb.map(v => Math.round(v)); tintA = Math.max(0, Math.min(1, Number(amount) || 0)); },
+    /** Posa: 'piedi' o 'azione' (col pugnale); le particelle si staccano e si ricompongono. */
+    setPose(name) { setPose(name === 'azione'); },
     sync() { if (el.isConnected && !document.hidden) { resize(); start(); } else stop(); },
   };
 }

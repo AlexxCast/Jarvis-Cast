@@ -1015,3 +1015,11 @@ avatar, **senza modello 3D**.
   (Ologramma / Sfera, salvato in `localStorage` `kestra_volto`, predefinito Ologramma) oppure col pulsante in alto sulla
   scena (`.face-switch`). La sfera continua a ricevere grafo e accensioni anche quando non si vede.
 - Prestazioni: niente `filter: blur`; l'alone è il buffer dei punti rimpicciolito e ingrandito. Nessun APK.
+- **360° e pose (stesso giorno, richiesta di Alessio: "visto che ti ho dato più viste e posizioni"):** dal disegno ora
+  si usano tre viste. `kestra-ologramma.png` (davanti) e `kestra-retro.png` (dietro, già specchiata e allineata sulla
+  stessa tela 240×560) formano un corpo chiuso: guscio davanti con i colori frontali e guscio dietro con quelli della
+  schiena, spessore dalla sagoma unita. A riposo gira tutta intorno da sola; quando ascolta o parla si volta verso chi
+  la usa; col dito si gira liberamente. `kestra-azione.png` è la posa col pugnale: un tocco (senza trascinare) fa
+  staccare le particelle, che volano e si ricompongono nell'altra posa; dopo 25 s torna in piedi da sola
+  (`setPose('azione'|'piedi')` per usarla da codice). I punti delle due pose sono accoppiati per altezza, così la
+  testa va verso la testa e i piedi verso i piedi.
