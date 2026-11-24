@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Kestra OS: Kestra diventa il desktop di Windows.
+
+Richiesta di Alessio (24/11/2026): "Kestra deve diventare il sistema operativo, deve essere direttamente il
+desktop, deve raggruppare da sola le app in cartelle, se c'è una webcam deve vedermi: con le mani ingrandisco,
+rimpicciolisco e sposto finestre e video, deve riconoscere il volto".
+
+Cosa fa (il perché delle scelte è in docs/DECISIONI.md, "Kestra OS"):
+- una finestra a tutto schermo (pywebview) che sta SEMPRE sotto le altre finestre e sopra il desktop di Explorer,
+  con le icone di Windows nascoste: al posto del desktop c'è Kestra (kestra_finestre.keep_bottom);
+- la pagina è desktop/os/os.html, servita da un piccolo server locale (127.0.0.1:47840) che serve anche la sfera
+  (web/orb.js) e passa le chiamate /api/* al server di Kestra col token, così la pagina il token non lo vede;
+- app installate raggruppate da sole in cartelle (kestra_app_catalogo), a zero token;
+- webcam: mani (kestra_visione + kestra_gesti) per prendere, spostare, ingrandire, rimpicciolire le finestre
+  (anche i video dell'HUD), volto del Capo riconosciuto in locale;
+- Windows resta sotto: kernel, driver, app e la barra delle applicazioni (a meno della "modalità totale").
+Uscita di sicurezza: Ctrl+Alt+Fine (se c'è il pacchetto keyboard) o il pulsante "Esci" nelle impostazioni;
+le icone del desktop e la barra tornano sempre come prima.
+"""
+
+import json
+import mimetypes
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+DIR = Path(__file__).resolve().parent
+OS_DIR = DIR / "os"
+WEB_DIR = DIR.parent / "web"
+ICON_DIR = DIR / "os_icone"
+LOCAL_CFG = DIR / "config.local.json"
+HUD_STATE = DIR / "hud_state.json"
+LOG = DIR / "kestra_os.log"
+PORT = 47840
+TITLE = "Kestra OS"
+
+sys.path.insert(0, str(DIR))
+import kestra_app_catalogo as catalogo  # noqa: E402
+import kestra_finestre as fin  # noqa: E402
+from kestra_gesti import Gestures  # noqa: E402
+
+DEFAULTS = {
+    "os_gesti": True,          # mani dalla webcam
+    "os_volto": True,          # riconoscimento del volto
+    "os_solo_capo": True,      # i gesti valgono solo se la webcam vede il Capo (dopo la registrazione del volto)
+    "os_taskbar": True,        # False = modalità totale: niente barra delle applicazioni di Windows
+    "os_blocca_assente": False,  # blocca il PC se il Capo va via e davanti c'è un altro volto
+    "os_camera": 0,
+}
+
+
+def log(msg: str) -> None:
+    line = time.strftime("%H:%M:%S ") + str(msg)
+    print(line, flush=True)
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def load_cfg() -> dict:
+    for p in (LOCAL_CFG, DIR / "config.json"):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if d:
+                return {**DEFAULTS, **d}
+        except Exception:
+            pass
+    return dict(DEFAULTS)
+
+
+def save_cfg(patch: dict) -> dict:
+    data = {}
+    try:
+        data = json.loads(LOCAL_CFG.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    data.update({k: v for k, v in patch.items() if k in DEFAULTS})
+    LOCAL_CFG.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    return {**DEFAULTS, **data}
+
+
+def server_base(cfg: dict) -> str:
+    base = str(cfg.get("server_url", "")).strip().rstrip("/")
+    if base and not base.startswith(("http://", "https://")):
+        base = "https://" + base
+    return base
+
+
+def ssl_ctx():
+    try:
+        import certifi
+        import ssl
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return None
+
+
+def pc_id() -> str:
+    return f"desktop-{socket.gethostname().lower()}"[:60]
+
+
+# ── server locale: pagina, sfera, icone, ponte verso il server di Kestra ──
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _file(self, root: Path, rel: str) -> bool:
+        p = (root / rel).resolve()
+        if root.resolve() not in p.parents or not p.is_file():
+            return False
+        ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        if p.suffix == ".js":
+            ctype = "text/javascript; charset=utf-8"
+        self._send(200, p.read_bytes(), ctype)
+        return True
+
+    def _proxy(self, method: str) -> None:
+        cfg = load_cfg()
+        base, token = server_base(cfg), str(cfg.get("server_token", "")).strip()
+        if not base or not token:
+            return self._send(503, b'{"error":"Kestra Desktop non configurato"}', "application/json")
+        n = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(n) if n else None
+        req = urllib.request.Request(base + self.path, data=data, method=method, headers={
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60, context=ssl_ctx()) as r:
+                self._send(r.status, r.read(), r.headers.get("Content-Type", "application/json"))
+        except urllib.error.HTTPError as e:
+            self._send(e.code, e.read(), "application/json")
+        except Exception as e:
+            self._send(502, json.dumps({"error": str(e)}).encode(), "application/json")
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in ("/", "/os.html"):
+            path = "/os/os.html"
+        if path.startswith("/api/"):
+            return self._proxy("GET")
+        if path.startswith("/os/") and self._file(OS_DIR, path[4:]):
+            return
+        if path.startswith("/icons/") and self._file(ICON_DIR, path[7:]):
+            return
+        if path.startswith("/web/"):
+            if WEB_DIR.exists() and self._file(WEB_DIR, path[5:]):
+                return
+            base = server_base(load_cfg())  # cartella web/ assente: la sfera arriva dal server
+            if base:
+                try:
+                    with urllib.request.urlopen(base + path[4:], timeout=15, context=ssl_ctx()) as r:
+                        return self._send(200, r.read(), r.headers.get("Content-Type", "text/javascript"))
+                except Exception:
+                    pass
+        self._send(404, b"non trovato")
+
+    def do_POST(self):
+        if self.path.startswith("/api/"):
+            return self._proxy("POST")
+        self._send(404, b"non trovato")
+
+
+# ── tasti finti (per "mano aperta = Kestra ascolta": preme il tasto della sessione di lavoro) ──
+VK = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "space": 0x20, "end": 0x23, "fine": 0x23}
+
+
+def press_combo(combo: str) -> None:
+    if os.name != "nt":
+        return
+    import ctypes
+    keys = []
+    for k in str(combo or "").lower().split("+"):
+        k = k.strip()
+        keys.append(VK.get(k, ord(k.upper()) if len(k) == 1 else 0))
+    keys = [k for k in keys if k]
+    for k in keys:
+        ctypes.windll.user32.keybd_event(k, 0, 0, 0)
+    for k in reversed(keys):
+        ctypes.windll.user32.keybd_event(k, 0, 2, 0)
+
+
+class Shell:
+    """Stato di Kestra OS e metodi chiamati dalla pagina (window.pywebview.api.*)."""
+
+    def __init__(self):
+        self._cfg = load_cfg()
+        self._win = None
+        self._hwnd = 0
+        self._apps_cache = None
+        self._vision = None
+        self._gestures = Gestures()
+        self._grab = None          # {"hwnd", "rect", "p0"} finestra presa con il pizzico
+        self._zoom = None          # {"hwnd", "rect"}
+        self._face = {"faces": 0, "owner": False, "score": 0, "enrolled": False}
+        self._owner_seen = 0.0
+        self._last_push = 0.0
+        self._closing = False
+        self._apps_lock = threading.Lock()
+
+    # ── chiamate dalla pagina ──
+    def info(self):
+        return {"pc": socket.gethostname(), "server": bool(server_base(self._cfg)), "cfg": {k: self._cfg.get(k) for k in DEFAULTS},
+                "vision": self._vision.status if self._vision else "spenta", "face": self._face}
+
+    def apps(self, refresh=False):
+        with self._apps_lock:  # la pagina e l'avvio possono chiederle insieme: PowerShell una volta sola
+            return self._apps_locked(refresh)
+
+    def _apps_locked(self, refresh):
+        if self._apps_cache is None or refresh:
+            try:
+                raw = catalogo.installed_apps()
+                if raw:
+                    raw.append({"name": "Kestra app", "id": "kestra:web"})  # la web app di Kestra nel browser
+                self._icons(raw)
+                self._apps_cache = catalogo.group(raw, catalogo.load_overrides())
+            except Exception as e:
+                log(f"Elenco app non riuscito: {e}")
+                self._apps_cache = []
+        return self._apps_cache
+
+    def launch(self, app_id):
+        try:
+            if str(app_id).startswith("kestra:"):
+                import webbrowser
+                webbrowser.open(server_base(self._cfg) + "/")
+            else:
+                catalogo.launch(app_id)
+            return True
+        except Exception as e:
+            log(f"Apertura non riuscita {app_id}: {e}")
+            return False
+
+    def move_app(self, key, folder):
+        catalogo.save_override(key, folder)
+        with self._apps_lock:
+            if self._apps_cache:  # si rifanno le cartelle senza rileggere le app (niente PowerShell)
+                flat = [a for f in self._apps_cache for a in f["apps"]]
+                self._apps_cache = catalogo.group(flat, catalogo.load_overrides())
+        return self.apps()
+
+    def windows(self):
+        return [{"id": int(h), "title": t[:80]} for h, t in fin.app_windows(self._mine())][:14]
+
+    def focus_window(self, hwnd):
+        fin.focus(int(hwnd))
+
+    def state(self):
+        try:
+            d = json.loads(HUD_STATE.read_text(encoding="utf-8"))
+            if time.time() - float(d.get("at", 0)) < 90:
+                return str(d.get("s", "WAITING")).upper()
+        except Exception:
+            pass
+        return "WAITING"
+
+    def stats(self):
+        out = {}
+        try:
+            import psutil
+            out["cpu"] = round(psutil.cpu_percent(interval=None))
+            out["ram"] = round(psutil.virtual_memory().percent)
+            b = psutil.sensors_battery()
+            if b:
+                out["bat"], out["plug"] = round(b.percent), bool(b.power_plugged)
+        except Exception:
+            pass
+        return out
+
+    def ask(self, text):
+        """Domanda scritta dalla barra del desktop: va a Kestra come dal PC (risposta anche nell'HUD)."""
+        cfg = self._cfg
+        base, token = server_base(cfg), str(cfg.get("server_token", "")).strip()
+        if not base or not token:
+            return {"reply": "Kestra Desktop non è collegato al server: apri Kestra Desktop e metti indirizzo e token."}
+        body = json.dumps({"text": str(text)[:2000], "session": "main", "source": "text", "deviceKind": "pc",
+                           "clientId": "desktop-os", "deviceId": pc_id()}).encode()
+        req = urllib.request.Request(base + "/api/chat", data=body, method="POST", headers={
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60, context=ssl_ctx()) as r:
+                d = json.loads(r.read().decode("utf-8"))
+            return {"reply": d.get("reply") or d.get("text") or "", "visual": d.get("visual")}
+        except Exception as e:
+            return {"reply": f"Non riesco a raggiungere Kestra: {e}"}
+
+    def set_cfg(self, patch):
+        self._cfg = {**self._cfg, **save_cfg(patch or {})}
+        fin.taskbar(bool(self._cfg.get("os_taskbar", True)))
+        self._layout()
+        want = self._cfg.get("os_gesti") or self._cfg.get("os_volto")
+        if want and not (self._vision and self._vision.is_alive()):
+            self._start_vision()
+        elif not want and self._vision:
+            self._vision.stop()
+            self._vision = None
+        return self.info()
+
+    def enroll_face(self):
+        if not self._vision or not self._vision.is_alive():
+            self._start_vision()
+        if not self._vision:
+            return False
+        self._vision.enroll(5)
+        return True
+
+    def show_desktop(self):
+        fin.show_desktop_mode(self._mine())
+
+    def quit_os(self):
+        self._closing = True
+        self.restore()
+        try:
+            self._win.destroy()
+        except Exception:
+            pass
+        os._exit(0)
+
+    # ── interno ──
+    def _mine(self):
+        return {self._hwnd} if self._hwnd else set()
+
+    def _icons(self, raw):
+        """Icone vere dei programmi classici (dai collegamenti del menu Start), una volta sola, in os_icone/."""
+        if os.name != "nt":
+            return
+        import hashlib
+        ICON_DIR.mkdir(exist_ok=True)
+        links = {a["name"].lower(): a["path"] for a in catalogo._start_menu_links()}
+        todo = []
+        for a in raw:
+            p = links.get(a["name"].lower()) or (a.get("path") or "")
+            if not p:
+                continue
+            h = hashlib.md5(p.encode("utf-8", "ignore")).hexdigest()[:16] + ".png"
+            a["icon"] = "/icons/" + h
+            if not (ICON_DIR / h).exists():
+                todo.append((p, str(ICON_DIR / h)))
+        if not todo:
+            return
+        lst = DIR / "os_icone" / "_lista.txt"
+        lst.write_text("\n".join(f"{p}|{o}" for p, o in todo), encoding="utf-8")
+        ps = ("Add-Type -AssemblyName System.Drawing; Get-Content -Encoding UTF8 '" + str(lst) + "' | ForEach-Object { "
+              "$p,$o = $_ -split '\\|',2; try { $i=[System.Drawing.Icon]::ExtractAssociatedIcon($p); "
+              "$i.ToBitmap().Save($o,[System.Drawing.Imaging.ImageFormat]::Png) } catch {} }")
+        import subprocess
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], timeout=90,
+                           capture_output=True, creationflags=0x08000000)
+        except Exception as e:
+            log(f"Icone non estratte: {e}")
+        for a in raw:
+            if a.get("icon") and not (ICON_DIR / a["icon"][7:]).exists():
+                a.pop("icon")
+
+    def _layout(self):
+        """Tutto lo schermo; se la barra delle applicazioni c'è, Kestra si ferma sopra di lei."""
+        if not self._hwnd or os.name != "nt":
+            return
+        import ctypes
+        from ctypes import wintypes
+        sw, sh = fin.screen()
+        x, y, w, h = 0, 0, sw, sh
+        if self._cfg.get("os_taskbar", True):
+            r = wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):
+                x, y, w, h = r.left, r.top, r.right - r.left, r.bottom - r.top
+        ctypes.windll.user32.SetWindowPos(self._hwnd, 0, x, y, w, h, 0x4 | 0x10)
+
+    def _keeper(self):
+        last_win = 0.0
+        while not self._closing:
+            try:
+                fin.keep_bottom(self._hwnd)
+                if time.time() - last_win > 3:  # finestre aperte per la colonna di destra
+                    last_win = time.time()
+                    self._js("KOS.windows", self.windows())
+                    self._js("KOS.state", self.state())
+                self._face_rules()
+            except Exception:
+                pass
+            time.sleep(0.25)
+
+    def _js(self, fn: str, data) -> None:
+        if self._win is None:
+            return
+        try:
+            self._win.evaluate_js(f"window.{fn.split('.')[0]}&&{fn}({json.dumps(data)})")
+        except Exception:
+            pass
+
+    def _start_vision(self):
+        try:
+            import kestra_visione
+        except Exception as e:
+            log(f"Visione non disponibile: {e}")
+            return
+        miss = kestra_visione.missing_dependencies()
+        if miss:
+            log(f"Webcam spenta: mancano {miss} (avvia Installa_Kestra_OS.bat).")
+            self._js("KOS.toast", f"Per mani e volto manca {', '.join(miss)}: avvia Installa_Kestra_OS.bat")
+            return
+        self._vision = kestra_visione.Vision(self._on_hands, self._on_face, log=log, camera=int(self._cfg.get("os_camera") or 0))
+        self._vision.start()
+
+    # ── volto ──
+    def _on_face(self, info):
+        was = self._face.get("owner")
+        self._face = info
+        if info.get("owner"):
+            if not was and time.time() - self._owner_seen > 600:
+                self._js("KOS.toast", "Ciao Capo, ti vedo.")
+            self._owner_seen = time.time()
+        if info.get("enrolled_now"):
+            self._js("KOS.toast", "Volto registrato: ora ti riconosco.")
+        self._js("KOS.face", info)
+
+    def _face_rules(self):
+        f = self._face
+        if not self._cfg.get("os_blocca_assente") or not f.get("enrolled"):
+            return
+        away = time.time() - self._owner_seen
+        if f.get("faces") and not f.get("owner") and away > 60:
+            log("Volto sconosciuto e Capo assente da più di un minuto: blocco il PC.")
+            self._owner_seen = time.time()  # non blocca di nuovo subito dopo lo sblocco
+            fin.lock_pc()
+
+    def _gestures_allowed(self) -> bool:
+        if not self._cfg.get("os_gesti", True):
+            return False
+        if self._cfg.get("os_solo_capo", True) and self._face.get("enrolled"):
+            return time.time() - self._owner_seen < 15
+        return True
+
+    # ── mani ──
+    def _on_hands(self, hands):
+        if not self._gestures_allowed():
+            hands = []
+        events = self._gestures.feed(hands)
+        sw, sh = fin.screen()
+        for e in events:
+            t = e["type"]
+            px, py = int(e.get("x", 0) * sw), int(e.get("y", 0) * sh)
+            if t == "cursor":
+                if time.time() - self._last_push > 0.04:
+                    self._last_push = time.time()
+                    self._js("KOS.hand", {"x": e["x"], "y": e["y"], "pinch": e["pinch"], "shape": e["shape"],
+                                          "grab": bool(self._grab or self._zoom)})
+            elif t == "pinch_start":
+                h = fin.window_at(px, py, self._mine())
+                if h:
+                    self._grab = {"hwnd": h, "rect": fin.rect(h), "p0": (px, py)}
+                else:
+                    self._js("KOS.pinch", {"phase": "start", "x": e["x"], "y": e["y"]})
+            elif t == "pinch_move":
+                if self._grab:
+                    x, y, w, h = self._grab["rect"]
+                    fin.move(self._grab["hwnd"], x + px - self._grab["p0"][0], y + py - self._grab["p0"][1], w, h)
+                else:
+                    self._js("KOS.pinch", {"phase": "move", "x": e["x"], "y": e["y"]})
+            elif t == "pinch_end":
+                if not self._grab:
+                    self._js("KOS.pinch", {"phase": "end"})
+                self._grab = None
+            elif t == "double_pinch":
+                self._grab = None
+                fin.toggle_max(fin.window_at(px, py, self._mine()))
+            elif t == "zoom_start":
+                self._grab = None
+                h = fin.window_at(px, py, self._mine())
+                self._zoom = {"hwnd": h, "rect": fin.rect(h)} if h else {"hwnd": 0}
+            elif t == "zoom" and self._zoom:
+                s = max(0.3, min(3.5, e["scale"]))
+                if self._zoom["hwnd"]:
+                    x, y, w, h = self._zoom["rect"]
+                    cx, cy = x + w / 2, y + h / 2
+                    nw, nh = min(sw, w * s), min(sh, h * s)
+                    fin.move(self._zoom["hwnd"], cx - nw / 2, cy - nh / 2, nw, nh)
+                else:
+                    self._js("KOS.zoom", s)  # sul desktop di Kestra: zoom della sfera
+            elif t == "zoom_end":
+                self._zoom = None
+            elif t == "fist":
+                h = fin.window_at(px, py, self._mine())
+                if h:
+                    fin.minimize(h)
+                    self._js("KOS.toast", "Finestra ridotta")
+            elif t == "palm":
+                press_combo(self._cfg.get("session_hotkey") or "ctrl+alt+k")
+                self._js("KOS.toast", "Mano aperta: Kestra ti ascolta")
+            elif t == "swipe":
+                fin.cycle(1 if e["dir"] == "right" else -1, self._mine())
+
+    # ── avvio e uscita ──
+    def restore(self):
+        fin.desktop_icons(True)
+        fin.taskbar(True)
+        if self._vision:
+            self._vision.stop()
+
+    def on_shown(self):
+        try:
+            self._hwnd = int(self._win.native.Handle.ToInt64())
+        except Exception:
+            import ctypes
+            self._hwnd = ctypes.windll.user32.FindWindowW(None, TITLE) if os.name == "nt" else 0
+        fin.as_desktop_window(self._hwnd)
+        fin.desktop_icons(False)
+        fin.taskbar(bool(self._cfg.get("os_taskbar", True)))
+        self._layout()
+        threading.Thread(target=self._keeper, daemon=True).start()
+        threading.Thread(target=self.apps, daemon=True).start()
+        if self._cfg.get("os_gesti") or self._cfg.get("os_volto"):
+            self._start_vision()
+        try:
+            import keyboard  # facoltativo: uscita di sicurezza da qualsiasi finestra
+            keyboard.add_hotkey("ctrl+alt+end", self.quit_os)
+        except Exception:
+            pass
+
+
+def main() -> None:
+    if "--ripristina" in sys.argv:  # Disinstalla_Kestra_OS.bat: rimette icone e barra di Windows
+        fin.desktop_icons(True)
+        fin.taskbar(True)
+        return
+    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        lock.bind(("127.0.0.1", PORT))
+    except OSError:
+        print("Kestra OS è già acceso su questo PC.")
+        return
+    lock.close()
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    if "--server" in sys.argv:  # solo la pagina, per provarla nel browser
+        print(f"http://127.0.0.1:{PORT}/")
+        server.serve_forever()
+        return
+    fin.dpi_aware()
+    try:
+        import webview
+    except Exception:
+        log("Manca pywebview: avvia Installa_Kestra_OS.bat.")
+        sys.exit(2)
+    shell = Shell()
+    import atexit
+    atexit.register(shell.restore)
+    shell._win = webview.create_window(TITLE, f"http://127.0.0.1:{PORT}/", js_api=shell, frameless=True,
+                                      easy_drag=False, resizable=False, x=0, y=0, width=1280, height=720,
+                                      background_color="#05020a")
+    shell._win.events.shown += shell.on_shown
+    shell._win.events.closed += shell.restore
+    log("Kestra OS acceso.")
+    webview.start(private_mode=False)
+    shell.restore()
+
+
+if __name__ == "__main__":
+    main()

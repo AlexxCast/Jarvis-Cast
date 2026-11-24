@@ -66,3 +66,11 @@ Come sceglie Kestra il PC:
 - altrimenti va al PC acceso che hai toccato per ultimo (tastiera o mouse).
 
 Finestrelle e musica dell'HUD compaiono solo sul PC scelto. Per dare un nome tuo al PC metti in `config.local.json` per esempio `"pc_name": "portatile camera"`.
+
+## Kestra OS: Kestra al posto del desktop di Windows
+Avvia una volta **`Installa_Kestra_OS.bat`**: installa i componenti, accende Kestra OS e lo fa partire con Windows.
+- Al posto del desktop c'è Kestra: la sfera al centro, le app raggruppate da sole in cartelle a sinistra, le finestre aperte a destra. Scrivi in qualsiasi punto per cercare un'app o chiedere a Kestra.
+- Trascina un'app su un'altra cartella per spostarla: la scelta resta.
+- Con la webcam: indice = puntatore, pizzico = prendi e sposta la finestra, due pizzichi = tutto schermo, due mani = ingrandisci/rimpicciolisci, mano aperta ferma = Kestra ascolta, pugno = riduci, mano che scorre = cambia finestra.
+- Impostazioni (ingranaggio): registra il tuo volto (resta solo su questo PC), gesti solo quando vede te, blocco del PC se vai via, modalità totale (senza barra delle applicazioni).
+- Windows resta sotto: programmi, file e driver non cambiano. Uscita di sicurezza **Ctrl+Alt+Fine**; per toglierlo del tutto **`Disinstalla_Kestra_OS.bat`**.

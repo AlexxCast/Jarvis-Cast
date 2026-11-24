@@ -20,3 +20,9 @@ desktop/hud.log
 desktop/jarvis_bg.version
 desktop/hud_state.json
 desktop/hud_state.tmp
+# Kestra OS: volto del Capo (solo su questo PC), modelli scaricati, icone, scelte e log locali
+desktop/kestra_os_volto.json
+desktop/kestra_os_cartelle.json
+desktop/modelli_os/
+desktop/os_icone/
+desktop/kestra_os.log

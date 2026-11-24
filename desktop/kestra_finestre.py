@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Finestre di Windows per Kestra OS: trovarle, spostarle, ingrandirle, e tenere Kestra come desktop.
+
+Perché "desktop" e non "sostituto di Windows" (24/11/2026): Kestra OS gira SOPRA Windows. Il kernel, i driver e
+le app restano quelli di Windows; Kestra prende il posto del desktop (lo sfondo con le icone):
+- la finestra di Kestra copre tutto lo schermo ma resta SEMPRE sotto le altre finestre (come il desktop vero):
+  un controllo ogni 250 ms la rimette subito sopra il desktop di Explorer senza rubare il fuoco (SWP_NOACTIVATE);
+- le icone del desktop di Explorer si nascondono (e tornano quando Kestra OS si chiude);
+- la barra delle applicazioni resta, a meno di attivare "modalità totale" (config os_taskbar=false);
+- Win+D (mostra desktop) riduce tutto: Kestra OS si rimette subito in vista.
+Non si tocca la chiave di registro Winlogon\\Shell: se Kestra si chiudesse male il PC resterebbe senza desktop.
+"""
+
+import ctypes
+import os
+
+IS_WIN = os.name == "nt"
+if IS_WIN:
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.FindWindowExW.restype = wintypes.HWND
+    user32.GetForegroundWindow.restype = wintypes.HWND
+
+HWND_BOTTOM = 1
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW = 0x1, 0x2, 0x10, 0x4, 0x40
+SW_HIDE, SW_SHOW, SW_MINIMIZE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE = 0, 5, 6, 3, 9, 4
+GA_ROOT = 2
+SKIP_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "SHELLDLL_DefView",
+                "Windows.UI.Core.CoreWindow", "NotifyIconOverflowWindow", "TaskListThumbnailWnd"}
+
+
+def screen() -> tuple:
+    """(larghezza, altezza) dello schermo principale in pixel fisici."""
+    if not IS_WIN:
+        return 1920, 1080
+    return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+
+
+def dpi_aware() -> None:
+    if not IS_WIN:
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def class_name(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buf, 256)
+    return buf.value
+
+
+def title(hwnd) -> str:
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def rect(hwnd) -> tuple:
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+
+def window_at(x: int, y: int, exclude=()) -> int:
+    """La finestra vera (non il desktop, non la barra, non Kestra) sotto il punto dello schermo."""
+    if not IS_WIN:
+        return 0
+    h = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    h = user32.GetAncestor(h, GA_ROOT) if h else 0
+    if not h or h in exclude or class_name(h) in SKIP_CLASSES:
+        return 0
+    return h
+
+
+def is_max(hwnd) -> bool:
+    return bool(user32.IsZoomed(hwnd))
+
+
+def move(hwnd, x, y, w=None, h=None) -> None:
+    if not hwnd:
+        return
+    if is_max(hwnd):  # una finestra a tutto schermo prima torna normale, se no non si sposta
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    if w is None or h is None:
+        _, _, w, h = rect(hwnd)
+    user32.SetWindowPos(hwnd, 0, int(x), int(y), max(160, int(w)), max(100, int(h)), SWP_NOZORDER | SWP_NOACTIVATE)
+
+
+def toggle_max(hwnd) -> None:
+    if hwnd:
+        user32.ShowWindow(hwnd, SW_RESTORE if is_max(hwnd) else SW_MAXIMIZE)
+
+
+def minimize(hwnd) -> None:
+    if hwnd:
+        user32.ShowWindow(hwnd, SW_MINIMIZE)
+
+
+def focus(hwnd) -> None:
+    if not hwnd:
+        return
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    # Windows dà il primo piano solo a chi ha appena premuto un tasto: un Alt finto sblocca SetForegroundWindow.
+    user32.keybd_event(0x12, 0, 0, 0)
+    user32.keybd_event(0x12, 0, 2, 0)
+    user32.SetForegroundWindow(hwnd)
+
+
+def app_windows(exclude=()) -> list:
+    """Finestre come nell'Alt+Tab: visibili, con titolo, non strumenti, non Kestra OS. [(hwnd, titolo)]"""
+    if not IS_WIN:
+        return []
+    out = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(h, _):
+        if user32.IsWindowVisible(h) and h not in exclude and user32.GetWindowTextLengthW(h) > 0:
+            ex = user32.GetWindowLongW(h, -20)
+            if not ex & 0x80 and class_name(h) not in SKIP_CLASSES:  # WS_EX_TOOLWINDOW
+                out.append((h, title(h)))
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    return out
+
+
+def cycle(direction: int, exclude=()) -> None:
+    wins = [h for h, _ in app_windows(exclude)]
+    if len(wins) < 2:
+        if wins:
+            focus(wins[0])
+        return
+    # EnumWindows va dall'alto in basso: la successiva è la seconda, la precedente l'ultima
+    focus(wins[1] if direction > 0 else wins[-1])
+
+
+def show_desktop_mode(exclude=()) -> None:
+    """Riduce tutte le finestre (come Win+D) lasciando Kestra OS."""
+    for h, _ in app_windows(exclude):
+        user32.ShowWindow(h, 7)  # SW_SHOWMINNOACTIVE
+
+
+# ── Kestra come desktop ──
+def keep_bottom(hwnd) -> None:
+    """Kestra subito sopra il desktop di Explorer e sotto tutte le altre finestre.
+
+    HWND_BOTTOM da solo non va: metterebbe Kestra SOTTO Progman (il desktop vero), quindi invisibile.
+    Si cerca la prima finestra sopra Progman e i WorkerW (lo sfondo) e ci si mette appena sotto di lei."""
+    if not hwnd:
+        return
+    if user32.IsIconic(hwnd):  # Win+D o "riduci tutto": il desktop non sparisce
+        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+    GW_HWNDPREV = 3
+    user32.GetWindow.restype = wintypes.HWND
+    prog = user32.FindWindowW("Progman", None)
+    above = user32.GetWindow(prog, GW_HWNDPREV) if prog else 0
+    while above and above != hwnd and class_name(above) in ("WorkerW", "Progman"):
+        above = user32.GetWindow(above, GW_HWNDPREV)
+    if above == hwnd:
+        return  # già al posto giusto
+    after = above if above else HWND_BOTTOM
+    user32.SetWindowPos(hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+
+def as_desktop_window(hwnd) -> None:
+    """Kestra OS non compare nella barra delle applicazioni né in Alt+Tab, come il desktop vero."""
+    if not (IS_WIN and hwnd):
+        return
+    ex = user32.GetWindowLongW(hwnd, -20)
+    user32.SetWindowLongW(hwnd, -20, (ex | 0x80) & ~0x40000)  # + WS_EX_TOOLWINDOW, - WS_EX_APPWINDOW
+
+
+def _icons_view():
+    prog = user32.FindWindowW("Progman", None)
+    view = user32.FindWindowExW(prog, 0, "SHELLDLL_DefView", None)
+    if not view:  # con lo sfondo a presentazione le icone stanno in un WorkerW
+        w = 0
+        while True:
+            w = user32.FindWindowExW(0, w, "WorkerW", None)
+            if not w:
+                break
+            view = user32.FindWindowExW(w, 0, "SHELLDLL_DefView", None)
+            if view:
+                break
+    return user32.FindWindowExW(view, 0, "SysListView32", None) if view else 0
+
+
+def desktop_icons(show: bool) -> None:
+    if IS_WIN:
+        lv = _icons_view()
+        if lv:
+            user32.ShowWindow(lv, SW_SHOW if show else SW_HIDE)
+
+
+def taskbar(show: bool) -> None:
+    if not IS_WIN:
+        return
+    for cls in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        h = user32.FindWindowW(cls, None)
+        if h:
+            user32.ShowWindow(h, SW_SHOW if show else SW_HIDE)
+
+
+def lock_pc() -> None:
+    if IS_WIN:
+        user32.LockWorkStation()
