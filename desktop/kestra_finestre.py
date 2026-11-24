@@ -103,6 +103,12 @@ def toggle_max(hwnd) -> None:
         user32.ShowWindow(hwnd, SW_RESTORE if is_max(hwnd) else SW_MAXIMIZE)
 
 
+def set_cursor(x: int, y: int) -> None:
+    """Il cursore vero di Windows segue la mano: così cerchio della mano e freccia del mouse coincidono."""
+    if IS_WIN:
+        user32.SetCursorPos(int(x), int(y))
+
+
 def click(x: int, y: int, double: bool = False) -> None:
     """Clic vero del mouse nel punto dello schermo (la mano fa da mouse)."""
     if not IS_WIN:

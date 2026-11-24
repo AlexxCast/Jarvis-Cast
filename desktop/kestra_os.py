@@ -198,6 +198,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"non trovato")
 
 
+APP_INJECT = (b'<link rel="stylesheet" href="/os/calma.css">'
+              b"<script>window.KESTRA_CALM=true;document.documentElement.classList.add('kx-calm');"
+              b"addEventListener('message',function(e){var d=e.data;if(e.source!==parent||!d||d.kestraOS!=='status')return;"
+              b"if(window.jarvisStatus)window.jarvisStatus(String(d.status||'WAITING'))});</script>")
+
+
 class AppHandler(Handler):
     """La web app di Kestra, intera, servita in locale e messa al centro del desktop.
 
@@ -234,13 +240,17 @@ class AppHandler(Handler):
             return self._proxy("GET")
         if path in ("/", "/index.html"):
             path = "/index.html"
+        if path == "/os/calma.css" and self._file(OS_DIR, "calma.css"):
+            return
         body, ctype = self._static(path)
         if body is None:
             return self._send(404, b"non trovato")
         if path == "/index.html":
             # l'app parte già "collegata": il segnaposto basta, il token vero lo mette _proxy
+            # + meno luci in movimento (calma.css) e la sfera segue la voce del PC: Kestra OS manda lo stato
+            # dell'ascolto (ascolta, pensa, parla) con postMessage e qui diventa window.jarvisStatus dell'app.
             inject = (b"<script>try{if(!localStorage.getItem('jarvis_token'))localStorage.setItem('jarvis_token','"
-                      + APP_TOKEN.encode() + b"')}catch(e){}</script>")
+                      + APP_TOKEN.encode() + b"')}catch(e){}</script>" + APP_INJECT)
             body = body.replace(b"<head>", b"<head>" + inject, 1)
         self._send(200, body, ctype)
 
@@ -438,14 +448,19 @@ class Shell:
         ctypes.windll.user32.SetWindowPos(self._hwnd, 0, x, y, w, h, 0x4 | 0x10)
 
     def _keeper(self):
-        last_win = 0.0
+        last_win, last_state = 0.0, None
         while not self._closing:
             try:
                 fin.keep_bottom(self._hwnd)
+                # stato della voce (ascolta, pensa, parla) subito, non ogni 3 s: la sfera si accende appena parli
+                st = self.state()
+                if st != last_state:
+                    last_state = st
+                    self._js("KOS.state", st)
                 if time.time() - last_win > 3:  # finestre aperte per la colonna di destra
                     last_win = time.time()
                     self._js("KOS.windows", self.windows())
-                    self._js("KOS.state", self.state())
+                    self._js("KOS.state", st)  # anche dopo un ricaricamento della pagina
                 self._face_rules()
             except Exception:
                 pass
@@ -553,6 +568,8 @@ class Shell:
             t = e["type"]
             px, py = int(e.get("x", 0) * sw), int(e.get("y", 0) * sh)
             if t == "cursor":
+                # la freccia del mouse va dove è la mano (prima restava ferma e il clic sembrava altrove)
+                fin.set_cursor(px, py)
                 if time.time() - self._last_push > 0.04:
                     self._last_push = time.time()
                     self._js("KOS.hand", {"x": e["x"], "y": e["y"], "pinch": e["pinch"], "shape": e["shape"],
