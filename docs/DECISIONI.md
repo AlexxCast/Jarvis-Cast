@@ -982,3 +982,15 @@ Alessio: "la grafica mi piace ma la vedo statica, la voglio più viva, organica,
 - **Sfera (`web/orb.js`):** la rete respira tutta (non solo il nucleo) e ondeggia come una membrana (campo morbido che scorre nel tempo + leggera torsione); le piste seguono i loro nodi. Gli impulsi hanno una coda a cometa. Nei raggi scorre energia (verso fuori quando pensa/parla, verso il nucleo quando ascolta). Sinapsi: archi brevi tra nodi vicini con un lampo che corre, poche a riposo, fitte quando pensa. Ogni nodo pulsa col suo ritmo. Pulviscolo che fluttua attorno alla rete. Parla: voce finta con sillabe e pause (o il volume vero con `orb.setLevel(0..1)`, se un giorno l'app lo passa) che fa vibrare la rete e manda onde dal nucleo. Ascolta: onde che entrano verso il nucleo. Pensa: tre scintille in orbita attorno al nucleo. Le onde usano il colore dell'umore (come i raggi), mai lo sfondo. `prefers-reduced-motion` rallenta tutto.
 - **Finestra sopra le app / nucleo HUD (`web/overlay.js`):** celle curve che respirano a onda dal centro verso fuori e si deformano appena (le caselle seguono), rotazione a scatti invariata con una piccola deriva, scintille con coda negli spazi tra gli anelli, onde voce/ascolto, orbite quando pensa, simbolo che si illumina con la voce.
 - **Logo nativo del PC (`desktop/kestra_hud.py`, classe `Orb`):** stessi comportamenti in Tk (sfumature fatte mescolando verso il disco scuro, `_shade`). Va riscaricato sul PC come le altre modifiche a `desktop/`.
+- **Tutta l'app (`web/style.css` blocco "GRAFICA VIVA", `web/app.js`)** — Alessio: "questa logica a tutta l'app". Lo stato di Kestra arriva al `body` (`data-k`). Effetti:
+  - Fondo: le macchie viola e verdi si spostano piano.
+  - Velo `#kx-aura` sopra tutto: quando ascolta i bordi verdi respirano; quando pensa un fascio scorre giù e i bordi diventano viola; quando parla una luce in basso vibra a sillabe.
+  - Schede e finestre: la barra neon respira (viola quando pensa) e una scintilla corre sul bordo alto.
+  - Cambiando scheda i riquadri entrano uno dopo l'altro.
+  - Testata: il trattino scorre.
+  - Pulsanti: il principale respira di luce e tutti cedono sotto il dito.
+  - Barra in basso: una luce corre sulla linea neon.
+  - Barre a segmenti: scorrono.
+  - Campo di testo: respira mentre ascolta.
+
+  `--kt` (impostato a ogni `render`) tiene le animazioni continue allo stesso punto del tempo, così il ridisegno non le fa scattare. `prefers-reduced-motion` spegne tutto.
