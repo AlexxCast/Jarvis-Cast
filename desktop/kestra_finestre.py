@@ -103,6 +103,16 @@ def toggle_max(hwnd) -> None:
         user32.ShowWindow(hwnd, SW_RESTORE if is_max(hwnd) else SW_MAXIMIZE)
 
 
+def click(x: int, y: int, double: bool = False) -> None:
+    """Clic vero del mouse nel punto dello schermo (la mano fa da mouse)."""
+    if not IS_WIN:
+        return
+    user32.SetCursorPos(int(x), int(y))
+    for _ in range(2 if double else 1):
+        user32.mouse_event(0x2, 0, 0, 0, 0)  # sinistro giù
+        user32.mouse_event(0x4, 0, 0, 0, 0)  # sinistro su
+
+
 def minimize(hwnd) -> None:
     if hwnd:
         user32.ShowWindow(hwnd, SW_MINIMIZE)
