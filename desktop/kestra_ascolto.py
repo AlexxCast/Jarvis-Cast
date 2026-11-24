@@ -124,6 +124,24 @@ def is_cancel(text: str) -> bool:
     ))
 
 
+# Interrompere Kestra mentre parla (Alessio, 25/11: "posso interrompere Kestra mentre sta parlando: se dico Kestra
+# fammi questo, subito deve aprire il mio comando anche se mi sta rispondendo"). Serve il nome, così la sua voce
+# dalle casse non la interrompe da sola. "Kestra basta / zitta / stop" la fa solo tacere.
+STOP_TALK = re.compile(r"(?:ok |okay |dai )?(?:basta|zitta|stop|fermati|silenzio|smettila|aspetta|taci|ferma)(?: un attimo| cosi| capo| grazie)*")
+
+
+def is_stop_talk(cmd: str) -> bool:
+    return bool(STOP_TALK.fullmatch(normalize(cmd or "")))
+
+
+def is_echo(heard: str, speaking: str) -> bool:
+    """La frase sentita è la voce di Kestra stessa dalle casse (quasi tutte le parole sono nella sua risposta)."""
+    h, s = normalize(heard).split(), set(normalize(speaking).split())
+    if not h or not s:
+        return False
+    return sum(1 for w in h if w in s) / len(h) >= 0.75
+
+
 # ------------------------------------------------------------------ sessione di lavoro
 
 # Sessione di lavoro (Alessio, 24/11): un tasto (o "Kestra, sessione di lavoro") e Kestra resta sempre in ascolto,
@@ -314,8 +332,13 @@ class Listener:
     """Thread che ascolta il microfono e parla con Kestra. send(text, followup) → risposta del server."""
 
     def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None,
-                 claim=None, release=None, local=None):
+                 claim=None, release=None, local=None, stop_speak=None):
         self.send, self.speak, self.log = send, speak, log
+        # stop_speak() zittisce subito la voce: con questo si può interrompere Kestra mentre parla ("Kestra, …").
+        self.stop_speak = stop_speak
+        self.barge_frames = queue.Queue(maxsize=2000)
+        self._barged = None
+        self._barge_stop = threading.Event()
         # local(text) → {"reply": ...} se il PC fa la cosa da solo ("apri Steam", "passa a WhatsApp"): subito,
         # senza chiedere il microfono al server e senza modello. None = va a Kestra come sempre.
         self.local = local
@@ -365,15 +388,81 @@ class Listener:
         self.state("LISTENING" if on else "WAITING")
 
     def _say(self, msg):
+        self._drain_barge()
+        self._barged = None
+        self._barge_stop.clear()
+        mon = None
+        if self.stop_speak:
+            mon = threading.Thread(target=self._barge_loop, args=(msg,), daemon=True)
         self.speaking = True
         self.state("SPEAKING")
+        if mon:
+            mon.start()
         try:
             self.speak(msg)
         except Exception:
             self._beep()
         finally:
+            self._barge_stop.set()
+            if mon:
+                mon.join(1.0)
             self._drain()
             self.speaking = False
+        barged, self._barged = self._barged, None
+        if barged:
+            self._after_barge(barged)
+
+    def _drain_barge(self):
+        while True:
+            try:
+                self.barge_frames.get_nowait()
+            except queue.Empty:
+                return
+
+    def _barge_loop(self, speaking_text):
+        """Mentre Kestra parla ascolta lo stesso: se sente "Kestra …" (non la sua voce) la zittisce subito."""
+        seg = Segmenter(max_s=6.0)
+        while not self._barge_stop.is_set():
+            try:
+                frame = self.barge_frames.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            audio = seg.push(frame)
+            if audio is None:
+                continue
+            try:
+                text = self.transcriber(audio)
+            except Exception:
+                continue
+            if not text or self._barge_stop.is_set():
+                continue
+            cmd = wake_command(text)
+            in_session_stop = self.session and is_stop_talk(normalize(text))
+            if (cmd is None and not in_session_stop) or is_echo(text, speaking_text):
+                continue
+            self._barged = text
+            self.log(f"Interrotta: {text}")
+            try:
+                self.stop_speak()
+            except Exception:
+                pass
+            return
+
+    def _after_barge(self, text):
+        """Dopo l'interruzione: "Kestra basta" → silenzio e ascolto; "Kestra, fammi questo" → si fa subito."""
+        cmd = wake_command(text)
+        cmd = normalize(text) if cmd is None else cmd
+        if not cmd or is_stop_talk(cmd):
+            # solo il nome o "basta": tace e ascolta la frase dopo, senza il solito "Dimmi, Capo"
+            if not self.session:
+                self.awaiting = True
+                self.follow_until = time.time() + FOLLOW_S
+            self.state("LISTENING")
+            return
+        if self.session:
+            self._handle_session(None, text=cmd)
+        else:
+            self.handle(None, text=text)
 
     def _do_local(self, cmd, claim=True, session=False, woke=True) -> bool:
         """Comando del desktop fatto subito sul PC. Il microfono si prende sul server in sottofondo,
@@ -454,7 +543,13 @@ class Listener:
 
     def _on_audio(self, frame):
         if self.speaking:
-            return  # non ascoltare la propria voce
+            # La sua voce non va nell'ascolto normale; con l'interruzione attiva la si ascolta a parte, solo per "Kestra …".
+            if self.stop_speak:
+                try:
+                    self.barge_frames.put_nowait(frame)
+                except queue.Full:
+                    pass
+            return
         try:
             self.frames.put_nowait(frame)
         except queue.Full:
@@ -511,18 +606,19 @@ class Listener:
             except queue.Empty:
                 return
 
-    def handle(self, audio, started=None):
+    def handle(self, audio, started=None, text=None):
         started = time.time() if started is None else started
         if self.session:
-            return self._handle_session(audio)
+            return self._handle_session(audio, text=text)
         in_follow = started < self.follow_until
         if in_follow:
             self.state("THINKING")  # ha sentito la domanda: la sta capendo
-        try:
-            text = self.transcriber(audio)
-        except Exception as e:
-            self.log(f"Trascrizione non riuscita: {e}")
-            text = ""
+        if text is None:
+            try:
+                text = self.transcriber(audio)
+            except Exception as e:
+                self.log(f"Trascrizione non riuscita: {e}")
+                text = ""
         _debug_note(text)
         if not text:
             if in_follow:
@@ -613,14 +709,15 @@ class Listener:
         self.follow_until = time.time() + FOLLOW_S
         self.state("LISTENING")
 
-    def _handle_session(self, audio):
+    def _handle_session(self, audio, text=None):
         """In sessione ogni frase va a Kestra, senza il nome. Il server scarta quello che non è per lei (TV, altre persone)."""
         self.state("THINKING")
-        try:
-            text = self.transcriber(audio)
-        except Exception as e:
-            self.log(f"Trascrizione non riuscita: {e}")
-            text = ""
+        if text is None:
+            try:
+                text = self.transcriber(audio)
+            except Exception as e:
+                self.log(f"Trascrizione non riuscita: {e}")
+                text = ""
         _debug_note(text)
         cmd = wake_command(text)
         if cmd is None:
