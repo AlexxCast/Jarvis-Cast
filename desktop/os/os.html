@@ -10,6 +10,11 @@
   <link rel="stylesheet" href="/os/os.css">
 </head>
 <body data-k="idle">
+  <script>
+    // errori della pagina nel registro di Kestra OS (kestra_os.log)
+    window.onerror = (m, src, line) => { try { window.pywebview?.api?.log(`${m} @ ${src}:${line}`); } catch (e) {} };
+    window.addEventListener('unhandledrejection', (e) => { try { window.pywebview?.api?.log('promise: ' + (e.reason?.stack || e.reason)); } catch (x) {} });
+  </script>
   <header class="top" id="bar">
     <img class="brand-logo" src="/web/logo.png" alt="">
     <h1 class="brand-title">Kestra</h1>

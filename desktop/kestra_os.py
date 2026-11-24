@@ -59,7 +59,8 @@ DEFAULTS = {
 
 def log(msg: str) -> None:
     line = time.strftime("%H:%M:%S ") + str(msg)
-    print(line, flush=True)
+    if not getattr(sys.stdout, "_kestra_log", False):  # con pythonw stdout è già il registro: niente righe doppie
+        print(line, flush=True)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(line + "\n")
@@ -111,8 +112,10 @@ def pc_id() -> str:
 
 # ── server locale: pagina, sfera, icone, ponte verso il server di Kestra ──
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
+    def log_message(self, fmt, *a):
+        # la pagina e i suoi file (non le chiamate /api, troppe): serve a capire se WebView2 la sta caricando
+        if not str(getattr(self, "path", "")).startswith("/api/"):
+            log(f"pagina: {self.command} {self.path} -> {a[1] if len(a) > 1 else ''}")
 
     def _send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8") -> None:
         self.send_response(code)
@@ -215,6 +218,10 @@ class Shell:
         self._apps_lock = threading.Lock()
 
     # ── chiamate dalla pagina ──
+    def log(self, msg):
+        """Errori della pagina (window.onerror), così finiscono in kestra_os.log."""
+        log(f"pagina JS: {str(msg)[:500]}")
+
     def info(self):
         return {"pc": socket.gethostname(), "server": bool(server_base(self._cfg)), "cfg": {k: self._cfg.get(k) for k in DEFAULTS},
                 "vision": self._vision.status if self._vision else "spenta", "face": self._face}
@@ -517,6 +524,16 @@ class Shell:
 
     def on_shown(self):
         try:
+            self._on_shown()
+        except Exception:
+            import traceback
+            log("Errore all'avvio: " + traceback.format_exc()[-1500:])
+
+    def on_loaded(self):
+        log("Pagina caricata nella finestra.")
+
+    def _on_shown(self):
+        try:
             self._hwnd = int(self._win.native.Handle.ToInt64())
         except Exception:
             import ctypes
@@ -554,6 +571,12 @@ def main() -> None:
         print(f"http://127.0.0.1:{PORT}/")
         server.serve_forever()
         return
+    if sys.stdout is None or sys.stderr is None:  # pythonw: niente console, gli errori vanno nel registro
+        f = open(LOG, "a", encoding="utf-8", buffering=1)
+        f._kestra_log = True
+        sys.stdout = sys.stdout or f
+        sys.stderr = sys.stderr or f
+    log(f"Avvio: Python {sys.version.split()[0]}")
     fin.dpi_aware()
     try:
         import webview
@@ -567,9 +590,13 @@ def main() -> None:
                                       easy_drag=False, resizable=False, x=0, y=0, width=1280, height=720,
                                       background_color="#05020a")
     shell._win.events.shown += shell.on_shown
+    shell._win.events.loaded += shell.on_loaded
     shell._win.events.closed += shell.restore
-    log("Kestra OS acceso.")
-    webview.start(private_mode=False)
+    log(f"Kestra OS acceso (pywebview {getattr(webview, '__version__', '?')}).")
+    # Cartella dati di WebView2 SOLO di Kestra OS. Con quella predefinita (una per pythonw.exe) l'HUD di Kestra,
+    # già acceso con altre opzioni (autoplay), la tiene occupata e WebView2 non parte: errore 0x8007139F e
+    # finestra nera (provato sui PC di Alessio il 24/11/2026).
+    webview.start(private_mode=False, storage_path=str(DIR / "os_webview"))
     shell.restore()
 
 
