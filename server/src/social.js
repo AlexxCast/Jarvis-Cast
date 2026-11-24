@@ -233,3 +233,27 @@ export function status(db, env) {
     log: st.log.slice().reverse(),
   };
 }
+
+/** Lavori su Monomythos (compiti e progetto): di cosa parlano, così Kestra legge i dati veri di Centro social. */
+export const MONO_RE = /monomit|monomyth|centro\s*social|tiktok|instagram/i;
+
+/**
+ * Riassunto dei post recenti di Centro social per un compito: data, titolo, esito per piattaforma ed eventuali numeri.
+ * '' se i dati non si leggono (il compito va avanti senza).
+ */
+export async function snapshot(deps, ms, { max = 15 } = {}) {
+  try {
+    const { pubb, dec } = await load(deps, ms);
+    const posts = (Array.isArray(pubb) ? pubb : []).filter(p => p && !p.prova && p.data).sort((a, b) => String(b.data).localeCompare(String(a.data))).slice(0, max);
+    if (!posts.length) return '';
+    const lines = posts.map(p => {
+      const pl = Object.entries(p.piattaforme || {}).map(([n, e]) => {
+        const nums = Object.entries(e || {}).filter(([k, v]) => typeof v === 'number' && !/^(t|ts|time)$/i.test(k)).map(([k, v]) => `${k} ${v}`).join(' ');
+        return `${n}: ${e?.esito || '?'}${e?.stato ? ' ' + String(e.stato).slice(0, 30) : ''}${nums ? ' · ' + nums : ''}`;
+      }).join('; ');
+      const d = dec?.['ig:' + p.data];
+      return `- ${String(p.data).slice(0, 16)} · ${String(p.titolo || p.id).slice(0, 60)}${pl ? ' · ' + pl : ''}${d ? ' · deciso: ' + (d.stato || d) : ''}${p.didascalia_instagram ? ` · "${String(p.didascalia_instagram).replace(/\s+/g, ' ').slice(0, 120)}"` : ''}`;
+    });
+    return `CENTRO SOCIAL (dati veri di Monomythos, post più recenti prima)\n${lines.join('\n')}`;
+  } catch { return ''; }
+}

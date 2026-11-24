@@ -134,3 +134,17 @@ test('telefono: mossa paste e conferma col tocco nel prompt', () => {
   assert.match(phone.systemFor(false), /NON è stata verificata/);
   assert.match(phone.systemFor(true), /appena riconosciuta/);
 });
+
+const snapshotOf = (deps) => social.snapshot(deps, Date.UTC(2026, 10, 24, 11, 0));
+
+test('Monomythos: un compito legge i post veri di Centro social (titolo, esito, numeri, didascalia)', async () => {
+  const pubb = [
+    { id: 'tt_drago', titolo: 'Il drago di carta', data: '2026-11-23T18:00:00Z', didascalia_instagram: 'Nuova carta: il drago!', piattaforme: { tiktok: { esito: 'ok', stato: 'pubblicato', views: 1200, like: 85 } } },
+    { id: 'prova_x', data: '2026-11-24T08:00:00Z', prova: true },
+  ];
+  const fetchFn = async (url) => new Response(JSON.stringify(/pubblicazioni/.test(String(url)) ? pubb : {}), { status: 200 });
+  const snap = await snapshotOf({ fetchFn });
+  assert.match(snap, /Il drago di carta · tiktok: ok pubblicato · views 1200 like 85 · "Nuova carta: il drago!"/);
+  assert.doesNotMatch(snap, /prova_x/);
+  assert.equal(await snapshotOf({ fetchFn: async () => { throw new Error('offline'); } }), '');
+});

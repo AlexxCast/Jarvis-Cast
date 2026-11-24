@@ -967,6 +967,15 @@ Alessio: "io parlo con Kestra, ma dietro Kestra parla con Claude e mi risponde c
 - La risposta torna al server con POST /api/claude/reply: chat `claude:<progetto>`, kv `claudeProjects`, `claudeLast`, filo di continuità. Così Kestra sa cosa ha detto Claude.
 - Limiti: serve l'app di Claude in primo piano con il telefono sbloccato (l'abbonamento Claude non ha API); non ancora provato sul telefono vero.
 
+## Progetti sempre attivi dentro Kestra (24/11/2026)
+Alessio: "Kestra deve comunicare coi progetti direttamente e funzionare sempre, non può dipendere da Claude aperto sul telefono" (un domani avrà un corpo, un robottino). Scelta: "Progetti dentro Kestra".
+- I progetti vivono sul server. L'azione `progetto {project, mode, message}` (la vecchia `claude` vale uguale) apre il progetto (`lezione`/`continua`), facendolo nascere se manca, oppure avvia un compito con i modelli forti dentro il progetto (`chiedi`). Funziona dal telefono bloccato, dal PC e da qualunque dispositivo che parli con /api/chat.
+- L'app di Claude è solo un aiuto in più: la si usa solo se il Capo nomina Claude. In quel caso c'è kv `claudePending`, e se entro 10 minuti non arriva /api/claude/reply, il battito avvia il compito nel progetto di Kestra (claude_ponte.checkPending).
+- Le risposte di Claude per un progetto che esiste in Kestra finiscono nella chat di quel progetto.
+- "Informati sul progetto X su Claude": il testo letto sullo schermo diventa il file "Visto su Claude.txt" del progetto di Kestra (claude_ponte.importSeen). Il progetto nasce se manca.
+- La scheda "Claude" torna a chiamarsi "Progetti" e mostra i progetti di Kestra. La modalità Claude è in fondo, sotto "Anche su Claude (facoltativo)".
+- Revisore delle lezioni (`server/src/revisore.js`). Alessio vuole una tutor che "capisca veramente quando sbaglio e non mi dica bravo". Durante una lezione d'inglese, in parallelo con la tutor, un secondo modello (smart, massimo 14 s) controlla solo la frase del Capo e restituisce gli errori in JSON. Gli errori che la tutor non ha corretto si aggiungono alla risposta, e il complimento iniziale si toglie. Gli errori vanno sempre nel registro dei progressi (`project_log` kind "errore"), anche se la tutor se ne dimentica. Se il revisore non risponde, la lezione prosegue normalmente.
+- Monomythos: i compiti che parlano di Monomythos, Centro social, TikTok o Instagram, e quelli del progetto Monomitos, leggono i post veri di Centro social (`social.snapshot`, ramo hub-dati) prima di lavorare.
 ## 2026-11-24 · Grafica viva e organica
 
 Alessio: "la grafica mi piace ma la vedo statica, la voglio più viva, organica, dinamica: deve sembrare che pensi davvero, che parli e si muova, mantenendo quello che c'è già". Nessun colore, forma o palette cambiati: si aggiunge solo movimento. Solo web e `desktop/`, niente APK.
