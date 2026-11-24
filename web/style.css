@@ -163,8 +163,11 @@ nav.tabs { border-top-color: rgba(57,255,20,.18); }
 /* ------------------------------------------------------------------ HUD Dinamico Multi-Finestra (Mark III / Kestra) */
 #app.hud-mode { transition: max-width .35s cubic-bezier(0.22, 1, 0.36, 1); }
 @media (min-width: 920px) {
-  #app.hud-mode { max-width: 1380px; width: 100%; }
+  /* Sul PC l'HUD prende tutta la larghezza dello schermo: niente bande vuote ai lati. */
+  #app.hud-mode { max-width: none; width: 100%; }
 }
+/* Una colonna con solo finestre spostate non occupa più spazio: la sfera si allarga fino ai bordi. */
+.hud-wing:not(:has(> .hud-win:not(.floating))) { display: contents; }
 .hud-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow-y: auto; overflow-x: hidden; padding: 2px 12px 6px; gap: 8px; }
 .hud-dock { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 2px 4px; flex: none; z-index: 15; }
 .hud-pill { background: rgba(8, 16, 13, .78); border: 1px solid rgba(168, 85, 247, .38); border-top-color: rgba(57, 255, 20, .32); color: var(--text); border-radius: 999px; padding: 5px 12px; font-size: .78rem; font-variant-numeric: tabular-nums; cursor: pointer; backdrop-filter: blur(10px); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease, background .18s ease; display: inline-flex; align-items: center; gap: 5px; }

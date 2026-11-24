@@ -1029,3 +1029,8 @@ Alessio (video dal PC): ogni tanto compariva in basso una barra viola e tutta la
 - `main { scrollbar-gutter: stable }`: lo spazio della barra verticale è sempre riservato, così quando compare non sposta niente;
 - l'entrata dei riquadri non si sposta più in verticale (solo dissolvenza e scala).
 Regola: un'animazione decorativa non deve mai uscire dal box del suo elemento.
+- Stesso giorno, Alessio: "sullo schermo l'HUD deve prendere tutto lo spazio laterale, niente bande laterali, e le finestre mobili si devono poter spostare liberamente su tutto lo schermo".
+  - `#app.hud-mode` sul PC non ha più `max-width` (prima 1380px).
+  - Una finestra trascinata diventa `position: fixed` con coordinate dello schermo (`store.hudPos[id] = { fixed, x, y, w, z }`). Prima era `translate` dentro la sua colonna, che la tagliava.
+  - La barra della finestra resta sempre dentro lo schermo, anche dopo un ridimensionamento.
+  - Una colonna che contiene solo finestre spostate diventa `display: contents`, così la sfera si allarga fino ai bordi.
