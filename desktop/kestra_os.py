@@ -721,32 +721,33 @@ class Shell:
         for e in events:
             t = e["type"]
             px, py = int(e.get("x", 0) * sw), int(e.get("y", 0) * sh)
-            if t in ("cursor", "pinch_start", "double_pinch") and not (self._grab and self._grab.get("moved")):
-                px, py = self._snap(px, py, sw, sh)  # aggancio a icone, pulsanti e barre del titolo
             if t == "cursor":
-                # la freccia del mouse va dove è la mano (prima restava ferma e il clic sembrava altrove)
+                if not self._grab:
+                    px, py = self._snap(px, py, sw, sh)  # aggancio a icone, pulsanti e barre del titolo
+                self._last_cursor = (px, py)
+                # la freccia del mouse va dove è la mano; mentre pizzichi resta ferma (gesti separati, 24/11/2026)
                 fin.set_cursor(px, py)
                 if time.time() - self._last_push > 0.04:
                     self._last_push = time.time()
                     self._js("KOS.hand", {"x": px / sw, "y": py / sh, "pinch": e["pinch"], "shape": e["shape"],
                                           "grab": bool(self._grab or self._zoom), "snap": bool(self._magnet.cur)})
-            elif t in ("pinch_start", "double_pinch"):
-                # Pizzico = la mano fa da mouse: pizzica e lascia = clic (anche dentro l'app di Kestra), due
-                # pizzichi = doppio clic (sulla barra del titolo: tutto schermo). Pizzica e muovi = sposta la finestra.
-                h = fin.window_at(px, py, self._mine())
-                self._grab = {"hwnd": h, "rect": fin.rect(h) if h else None, "p0": (px, py), "last": (px, py), "moved": False}
-            elif t == "pinch_move" and self._grab:
+            elif t == "click":
+                # pizzica e lascia = clic, esattamente dove si vede il puntatore (fermo durante il pizzico)
+                fin.click(*(getattr(self, "_last_cursor", None) or (px, py)))
+            elif t == "grab_start":
+                # pugno = prendi la finestra sotto il puntatore e spostala
+                gx, gy = getattr(self, "_last_cursor", None) or (px, py)
+                h = fin.window_at(gx, gy, self._mine())
+                self._grab = {"hwnd": h, "rect": fin.rect(h) if h else None, "p0": (px, py)}
+                if h:
+                    self._js("KOS.toast", "Finestra presa: muovi il pugno, apri la mano per lasciarla")
+            elif t == "grab_move" and self._grab:
                 g = self._grab
-                g["last"] = (px, py)
-                if not g["moved"] and abs(px - g["p0"][0]) + abs(py - g["p0"][1]) > 30:
-                    g["moved"] = True
-                if g["moved"] and g["hwnd"]:
+                if g["hwnd"]:
                     x, y, w, h = g["rect"]
                     fin.move(g["hwnd"], x + px - g["p0"][0], y + py - g["p0"][1], w, h)
-            elif t == "pinch_end":
-                g, self._grab = self._grab, None
-                if g and not g["moved"]:
-                    fin.click(*g["p0"])
+            elif t == "grab_end":
+                self._grab = None
             elif t == "zoom_start":
                 self._grab = None
                 h = fin.window_at(px, py, self._mine())
@@ -761,11 +762,6 @@ class Shell:
 
             elif t == "zoom_end":
                 self._zoom = None
-            elif t == "fist":
-                h = fin.window_at(px, py, self._mine())
-                if h:
-                    fin.minimize(h)
-                    self._js("KOS.toast", "Finestra ridotta")
             elif t == "palm":
                 # Non accende più la sessione di lavoro (Alessio, 24/11/2026: "parte random, non deve più succedere"):
                 # una mano aperta davanti alla webcam capita di continuo. La sessione si apre solo col tasto o a voce.
