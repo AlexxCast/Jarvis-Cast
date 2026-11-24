@@ -162,8 +162,12 @@ test('models.js pulito e router.rank evita il ping-pong verso modelli lite', () 
   assert.equal(DEFAULT_MODELS.find(m => m.provider === 'sambanova').free, false);
 
   const db = makeDb();
-  const ranked = router.rank(db, { GEMINI_API_KEY: 'g', CEREBRAS_API_KEY: 'c' }, { tier: 'fast', preferKey: 'cerebras:gpt-oss-120b', needsActions: false, ms: T0 });
-  assert.equal(ranked[0].key, 'cerebras:gpt-oss-120b');
+  // Coerenza tra modelli vicini (gemini-3.8-flash prio 11 resta preferito rispetto a prio 10),
+  // ma senza restare intrappolati su un modello di ripiego lontano (gpt-oss-120b prio 21) quando Gemini è sano.
+  const rankedClose = router.rank(db, { GEMINI_API_KEY: 'g', CEREBRAS_API_KEY: 'c' }, { tier: 'fast', preferKey: 'gemini:gemini-3.8-flash', needsActions: false, ms: T0 });
+  assert.equal(rankedClose[0].key, 'gemini:gemini-3.8-flash');
+  const rankedRecover = router.rank(db, { GEMINI_API_KEY: 'g', CEREBRAS_API_KEY: 'c' }, { tier: 'fast', preferKey: 'cerebras:gpt-oss-120b', needsActions: false, ms: T0 });
+  assert.equal(rankedRecover[0].key, 'gemini:gemini-flash-latest');
 });
 
 test('lessons: scarta auto-correzioni e filtra vecchie lezioni rumorose da ASR', () => {
