@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { handleChat, shouldLoadDiet, isAmbiguousFragment } from '../src/brain.js';
+import * as devices from '../src/devices.js';
+import { handleApi } from '../src/api.js';
+import { makeDb, fakeFetch, deps, reply, T0 } from './helpers.js';
+
+const ENV = { GROQ_API_KEY: 'test-key' };
+
+test('shouldLoadDiet: non carica dieta su "corpo fisico" per Kestra anche con modulo dieta sticky', () => {
+  const recent = 'Ho mangiato 150g di pollo e riso a pranzo. Oggi sei a 1100 kcal.';
+  assert.equal(
+    shouldLoadDiet('se io ti costruirò un corpo fisico', recent, { stickyDieta: true }),
+    false,
+  );
+  assert.equal(
+    shouldLoadDiet('voglio costruire un robot con esp32 e microfono', recent, { stickyDieta: true }),
+    false,
+  );
+});
+
+test('shouldLoadDiet: continua a caricare dieta sui follow-up brevi o espliciti', () => {
+  const recent = 'Ho mangiato 150g di pollo e riso a pranzo.';
+  assert.equal(shouldLoadDiet('e quanto mi rimane?', recent, { stickyDieta: true }), true);
+  assert.equal(shouldLoadDiet('aggiungi anche una mela', recent, { stickyDieta: true }), true);
+  assert.equal(shouldLoadDiet('ho mangiato 200g di yogurt greco', '', { stickyDieta: false }), true);
+  assert.equal(shouldLoadDiet('che faccio oggi in palestra?', '', { stickyDieta: false }), true);
+});
+
+test('isAmbiguousFragment: riconosce frammenti vocali di 1-2 parole senza verbo d\'azione', () => {
+  assert.equal(isAmbiguousFragment('fisico'), true);
+  assert.equal(isAmbiguousFragment('Kestra fisico'), true);
+  assert.equal(isAmbiguousFragment('corpo fisico'), true);
+  assert.equal(isAmbiguousFragment('iniziamo'), false);
+  assert.equal(isAmbiguousFragment('apri WhatsApp'), false);
+  assert.equal(isAmbiguousFragment('fallo'), false);
+  assert.equal(isAmbiguousFragment('ok'), false);
+  assert.equal(isAmbiguousFragment('se io ti costruirò un corpo fisico'), false);
+});
+
+test('handleChat: un frammento ambiguo ("fisico") non avvia MAI start_job', async () => {
+  const db = makeDb();
+  const fetchFn = fakeFetch(() =>
+    reply({
+      reply: 'Inizio la lezione B2 di fisico, Capo.',
+      actions: [{ type: 'start_job', title: 'Lezione B2 fisico', goal: 'Prepara una lezione di fisico' }],
+    }),
+  );
+  const d = deps(fetchFn, { ms: T0 });
+  const res = await handleChat(db, ENV, d, { text: 'fisico', source: 'voice' });
+  assert.equal(d.jobs.length, 0, 'non deve partire alcun job su un frammento di 1 parola');
+  assert.equal(res.actions.includes('start_job'), false);
+  const sys = fetchFn.calls[0].body.messages[0].content;
+  assert.match(sys, /FRAMMENTO BREVE O AMBIGUO/i);
+});
+
+test('handleChat: "se io ti costruirò un corpo fisico" dopo un pasto non inietta Dispensa e Diario nel prompt', async () => {
+  const db = makeDb();
+  const fetchFn = fakeFetch((_url, _body, n) => {
+    if (n === 1) {
+      return reply({
+        reply: 'Registrato il pranzo, Capo.',
+        actions: [{ type: 'add_meal', date: '2026-11-12', meal: 'pranzo', description: 'Pollo', items: [{ name: 'pollo', grams: 150, kcal: 240, protein: 45, carbs: 0, fat: 5 }] }],
+      });
+    }
+    return reply({ reply: 'Un corpo fisico tutto mio? Dimmi subito che sensori vuoi mettermi, Capo!', expect_reply: true });
+  });
+  const d = deps(fetchFn, { ms: T0 });
+  await handleChat(db, ENV, d, { text: 'ho mangiato 150g di pollo a pranzo' });
+  const r2 = await handleChat(db, ENV, d, { text: 'se io ti costruirò un corpo fisico' });
+  assert.match(r2.reply, /corpo fisico/i);
+  const sys2 = fetchFn.calls[1].body.messages[0].content;
+  assert.equal(sys2.includes('REGOLE DIETA E ALLENAMENTO'), false);
+  assert.equal(sys2.includes('DIARIO ULTIMI 3 GIORNI'), false);
+  assert.equal(sys2.includes('DISPENSA'), false);
+});
+
+test('devices: arbiter microfoni multi-dispositivo (Pin > Bot > PC > Telefono) e API /api/voice/*', async () => {
+  const db = makeDb();
+  let now = T0;
+  // 1. Telefono chiede il microfono → concesso
+  const c1 = devices.claimVoice(db, { deviceId: 'android-1', kind: 'android', rms: 0.4 }, now);
+  assert.equal(c1.granted, true);
+  assert.equal(c1.winner, 'android-1');
+
+  // 2. PC chiede nello stesso istante → priorità più alta del telefono, vince PC
+  const c2 = devices.claimVoice(db, { deviceId: 'pc-casa', kind: 'desktop', rms: 0.3 }, now + 50);
+  assert.equal(c2.granted, true);
+  assert.equal(c2.winner, 'pc-casa');
+  assert.equal(c2.reason, 'higher_priority');
+
+  // 3. Kestra Bot sulla scrivania chiede → priorità più alta del PC, vince Bot
+  const c3 = devices.claimVoice(db, { deviceId: 'kestra-bot-1', kind: 'bot', rms: 0.5 }, now + 100);
+  assert.equal(c3.granted, true);
+  assert.equal(c3.winner, 'kestra-bot-1');
+
+  // 4. Telefono riprova mentre il Bot sta ascoltando → negato (busy)
+  const c4 = devices.claimVoice(db, { deviceId: 'android-1', kind: 'android', rms: 0.9 }, now + 200);
+  assert.equal(c4.granted, false);
+  assert.equal(c4.winner, 'kestra-bot-1');
+  assert.equal(c4.reason, 'busy');
+
+  // 5. Kestra Pin indossabile → priorità massima, vince anche sul Bot
+  const c5 = devices.claimVoice(db, { deviceId: 'kestra-pin-1', kind: 'pin', rms: 0.4 }, now + 300);
+  assert.equal(c5.granted, true);
+  assert.equal(c5.winner, 'kestra-pin-1');
+
+  // 6. Rilascio del Pin → canale libero
+  const rel = devices.releaseVoice(db, 'kestra-pin-1', now + 400);
+  assert.equal(rel.released, true);
+  assert.equal(devices.voiceStatus(db, now + 450).active, false);
+
+  // 7. Verifica endpoint HTTP /api/voice/claim, /status, /release
+  const clock = { ms: now + 500 };
+  const d = deps(fakeFetch(() => reply({})), clock);
+  const req = (path, method = 'GET', bodyObj = null) => new Request(`https://kestra.local${path}`, {
+    method,
+    headers: bodyObj ? { 'content-type': 'application/json' } : {},
+    body: bodyObj ? JSON.stringify(bodyObj) : undefined,
+  });
+  const resClaim = await (await handleApi(db, ENV, d, req('/api/voice/claim', 'POST', { deviceId: 'kestra-bot-1', kind: 'bot', rms: 0.6 }))).json();
+  assert.equal(resClaim.granted, true);
+  const resStatus = await (await handleApi(db, ENV, d, req('/api/voice/status'))).json();
+  assert.equal(resStatus.active, true);
+  assert.equal(resStatus.winner, 'kestra-bot-1');
+  const resRel = await (await handleApi(db, ENV, d, req('/api/voice/release', 'POST', { deviceId: 'kestra-bot-1' }))).json();
+  assert.equal(resRel.released, true);
+});
+
+test('devices.heartbeat riconosce i nuovi dispositivi hardware bot e pin', () => {
+  const db = makeDb();
+  devices.heartbeat(db, { id: 'kestra-bot-1', kind: 'bot', platform: 'ESP32' }, T0);
+  devices.heartbeat(db, { id: 'kestra-pin-1', kind: 'pin', platform: 'ESP32-S3' }, T0);
+  const list = devices.listDevices(db, T0);
+  assert.equal(list.some(d => d.id === 'kestra-bot-1' && d.kind === 'bot' && d.name === 'Kestra Bot'), true);
+  assert.equal(list.some(d => d.id === 'kestra-pin-1' && d.kind === 'pin' && d.name === 'Kestra Pin'), true);
+});

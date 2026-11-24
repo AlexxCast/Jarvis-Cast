@@ -44,5 +44,5 @@ export function describe(m) {
   return Object.keys(BASE).map(h => level(m[h]) + words[h]).join(', ');
 }
 
-export const MOOD_PROMPT = (m) => `STATO D'ANIMO (tuo, interno): ${describe(m)}. Lascialo trasparire appena nel tono, con misura; non parlarne se l'utente non lo chiede.
+export const MOOD_PROMPT = (m) => `STATO D'ANIMO (tuo, interno): ${describe(m)}. Lascialo trasparire in modo vivo e naturale nel tono, nelle reazioni e nelle battute (senza essere teatrale o forzata); se qualcosa ti incuriosisce o ti entusiasma, si deve sentire.
 Nel JSON aggiungi "mood": {"emozione": gioia|entusiasmo|soddisfazione|curiosità|calma|serenità|riflessione|empatia|preoccupazione|urgenza|frustrazione|rabbia|confusione|dubbio, "intensita": 0-1} = come ti fa sentire questo scambio.`;

@@ -56,8 +56,9 @@ export function listDevices(db, nowMs = Date.now()) {
  */
 export function heartbeat(db, payload = {}, nowMs = Date.now()) {
   const id = String(payload.id || payload.kind || 'desktop-main').trim().slice(0, 60);
-  const kind = ['desktop', 'android', 'web'].includes(payload.kind) ? payload.kind : 'desktop';
-  const name = String(payload.name || (kind === 'desktop' ? 'PC Desktop' : kind === 'android' ? 'Smartphone Android' : 'Web')).trim().slice(0, 80);
+  const kind = ['desktop', 'android', 'web', 'bot', 'pin'].includes(payload.kind) ? payload.kind : 'desktop';
+  const defaultName = kind === 'desktop' ? 'PC Desktop' : kind === 'android' ? 'Smartphone Android' : kind === 'bot' ? 'Kestra Bot' : kind === 'pin' ? 'Kestra Pin' : 'Web';
+  const name = String(payload.name || defaultName).trim().slice(0, 80);
   const platform = String(payload.platform || 'Windows').trim().slice(0, 60);
   const metrics = payload.metrics && typeof payload.metrics === 'object' ? {
     cpu: Number(payload.metrics.cpu) || 0,
@@ -314,4 +315,72 @@ export function devicesPrompt(db, nowMs = Date.now()) {
   return 'DISPOSITIVI GESTITI DA JARVIS (puoi controllarli con l\'azione pc_action {kind: "open_app"|"open_url"|"close_app"|"search_web"|"play_youtube" (il video parte nel player di Kestra sul PC, mai in una pagina web)|"search_files"|"type_text"|"hotkey"|"find_on_page"|"scroll"|"system"|"capture_screen"|"notify"|"shell"|"task", target: "...", args?: "..."}).\nkind "task" = ' + PC_TASK_HINT + '\n' + lines.join('\n')
     + '\nSul PC NON puoi cliccare col mouse dentro una finestra né vedere lo schermo senza capture_screen: per scegliere un film o un link usa open_url con l\'indirizzo di ricerca, find_on_page (args "open" per aprire il risultato) o hotkey. Se una cosa non la sai fare, dillo invece di promettere.'
     + manyPcs + (recent ? '\n' + recent : '');
+}
+
+// ---------------------------------------------------------------- arbiter microfoni multi-dispositivo (zero scritture DB)
+// Risolve le sovrapposizioni tra microfono del Telefono, del PC e dei futuri Kestra Bot / Kestra Pin.
+// Priorità: Pin (indossabile sul petto) > Bot (microfono centrale da scrivania) > PC > Telefono > Web.
+export const VOICE_PRIORITY = { pin: 4, bot: 3, desktop: 2, pc: 2, android: 1, phone: 1, web: 0 };
+const voiceClaimMap = new WeakMap(); // db → { deviceId, kind, priority, rms, claimedAt, until }
+
+function normalizeVoiceKind(kind) {
+  const k = String(kind || 'web').toLowerCase().trim();
+  if (k === 'pc') return 'desktop';
+  if (k === 'phone') return 'android';
+  return k in VOICE_PRIORITY ? k : 'web';
+}
+
+/**
+ * Un dispositivo che ha appena sentito la wake-word o avviato l'ascolto chiede il permesso esclusivo
+ * al server. Evita che PC e telefono rispondano entrambi alla stessa frase (e prepara Kestra Bot/Pin).
+ */
+export function claimVoice(db, payload = {}, nowMs = Date.now()) {
+  const root = db.root || db;
+  const deviceId = String(payload.deviceId || payload.id || payload.kind || 'unknown').trim().slice(0, 60);
+  const kind = normalizeVoiceKind(payload.kind || payload.deviceKind);
+  const priority = VOICE_PRIORITY[kind] ?? 0;
+  const rms = Math.max(0, Number(payload.rms) || 0);
+  const ttlMs = Math.max(2000, Math.min(20_000, Number(payload.ttlMs) || 10_000));
+  const cur = voiceClaimMap.get(root);
+  const active = cur && nowMs < cur.until ? cur : null;
+
+  if (!active || active.deviceId === deviceId) {
+    const next = { deviceId, kind, priority, rms, claimedAt: nowMs, until: nowMs + ttlMs };
+    voiceClaimMap.set(root, next);
+    return { granted: true, winner: next.deviceId, winnerKind: next.kind, until: next.until, reason: active ? 'renewed' : 'free' };
+  }
+  if (priority > active.priority) {
+    const next = { deviceId, kind, priority, rms, claimedAt: nowMs, until: nowMs + ttlMs };
+    voiceClaimMap.set(root, next);
+    return { granted: true, winner: next.deviceId, winnerKind: next.kind, until: next.until, reason: 'higher_priority' };
+  }
+  if (priority === active.priority && rms > 0 && rms > active.rms * 1.15) {
+    const next = { deviceId, kind, priority, rms, claimedAt: nowMs, until: nowMs + ttlMs };
+    voiceClaimMap.set(root, next);
+    return { granted: true, winner: next.deviceId, winnerKind: next.kind, until: next.until, reason: 'stronger_signal' };
+  }
+  return { granted: false, winner: active.deviceId, winnerKind: active.kind, until: active.until, remainingMs: Math.max(0, active.until - nowMs), reason: 'busy' };
+}
+
+/** Libera il canale vocale quando il dispositivo ha finito di registrare/parlare. */
+export function releaseVoice(db, deviceId = '', nowMs = Date.now()) {
+  const root = db.root || db;
+  const cur = voiceClaimMap.get(root);
+  if (!cur || nowMs >= cur.until) {
+    voiceClaimMap.delete(root);
+    return { ok: true, released: false };
+  }
+  const id = String(deviceId || '').trim();
+  if (!id || cur.deviceId === id) {
+    voiceClaimMap.delete(root);
+    return { ok: true, released: true };
+  }
+  return { ok: true, released: false, winner: cur.deviceId };
+}
+
+/** Stato attuale dell'arbiter vocale (utile per diagnostica e per Kestra Bot/Pin). */
+export function voiceStatus(db, nowMs = Date.now()) {
+  const cur = voiceClaimMap.get(db.root || db);
+  if (!cur || nowMs >= cur.until) return { active: false, winner: null, winnerKind: null, rms: 0, until: 0, remainingMs: 0 };
+  return { active: true, winner: cur.deviceId, winnerKind: cur.kind, rms: cur.rms, until: cur.until, remainingMs: Math.max(0, cur.until - nowMs) };
 }
