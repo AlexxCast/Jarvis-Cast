@@ -267,7 +267,37 @@ class Orb:
     def current(self) -> str:
         return self.voice if self.voice != "WAITING" else self.state
 
+    def _os_on(self) -> bool:
+        """Kestra OS acceso su questo PC? Lì la sfera c'è già al centro: il logo dell'HUD si toglie di mezzo (Alessio,
+        24/11/2026: copriva l'angolo in alto a destra del desktop). Controllo una volta ogni 2 secondi."""
+        now = time.time()
+        if now - getattr(self, "_os_at", 0) > 2:
+            self._os_at = now
+            try:
+                with socket.create_connection(("127.0.0.1", 47840), timeout=0.2):
+                    self._os = True
+            except OSError:
+                self._os = False
+        return getattr(self, "_os", False)
+
     def _tick(self) -> None:
+        hide = self._os_on()
+        if hide != getattr(self, "_hidden", False):
+            self._hidden = hide
+            try:
+                self.root.withdraw() if hide else self.root.deiconify()
+            except Exception:
+                pass
+        if hide:  # niente disegno né topmost mentre è nascosto: meno processore
+            with self._lock:
+                calls, self._calls = self._calls, []
+            for fn in calls:
+                try:
+                    fn()
+                except Exception:
+                    pass
+            self.root.after(250, self._tick)
+            return
         self._read_voice()
         with self._lock:
             calls, self._calls = self._calls, []

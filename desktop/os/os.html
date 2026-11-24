@@ -54,13 +54,14 @@
       <div class="hud-win" id="gestures">
         <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Gesti</span><i class="count" id="gstate"></i></div>
         <div class="hud-win-body">
-          <div class="hud-item"><b>☝</b><span>indice alzato<em>muovi il puntatore</em></span></div>
+          <div class="hud-item"><b>☝</b><span>mano dominante<em>muove il puntatore, si aggancia alle icone</em></span></div>
           <div class="hud-item"><b>🤏</b><span>pizzica e lascia<em>clic (anche dentro Kestra)</em></span></div>
           <div class="hud-item"><b>🤏➜</b><span>pizzica e muovi<em>prendi e sposta la finestra</em></span></div>
           <div class="hud-item"><b>🤏🤏</b><span>due pizzichi veloci<em>doppio clic (sul titolo: tutto schermo)</em></span></div>
           <div class="hud-item"><b>🤏↔🤏</b><span>due mani<em>allarga = ingrandisci, stringi = rimpicciolisci</em></span></div>
+          <div class="hud-item"><b>🗣</b><span>a voce<em>"apri Steam", "cartella giochi", "passa a WhatsApp", "chiudi la finestra", "mi vedi?", "calibra visione"</em></span></div>
           <div class="hud-item"><b>✊</b><span>pugno<em>riduci la finestra</em></span></div>
-          <div class="hud-item"><b>👋</b><span>mano che scorre<em>finestra dopo / prima</em></span></div>
+          <div class="hud-item"><b>👋</b><span>mano che scorre (anche l'altra)<em>finestra dopo / prima</em></span></div>
         </div>
       </div>
     </section>
@@ -91,10 +92,32 @@
         <label class="check"><input type="checkbox" data-k="os_taskbar"> Barra delle applicazioni di Windows (togli = modalità totale)</label>
         <div class="srow">
           <button class="btn primary" id="enroll">Registra il mio volto</button>
+          <button class="btn" id="calibbtn">Calibra visione</button>
           <button class="btn" id="refresh">Rileggi le app</button>
           <button class="btn danger" id="quit">Esci da Kestra OS</button>
         </div>
         <p class="note">Il volto resta solo su questo PC. Uscita di sicurezza: Ctrl+Alt+Fine.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="os-layer" id="calib" hidden>
+    <div class="hud-win big">
+      <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Calibra visione</span>
+        <span class="hint" id="calibinfo">Metti la mano davanti alla webcam</span>
+        <button class="hud-ctl close" id="cclose" aria-label="Chiudi">×</button></div>
+      <div class="hud-win-body calib-body">
+        <canvas id="ccam" width="960" height="540"></canvas>
+        <div class="calib-side">
+          <div class="srow"><span class="note">Mano dominante</span>
+            <button class="hud-pill" data-mano="destra">✋ Destrorso</button><button class="hud-pill" data-mano="sinistra">🤚 Mancino</button></div>
+          <p class="note">Area di lavoro: il riquadro tratteggiato copre tutto lo schermo. Premi, poi in 3 secondi porta la nocca dell'indice nell'angolo.</p>
+          <div class="srow"><button class="btn" id="corner1">Segna alto a sinistra</button><button class="btn" id="corner2">Segna basso a destra</button></div>
+          <label class="note">Pizzico: chiude quando pollice e indice sono a <b id="pzv"></b> <input type="range" id="pz" min="0.2" max="0.5" step="0.01"></label>
+          <p class="note">Pizzico adesso: <b id="pznow">–</b></p>
+          <label class="note">Fluidità (basso = più fermo, alto = più pronto) <b id="flv"></b> <input type="range" id="fl" min="0.4" max="4" step="0.1"></label>
+          <div class="srow"><button class="btn primary" id="csave">Salva</button><button class="btn" id="creset">Valori di base</button></div>
+        </div>
       </div>
     </div>
   </div>

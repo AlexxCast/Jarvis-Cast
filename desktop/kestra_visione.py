@@ -128,6 +128,9 @@ class Vision(threading.Thread):
         self.enroll_prints = []
         self.status = "spenta"
         self.prints = load_prints()
+        self.last_frame = None   # ultimo fotogramma (per "mi vedi?": resta sul PC finché Alessio non lo chiede)
+        self.preview = None      # preview(jpeg_base64, mani) durante "calibra visione", ~8 al secondo
+        self._last_preview = 0.0
 
     def enroll(self, n: int = 5) -> None:
         """Le prossime n impronte del volto più grande diventano quelle del Capo."""
@@ -167,14 +170,23 @@ class Vision(threading.Thread):
                 time.sleep(0.05)
                 continue
             frame = cv2.flip(frame, 1)  # a specchio: la mano destra va a destra sullo schermo
+            self.last_frame = frame
             now = time.time()
+            found = []
             if hands:
                 try:
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    self.on_hands(hands(rgb, int((now - t0) * 1000)))
+                    found = hands(rgb, int((now - t0) * 1000))
+                    self.on_hands(found)
                 except Exception as e:
                     self.log(f"Kestra OS: errore mani {e}")
                     hands = None
+            if self.preview and now - self._last_preview > 0.12:
+                self._last_preview = now
+                try:
+                    self.preview(self.jpeg(frame, 480, 60), found)
+                except Exception as e:
+                    self.log(f"Kestra OS: anteprima webcam {e}")
             if det and rec and (now - last_face > 1.0 or self.enroll_left):
                 last_face = now
                 try:
@@ -183,6 +195,22 @@ class Vision(threading.Thread):
                     self.log(f"Kestra OS: errore volto {e}")
         cap.release()
         self.status = "spenta"
+
+    @staticmethod
+    def jpeg(frame, width: int = 640, quality: int = 80) -> str:
+        """Fotogramma → JPEG in base64 (rimpicciolito a width)."""
+        import base64
+        import cv2
+        h, w = frame.shape[:2]
+        if w > width:
+            frame = cv2.resize(frame, (width, int(h * width / w)))
+        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        return base64.b64encode(buf.tobytes()).decode() if ok else ""
+
+    def snapshot(self) -> str:
+        """Foto di adesso (JPEG base64) o "" se la webcam non ha ancora un fotogramma."""
+        f = self.last_frame
+        return self.jpeg(f, 640, 80) if f is not None else ""
 
     def _face(self, frame, det, rec) -> None:
         h, w = frame.shape[:2]

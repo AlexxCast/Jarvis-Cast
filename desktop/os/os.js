@@ -165,15 +165,21 @@ function under(x, y) {
   return el?.closest('.fold, .app, .win, button, .hud-pill, label, input, textarea') || null;
 }
 const KOS = {
-  hand({ x, y, pinch, shape, grab }) {
+  hand({ x, y, pinch, shape, grab, snap }) {
     const h = $('hand'), px = x * innerWidth, py = y * innerHeight;
     h.hidden = false; h.style.left = px + 'px'; h.style.top = py + 'px';
-    h.className = (pinch ? 'pinch ' : '') + (grab ? 'grab ' : '') + (shape === 'palm' ? 'palm' : '');
+    h.className = (pinch ? 'pinch ' : '') + (grab ? 'grab ' : '') + (shape === 'palm' ? 'palm ' : '') + (snap ? 'snap' : '');
+    KOS._handAt = Date.now();
     const el = under(px, py);
     if (el !== hover) { hover?.classList.remove('hover'); el?.classList.add('hover'); hover = el; }
     clearTimeout(KOS._hide); KOS._hide = setTimeout(() => { h.hidden = true; hover?.classList.remove('hover'); hover = null; }, 700);
   },
   pinch() {},  // il pizzico ora è un clic vero del mouse (kestra_os.py), vale anche dentro l'app
+  // comandi a voce del desktop (kestra_os_comandi.py)
+  openFolderByName(name) { const i = store.folders.findIndex(f => f.name === name); if (i >= 0) openFolder(i); },
+  closeLayers() { for (const id of ['folder', 'settings']) $(id).hidden = true; closeCalib(); },
+  calibOpen({ calib }) { openCalib(calib || {}); },
+  calib(data) { calibFrame(data); },
   zoom() {},
   face(info) { store.face = info || {}; renderFace(); },
   windows(list) { store.wins = list || []; renderWins(); },
@@ -207,10 +213,110 @@ $('refresh').onclick = async () => { toast('Rileggo le app…'); store.folders =
 $('quit').onclick = () => api('quit_os');
 for (const id of ['folder', 'settings']) $(id).onclick = (e) => { if (e.target === $(id)) $(id).hidden = true; };
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { $('folder').hidden = true; $('settings').hidden = true; store.results = []; renderResults(); return; }
+  if (e.key === 'Escape') { $('folder').hidden = true; $('settings').hidden = true; closeCalib(); store.results = []; renderResults(); return; }
   // si scrive in qualsiasi punto del desktop: va nella barra
   if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && document.activeElement !== $('ask')) $('ask').focus();
 });
+
+// ── aggancio del puntatore: dove sono le cose cliccabili (desktop + app al centro), in frazioni dello schermo ──
+let appTargets = [];
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== $('kapp').contentWindow || !d || d.kestraOS !== 'targets') return;
+  const f = $('kapp').getBoundingClientRect(), k = f.width / (d.vw || f.width);
+  appTargets = (d.rects || []).map(([x, y, w, h]) => [f.left + x * k, f.top + y * k, w * k, h * k])
+    .filter(([x, y, w, h]) => x + w > f.left && y + h > f.top && x < f.right && y < f.bottom);
+});
+let lastTargets = '';
+function sendTargets() {
+  if (Date.now() - (KOS._handAt || 0) > 3000) return;  // solo mentre la mano è davanti alla webcam
+  try { $('kapp').contentWindow?.postMessage({ kestraOS: 'targets?' }, '*'); } catch (e) {}
+  const layer = ['folder', 'settings', 'calib'].map($).find(l => !l.hidden);
+  const root = layer || document;
+  const els = [...root.querySelectorAll('.fold, .app, .win, button, .hud-pill, input, label.check, #results button')];
+  const mine = els.map(el => el.getBoundingClientRect()).filter(r => r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight)
+    .map(r => [r.left, r.top, r.width, r.height]);
+  const all = (layer ? mine : mine.concat(appTargets))
+    .map(([x, y, w, h]) => [x / innerWidth, y / innerHeight, w / innerWidth, h / innerHeight].map(v => +v.toFixed(4)));
+  const j = JSON.stringify(all);
+  if (j !== lastTargets) { lastTargets = j; api('set_targets', all); }
+}
+setInterval(sendTargets, 1000);
+
+// ── calibra visione: la webcam con lo scheletro delle mani, area di lavoro, pizzico, fluidità ──
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const CAL_BASE = { mano: 'destra', area: [0.15, 0.15, 0.85, 0.85], pizzico: 0.33, fluidita: 1.2 };
+let cal = null, calLast = null, calImg = new Image();
+function openCalib(c) {
+  cal = { ...CAL_BASE, ...c };
+  $('calib').hidden = false; renderCalib();
+}
+function closeCalib() { if (!$('calib').hidden) { $('calib').hidden = true; api('calib_close'); } }
+function renderCalib() {
+  for (const b of $('calib').querySelectorAll('[data-mano]')) b.classList.toggle('on', b.dataset.mano === cal.mano);
+  $('pz').value = cal.pizzico; $('pzv').textContent = Number(cal.pizzico).toFixed(2);
+  $('fl').value = cal.fluidita; $('flv').textContent = Number(cal.fluidita).toFixed(1);
+}
+function domHand() {
+  const side = cal.mano === 'sinistra' ? 'Left' : 'Right';
+  const hs = calLast?.hands || [];
+  return hs.find(h => h.side === side) || (hs.length === 1 && !hs[0].side ? hs[0] : null);
+}
+function calibFrame(d) {
+  if (!cal || $('calib').hidden) return;
+  calLast = d;
+  calImg.onload = () => drawCalib();
+  calImg.src = 'data:image/jpeg;base64,' + d.img;
+}
+function drawCalib() {
+  const c = $('ccam'), g = c.getContext('2d'), W = c.width, H = c.height;
+  g.drawImage(calImg, 0, 0, W, H);
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, 0, W, H);
+  const [x0, y0, x1, y1] = cal.area;
+  g.setLineDash([10, 8]); g.strokeStyle = '#39ff14'; g.lineWidth = 2; g.strokeRect(x0 * W, y0 * H, (x1 - x0) * W, (y1 - y0) * H); g.setLineDash([]);
+  const dom = domHand();
+  for (const h of calLast?.hands || []) {
+    const col = h === dom ? '#39ff14' : '#a855f7';
+    g.strokeStyle = col; g.lineWidth = 3;
+    for (const [a, b] of BONES) { g.beginPath(); g.moveTo(h.lm[a][0] * W, h.lm[a][1] * H); g.lineTo(h.lm[b][0] * W, h.lm[b][1] * H); g.stroke(); }
+    g.fillStyle = '#fff';
+    for (const p of h.lm) { g.beginPath(); g.arc(p[0] * W, p[1] * H, 3.5, 0, 7); g.fill(); }
+    g.fillStyle = col; g.font = '16px monospace';
+    g.fillText((h.side === 'Left' ? 'sinistra' : h.side === 'Right' ? 'destra' : 'mano') + (h === dom ? ' · cursore' : ' · zoom/azioni'), h.lm[0][0] * W - 40, h.lm[0][1] * H + 26);
+    if (h === dom) { g.beginPath(); g.arc(h.lm[5][0] * W, h.lm[5][1] * H, 9, 0, 7); g.strokeStyle = '#fff'; g.stroke(); }
+  }
+  $('pznow').textContent = dom ? `${dom.pinch.toFixed(2)} ${dom.pinch < cal.pizzico ? '· CHIUSO' : '· aperto'}` : '–';
+  $('calibinfo').textContent = dom ? 'Vedo la tua mano dominante' : (calLast?.hands?.length ? "Vedo solo l'altra mano" : 'Metti la mano davanti alla webcam');
+}
+function markCorner(which) {
+  let n = 3;
+  const btn = $(which === 1 ? 'corner1' : 'corner2'), label = btn.textContent;
+  const t = setInterval(() => {
+    btn.textContent = n > 0 ? `${n}…` : label;
+    if (n-- > 0) return;
+    clearInterval(t);
+    const h = domHand();
+    if (!h) { toast('Non vedo la mano dominante: riprova'); return; }
+    const [x, y] = h.lm[5], a = [...cal.area];
+    if (which === 1) { a[0] = Math.max(0, x - 0.02); a[1] = Math.max(0, y - 0.02); } else { a[2] = Math.min(1, x + 0.02); a[3] = Math.min(1, y + 0.02); }
+    if (a[2] - a[0] < 0.15 || a[3] - a[1] < 0.15) { toast('Area troppo piccola: allarga gli angoli'); return; }
+    cal.area = a.map(v => +v.toFixed(3)); toast('Angolo segnato');
+  }, 1000);
+}
+for (const b of $('calib').querySelectorAll('[data-mano]')) b.onclick = () => { cal.mano = b.dataset.mano; renderCalib(); };
+$('pz').oninput = () => { cal.pizzico = Number($('pz').value); renderCalib(); };
+$('fl').oninput = () => { cal.fluidita = Number($('fl').value); renderCalib(); };
+$('corner1').onclick = () => markCorner(1);
+$('corner2').onclick = () => markCorner(2);
+$('csave').onclick = async () => { await api('calib_save', cal); toast('Calibrazione salvata'); };
+$('creset').onclick = () => { cal = { ...CAL_BASE }; renderCalib(); };
+$('cclose').onclick = closeCalib;
+$('calibbtn').onclick = async () => {
+  $('settings').hidden = true;
+  const r = await api('calib_open');
+  if (r && !r.ok) toast(`Non posso calibrare: ${r.why}`);
+  if (!r && DEMO) openCalib({});
+};
 
 async function boot() {
   tick(); setInterval(tick, 1000 * 10);
