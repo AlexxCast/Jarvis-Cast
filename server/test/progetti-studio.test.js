@@ -194,7 +194,7 @@ test('lezione di inglese: una frase in inglese che parla di cibo non diventa un 
   assert.equal(e.text, 'racconto di ieri'); assert.equal(e.score, 3); assert.equal(e.max, 7);
   assert.deepEqual(e.errors, ['wake → woke', 'eat → ate']);
   assert.doesNotMatch(out.reply, /non sono riuscit/);
-  assert.match(systemOf(f.calls[0]), /segnala OGNI errore/);
+  assert.match(systemOf(f.calls.find(c => !/revisore severo/.test(systemOf(c)))), /segnala OGNI errore/);
 });
 
 test('in un progetto di inglese il telefono ascolta in inglese con pause lunghe; fuori in italiano', async () => {

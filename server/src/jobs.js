@@ -10,6 +10,7 @@ import * as devices from './devices.js';
 import { pushInbox, logEvent, kvSet } from './db.js';
 import * as web from './web.js';
 import { applyActions } from './brain.js';
+import * as social from './social.js';
 import * as projects from './projects.js';
 import { today as todayOf, nowIso as nowIsoOf, nowHuman } from './clock.js';
 
@@ -153,7 +154,10 @@ export async function advance(db, env, deps) {
   const save = (steps) => db.run("UPDATE jobs SET steps = ?, result = '', updated = ? WHERE id = ?", JSON.stringify(steps), at, job.id);
 
   try {
-    const ctx = background(db, job.goal, ms, tz, job.project || '');
+    let ctx = background(db, job.goal, ms, tz, job.project || '');
+    // Monomythos: il compito lavora sui post e sui numeri veri di Centro social, non su supposizioni.
+    const projName = job.project ? projects.getProject(db, job.project)?.name || '' : '';
+    if (social.MONO_RE.test(`${job.goal} ${projName}`)) { const snap = (await social.snapshot(deps, ms, { max: 10 })).slice(0, 2500); if (snap) ctx = `${snap}\n\n${ctx}`; }
     if (job.status === 'planning') {
       const res = await call('smart',
         `Sei il pianificatore dei compiti in background di Kestra, l'assistente personale del Capo. Trasforma il compito in un grafo di passi piccoli e verificabili (da 1 a ${MAX_STEPS}). Se il Capo ha chiesto più cose ("fai questo, poi quello"), fai ALMENO un passo per ciascuna, senza dimenticarne nessuna. Ogni passo ha un ruolo (Ricercatore, Architetto, Logico, Sviluppatore, Esecutore, Revisore), un'istruzione autosufficiente e un criterio "done" che dica come si capisce che è fatto bene. "dependsOn" = solo gli id dei passi da cui dipende. Se il passo deve FARE qualcosa (promemoria, ricordi, diario, PC) usa il ruolo Esecutore. Se serve programmare multi-file, un passo per modulo/file. Rispondi SOLO con JSON: {"reply": "ok", "steps": [{"id": "n1", "role": "...", "title": "...", "dependsOn": [], "instruction": "...", "done": "...", "tier": "fast|smart"}]}`,
