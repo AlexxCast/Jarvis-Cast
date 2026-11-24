@@ -716,7 +716,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const agendaOn = AGENDA_KEYWORDS.test(probe) || sticky.includes('agenda');
   // Impronta di significato del messaggio (Gemini, ~0,1 s, tetto 1,5 s): se manca si usa solo la ricerca per parole.
   const qvec = await semantic.embedQuery(env, deps.fetchFn, userText).catch(() => null);
-  const recalled = memory.recall(db, probe, { sticky, qvec });
+  const recalled = memory.recall(db, probe, { sticky, qvec, recentSince: nowIsoOf(ms - 3 * 3_600_000, tz) });
 
   const history = db.all('SELECT role, text FROM messages WHERE session = ? AND id > ? ORDER BY id DESC LIMIT 14', sessionId, sess.summarized_upto).reverse();
   const mods = memory.listModules(db);
