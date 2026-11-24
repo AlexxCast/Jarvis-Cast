@@ -1021,3 +1021,11 @@ Alessio: "la funzionalità di selezione microfono automatica non funziona". L'ar
 - Niente "furto" del microfono a conversazione iniziata: chi ha già iniziato non lo saprebbe e parlerebbero in due.
 - Server lento o irraggiungibile (telefono: tetto ~1,5 s): si risponde comunque. Il tocco sul pulsante e la risposta a una domanda di Kestra non chiedono il microfono.
 - Lato client: `Cloud.claimVoice/releaseVoice` + gate in `JarvisService.onWakeWordDetected` (APK nuovo), `Listener(claim, release)` in `desktop/kestra_ascolto.py` + `listening` nel battito di `jarvis_desktop.py`. L'orologio (modulo wear, PR #32) non è su main e non è collegato.
+
+## 2026-11-24 · Barra viola che spostava la grafica (correzione di "Grafica viva")
+Alessio (video dal PC): ogni tanto compariva in basso una barra viola e tutta la grafica si spostava a scatti. Era la barra di scorrimento orizzontale. La luce che corre sulla linea della barra in basso (`nav.tabs::after`) usciva a destra con `translateX` e allargava la pagina: misurata fino a ~2100px su 1600. Correzioni in `web/style.css`:
+- le luci che corrono (barra in basso, bordo delle schede, trattino della testata) si muovono **dentro** il loro bordo, spostando lo sfondo (`background-position`) o `left`, mai con `transform` verso fuori;
+- `html, body { overflow-x: hidden }` come rete di sicurezza;
+- `main { scrollbar-gutter: stable }`: lo spazio della barra verticale è sempre riservato, così quando compare non sposta niente;
+- l'entrata dei riquadri non si sposta più in verticale (solo dissolvenza e scala).
+Regola: un'animazione decorativa non deve mai uscire dal box del suo elemento.
