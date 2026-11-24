@@ -202,11 +202,12 @@ class Handler(BaseHTTPRequestHandler):
             # comando a voce sentito da Kestra Desktop: se è un comando del desktop lo fa subito qui
             n = int(self.headers.get("Content-Length") or 0)
             try:
-                text = json.loads(self.rfile.read(n) or b"{}").get("text", "")
+                body = json.loads(self.rfile.read(n) or b"{}")
+                text, woke = body.get("text", ""), body.get("woke", True) is not False
             except Exception:
-                text = ""
+                text, woke = "", True
             try:
-                out = SHELL.command(text)
+                out = SHELL.command(text, woke)
             except Exception as e:
                 log(f"Comando a voce non riuscito: {e}")
                 out = None
@@ -413,12 +414,14 @@ class Shell:
         return int(mx * sw), int(my * sh)
 
     # ── comandi a voce del desktop ──
-    def command(self, text):
+    def command(self, text, woke=True):
+        """woke=False: frase detta senza "Kestra". Si fanno subito i comandi chiari del desktop (apri, cartelle,
+        finestre, calibra visione); "mi vedi?" e simili solo col nome, perché sono frasi da conversazione."""
         apps = [a for f in (self._apps_cache or []) for a in f["apps"]]
         folders = [f["name"] for f in (self._apps_cache or [])]
         wins = self.windows()
         c = comandi.parse(text, apps, folders, wins)
-        if not c:
+        if not c or (not woke and c.get("do") == "see"):
             return None
         log(f"Comando a voce: {text!r} -> {c.get('do')}")
         do, mine = c["do"], self._mine()

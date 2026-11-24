@@ -60,6 +60,22 @@ DESK_RE = re.compile(r"^(?:mostra(?: il)? desktop|riduci tutto|minimizza tutto|t
 NEXT_RE = re.compile(r"^(?:finestra successiva|prossima finestra|cambia finestra|altra finestra)$")
 PREV_RE = re.compile(r"^(?:finestra precedente|torna alla finestra di prima|finestra di prima)$")
 CLOSE_FOLDER_RE = re.compile(r"^chiudi(?: la)? cartella$")
+DEBUG_ON_RE = re.compile(r"^(?:avvia|attiva|accendi|inizia|fai partire|metti|apri|parti con)(?: il| la)? (?:modalita )?(?:debug|di bug|debag|debugging)$|^(?:modalita )?debug$")
+DEBUG_OFF_RE = re.compile(r"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|fine|disattiva|salva)(?: il| la| col)? (?:modalita )?(?:debug|di bug|debag|debugging)$")
+
+
+def debug_command(text: str, woke: bool = True):
+    """'avvia debug' → 'on', 'ferma debug' → 'off', altrimenti None. Senza "Kestra" non basta la parola "debug" da sola."""
+    t = norm(text)
+    if not woke and t == "debug":
+        return None
+    if DEBUG_ON_RE.match(t):
+        return "on"
+    if DEBUG_OFF_RE.match(t):
+        return "off"
+    return None
+
+
 # Cose che fa Kestra stessa (i video SEMPRE nel player di Kestra, i progetti, le liste): mai un'app di Windows.
 KESTRA_OWN_RE = re.compile(r"\b(?:youtube|video|player|musica|canzone|playlist|progett\w*|lista|spesa|note|chat|impostazioni|calendario|agenda|timer|sveglia|promemoria|lezion\w*|ricett\w*)\b")
 
