@@ -1002,7 +1002,7 @@ Alessio: "la grafica mi piace ma la vedo statica, la voglio più viva, organica,
 Alessio ha mandato il disegno del personaggio (vista frontale, retro e posa d'azione) e ha chiesto di vederla come
 avatar, **senza modello 3D**.
 - `web/kestra-ologramma.png`: la vista frontale ritagliata dal disegno (sfondo tolto), 170×560 con trasparenza.
-- `web/avatar.js` (`createAvatar`): l'immagine diventa una nuvola di ~25.000 punti di luce. La profondità viene dalla
+- `web/avatar.js` (`createAvatar`): l'immagine diventa una nuvola di migliaia di punti di luce. La profondità viene dalla
   distanza dal bordo della sagoma (corpo più spesso al centro), più un guscio posteriore tenue per il volume. I colori
   passano alla palette Kestra: mantello e pantaloni viola, capelli e giacca verde acqua, pelle luce chiara; le linee
   d'inchiostro restano vuote. Sopra c'è il disegno stesso ricolorato e tenue, così il viso si legge.
