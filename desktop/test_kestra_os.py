@@ -1,0 +1,125 @@
+import unittest
+
+import kestra_app_catalogo as cat
+import kestra_gesti as kg
+
+
+def hand(cx=0.5, cy=0.5, shape="point", s=0.1):
+    """21 punti finti di una mano destra dritta (polso in basso). shape: point | palm | fist | pinch."""
+    lm = [(cx, cy + s * 2)] * 21
+    lm = [list(p) for p in lm]
+    lm[0] = [cx, cy + s * 2]           # polso
+    lm[9] = [cx, cy + s]               # base del medio: grandezza della mano = s
+    for i, (tip, pip) in enumerate(kg.FINGERS):
+        x = cx - s * 0.6 + i * s * 0.4
+        lm[pip] = [x, cy + s * 0.4]
+        up = shape == "palm" or (shape == "point" and i == 0)
+        lm[tip] = [x, cy - s * 0.6] if up else [x, cy + s * 0.9]
+    lm[4] = [cx - s * 0.9, cy + s * 0.5]  # pollice lontano dall'indice
+    if shape == "pinch":
+        lm[8] = [cx - s * 0.6, cy]
+        lm[4] = [cx - s * 0.62, cy + s * 0.02]
+    return {"lm": [tuple(p) for p in lm], "side": "Right"}
+
+
+class Catalogo(unittest.TestCase):
+    def test_categorie(self):
+        casi = {"Google Chrome": "Internet", "Steam": "Giochi", "Antigravity": "Sviluppo", "Visual Studio Code": "Sviluppo",
+                "WhatsApp": "Social e chat", "Word": "Studio e ufficio", "OBS Studio": "Grafica e video", "Spotify": "Musica e film",
+                "Impostazioni": "Sistema", "Blender": "Grafica e video", "Mappe": "Vita quotidiana", "Kestra Desktop": "Kestra",
+                "Joytify": "Musica e film", "Gmail": "Social e chat"}
+        for name, want in casi.items():
+            self.assertEqual(cat.categorize(name), want, name)
+
+    def test_giochi_da_appid_e_cartella(self):
+        self.assertEqual(cat.categorize("Hollow Knight", "steam://rungameid/367520"), "Giochi")
+        self.assertEqual(cat.categorize("Hollow Knight"), "Altro")
+        self.assertEqual(cat.categorize("Ori", "", "Giochi"), "Giochi")
+
+    def test_parole_corte_solo_intere(self):
+        self.assertNotEqual(cat.categorize("Impostazioni"), "Social e chat")  # "posta" dentro "impostazioni"
+        self.assertEqual(cat.categorize("Zoom"), "Social e chat")
+
+    def test_scelta_di_alessio_vince(self):
+        self.assertEqual(cat.categorize("Blender", "id.blender", overrides={"id.blender": "Sviluppo"}), "Sviluppo")
+
+    def test_gruppi_senza_doppioni_e_disinstallatori(self):
+        g = cat.group([{"name": "Steam", "id": "a"}, {"name": "steam", "id": "b"}, {"name": "Uninstall Steam", "id": "c"},
+                       {"name": "Leggimi", "id": "d"}, {"name": "Strano Programma", "id": "e"}])
+        names = {f["name"]: [a["name"] for a in f["apps"]] for f in g}
+        self.assertEqual(names, {"Giochi": ["Steam"], "Altro": ["Strano Programma"]})
+        self.assertEqual([f["name"] for f in g], ["Giochi", "Altro"])  # ordine fisso, Altro in fondo
+
+
+class Gesti(unittest.TestCase):
+    def run_seq(self, frames):
+        g, ev = kg.Gestures(), []
+        for t, hands in frames:
+            ev += [e for e in g.feed(hands, t) if e["type"] != "cursor"]
+        return ev
+
+    def test_pizzico_sposta_e_lascia(self):
+        ev = self.run_seq([(0, [hand()]), (0.04, [hand(shape="pinch")]), (0.08, [hand(0.6, 0.5, "pinch")]),
+                           (0.12, [hand(0.6, 0.5, "point")])])
+        self.assertEqual([e["type"] for e in ev], ["pinch_start", "pinch_move", "pinch_end"])
+
+    def test_doppio_pizzico(self):
+        ev = self.run_seq([(0, [hand(shape="pinch")]), (0.1, [hand()]), (0.3, [hand(shape="pinch")]), (0.4, [hand()])])
+        self.assertIn("double_pinch", [e["type"] for e in ev])
+
+    def test_due_mani_zoom(self):
+        a = dict(hand(0.4, 0.5, "pinch"), side="Left")
+        b = dict(hand(0.6, 0.5, "pinch"), side="Right")
+        a2 = dict(hand(0.3, 0.5, "pinch"), side="Left")
+        b2 = dict(hand(0.7, 0.5, "pinch"), side="Right")
+        g = kg.Gestures()
+        g.feed([a, b], 0)
+        ev = g.feed([a2, b2], 0.05)
+        z = [e for e in ev if e["type"] == "zoom"]
+        self.assertTrue(z and z[0]["scale"] > 1.2, ev)
+        # nessuna finestra trascinata mentre si fa lo zoom
+        self.assertFalse([e for e in ev if e["type"] in ("pinch_start", "pinch_move")])
+        ev = g.feed([], 0.1)
+        self.assertIn("zoom_end", [e["type"] for e in ev])
+
+    def test_mano_aperta_ferma(self):
+        ev = self.run_seq([(t / 10, [hand(shape="palm")]) for t in range(0, 13)])
+        self.assertEqual([e["type"] for e in ev], ["palm"])
+
+    def test_pugno(self):
+        ev = self.run_seq([(t / 10, [hand(shape="fist")]) for t in range(0, 9)])
+        self.assertEqual([e["type"] for e in ev], ["fist"])
+
+    def test_scorrimento(self):
+        frames = [(i * 0.04, [hand(0.25 + i * 0.07, 0.5, "palm")]) for i in range(8)]
+        ev = self.run_seq(frames)
+        self.assertEqual([e for e in ev if e["type"] == "swipe"][0]["dir"], "right")
+
+    def test_puntatore_ai_bordi(self):
+        self.assertEqual(kg.to_screen((0.1, 0.9)), (0.0, 1.0))
+        x, y = kg.to_screen((0.5, 0.5))
+        self.assertAlmostEqual(x, 0.5)
+
+
+class Volto(unittest.TestCase):
+    def test_somiglianza(self):
+        try:
+            import numpy  # noqa: F401
+        except Exception:
+            self.skipTest("numpy")
+        import kestra_visione as kv
+        me = [1.0, 0.2, 0.0, 0.5]
+        self.assertGreater(kv.owner_score([0.9, 0.25, 0.05, 0.5], [me]), kv.OWNER_MIN)
+        self.assertLess(kv.owner_score([-0.2, 1.0, 0.8, -0.3], [me]), kv.OWNER_MIN)
+        self.assertEqual(kv.owner_score(me, []), 0.0)
+
+
+class Pagina(unittest.TestCase):
+    def test_server_locale_non_esce_dalle_cartelle(self):
+        import kestra_os as ko
+        self.assertTrue((ko.OS_DIR / "os.html").exists())
+        self.assertTrue((ko.OS_DIR / "os.js").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

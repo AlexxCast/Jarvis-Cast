@@ -1,0 +1,525 @@
+{
+ "info": {
+  "pc": "PC-ALESSIO",
+  "server": true,
+  "vision": "accesa",
+  "face": {
+   "faces": 1,
+   "owner": true,
+   "score": 0.71,
+   "enrolled": true
+  },
+  "cfg": {
+   "os_gesti": true,
+   "os_volto": true,
+   "os_solo_capo": true,
+   "os_taskbar": true,
+   "os_blocca_assente": false,
+   "os_camera": 0
+  }
+ },
+ "folders": [
+  {
+   "name": "Kestra",
+   "icon": "◆",
+   "apps": [
+    {
+     "name": "Kestra Desktop",
+     "id": "demo:Kestra Desktop",
+     "cat": "Kestra"
+    }
+   ]
+  },
+  {
+   "name": "Giochi",
+   "icon": "🎮",
+   "apps": [
+    {
+     "name": "DOOM Eternal",
+     "id": "demo:DOOM Eternal",
+     "cat": "Giochi"
+    },
+    {
+     "name": "Epic Games Launcher",
+     "id": "demo:Epic Games Launcher",
+     "cat": "Giochi"
+    },
+    {
+     "name": "Hollow Knight",
+     "id": "steam://rungameid/367520",
+     "cat": "Giochi"
+    },
+    {
+     "name": "Minecraft Launcher",
+     "id": "demo:Minecraft Launcher",
+     "cat": "Giochi"
+    },
+    {
+     "name": "Steam",
+     "id": "demo:Steam",
+     "cat": "Giochi"
+    },
+    {
+     "name": "Xbox",
+     "id": "demo:Xbox",
+     "cat": "Giochi"
+    }
+   ]
+  },
+  {
+   "name": "Sviluppo",
+   "icon": "⌨",
+   "apps": [
+    {
+     "name": "Android Studio",
+     "id": "demo:Android Studio",
+     "cat": "Sviluppo"
+    },
+    {
+     "name": "Antigravity",
+     "id": "demo:Antigravity",
+     "cat": "Sviluppo"
+    },
+    {
+     "name": "Claude",
+     "id": "demo:Claude",
+     "cat": "Sviluppo"
+    },
+    {
+     "name": "Git Bash",
+     "id": "demo:Git Bash",
+     "cat": "Sviluppo"
+    },
+    {
+     "name": "IDLE (Python 3.12)",
+     "id": "demo:IDLE (Python 3.12)",
+     "cat": "Sviluppo"
+    },
+    {
+     "name": "Python 3.12",
+     "id": "demo:Python 3.12",
+     "cat": "Sviluppo"
+    },
+    {
+     "name": "Terminale",
+     "id": "demo:Terminale",
+     "cat": "Sviluppo"
+    },
+    {
+     "name": "Visual Studio Code",
+     "id": "demo:Visual Studio Code",
+     "cat": "Sviluppo"
+    },
+    {
+     "name": "Windows PowerShell",
+     "id": "demo:Windows PowerShell",
+     "cat": "Sviluppo"
+    }
+   ]
+  },
+  {
+   "name": "Internet",
+   "icon": "🌐",
+   "apps": [
+    {
+     "name": "Firefox",
+     "id": "demo:Firefox",
+     "cat": "Internet"
+    },
+    {
+     "name": "Google Chrome",
+     "id": "demo:Google Chrome",
+     "cat": "Internet"
+    },
+    {
+     "name": "Microsoft Edge",
+     "id": "demo:Microsoft Edge",
+     "cat": "Internet"
+    }
+   ]
+  },
+  {
+   "name": "Social e chat",
+   "icon": "💬",
+   "apps": [
+    {
+     "name": "Discord",
+     "id": "demo:Discord",
+     "cat": "Social e chat"
+    },
+    {
+     "name": "Instagram",
+     "id": "demo:Instagram",
+     "cat": "Social e chat"
+    },
+    {
+     "name": "Microsoft Teams",
+     "id": "demo:Microsoft Teams",
+     "cat": "Social e chat"
+    },
+    {
+     "name": "Outlook",
+     "id": "demo:Outlook",
+     "cat": "Social e chat"
+    },
+    {
+     "name": "Telegram Desktop",
+     "id": "demo:Telegram Desktop",
+     "cat": "Social e chat"
+    },
+    {
+     "name": "WhatsApp",
+     "id": "demo:WhatsApp",
+     "cat": "Social e chat"
+    }
+   ]
+  },
+  {
+   "name": "Studio e ufficio",
+   "icon": "📚",
+   "apps": [
+    {
+     "name": "Acrobat Reader",
+     "id": "demo:Acrobat Reader",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "Anki",
+     "id": "demo:Anki",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "Blocco note",
+     "id": "demo:Blocco note",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "Calcolatrice",
+     "id": "demo:Calcolatrice",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "Calendario",
+     "id": "demo:Calendario",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "Excel",
+     "id": "demo:Excel",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "Notion",
+     "id": "demo:Notion",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "OneNote",
+     "id": "demo:OneNote",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "PowerPoint",
+     "id": "demo:PowerPoint",
+     "cat": "Studio e ufficio"
+    },
+    {
+     "name": "Word",
+     "id": "demo:Word",
+     "cat": "Studio e ufficio"
+    }
+   ]
+  },
+  {
+   "name": "Grafica e video",
+   "icon": "🎨",
+   "apps": [
+    {
+     "name": "Blender",
+     "id": "demo:Blender",
+     "cat": "Grafica e video"
+    },
+    {
+     "name": "CapCut",
+     "id": "demo:CapCut",
+     "cat": "Grafica e video"
+    },
+    {
+     "name": "DaVinci Resolve",
+     "id": "demo:DaVinci Resolve",
+     "cat": "Grafica e video"
+    },
+    {
+     "name": "Foto",
+     "id": "demo:Foto",
+     "cat": "Grafica e video"
+    },
+    {
+     "name": "Fotocamera",
+     "id": "demo:Fotocamera",
+     "cat": "Grafica e video"
+    },
+    {
+     "name": "GIMP",
+     "id": "demo:GIMP",
+     "cat": "Grafica e video"
+    },
+    {
+     "name": "OBS Studio",
+     "id": "demo:OBS Studio",
+     "cat": "Grafica e video"
+    },
+    {
+     "name": "Paint",
+     "id": "demo:Paint",
+     "cat": "Grafica e video"
+    },
+    {
+     "name": "Strumento di cattura",
+     "id": "demo:Strumento di cattura",
+     "cat": "Grafica e video"
+    }
+   ]
+  },
+  {
+   "name": "Musica e film",
+   "icon": "🎵",
+   "apps": [
+    {
+     "name": "Audacity",
+     "id": "demo:Audacity",
+     "cat": "Musica e film"
+    },
+    {
+     "name": "Lettore multimediale",
+     "id": "demo:Lettore multimediale",
+     "cat": "Musica e film"
+    },
+    {
+     "name": "Netflix",
+     "id": "demo:Netflix",
+     "cat": "Musica e film"
+    },
+    {
+     "name": "Prime Video",
+     "id": "demo:Prime Video",
+     "cat": "Musica e film"
+    },
+    {
+     "name": "Spotify",
+     "id": "demo:Spotify",
+     "cat": "Musica e film"
+    },
+    {
+     "name": "VLC media player",
+     "id": "demo:VLC media player",
+     "cat": "Musica e film"
+    }
+   ]
+  },
+  {
+   "name": "Vita quotidiana",
+   "icon": "☀",
+   "apps": [
+    {
+     "name": "Mappe",
+     "id": "demo:Mappe",
+     "cat": "Vita quotidiana"
+    },
+    {
+     "name": "Meteo",
+     "id": "demo:Meteo",
+     "cat": "Vita quotidiana"
+    },
+    {
+     "name": "Registratore di suoni",
+     "id": "demo:Registratore di suoni",
+     "cat": "Vita quotidiana"
+    }
+   ]
+  },
+  {
+   "name": "Sistema",
+   "icon": "⚙",
+   "apps": [
+    {
+     "name": "7-Zip File Manager",
+     "id": "demo:7-Zip File Manager",
+     "cat": "Sistema"
+    },
+    {
+     "name": "Esplora file",
+     "id": "demo:Esplora file",
+     "cat": "Sistema"
+    },
+    {
+     "name": "Gestione attività",
+     "id": "demo:Gestione attività",
+     "cat": "Sistema"
+    },
+    {
+     "name": "Impostazioni",
+     "id": "demo:Impostazioni",
+     "cat": "Sistema"
+    },
+    {
+     "name": "Microsoft Store",
+     "id": "demo:Microsoft Store",
+     "cat": "Sistema"
+    },
+    {
+     "name": "MSI Center",
+     "id": "demo:MSI Center",
+     "cat": "Sistema"
+    },
+    {
+     "name": "OneDrive",
+     "id": "demo:OneDrive",
+     "cat": "Sistema"
+    },
+    {
+     "name": "Pannello di controllo",
+     "id": "demo:Pannello di controllo",
+     "cat": "Sistema"
+    },
+    {
+     "name": "Sicurezza di Windows",
+     "id": "demo:Sicurezza di Windows",
+     "cat": "Sistema"
+    }
+   ]
+  }
+ ],
+ "graph": [
+  {
+   "id": "dieta",
+   "label": "Dieta",
+   "children": [
+    {
+     "id": "d1",
+     "label": "Calorie"
+    },
+    {
+     "id": "d2",
+     "label": "Ricette"
+    },
+    {
+     "id": "d3",
+     "label": "Spesa"
+    }
+   ]
+  },
+  {
+   "id": "sport",
+   "label": "Sport",
+   "children": [
+    {
+     "id": "s1",
+     "label": "Palestra"
+    },
+    {
+     "id": "s2",
+     "label": "Corsa"
+    }
+   ]
+  },
+  {
+   "id": "prog",
+   "label": "Progetti",
+   "children": [
+    {
+     "id": "p1",
+     "label": "Kestra OS"
+    },
+    {
+     "id": "p2",
+     "label": "Monomythos"
+    },
+    {
+     "id": "p3",
+     "label": "B2 inglese"
+    }
+   ]
+  },
+  {
+   "id": "pc",
+   "label": "PC",
+   "children": [
+    {
+     "id": "c1",
+     "label": "Antigravity"
+    },
+    {
+     "id": "c2",
+     "label": "Video"
+    }
+   ]
+  },
+  {
+   "id": "studio",
+   "label": "Studio",
+   "children": [
+    {
+     "id": "e1",
+     "label": "Esame magistrale"
+    },
+    {
+     "id": "e2",
+     "label": "Appunti"
+    }
+   ]
+  },
+  {
+   "id": "vita",
+   "label": "Vita",
+   "children": [
+    {
+     "id": "v1",
+     "label": "Agenda"
+    },
+    {
+     "id": "v2",
+     "label": "Casa"
+    },
+    {
+     "id": "v3",
+     "label": "Klagenfurt"
+    }
+   ]
+  },
+  {
+   "id": "musica",
+   "label": "Musica",
+   "children": [
+    {
+     "id": "m1",
+     "label": "Playlist"
+    }
+   ]
+  }
+ ],
+ "windows": [
+  {
+   "id": 1,
+   "title": "Antigravity — jarvis_cast"
+  },
+  {
+   "id": 2,
+   "title": "Kestra · Player video — Helluva Boss"
+  },
+  {
+   "id": 3,
+   "title": "Esame magistrale — Esplora file"
+  },
+  {
+   "id": 4,
+   "title": "Appunti B2.docx — Word"
+  }
+ ],
+ "stats": {
+  "cpu": 23,
+  "ram": 61,
+  "bat": 84,
+  "plug": true
+ }
+}

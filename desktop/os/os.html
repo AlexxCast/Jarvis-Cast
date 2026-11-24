@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kestra OS</title>
+  <link rel="stylesheet" href="/os/os.css">
+</head>
+<body data-k="idle">
+  <div id="bg" aria-hidden="true"></div>
+  <header id="bar">
+    <div class="brand"><img src="/web/logo.png" alt=""><b>KESTRA</b><span>OS</span><small id="pc"></small></div>
+    <div id="clock"><b id="time">--:--</b><span id="date"></span></div>
+    <div class="chips">
+      <span class="chip" id="cpu" title="Processore">CPU --</span>
+      <span class="chip" id="ram" title="Memoria">RAM --</span>
+      <span class="chip" id="bat" hidden>BAT --</span>
+      <span class="chip eye" id="eye" title="Webcam">◉ webcam spenta</span>
+      <button class="chip btn" id="desk" title="Riduci tutte le finestre">▭ Desktop</button>
+      <button class="chip btn" id="gear" title="Impostazioni di Kestra OS">⚙</button>
+    </div>
+  </header>
+
+  <main id="grid">
+    <section id="left" aria-label="Le tue app">
+      <div class="col-title"><span>APP</span><i id="appcount"></i></div>
+      <div id="folders"></div>
+    </section>
+
+    <section id="center">
+      <div id="orbwrap"><div id="orb"></div><div id="ring" aria-hidden="true"></div></div>
+      <div id="askwrap"><form id="askbar" autocomplete="off">
+        <span class="prompt">◆</span>
+        <input id="ask" placeholder="Cerca un'app o chiedi a Kestra…" aria-label="Cerca un'app o chiedi a Kestra">
+        <button type="submit">INVIO</button>
+      </form><div id="results" hidden></div></div>
+      <div id="reply" hidden><div class="wt">KESTRA</div><p></p></div>
+    </section>
+
+    <section id="right" aria-label="Finestre aperte e gesti">
+      <div class="col-title"><span>FINESTRE APERTE</span><i id="wincount"></i></div>
+      <div id="wins"></div>
+      <div class="col-title"><span>GESTI</span><i id="gstate"></i></div>
+      <ul id="help">
+        <li><b>☝</b> indice alzato<em>muovi il puntatore</em></li>
+        <li><b>🤏</b> pizzica e muovi<em>prendi e sposta la finestra</em></li>
+        <li><b>🤏🤏</b> due pizzichi veloci<em>tutto schermo / normale</em></li>
+        <li><b>🤏↔🤏</b> due mani<em>allarga = ingrandisci, stringi = rimpicciolisci</em></li>
+        <li><b>✋</b> mano aperta ferma<em>Kestra ti ascolta</em></li>
+        <li><b>✊</b> pugno<em>riduci la finestra</em></li>
+        <li><b>👋</b> mano che scorre<em>finestra dopo / prima</em></li>
+      </ul>
+    </section>
+  </main>
+
+  <div id="folder" hidden>
+    <div class="fwin">
+      <div class="fbar"><b id="ftitle"></b><span id="fhint">Trascina un'app su un'altra cartella per spostarla</span><button id="fclose" aria-label="Chiudi">×</button></div>
+      <div id="fdrop"></div>
+      <div id="fapps"></div>
+    </div>
+  </div>
+
+  <div id="settings" hidden>
+    <div class="fwin small">
+      <div class="fbar"><b>IMPOSTAZIONI KESTRA OS</b><button id="sclose" aria-label="Chiudi">×</button></div>
+      <label><input type="checkbox" data-k="os_gesti"> Gesti delle mani dalla webcam</label>
+      <label><input type="checkbox" data-k="os_volto"> Riconosci il mio volto</label>
+      <label><input type="checkbox" data-k="os_solo_capo"> Gesti solo quando vede me</label>
+      <label><input type="checkbox" data-k="os_blocca_assente"> Blocca il PC se vado via e c'è un altro volto</label>
+      <label><input type="checkbox" data-k="os_taskbar"> Barra delle applicazioni di Windows (togli = modalità totale)</label>
+      <div class="srow">
+        <button class="act" id="enroll">Registra il mio volto</button>
+        <button class="act" id="refresh">Rileggi le app</button>
+        <button class="act warn" id="quit">Esci da Kestra OS</button>
+      </div>
+      <p class="note">Il volto resta solo su questo PC. Uscita di sicurezza: Ctrl+Alt+Fine.</p>
+    </div>
+  </div>
+
+  <div id="hand" hidden></div>
+  <div id="toast" hidden></div>
+  <script type="module" src="/os/os.js"></script>
+</body>
+</html>
