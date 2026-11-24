@@ -11,12 +11,13 @@ const STEPS = 7;          // punti per tratto di pista curva
 const SHELL_MIN = 0.42;   // raggio del guscio più interno (informazioni personali, leggere, frequenti)
 const LEVEL_STEP = 1 - SHELL_MIN; // raggio guadagnato per ogni unità di livello (non c'è un massimo)
 
+// wobble = quanto la sfera ondeggia come un organismo, wspd = quanto in fretta, syn = sinapsi al secondo tra nodi vicini.
 const MODES = {
-  idle:      { spin: 0.12, rate: 1.2, glow: 0.6,  breathe: 0.03, label: 'Pronto' },
-  listening: { spin: 0.2,  rate: 3,   glow: 0.85, breathe: 0.08, label: 'In ascolto' },
-  thinking:  { spin: 0.7,  rate: 12,  glow: 1,    breathe: 0.04, label: 'Sto pensando' },
-  speaking:  { spin: 0.28, rate: 5,   glow: 0.95, breathe: 0.14, label: 'Sto parlando' },
-  off:       { spin: 0.05, rate: 0.3, glow: 0.35, breathe: 0.01, label: 'Ascolto spento' },
+  idle:      { spin: 0.12, rate: 1.2, glow: 0.6,  breathe: 0.03, wobble: 0.022, wspd: 0.5, syn: 0.5, label: 'Pronto' },
+  listening: { spin: 0.2,  rate: 3,   glow: 0.85, breathe: 0.08, wobble: 0.03,  wspd: 0.9, syn: 1,   label: 'In ascolto' },
+  thinking:  { spin: 0.7,  rate: 12,  glow: 1,    breathe: 0.04, wobble: 0.045, wspd: 1.9, syn: 7,   label: 'Sto pensando' },
+  speaking:  { spin: 0.28, rate: 5,   glow: 0.95, breathe: 0.14, wobble: 0.03,  wspd: 1.1, syn: 1.5, label: 'Sto parlando' },
+  off:       { spin: 0.05, rate: 0.3, glow: 0.35, breathe: 0.01, wobble: 0.01,  wspd: 0.2, syn: 0,   label: 'Ascolto spento' },
 };
 
 /** Colore [r,g,b] da tonalità (gradi), saturazione e luminosità 0..1. */
@@ -91,7 +92,7 @@ function layoutBranches(list, old) {
     // Livelli: i rami personali e leggeri stanno su un guscio interno, quelli pesanti e accessori fuori.
     const r = shellOf(b);
     const base = branchColor(i);
-    const hub = { ...onSphere(lat, lon, r), lat, lon, rad: r, heat: prev ? prev.hub.heat : 0 };
+    const hub = { ...onSphere(lat, lon, r), lat, lon, rad: r, heat: prev ? prev.hub.heat : 0, ph: prev ? prev.hub.ph : Math.random() * 6.3 };
     // Dal centro: linea dritta fino al nodo sulla sfera.
     const spoke = [{ x: 0, y: 0, z: 0 }, hub];
     const all = (b.children || []).slice(0, 32);
@@ -110,7 +111,7 @@ function layoutBranches(list, old) {
       const before = prev?.leaves.find(l => l.id === c.id);
       const pos = { ...onSphere(llat, llon, r), lat: llat, lon: llon, rad: r };
       const isAuto = !!(c.auto || c.kind === 'flow' || b.auto || b.kind === 'flow');
-      return { id: c.id, label: String(c.label || ''), ...pos, path: surfaceTrace(hub, pos, r), heat: before ? before.heat : 0, auto: isAuto, rgb: leafColor(base, k) };
+      return { id: c.id, label: String(c.label || ''), ...pos, path: surfaceTrace(hub, pos, r), heat: before ? before.heat : 0, auto: isAuto, rgb: leafColor(base, k), ph: before ? before.ph : Math.random() * 6.3 };
     });
     const count = new Map();
     const pendingSubs = [...subs];
@@ -131,7 +132,7 @@ function layoutBranches(list, old) {
         const before = prev?.leaves.find(l => l.id === c.id);
         const pos = { ...onSphere(llat, llon, r), lat: llat, lon: llon, rad: r };
         const isAuto = !!(c.auto || c.kind === 'flow' || host.auto);
-        leaves.push({ id: c.id, label: String(c.label || ''), ...pos, parent: host.id, path: surfaceTrace(host, pos, r), heat: before ? before.heat : 0, sub: true, auto: isAuto, rgb: leafColor(base, kids.length + leaves.length) });
+        leaves.push({ id: c.id, label: String(c.label || ''), ...pos, parent: host.id, path: surfaceTrace(host, pos, r), heat: before ? before.heat : 0, sub: true, auto: isAuto, rgb: leafColor(base, kids.length + leaves.length), ph: before ? before.ph : Math.random() * 6.3 });
       }
     }
     return { id: b.id, label: String(b.label || b.id), kind: b.kind || 'module', auto: !!(b.auto || b.kind === 'flow'), ring: b.ring ?? 1, zone: i, dir: hub, hub, spoke, leaves, fade: prev?.fade ?? 0, rgb: base };
@@ -164,6 +165,12 @@ export function createOrb() {
   let tintFrom = BASE, tintTo = BASE, tintA = 0, wave = 9, parts = [];
   let fit = 1, rings = 3, maxRad = 1;                // la sfera si allontana quando i gusci crescono
   let angle = 0.4, tilt = 0.35, last = 0, spawn = 0, raf = 0, w = 0, hgt = 0, spinRing = 0;
+  // Vita organica: la sfera respira e ondeggia, la voce fa vibrare la rete, i nodi vicini si scambiano sinapsi.
+  let wt = 0, flow = 0, synAcc = 0, synapses = [], ripples = [];
+  let voice = 0, voiceTo = 0, voiceNext = 0, level = 0, levelAt = -1e9; // inviluppo della voce (sillabe e pause)
+  let listenAmt = 0, speakAmt = 0, thinkAmt = 0;
+  // Pulviscolo che fluttua attorno alla rete e gira con lei.
+  const motes = Array.from({ length: 34 }, (_, i) => ({ r: 0.35 + Math.random() * 0.95, lat: (Math.random() - 0.5) * 2.6, lon: Math.random() * 6.3, v: 0.04 + Math.random() * 0.12, ph: Math.random() * 6.3, violet: i % 3 === 0 }));
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -219,7 +226,7 @@ export function createOrb() {
     last = now;
     const target = MODES[mode];
     const ease = 1 - Math.exp(-dt * 4);
-    for (const k of ['spin', 'rate', 'glow', 'breathe']) cur[k] += (target[k] - cur[k]) * ease;
+    for (const k of ['spin', 'rate', 'glow', 'breathe', 'wobble', 'wspd', 'syn']) cur[k] += (target[k] - cur[k]) * ease;
     const slow = reduced ? 0.25 : 1;
     const focused = focus && branches.find(b => b.id === focus);
     const camEase = 1 - Math.exp(-dt * 3);
@@ -234,15 +241,36 @@ export function createOrb() {
       tilt += (0.35 - tilt) * (1 - Math.exp(-dt * 2));
     }
     spinRing += dt * (mode === 'thinking' ? 5 : 0.8) * slow;
+    flow += dt * (mode === 'thinking' ? 55 : mode === 'speaking' ? 22 + voice * 40 : mode === 'listening' ? -26 : 6) * slow;
     if (wave < maxRad + 0.6) wave += dt * 0.55 * (reduced ? 4 : 1);
     const time = now / 1000;
 
-    // Respiro del nodo centrale: lento in attesa, ritmo di voce quando parla, onde quando ascolta.
+    const toward = (v, to, k) => v + (to - v) * (1 - Math.exp(-dt * k));
+    listenAmt = toward(listenAmt, mode === 'listening' ? 1 : 0, 3);
+    speakAmt = toward(speakAmt, mode === 'speaking' ? 1 : 0, 4);
+    thinkAmt = toward(thinkAmt, mode === 'thinking' ? 1 : 0, 3);
+    wt += dt * cur.wspd * slow;
+
+    // Voce: se l'app passa il volume vero (setLevel) si usa quello, altrimenti sillabe e pause verosimili.
+    if (now - levelAt < 400) voiceTo = level;
+    else if (mode === 'speaking' && time >= voiceNext) {
+      const pause = Math.random() < 0.16;
+      voiceTo = pause ? Math.random() * 0.12 : 0.45 + Math.random() * 0.55;
+      voiceNext = time + (pause ? 0.18 + Math.random() * 0.3 : 0.07 + Math.random() * 0.13);
+      if (!pause && voiceTo > 0.8 && ripples.length < 6) ripples.push({ f: 0, out: true, a: voiceTo });
+    } else if (mode !== 'speaking') voiceTo = 0;
+    voice = toward(voice, voiceTo, voiceTo > voice ? 28 : 11);
+    // Ascolto: onde che arrivano da fuori e si stringono verso il nucleo, come il suono che entra.
+    if (listenAmt > 0.5 && ripples.filter(r => !r.out).length < 3 && Math.random() < dt * 1.6) ripples.push({ f: 0, out: false, a: 0.8 });
+
+    // Respiro del nodo centrale: lento in attesa, segue la voce quando parla, onde quando ascolta.
     let pulse;
-    if (mode === 'speaking') pulse = Math.sin(time * 9) * 0.5 + Math.sin(time * 14.3) * 0.3 + Math.sin(time * 5.1) * 0.2;
+    if (mode === 'speaking') pulse = voice * 1.6 - 0.4;
     else if (mode === 'listening') pulse = Math.sin(time * 3.2);
     else pulse = Math.sin(time * 1.2);
     const breath = 1 + cur.breathe * pulse * slow;
+    // Tutta la sfera respira piano (più profondo quando ascolta), non solo il nucleo.
+    const lung = 1 + (0.018 + listenAmt * 0.014) * Math.sin(time * (1.1 + listenAmt * 0.9)) * slow;
 
     // Impulsi spontanei dal centro verso i rami (più fitti quando pensa).
     spawn += cur.rate * dt * slow;
@@ -258,9 +286,23 @@ export function createOrb() {
     const R = Math.min(w, hgt) * 0.36 * cur.zoom * fit;
     const cx = w / 2, cy = hgt / 2;
     const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(tilt), st = Math.sin(tilt);
+    // Forma viva: ogni punto si gonfia e ondeggia con un campo morbido che scorre nel tempo, la rete si torce
+    // un poco (più su che giù) e la voce manda onde dal nucleo verso fuori. Le piste seguono i loro nodi.
+    const wob = cur.wobble * slow, va = voice * speakAmt * slow, la = listenAmt * slow;
     const project = (p) => {
-      const x = p.x * ca + p.z * sa, z0 = -p.x * sa + p.z * ca;
-      const y = p.y * ct - z0 * st, z = p.y * st + z0 * ct;
+      let px = p.x, py = p.y, pz = p.z;
+      const rr = Math.hypot(px, py, pz);
+      if (rr > 1e-6) {
+        const nx = px / rr, ny = py / rr, nz = pz / rr;
+        let k = 1 + wob * (Math.sin(nx * 2.7 + wt * 1.1) * Math.sin(ny * 3.1 - wt * 0.8) * 1.3 + Math.sin(nz * 2.3 - nx * 1.7 + wt * 1.4) * 0.7);
+        k += va * 0.075 * Math.sin(rr * 9 - time * 11) + la * 0.022 * Math.sin(rr * 8 + time * 6.5);
+        k *= lung;
+        const tw = wob * 1.6 * Math.sin(ny * 2.2 + wt * 0.7) + thinkAmt * 0.04 * Math.sin(rr * 5 - time * 3);
+        const c2 = Math.cos(tw), s2 = Math.sin(tw);
+        const tx = px * c2 - pz * s2; pz = (px * s2 + pz * c2) * k; px = tx * k; py *= k;
+      }
+      const x = px * ca + pz * sa, z0 = -px * sa + pz * ca;
+      const y = py * ct - z0 * st, z = py * st + z0 * ct;
       const persp = 1 / (2.1 - z * 0.55);
       p.sx = cx + x * R * persp * 2; p.sy = cy + y * R * persp * 2;
       p.d = Math.max(0, Math.min(1, (z + 1) / 2)); // 0 dietro, 1 davanti
@@ -283,6 +325,28 @@ export function createOrb() {
     halo.addColorStop(1, `rgba(${core},0)`);
     ctx.fillStyle = halo;
     ctx.fillRect(0, 0, w, hgt);
+
+    // Onde della voce (escono dal nucleo) e dell'ascolto (entrano verso il nucleo), del colore dell'umore.
+    const crBase = Math.min(w, hgt) * (compact ? 0.07 : 0.045);
+    ripples = ripples.filter(rp => (rp.f += dt * (rp.out ? 0.9 : 0.75) * (reduced ? 0.5 : 1)) < 1);
+    for (const rp of ripples) {
+      const f = rp.out ? rp.f : 1 - rp.f;
+      const rad = crBase * 1.3 + f * (R * 1.02 - crBase * 1.3);
+      const al = (rp.out ? (1 - rp.f) : rp.f) * (1 - Math.abs(0.5 - rp.f) * 0.6) * 0.32 * rp.a * cur.glow;
+      ctx.lineWidth = rp.out ? 1.6 * (1 - rp.f) + 0.4 : 1.1;
+      ctx.strokeStyle = `rgba(${mix(tintAt(rad / R), [255, 255, 255], 0.25).map(Math.round).join(',')},${al})`;
+      ctx.beginPath(); ctx.ellipse(center.sx, center.sy, rad, rad * (0.92 + 0.08 * Math.cos(tilt)), 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (!compact) {
+      for (const m of motes) {
+        m.lon += m.v * dt * (1 + thinkAmt * 2.5) * slow;
+        const p = onSphere(m.lat + Math.sin(time * 0.3 + m.ph) * 0.12, m.lon, m.r * (1 + 0.04 * Math.sin(time * 0.7 + m.ph)) * maxRad);
+        project(p);
+        const tw = 0.5 + 0.5 * Math.sin(time * 1.3 + m.ph * 3);
+        ctx.fillStyle = m.violet ? `rgba(196,140,255,${(0.08 + p.d * 0.22) * tw * cur.glow})` : `rgba(120,255,160,${(0.06 + p.d * 0.2) * tw * cur.glow})`;
+        ctx.beginPath(); ctx.arc(p.sx, p.sy, 0.7 + p.d * 1.1, 0, Math.PI * 2); ctx.fill();
+      }
+    }
 
     // Gusci dei livelli: cerchi sottili tratteggiati, interno, medio ed esterno.
     if (!compact) {
@@ -396,22 +460,77 @@ export function createOrb() {
       const sg = ctx.createLinearGradient(s0.sx, s0.sy, s1.sx, s1.sy);
       for (const f of [0, 0.25, 0.5, 0.75, 1]) sg.addColorStop(f, color(hot, ra, tintAt(b.hub.rad * f)));
       trace(b.spoke, sg, 1.3 + hot * 1.5 + b.hub.d * 0.7);
+      // Energia che scorre nel raggio: verso fuori quando pensa o parla, verso il nucleo quando ascolta.
+      ctx.setLineDash([1.5, 9 + b.zone % 3 * 2]); ctx.lineDashOffset = -flow - b.zone * 5;
+      trace(b.spoke, color(0.7, Math.min(0.55, ra * (0.35 + thinkAmt * 0.4 + speakAmt * 0.3 + listenAmt * 0.3)), tintAt(b.hub.rad * 0.6)), 1.6 + hot);
+      if (thinkAmt > 0.3 || hot > 0.4) {
+        for (const l of b.leaves) trace(l.path, color(0.8, Math.min(0.45, (0.1 + thinkAmt * 0.22 + l.heat * 0.3) * b.fade * (0.4 + l.d)), l.rgb), 1.3);
+      }
+      ctx.setLineDash([]);
     }
 
-    // Impulsi che corrono lungo le piste
-    const spark = (x, y, depth, rgb) => {
-      ctx.fillStyle = color(0.75, 0.55 + depth * 0.45, rgb);
-      ctx.beginPath(); ctx.arc(x, y, 1.6 + depth * 1.6, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = color(0, 0.14 + depth * 0.14, rgb);
-      ctx.beginPath(); ctx.arc(x, y, 5 + depth * 4, 0, Math.PI * 2); ctx.fill();
+    // Sinapsi: due nodi vicini si scambiano un lampo lungo un arco che si gonfia fuori dalla sfera.
+    // Poche e lente a riposo, fitte quando pensa: si vede la rete che ragiona.
+    synAcc += cur.syn * dt * slow;
+    if (synAcc >= 1 && branches.length) {
+      synAcc = 0;
+      const nodes = [];
+      for (const b of branches) if (b.fade > 0.5) { nodes.push({ p: b.hub, rgb: b.rgb }); for (const l of b.leaves) nodes.push({ p: l, rgb: l.rgb }); }
+      for (let tries = 0; tries < 6 && nodes.length > 2 && synapses.length < 14; tries++) {
+        const a = nodes[Math.floor(Math.random() * nodes.length)], c = nodes[Math.floor(Math.random() * nodes.length)];
+        if (a === c) continue;
+        const dd = Math.hypot(a.p.x - c.p.x, a.p.y - c.p.y, a.p.z - c.p.z);
+        if (dd < 0.15 || dd > 0.95) continue;
+        const k = 1.12 + dd * 0.25;
+        synapses.push({ a, c, mid: { x: (a.p.x + c.p.x) / 2 * k, y: (a.p.y + c.p.y) / 2 * k, z: (a.p.z + c.p.z) / 2 * k }, t: 0, sp: 0.8 + Math.random() * 0.9 + thinkAmt });
+        break;
+      }
+    }
+    synapses = synapses.filter(sy => {
+      sy.t += sy.sp * dt * slow;
+      if (sy.t >= 1) { sy.c.p.heat = Math.max(sy.c.p.heat || 0, 0.55); return false; }
+      project(sy.mid);
+      const A = sy.a.p, C = sy.c.p, M = sy.mid, life = Math.sin(Math.PI * sy.t);
+      const depth = (A.d + C.d) / 2;
+      const g2 = ctx.createLinearGradient(A.sx, A.sy, C.sx, C.sy);
+      g2.addColorStop(0, color(0.3, 0.28 * life * (0.3 + depth), sy.a.rgb)); g2.addColorStop(1, color(0.3, 0.28 * life * (0.3 + depth), sy.c.rgb));
+      ctx.lineWidth = 0.8; ctx.strokeStyle = g2;
+      ctx.beginPath(); ctx.moveTo(A.sx, A.sy); ctx.quadraticCurveTo(2 * M.sx - (A.sx + C.sx) / 2, 2 * M.sy - (A.sy + C.sy) / 2, C.sx, C.sy); ctx.stroke();
+      const u = sy.t, qx = 2 * M.sx - (A.sx + C.sx) / 2, qy = 2 * M.sy - (A.sy + C.sy) / 2;
+      const x = (1 - u) * (1 - u) * A.sx + 2 * (1 - u) * u * qx + u * u * C.sx, y = (1 - u) * (1 - u) * A.sy + 2 * (1 - u) * u * qy + u * u * C.sy;
+      ctx.fillStyle = color(0.8, 0.7 * life * (0.4 + depth), mix(sy.a.rgb, sy.c.rgb, u));
+      ctx.beginPath(); ctx.arc(x, y, 1.3 + depth, 0, Math.PI * 2); ctx.fill();
+      return true;
+    });
+
+    // Impulsi che corrono lungo le piste, con una coda come una cometa.
+    const at = (path, t) => {
+      const segs = path.length - 1, pos = Math.max(0, Math.min(1, t)) * segs, i = Math.min(segs - 1, Math.floor(pos)), f = pos - i;
+      const a = path[i], b = path[i + 1];
+      return [a.sx + (b.sx - a.sx) * f, a.sy + (b.sy - a.sy) * f, a.d + (b.d - a.d) * f];
     };
+    const TAIL = 7;
     const nextTrails = [];
     for (const tr of trails) {
       tr.t += tr.speed * dt * slow;
       if (tr.t >= 1) { tr.then?.(); continue; }
-      const segs = tr.path.length - 1, pos = tr.t * segs, i = Math.min(segs - 1, Math.floor(pos)), f = pos - i;
-      const a = tr.path[i], b = tr.path[i + 1];
-      spark(a.sx + (b.sx - a.sx) * f, a.sy + (b.sy - a.sy) * f, a.d + (b.d - a.d) * f, tr.col || BASE);
+      const rgb = tr.col || BASE;
+      const len = Math.min(tr.t, 0.32 / Math.max(1, tr.path.length / 8));
+      let prev = at(tr.path, tr.t);
+      const head = prev;
+      for (let k = 1; k <= TAIL; k++) {
+        const p2 = at(tr.path, tr.t - len * (k / TAIL));
+        const fade = 1 - k / (TAIL + 1);
+        ctx.lineWidth = (0.6 + head[2] * 1.6) * fade + 0.4;
+        ctx.strokeStyle = color(0.6, (0.2 + head[2] * 0.5) * fade, rgb);
+        ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+        prev = p2;
+      }
+      const [x, y, depth] = head;
+      ctx.fillStyle = color(0.75, 0.55 + depth * 0.45, rgb);
+      ctx.beginPath(); ctx.arc(x, y, 1.6 + depth * 1.6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = color(0, 0.14 + depth * 0.14, rgb);
+      ctx.beginPath(); ctx.arc(x, y, 5 + depth * 4, 0, Math.PI * 2); ctx.fill();
       nextTrails.push(tr);
     }
     trails = nextTrails;
@@ -451,7 +570,8 @@ export function createOrb() {
       for (const l of b.leaves) {
         const isAuto = !!(b.auto || l.auto);
         const lRgb = l.rgb;
-        ring(l, (2.6 + l.d * 2 + l.heat * 1.8) * bScale, l.heat, ((0.35 + l.d * 0.6) * cur.glow + l.heat * 0.4) * b.fade, true, lRgb, isAuto);
+        const beat = 1 + 0.12 * Math.sin(time * (1.4 + thinkAmt * 2) + l.ph) * slow;
+        ring(l, (2.6 + l.d * 2 + l.heat * 1.8) * bScale * beat, l.heat, ((0.35 + l.d * 0.6) * cur.glow + l.heat * 0.4) * b.fade, true, lRgb, isAuto);
         if (!compact && b.fade > 0.5 && (focused === b ? cur.zoom > 1.6 : (l.heat > 0.3 && l.d > 0.4))) {
           const right = l.sx >= cx;
           ctx.font = '11px ' + MONO;
@@ -464,7 +584,7 @@ export function createOrb() {
           ctx.fillText(text, l.sx + (right ? 9 : -9), l.sy);
         }
       }
-      const h = b.hub, r = (4 + h.d * 2.8 + h.heat * 2) * bScale * (focused === b ? 1.3 : b.auto ? 1.22 : 1);
+      const h = b.hub, r = (4 + h.d * 2.8 + h.heat * 2) * bScale * (focused === b ? 1.3 : b.auto ? 1.22 : 1) * (1 + 0.08 * Math.sin(time * 0.9 + (h.ph || 0)) * slow);
       ring(h, r, h.heat, ((0.5 + h.d * 0.5) * cur.glow + h.heat * 0.4 + (b.auto ? 0.25 : 0)) * b.fade, true, b.rgb, !!b.auto);
       ctx.fillStyle = color(h.heat, (0.6 + h.heat * 0.4) * b.fade, b.rgb);
       ctx.beginPath(); ctx.arc(h.sx, h.sy, r * 0.4, 0, Math.PI * 2); ctx.fill();
@@ -494,7 +614,19 @@ export function createOrb() {
     ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 1.35, spinRing, spinRing + Math.PI * 0.7); ctx.stroke();
     ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 1.35, spinRing + Math.PI, spinRing + Math.PI * 1.35); ctx.stroke();
     ctx.fillStyle = `rgba(225,255,220,${(0.75 + heat * 0.25) * fadeCenter})`;
-    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 0.45, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * (0.45 + voice * speakAmt * 0.2), 0, Math.PI * 2); ctx.fill();
+    // Pensa: tre scintille girano attorno al nucleo su orbite inclinate, lasciando una scia.
+    if (thinkAmt > 0.02) {
+      for (let o = 0; o < 3; o++) {
+        const inc = 0.35 + o * 0.5, sp = 3.2 + o * 0.9, rr2 = cr * (1.75 + o * 0.35);
+        for (let k = 0; k < 6; k++) {
+          const a = time * sp + o * 2.1 - k * 0.11;
+          const x = center.sx + Math.cos(a) * rr2, y = center.sy + Math.sin(a) * rr2 * Math.cos(inc);
+          ctx.fillStyle = color(0.6, thinkAmt * (1 - k / 6) * 0.8 * fadeCenter, o === 1 ? [190, 120, 255] : tintAt(0));
+          ctx.beginPath(); ctx.arc(x, y, (1.8 - k * 0.22) * Math.min(1.3, scale + 0.3), 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
   }
 
   function start() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
@@ -534,6 +666,8 @@ export function createOrb() {
 
   return {
     el, setState,
+    /** Volume vero della voce 0..1 (facoltativo): se arriva, la rete vibra con quello invece che con le sillabe finte. */
+    setLevel(v) { level = Math.max(0, Math.min(1, Number(v) || 0)); levelAt = performance.now(); },
     /** Umore sui raggi: rgb = colore complessivo, amount 0..1 (quanto è acceso), list = [{rgb, w}] emozioni per peso. */
     setTint(rgb, amount, list = []) {
       const next = rgb.map(v => Math.round(v));
