@@ -123,6 +123,79 @@ class Gesti(unittest.TestCase):
         self.assertAlmostEqual(x, 0.5)
 
 
+class ManoDominante(unittest.TestCase):
+    def test_solo_la_dominante_muove_e_clicca(self):
+        g = kg.Gestures(kg.settings_from({"mano": "destra"}))
+        sinistra = dict(hand(0.3, 0.5), side="Left")
+        ev = g.feed([sinistra], 0) + g.feed([dict(hand(0.3, 0.5, "pinch"), side="Left")], 0.05)
+        self.assertFalse([e for e in ev if e["type"] in ("cursor", "pinch_start")], ev)
+        ev = g.feed([dict(hand(0.6, 0.5), side="Right"), sinistra], 0.1)
+        cur = [e for e in ev if e["type"] == "cursor"]
+        self.assertEqual(cur[0]["hand"], "Right")
+
+    def test_mancino(self):
+        g = kg.Gestures(kg.settings_from({"mano": "sinistra"}))
+        ev = g.feed([dict(hand(0.3, 0.5), side="Left")], 0)
+        self.assertEqual([e["hand"] for e in ev if e["type"] == "cursor"], ["Left"])
+        ev = g.feed([dict(hand(0.3, 0.5), side="Right")], 0.05)
+        self.assertFalse([e for e in ev if e["type"] == "cursor"])
+
+    def test_zoom_con_tutte_e_due(self):
+        g = kg.Gestures(kg.settings_from({"mano": "sinistra"}))
+        g.feed([dict(hand(0.4, 0.5, "pinch"), side="Left"), dict(hand(0.6, 0.5, "pinch"), side="Right")], 0)
+        ev = g.feed([dict(hand(0.3, 0.5, "pinch"), side="Left"), dict(hand(0.7, 0.5, "pinch"), side="Right")], 0.05)
+        self.assertTrue([e for e in ev if e["type"] == "zoom"])
+
+    def test_calibrazione_sana(self):
+        s = kg.settings_from({"area": [0.2, 0.1, 0.9, 0.8], "pizzico": 0.9, "fluidita": "x"})
+        self.assertEqual(s["area"], (0.2, 0.1, 0.9, 0.8))
+        self.assertEqual(s["pinch_on"], 0.5)
+        self.assertEqual(s["min_cutoff"], kg.EURO_MIN_CUTOFF)
+        self.assertEqual(kg.settings_from({"area": [0.5, 0.5, 0.55, 0.6]})["area"], kg.DEFAULT_AREA)
+        self.assertEqual(kg.to_screen((0.2, 0.8), (0.2, 0.1, 0.9, 0.8)), (0.0, 1.0))
+
+
+class Aggancio(unittest.TestCase):
+    def test_si_aggancia_e_resta(self):
+        m = kg.Magnet()
+        m.set_targets([[0.1, 0.1, 0.04, 0.04], [0.0, 0.0, 0.5, 0.5]])  # il secondo è troppo grande: niente aggancio
+        for p in ((0.105, 0.105), (0.15, 0.12)):  # dentro, poi appena fuori: resta agganciato (isteresi)
+            x, y = m(p)
+            self.assertAlmostEqual(x, 0.12)
+            self.assertAlmostEqual(y, 0.12)
+        self.assertEqual(m((0.3, 0.3)), (0.3, 0.3))       # lontano: libero
+
+
+class Comandi(unittest.TestCase):
+    apps = [{"name": "Steam", "id": "s"}, {"name": "Microsoft Word", "id": "w"}, {"name": "WhatsApp", "id": "wa"},
+            {"name": "Prime Video", "id": "pv"}]
+    folders = ["Giochi", "Sviluppo", "Musica e film"]
+    wins = [{"id": 1, "title": "WhatsApp"}, {"id": 2, "title": "Watch The Mentalist S1:E7 - Brave"}]
+
+    def p(self, t):
+        import kestra_os_comandi as kc
+        return kc.parse(t, self.apps, self.folders, self.wins)
+
+    def test_apri_app(self):
+        self.assertEqual(self.p("Kestra, apri Steam")["app"]["id"], "s")
+        self.assertEqual(self.p("apri word per favore")["app"]["id"], "w")
+        self.assertEqual(self.p("avvia whats app")["app"]["id"], "wa")
+
+    def test_resta_al_server(self):
+        self.assertIsNone(self.p("apri prime video su the mentalist"))
+        self.assertIsNone(self.p("apri youtube"))
+        self.assertIsNone(self.p("che tempo fa domani"))
+
+    def test_cartelle_finestre_e_vista(self):
+        self.assertEqual(self.p("apri la cartella giochi"), {"do": "folder", "name": "Giochi"})
+        self.assertEqual(self.p("passa a whatsapp")["win"]["id"], 1)
+        self.assertEqual(self.p("chiudi the mentalist")["win"]["id"], 2)
+        self.assertEqual(self.p("chiudi la finestra"), {"do": "close"})
+        self.assertEqual(self.p("mostra il desktop"), {"do": "desktop"})
+        self.assertEqual(self.p("Kestra mi vedi?"), {"do": "see"})
+        self.assertEqual(self.p("calibra visione"), {"do": "calib"})
+
+
 class Volto(unittest.TestCase):
     def test_somiglianza(self):
         try:

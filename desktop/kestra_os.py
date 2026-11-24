@@ -47,7 +47,8 @@ TITLE = "Kestra OS"
 sys.path.insert(0, str(DIR))
 import kestra_app_catalogo as catalogo  # noqa: E402
 import kestra_finestre as fin  # noqa: E402
-from kestra_gesti import Gestures  # noqa: E402
+import kestra_os_comandi as comandi  # noqa: E402
+from kestra_gesti import Gestures, Magnet, settings_from  # noqa: E402
 
 DEFAULTS = {
     "os_gesti": True,          # mani dalla webcam
@@ -57,7 +58,9 @@ DEFAULTS = {
     "os_blocca_assente": False,  # blocca il PC se il Capo va via e davanti c'è un altro volto
     "os_camera": 0,
     "os_ascolto": True,        # Kestra ascolta sempre dal microfono del PC (accende l'ascolto di Kestra Desktop)
+    "os_calib": {},            # "calibra visione": mano dominante, area della webcam, pizzico, fluidità
 }
+SHELL = None  # la Shell accesa (per i comandi a voce che arrivano da Kestra Desktop su /os/comando)
 
 
 def log(msg: str) -> None:
@@ -195,13 +198,32 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/api/"):
             return self._proxy("POST")
+        if self.path == "/os/comando" and SHELL is not None and type(self) is Handler:
+            # comando a voce sentito da Kestra Desktop: se è un comando del desktop lo fa subito qui
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                text = json.loads(self.rfile.read(n) or b"{}").get("text", "")
+            except Exception:
+                text = ""
+            try:
+                out = SHELL.command(text)
+            except Exception as e:
+                log(f"Comando a voce non riuscito: {e}")
+                out = None
+            return self._send(200, json.dumps(out or {"handled": False}).encode(), "application/json")
         self._send(404, b"non trovato")
 
 
 APP_INJECT = (b'<link rel="stylesheet" href="/os/calma.css">'
               b"<script>window.KESTRA_CALM=true;document.documentElement.classList.add('kx-calm');"
               b"addEventListener('message',function(e){var d=e.data;if(e.source!==parent||!d||d.kestraOS!=='status')return;"
-              b"if(window.jarvisStatus)window.jarvisStatus(String(d.status||'WAITING'))});</script>")
+              b"if(window.jarvisStatus)window.jarvisStatus(String(d.status||'WAITING'))});"
+              # aggancio del puntatore della mano: dove sono pulsanti e campi dell'app (Kestra OS li chiede ogni secondo)
+              b"addEventListener('message',function(e){if(e.source!==parent||!e.data||e.data.kestraOS!=='targets?')return;"
+              b"var r=[],q=document.querySelectorAll('button,a[href],[role=button],input,textarea,select,summary');"
+              b"for(var i=0;i<q.length&&r.length<300;i++){var b=q[i].getBoundingClientRect();"
+              b"if(b.width>4&&b.height>4&&b.bottom>0&&b.right>0&&b.top<innerHeight&&b.left<innerWidth)r.push([b.left,b.top,b.width,b.height])}"
+              b"parent.postMessage({kestraOS:'targets',rects:r,vw:innerWidth,vh:innerHeight},'*')});</script>")
 
 
 class AppHandler(Handler):
@@ -264,7 +286,8 @@ class Shell:
         self._hwnd = 0
         self._apps_cache = None
         self._vision = None
-        self._gestures = Gestures()
+        self._gestures = Gestures(settings_from(self._cfg.get("os_calib")))
+        self._magnet = Magnet()
         self._grab = None          # {"hwnd", "rect", "p0"} finestra presa con il pizzico
         self._zoom = None          # {"hwnd", "rect"}
         self._face = {"faces": 0, "owner": False, "score": 0, "enrolled": False}
@@ -375,6 +398,137 @@ class Shell:
             self._vision.stop()
             self._vision = None
         return self.info()
+
+    # ── aggancio del puntatore ──
+    def set_targets(self, rects):
+        """La pagina manda dove sono icone, cartelle e pulsanti (anche dentro l'app di Kestra), in frazioni dello schermo."""
+        self._magnet.set_targets(rects)
+
+    def _snap(self, px: int, py: int, sw: int, sh: int) -> tuple:
+        x, y, h = fin.snap_window(px, py, self._mine())
+        if h:  # sopra una finestra di Windows
+            self._magnet.cur = None
+            return x, y
+        mx, my = self._magnet((px / sw, py / sh))  # sopra il desktop di Kestra
+        return int(mx * sw), int(my * sh)
+
+    # ── comandi a voce del desktop ──
+    def command(self, text):
+        apps = [a for f in (self._apps_cache or []) for a in f["apps"]]
+        folders = [f["name"] for f in (self._apps_cache or [])]
+        wins = self.windows()
+        c = comandi.parse(text, apps, folders, wins)
+        if not c:
+            return None
+        log(f"Comando a voce: {text!r} -> {c.get('do')}")
+        do, mine = c["do"], self._mine()
+        if do == "launch":
+            ok = self.launch(c["app"].get("id"))
+            return {"handled": True, "reply": f"Apro {c['app']['name']}." if ok else f"Non riesco ad aprire {c['app']['name']}."}
+        if do == "folder":
+            self._js("KOS.openFolderByName", c["name"])
+            return {"handled": True, "reply": f"Ecco la cartella {c['name']}."}
+        if do == "close_folder":
+            self._js("KOS.closeLayers", None)
+            return {"handled": True, "reply": "Chiusa."}
+        if do == "focus":
+            fin.focus(int(c["win"]["id"]))
+            return {"handled": True, "reply": "Eccola."}
+        if do == "close":
+            h = int(c["win"]["id"]) if c.get("win") else fin.foreground(mine)
+            if not h:
+                return {"handled": True, "reply": "Non vedo finestre da chiudere."}
+            fin.close(h)
+            return {"handled": True, "reply": "Chiusa."}
+        if do in ("minimize", "maximize"):
+            h = fin.foreground(mine)
+            if not h:
+                return {"handled": True, "reply": "Non vedo finestre aperte."}
+            (fin.minimize if do == "minimize" else fin.toggle_max)(h)
+            return {"handled": True, "reply": "Fatto."}
+        if do == "desktop":
+            self.show_desktop()
+            return {"handled": True, "reply": "Ecco il desktop."}
+        if do == "cycle":
+            fin.cycle(c["dir"], mine)
+            return {"handled": True, "reply": "Ecco."}
+        if do == "calib":
+            r = self.calib_open()
+            return {"handled": True, "reply": "Ecco la calibrazione: muovi la mano davanti alla webcam." if r.get("ok")
+                    else f"Non posso calibrare: {r.get('why')}."}
+        if do == "see":
+            return {"handled": True, "reply": self.see()}
+        return None
+
+    def see(self):
+        """'Mi vedi?': sì o no, se è il Capo, e com'è adesso (la foto va al modello solo perché lo chiede lui)."""
+        v = self._vision
+        if not v or not v.is_alive() or v.status != "accesa":
+            return "No, Capo: su questo PC non ho una webcam accesa, quindi non ti vedo."
+        img = v.snapshot()
+        if not img:
+            return "La webcam è accesa ma non mi arriva ancora l'immagine, riprova tra un attimo."
+        f = self._face
+        if not f.get("faces"):
+            return "La webcam è accesa ma adesso davanti non vedo nessuno."
+        who = ("Ti riconosco, sei tu, Capo." if f.get("owner")
+               else "Vedo una persona, ma non la riconosco come te." if f.get("enrolled")
+               else "Ti vedo. Se registri il volto nelle impostazioni ti riconosco anche.")
+        ask = ("[Kestra OS, webcam del PC] Il Capo chiede se lo vedi. Questa è la foto di adesso dalla webcam. "
+               "Descrivi in una o due frasi come appare (capelli, vestiti, espressione, cosa ha intorno), parlandogli "
+               "in seconda persona, con naturalezza. Niente giudizi sul fisico.")
+        out = self._chat(ask, image=img)
+        return f"{who} {out}".strip() if out else who
+
+    def _chat(self, text, image=None):
+        cfg = self._cfg
+        base, token = server_base(cfg), str(cfg.get("server_token", "")).strip()
+        if not base or not token:
+            return ""
+        body = {"text": text, "session": "main", "source": "text", "deviceKind": "pc", "clientId": "desktop-os", "deviceId": pc_id()}
+        if image:
+            body["image"] = "data:image/jpeg;base64," + image
+        req = urllib.request.Request(base + "/api/chat", data=json.dumps(body).encode(), method="POST", headers={
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": BROWSER_UA})
+        try:
+            with urllib.request.urlopen(req, timeout=50, context=ssl_ctx()) as r:
+                d = json.loads(r.read().decode("utf-8"))
+            return d.get("reply") or d.get("text") or ""
+        except Exception as e:
+            log(f"Domanda a Kestra non riuscita: {e}")
+            return ""
+
+    # ── calibra visione ──
+    def calib_open(self):
+        if not self._vision or not self._vision.is_alive():
+            self._start_vision()
+        v = self._vision
+        for _ in range(30):  # la webcam ci mette un attimo ad accendersi
+            if not v or v.status != "spenta":
+                break
+            time.sleep(0.1)
+        if not v or v.status != "accesa":
+            return {"ok": False, "why": "su questo PC non c'è una webcam" if v and v.status == "nessuna webcam"
+                    else (v.status if v else "mancano i pacchetti della visione")}
+        v.preview = self._on_preview
+        self._js("KOS.calibOpen", {"calib": self._cfg.get("os_calib") or {}})
+        return {"ok": True}
+
+    def calib_close(self):
+        if self._vision:
+            self._vision.preview = None
+
+    def calib_save(self, calib):
+        calib = calib if isinstance(calib, dict) else {}
+        self._cfg = {**self._cfg, **save_cfg({"os_calib": calib})}
+        self._gestures.configure(settings_from(calib))
+        return True
+
+    def _on_preview(self, jpeg, hands):
+        import kestra_gesti as kg
+        data = [{"lm": [[round(p[0], 4), round(p[1], 4)] for p in h["lm"]], "side": h.get("side"),
+                 "pinch": round(kg.pinch_ratio(h["lm"]), 3)} for h in hands if len(h.get("lm") or []) >= 21]
+        self._js("KOS.calib", {"img": jpeg, "hands": data})
 
     def enroll_face(self):
         if not self._vision or not self._vision.is_alive():
@@ -567,13 +721,15 @@ class Shell:
         for e in events:
             t = e["type"]
             px, py = int(e.get("x", 0) * sw), int(e.get("y", 0) * sh)
+            if t in ("cursor", "pinch_start", "double_pinch") and not (self._grab and self._grab.get("moved")):
+                px, py = self._snap(px, py, sw, sh)  # aggancio a icone, pulsanti e barre del titolo
             if t == "cursor":
                 # la freccia del mouse va dove è la mano (prima restava ferma e il clic sembrava altrove)
                 fin.set_cursor(px, py)
                 if time.time() - self._last_push > 0.04:
                     self._last_push = time.time()
-                    self._js("KOS.hand", {"x": e["x"], "y": e["y"], "pinch": e["pinch"], "shape": e["shape"],
-                                          "grab": bool(self._grab or self._zoom)})
+                    self._js("KOS.hand", {"x": px / sw, "y": py / sh, "pinch": e["pinch"], "shape": e["shape"],
+                                          "grab": bool(self._grab or self._zoom), "snap": bool(self._magnet.cur)})
             elif t in ("pinch_start", "double_pinch"):
                 # Pizzico = la mano fa da mouse: pizzica e lascia = clic (anche dentro l'app di Kestra), due
                 # pizzichi = doppio clic (sulla barra del titolo: tutto schermo). Pizzica e muovi = sposta la finestra.
@@ -688,7 +844,9 @@ def main() -> None:
     except Exception:
         log("Manca pywebview: avvia Installa_Kestra_OS.bat.")
         sys.exit(2)
+    global SHELL
     shell = Shell()
+    SHELL = shell
     import atexit
     atexit.register(shell.restore)
     shell._win = webview.create_window(TITLE, f"http://127.0.0.1:{PORT}/", js_api=shell, frameless=True,

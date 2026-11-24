@@ -119,6 +119,41 @@ def click(x: int, y: int, double: bool = False) -> None:
         user32.mouse_event(0x4, 0, 0, 0, 0)  # sinistro su
 
 
+def snap_window(x: int, y: int, exclude=()) -> tuple:
+    """Aggancio sulle finestre di Windows: sulla barra del titolo il puntatore resta a metà altezza della barra (presa
+    ferma per spostarla) e sui tre pulsanti in alto a destra (riduci, ingrandisci, chiudi) va al loro centro."""
+    h = window_at(x, y, exclude)
+    if not h:
+        return x, y, 0
+    left, top, w, hh = rect(h)
+    bar = 34 if not is_max(h) else 30
+    if top <= y < top + bar + 6 and w > 200:
+        cy = top + bar // 2
+        for k in (1, 2, 3):  # pulsanti larghi circa 46 px da destra: chiudi, ingrandisci, riduci
+            cx = left + w - 46 * k + 23
+            if abs(x - cx) <= 23:
+                return cx, cy, h
+        return x, cy, h
+    return x, y, h
+
+
+def foreground(exclude=()) -> int:
+    """La finestra in primo piano, se è una finestra vera (non il desktop, non Kestra OS)."""
+    if not IS_WIN:
+        return 0
+    h = user32.GetForegroundWindow()
+    if not h or h in exclude or class_name(h) in SKIP_CLASSES:
+        wins = app_windows(exclude)
+        return wins[0][0] if wins else 0
+    return h
+
+
+def close(hwnd) -> None:
+    """Chiude la finestra come con la X (l'app può ancora chiedere "vuoi salvare?")."""
+    if IS_WIN and hwnd:
+        user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+
+
 def minimize(hwnd) -> None:
     if hwnd:
         user32.ShowWindow(hwnd, SW_MINIMIZE)

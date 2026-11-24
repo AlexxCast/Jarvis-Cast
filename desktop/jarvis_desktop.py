@@ -1455,6 +1455,11 @@ def manage_listener(listener, cfg: dict):
                 return None
 
             def send(text, followup):
+                # Kestra OS acceso: i comandi del desktop ("apri Steam", "passa a WhatsApp", "mi vedi?") li fa lui,
+                # subito e senza server. Il resto va a Kestra come sempre.
+                local = kestra_os_command(text)
+                if local:
+                    return local
                 return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}, timeout=60)
 
             def claim():
@@ -1478,6 +1483,25 @@ def manage_listener(listener, cfg: dict):
             bg_log(f"Ascolto non avviato: {e}")
             return None
     return listener
+
+
+def kestra_os_command(text: str):
+    """Chiede a Kestra OS (127.0.0.1:47840) se la frase è un comando del desktop. None se non è acceso o non lo è."""
+    try:
+        with socket.create_connection(("127.0.0.1", 47840), timeout=0.2):
+            pass
+    except OSError:
+        return None
+    try:
+        req = urllib.request.Request("http://127.0.0.1:47840/os/comando", data=json.dumps({"text": text}).encode("utf-8"),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # locale: mai attraverso un proxy
+        with opener.open(req, timeout=60) as r:
+            out = json.loads(r.read().decode("utf-8") or "{}")
+        return {"reply": out.get("reply", "")} if out.get("handled") else None
+    except Exception as e:
+        bg_log(f"Kestra OS non risponde al comando: {e}")
+        return None
 
 
 _HUD = {"warned": False, "mtime": 0.0}

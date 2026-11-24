@@ -52,17 +52,39 @@ def fingers_up(lm) -> int:
     return sum(1 for tip, pip in FINGERS if _d(lm[tip], w) > _d(lm[pip], w) * 1.12)
 
 
-def to_screen(p) -> tuple:
-    """Punto della webcam (0..1, già specchiato) → punto dello schermo (0..1)."""
-    f = lambda v: max(0.0, min(1.0, (v - MARGIN) / (1 - 2 * MARGIN)))
-    return f(p[0]), f(p[1])
+DEFAULT_AREA = (MARGIN, MARGIN, 1 - MARGIN, 1 - MARGIN)
+
+
+def to_screen(p, area=DEFAULT_AREA) -> tuple:
+    """Punto della webcam (0..1, già specchiato) → punto dello schermo (0..1). area = (x0, y0, x1, y1) della webcam
+    che copre tutto lo schermo: di base la parte centrale, oppure quella segnata con "calibra visione"."""
+    x0, y0, x1, y1 = area
+    f = lambda v, a, b: max(0.0, min(1.0, (v - a) / max(0.05, b - a)))
+    return f(p[0], x0, x1), f(p[1], y0, y1)
+
+
+def settings_from(calib: dict) -> dict:
+    """Le regolazioni salvate da "calibra visione" (config os_calib) → parametri dei gesti, sempre in un intervallo sano."""
+    c = calib if isinstance(calib, dict) else {}
+    hand = "Left" if str(c.get("mano", "")).lower().startswith("sin") else "Right"
+    try:
+        x0, y0, x1, y1 = (float(v) for v in c.get("area") or DEFAULT_AREA)
+        if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1 and x1 - x0 >= 0.15 and y1 - y0 >= 0.15):
+            raise ValueError
+        area = (x0, y0, x1, y1)
+    except Exception:
+        area = DEFAULT_AREA
+    clamp = lambda v, lo, hi, d: max(lo, min(hi, float(v))) if isinstance(v, (int, float)) else d
+    return {"dominant": hand, "area": area, "pinch_on": clamp(c.get("pizzico"), 0.2, 0.5, PINCH_ON),
+            "min_cutoff": clamp(c.get("fluidita"), 0.4, 4.0, EURO_MIN_CUTOFF)}
 
 
 class Euro:
     """Filtro One Euro su un valore (Casiez 2012): taglio basso da fermi, alto in movimento."""
 
-    def __init__(self):
+    def __init__(self, min_cutoff=None):
         self.x = self.dx = self.t = None
+        self.min_cutoff = EURO_MIN_CUTOFF if min_cutoff is None else min_cutoff
 
     @staticmethod
     def _a(cutoff, dt):
@@ -76,13 +98,13 @@ class Euro:
         dt = min(0.2, t - self.t)
         dx = (x - self.x) / dt
         self.dx += self._a(EURO_D_CUTOFF, dt) * (dx - self.dx)
-        self.x += self._a(EURO_MIN_CUTOFF + EURO_BETA * abs(self.dx), dt) * (x - self.x)
+        self.x += self._a(self.min_cutoff + EURO_BETA * abs(self.dx), dt) * (x - self.x)
         self.t = t
         return self.x
 
 
 class Hand:
-    def __init__(self):
+    def __init__(self, min_cutoff=None):
         self.pinch = False
         self.pos = None          # puntatore morbido sullo schermo (0..1)
         self.shape = None        # 'palm' | 'fist' | 'point' | None
@@ -90,22 +112,39 @@ class Hand:
         self.fired = False       # il gesto tenuto fermo è già partito
         self.hist = []           # (t, x) per lo scorrimento
         self.trail = []          # (t, pos) dell'ultimo istante, per il punto del clic
-        self.fx, self.fy = Euro(), Euro()
+        self.fx, self.fy = Euro(min_cutoff), Euro(min_cutoff)
 
 
 class Gestures:
-    """feed(mani, t) → lista di eventi (dict con 'type'). mani = [{'lm': [(x,y),…21], 'side': 'Left'|'Right'}]."""
+    """feed(mani, t) → lista di eventi (dict con 'type'). mani = [{'lm': [(x,y),…21], 'side': 'Left'|'Right'}].
 
-    def __init__(self):
+    Mano dominante (Alessio, 24/11/2026: "se impostato per mancino o destrorso, la mano dominante controlla il cursore,
+    l'altra serve solo per ingrandire o azioni specifiche"): cursore, clic, prendi e sposta, pugno solo dalla mano
+    dominante; l'altra fa lo zoom insieme a lei (due pizzichi) e lo scorrimento fra le finestre."""
+
+    def __init__(self, settings: dict = None):
+        self.configure(settings or {})
         self.hands = {}
         self.last_pinch_end = -9.0
         self.zoom0 = None
         self.zooming = False
         self.last_swipe = -9.0
 
+    def configure(self, settings: dict) -> None:
+        self.dominant = settings.get("dominant", "Right")
+        self.area = settings.get("area", DEFAULT_AREA)
+        self.pinch_on = settings.get("pinch_on", PINCH_ON)
+        self.pinch_off = max(self.pinch_on + 0.1, PINCH_OFF)
+        self.min_cutoff = settings.get("min_cutoff", EURO_MIN_CUTOFF)
+        for st in getattr(self, "hands", {}).values():
+            st.fx.min_cutoff = st.fy.min_cutoff = self.min_cutoff
+
+    def is_dominant(self, key: str) -> bool:
+        return not self.dominant or str(key).startswith(self.dominant) or str(key).startswith("h")
+
     def _shape(self, lm) -> str:
         n = fingers_up(lm)
-        if pinch_ratio(lm) < PINCH_ON:
+        if pinch_ratio(lm) < self.pinch_on:
             return "pinch"
         if n >= 4:
             return "palm"
@@ -127,15 +166,15 @@ class Gestures:
             if key in seen:
                 key = f"{key}{i}"
             seen.add(key)
-            st = self.hands.setdefault(key, Hand())
+            st = self.hands.setdefault(key, Hand(self.min_cutoff))
             # puntatore: la nocca dell'indice. Prima era la punta (o il punto fra pollice e indice nel pizzico): saltava
             # ogni volta che le dita si chiudevano e il clic finiva fuori posto. La nocca resta ferma mentre si pizzica.
-            raw = to_screen(lm[INDEX_MCP])
+            raw = to_screen(lm[INDEX_MCP], self.area)
             st.pos = (st.fx(raw[0], t), st.fy(raw[1], t))
             st.trail = [(ht, hp) for ht, hp in st.trail if t - ht < 0.4] + [(t, st.pos)]
             r = pinch_ratio(lm)
             was = st.pinch
-            st.pinch = r < PINCH_ON if not was else r < PINCH_OFF
+            st.pinch = r < self.pinch_on if not was else r < self.pinch_off
             shape = "pinch" if st.pinch else self._shape(lm)
             if shape != st.shape:
                 st.shape, st.shape_since, st.fired = shape, t, False
@@ -147,7 +186,7 @@ class Gestures:
         for key in list(self.hands):
             if key not in seen:
                 st = self.hands.pop(key)
-                if st.pinch and not self.zooming:
+                if st.pinch and not self.zooming and self.is_dominant(key):
                     ev.append({"type": "pinch_end", "hand": key})
         pinching = [k for k, s in self.hands.items() if s.pinch]
         # due mani che pizzicano: zoom della finestra (la distanza fra le mani fa la scala)
@@ -166,15 +205,15 @@ class Gestures:
             for st in self.hands.values():  # la mano che resta chiusa non trascina di colpo la finestra
                 st.ignore = st.pinch
                 st._was_pinch = st.pinch
-        primary = None
-        for key, st in self.hands.items():
-            if primary is None or (st.pinch and not self.hands[primary].pinch):
-                primary = key
+        primary = next((k for k in self.hands if self.is_dominant(k)), None)
         if primary is not None:
             st = self.hands[primary]
             ev.insert(0, {"type": "cursor", "x": st.pos[0], "y": st.pos[1], "pinch": st.pinch, "shape": st.shape, "hand": primary})
         if not self.zooming:
             for key, st in self.hands.items():
+                if not self.is_dominant(key):
+                    self._swipe(st, key, t, ev)  # l'altra mano: solo lo scorrimento fra le finestre
+                    continue
                 ignore = getattr(st, "ignore", False)
                 if st.pinch and st.shape_since == t and not ignore:
                     double = t - self.last_pinch_end < DOUBLE_PINCH_S
@@ -195,16 +234,67 @@ class Gestures:
                 if not st.fired and st.shape == "fist" and t - st.shape_since >= FIST_HOLD_S:
                     st.fired = True
                     ev.append({"type": "fist", "x": st.pos[0], "y": st.pos[1], "hand": key})
-                # scorrimento veloce a mano aperta
-                if st.shape == "palm" and len(st.hist) >= 3 and t - self.last_swipe > 0.8:
-                    (t0, x0), (t1, x1) = st.hist[0], st.hist[-1]
-                    if t1 - t0 > 0.08 and abs(x1 - x0) / (t1 - t0) > SWIPE_SPEED and abs(x1 - x0) > 0.25:
-                        self.last_swipe = t
-                        st.fired = True
-                        ev.append({"type": "swipe", "dir": "right" if x1 > x0 else "left", "hand": key})
+                self._swipe(st, key, t, ev)
         return ev
+
+    def _swipe(self, st, key, t, ev) -> None:
+        """Scorrimento veloce a mano aperta: finestra dopo / prima."""
+        if st.shape == "palm" and len(st.hist) >= 3 and t - self.last_swipe > 0.8:
+            (t0, x0), (t1, x1) = st.hist[0], st.hist[-1]
+            if t1 - t0 > 0.08 and abs(x1 - x0) / (t1 - t0) > SWIPE_SPEED and abs(x1 - x0) > 0.25:
+                self.last_swipe = t
+                st.fired = True
+                ev.append({"type": "swipe", "dir": "right" if x1 > x0 else "left", "hand": key})
 
     @staticmethod
     def _still(st) -> bool:
         xs = [x for _, x in st.hist]
         return not xs or max(xs) - min(xs) < 0.06
+
+
+class Magnet:
+    """Il puntatore si aggancia a icone e pulsanti vicini (Alessio, 24/11/2026: "il cursore quando tocca un oggetto,
+    un'icona o il bordo della finestra si aggancia, così non glitcha").
+
+    targets = [(x, y, w, h)] in frazioni dello schermo. Entrando a meno di PAD da un oggetto piccolo il puntatore va al
+    suo centro e ci resta finché la mano non esce di un margine più largo (isteresi: niente saltelli sul bordo)."""
+
+    PAD, KEEP, MAX = 0.012, 0.028, 0.16
+
+    def __init__(self):
+        self.targets = []
+        self.cur = None
+
+    def set_targets(self, rects) -> None:
+        out = []
+        for r in rects or []:
+            try:
+                x, y, w, h = (float(v) for v in r[:4])
+            except Exception:
+                continue
+            if 0 < w <= self.MAX and 0 < h <= self.MAX:
+                out.append((x, y, w, h))
+        self.targets = out[:400]
+        if self.cur not in self.targets:
+            self.cur = None
+
+    @staticmethod
+    def _inside(p, r, pad) -> bool:
+        x, y, w, h = r
+        return x - pad <= p[0] <= x + w + pad and y - pad <= p[1] <= y + h + pad
+
+    def __call__(self, p) -> tuple:
+        if self.cur and self._inside(p, self.cur, self.KEEP):
+            x, y, w, h = self.cur
+            return x + w / 2, y + h / 2
+        self.cur = None
+        best, dist = None, 9.0
+        for r in self.targets:
+            if self._inside(p, r, self.PAD):
+                d = _d(p, (r[0] + r[2] / 2, r[1] + r[3] / 2))
+                if d < dist:
+                    best, dist = r, d
+        if not best:
+            return p
+        self.cur = best
+        return best[0] + best[2] / 2, best[1] + best[3] / 2

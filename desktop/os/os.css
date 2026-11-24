@@ -19,7 +19,8 @@ header.top#bar h1 { flex: none; }
 #eye.stranger { background: rgba(255,79,216,.18); border-color: var(--error); color: #fff; }
 
 /* tre colonne */
-#grid { height: calc(100% - 60px); display: grid; grid-template-columns: minmax(280px, 24%) 1fr minmax(230px, 18%); gap: 22px; padding: 16px 22px 18px; }
+/* simmetrico (Alessio, 24/11/2026: "tutto un po' più simmetrico e centrato"): colonne laterali uguali, app al centro */
+#grid { height: calc(100% - 60px); display: grid; grid-template-columns: minmax(270px, 21%) 1fr minmax(270px, 21%); gap: 22px; padding: 16px 22px 18px; }
 #grid > section { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .col-title { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: .72rem; letter-spacing: .24em; color: var(--neon); }
 .col-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--neon-soft), transparent); }
@@ -53,7 +54,8 @@ header.top#bar h1 { flex: none; }
 #results small { margin-left: auto; color: var(--muted); font-family: var(--mono); font-size: .7rem; }
 
 /* destra: finestre aperte e gesti */
-#right > .hud-win:first-child { max-height: 46%; }
+#right > .hud-win:first-child { max-height: 50%; }
+#right > .hud-win { flex: 1 1 0; min-height: 0; }
 #right > .hud-win:first-child .hud-win-body { max-height: none; }
 .win { cursor: pointer; padding: 7px 10px; font-size: .86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .win::before { content: "▸ "; color: var(--neon); }
@@ -91,3 +93,15 @@ body.nohands #gestures { opacity: .45; }
 #hand.palm { width: 70px; height: 70px; margin: -35px 0 0 -35px; border-style: dashed; }
 #hand[hidden] { display: none; }
 #toast { top: 76px; bottom: auto; z-index: 60; }
+#hand.snap { border-color: #fff; box-shadow: 0 0 0 3px rgba(57,255,20,.35), 0 0 22px rgba(57,255,20,.8); }
+
+/* calibra visione */
+.calib-body { display: grid !important; grid-template-columns: 1.6fr 1fr; align-items: start; }
+#ccam { width: 100%; aspect-ratio: 16 / 9; background: #000; border: 1px solid rgba(57,255,20,.3); }
+.calib-side { display: flex; flex-direction: column; gap: 12px; }
+.calib-side input[type=range] { width: 100%; accent-color: var(--neon); }
+.calib-side .hud-pill.on { background: rgba(57,255,20,.2); border-color: var(--neon); color: var(--neon); }
+#right > .hud-win .hud-win-body { overflow-y: auto; }
+.calib-side .btn { font-size: .78rem; padding: 8px 12px; flex: 1; min-height: 0; line-height: 1.2; }
+.calib-side .srow { align-items: center; flex-wrap: nowrap; }
+.calib-side label.note { display: flex; flex-direction: column; gap: 6px; }
