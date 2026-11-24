@@ -225,6 +225,39 @@ def pc_label(cfg: dict) -> str:
     return (str(cfg.get("pc_name") or "").strip() or f"PC {socket.gethostname()}")[:80]
 
 
+_TTS = {"proc": None, "stopped": 0.0}
+
+
+def _run_voice(args, wait: bool) -> None:
+    """Fa partire la voce tenendo il processo, così stop_tts() la può zittire a metà frase."""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    p = subprocess.Popen(args, creationflags=flags)
+    _TTS["proc"] = p
+    if wait:
+        try:
+            p.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
+def stop_tts() -> None:
+    """Zittisce Kestra subito (interruzione a voce: "Kestra, …" mentre parla)."""
+    _TTS["stopped"] = time.time()
+    p = _TTS.get("proc")
+    if p and p.poll() is None:
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=5)
+            else:
+                p.kill()
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+
 def _play_mp3_windows(path: Path, wait: bool = True) -> bool:
     """Riproduce un file MP3 silenziosamente in background su Windows tramite WPF MediaPlayer (zero finestre, zero dipendenze)."""
     ps = (
@@ -238,18 +271,14 @@ def _play_mp3_windows(path: Path, wait: bool = True) -> bool:
         "Start-Sleep -Milliseconds ([int]$dur + 180); $p.Close()"
     )
     args = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps]
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        if wait:
-            subprocess.run(args, creationflags=flags, timeout=90, check=False)
-        else:
-            subprocess.Popen(args, creationflags=flags)
+        _run_voice(args, wait)
         return True
     except Exception:
         return False
 
 
-def _speak_edge_neural(clean: str, wait: bool = False) -> bool:
+def _speak_edge_neural(clean: str, wait: bool = False, asked: float = 0.0) -> bool:
     """Voce neurale italiana naturale (Microsoft Edge TTS it-IT-ElsaNeural, gratis e senza chiavi) con cache per frasi brevi."""
     try:
         import asyncio
@@ -268,6 +297,8 @@ def _speak_edge_neural(clean: str, wait: bool = False) -> bool:
                 comm = edge_tts.Communicate(clean, voice="it-IT-ElsaNeural", rate="+4%")
                 await comm.save(str(mp3_path))
             asyncio.run(_gen())
+        if asked and _TTS["stopped"] >= asked:
+            return True  # interrotta mentre preparava la voce: non parla
         if mp3_path.exists() and mp3_path.stat().st_size >= 200:
             return _play_mp3_windows(mp3_path, wait=wait)
     except Exception:
@@ -282,8 +313,11 @@ def speak_tts(text: str, wait: bool = False) -> None:
     clean = re.sub(r"[*_`#>]+", " ", str(text)).replace('"', " ").replace("'", " ").replace("\n", " ").strip()[:500]
     if not clean:
         return
-    if _speak_edge_neural(clean, wait=wait):
+    asked = time.time()
+    if _speak_edge_neural(clean, wait=wait, asked=asked):
         return
+    if _TTS["stopped"] >= asked:
+        return  # interrotta mentre preparava la voce
     cmd = (
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
@@ -291,12 +325,7 @@ def speak_tts(text: str, wait: bool = False) -> None:
         f'$s.Rate = 1; $s.Speak("{clean}")'
     )
     try:
-        args = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd]
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        if wait:
-            subprocess.run(args, creationflags=flags, timeout=90)
-        else:
-            subprocess.Popen(args, creationflags=flags)
+        _run_voice(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd], wait)
     except Exception:
         pass
 
@@ -1474,7 +1503,7 @@ def manage_listener(listener, cfg: dict):
 
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
-                claim=claim, release=release, local=local_command,
+                claim=claim, release=release, local=local_command, stop_speak=stop_tts,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
             )
             listener.start()

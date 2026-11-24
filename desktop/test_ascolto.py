@@ -292,6 +292,58 @@ class ComandiVeloci(unittest.TestCase):
         self.assertEqual(spoken, ["Apro Steam."])
 
 
+class Interruzione(unittest.TestCase):
+    """Mentre Kestra parla, "Kestra, …" la zittisce e il nuovo comando parte subito (Alessio, 25/11)."""
+
+    def make(self, first, during, local=None):
+        sent, spoken, stops = [], [], []
+        texts = iter([first, during])
+        stopped = threading.Event()
+        lst = None
+
+        def speak(msg):
+            spoken.append(msg)
+            if len(spoken) > 1:
+                return
+            loud = (np.ones(ka.FRAME) * 4000).astype(np.int16)
+            quiet = np.zeros(ka.FRAME, dtype=np.int16)
+            for f in [loud] * 30 + [quiet] * 40:  # il Capo parla sopra la voce di Kestra
+                lst._on_audio(f)
+            stopped.wait(3.0)
+
+        def stop():
+            stops.append(1)
+            stopped.set()
+
+        lst = ka.Listener(send=lambda t, f: sent.append(t) or {"reply": "Allora, oggi a Klagenfurt ci sono dodici gradi e sole."},
+                          speak=speak, log=lambda m: None, transcriber=lambda a: next(texts, ""),
+                          stream_factory=lambda cb: None, stop_speak=stop,
+                          local=local or (lambda t, woke=True: {"reply": "Apro Steam."} if "steam" in t else None))
+        lst._beep = lambda: None
+        lst.handle(np.zeros(16000, dtype=np.float32))
+        return lst, sent, spoken, stops
+
+    def test_kestra_fammi_questo_interrompe_e_fa_subito(self):
+        lst, sent, spoken, stops = self.make("Kestra che tempo fa", "Kestra apri Steam")
+        self.assertEqual(stops, [1])
+        self.assertEqual(sent, ["che tempo fa"])
+        self.assertEqual(spoken[-1], "Apro Steam.")
+
+    def test_kestra_basta_la_zittisce_e_ascolta(self):
+        lst, sent, spoken, stops = self.make("Kestra che tempo fa", "Kestra basta")
+        self.assertEqual(stops, [1])
+        self.assertEqual(len(spoken), 1)
+        self.assertGreater(lst.follow_until, time.time())
+
+    def test_la_sua_voce_dalle_casse_non_la_interrompe(self):
+        lst, sent, spoken, stops = self.make("Kestra che tempo fa", "oggi a Klagenfurt ci sono dodici gradi")
+        self.assertEqual(stops, [])
+
+    def test_eco_col_nome(self):
+        self.assertTrue(ka.is_echo("sono kestra la tua assistente", "Sono Kestra, la tua assistente, Capo."))
+        self.assertFalse(ka.is_echo("kestra apri steam", "Sono Kestra, la tua assistente, Capo."))
+
+
 if __name__ == "__main__":
     unittest.main()
 
