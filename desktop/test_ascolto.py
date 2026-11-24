@@ -289,3 +289,7 @@ class SessioneDiLavoro(unittest.TestCase):
         self.assertTrue(ka.is_session_off("ok chiudi la sessione grazie"))
         self.assertFalse(ka.is_session_off("chiudi chrome"))
         self.assertTrue(ka.is_session_on("modalità conversazione"))
+        self.assertTrue(ka.is_session_on("avvia la sessione di lavoro"))
+        self.assertFalse(ka.is_session_on("sessione"))
+        self.assertFalse(ka.is_session_on("la sessione"))
+        self.assertFalse(ka.is_session_on("conversazione continua"))

@@ -129,7 +129,9 @@ def is_cancel(text: str) -> bool:
 # Sessione di lavoro (Alessio, 24/11): un tasto (o "Kestra, sessione di lavoro") e Kestra resta sempre in ascolto,
 # senza bisogno del nome, per un colloquio continuo. Si chiude col tasto, con "fine sessione" o dopo 20 minuti di silenzio.
 SESSION_IDLE_S = 20 * 60
-SESSION_ON = re.compile(r"(?:avvia |apri |inizia |attiva |facciamo |iniziamo |accendi )?(?:la |una )?(?:sessione(?: di lavoro)?|modalit[aà] (?:conversazione|sessione|lavoro)|conversazione continua)( capo)?")
+# Solo la frase intera e chiara (Alessio, 24/11/2026: "parte random la sessione di lavoro, non deve più succedere"):
+# "sessione" da sola o "conversazione continua" non bastano più, serve "sessione di lavoro" o "modalità conversazione".
+SESSION_ON = re.compile(r"(?:avvia |apri |inizia |attiva |facciamo |iniziamo |accendi )?(?:la |una )?(?:sessione di lavoro|modalit[aà] (?:conversazione|sessione|lavoro))( capo)?")
 SESSION_OFF = re.compile(
     r"(?:ok |okay |va bene |perfetto )?(?:(?:chiudi|ferma|termina|fine|stop|basta(?: con)?|esci dalla) (?:la )?(?:sessione(?: di lavoro)?|modalit[aà] conversazione)|fine sessione|basta così per ora)( kestra| grazie| capo)*"
 )

@@ -114,6 +114,15 @@ def pc_id() -> str:
 
 
 # ── server locale: pagina, sfera, icone, ponte verso il server di Kestra ──
+# Cloudflare risponde 403 alle richieste con la firma "Python-urllib" (Alessio, 24/11/2026: "Errore 403" al centro
+# di Kestra OS). Kestra Desktop manda da sempre la firma di un browser: qui si fa lo stesso per tutte le chiamate.
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+
+def fetch(url: str, timeout: int = 15):
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": BROWSER_UA}), timeout=timeout, context=ssl_ctx())
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *a):
         # la pagina e i suoi file (non le chiamate /api, troppe): serve a capire se WebView2 la sta caricando
@@ -148,12 +157,16 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         data = self.rfile.read(n) if n else None
         req = urllib.request.Request(base + self.path, data=data, method=method, headers={
-            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json",
+            "User-Agent": BROWSER_UA})
         try:
             with urllib.request.urlopen(req, timeout=60, context=ssl_ctx()) as r:
                 self._send(r.status, r.read(), r.headers.get("Content-Type", "application/json"))
         except urllib.error.HTTPError as e:
-            self._send(e.code, e.read(), "application/json")
+            body = e.read()
+            if e.code in (401, 403):
+                log(f"server {self.path} -> {e.code}: {body[:160]!r}")
+            self._send(e.code, body, "application/json")
         except Exception as e:
             self._send(502, json.dumps({"error": str(e)}).encode(), "application/json")
 
@@ -173,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             base = server_base(load_cfg())  # cartella web/ assente: la sfera arriva dal server
             if base:
                 try:
-                    with urllib.request.urlopen(base + path[4:], timeout=15, context=ssl_ctx()) as r:
+                    with fetch(base + path[4:], 15) as r:
                         return self._send(200, r.read(), r.headers.get("Content-Type", "text/javascript"))
                 except Exception:
                     pass
@@ -203,7 +216,7 @@ class AppHandler(Handler):
         base = server_base(load_cfg())
         if base:
             try:
-                with urllib.request.urlopen(base + path, timeout=10, context=ssl_ctx()) as r:
+                with fetch(base + path, 10) as r:
                     body, ctype = r.read(), r.headers.get("Content-Type", "application/octet-stream")
                     self._cache[path] = (now, body, ctype)
                     return body, ctype
@@ -230,25 +243,6 @@ class AppHandler(Handler):
                       + APP_TOKEN.encode() + b"')}catch(e){}</script>")
             body = body.replace(b"<head>", b"<head>" + inject, 1)
         self._send(200, body, ctype)
-
-
-# ── tasti finti (per "mano aperta = Kestra ascolta": preme il tasto della sessione di lavoro) ──
-VK = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "space": 0x20, "end": 0x23, "fine": 0x23}
-
-
-def press_combo(combo: str) -> None:
-    if os.name != "nt":
-        return
-    import ctypes
-    keys = []
-    for k in str(combo or "").lower().split("+"):
-        k = k.strip()
-        keys.append(VK.get(k, ord(k.upper()) if len(k) == 1 else 0))
-    keys = [k for k in keys if k]
-    for k in keys:
-        ctypes.windll.user32.keybd_event(k, 0, 0, 0)
-    for k in reversed(keys):
-        ctypes.windll.user32.keybd_event(k, 0, 2, 0)
 
 
 class Shell:
@@ -352,7 +346,7 @@ class Shell:
         body = json.dumps({"text": str(text)[:2000], "session": "main", "source": "text", "deviceKind": "pc",
                            "clientId": "desktop-os", "deviceId": pc_id()}).encode()
         req = urllib.request.Request(base + "/api/chat", data=body, method="POST", headers={
-            "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": BROWSER_UA})
         try:
             with urllib.request.urlopen(req, timeout=60, context=ssl_ctx()) as r:
                 d = json.loads(r.read().decode("utf-8"))
@@ -600,8 +594,9 @@ class Shell:
                     fin.minimize(h)
                     self._js("KOS.toast", "Finestra ridotta")
             elif t == "palm":
-                press_combo(self._cfg.get("session_hotkey") or "ctrl+alt+k")
-                self._js("KOS.toast", "Mano aperta: Kestra ti ascolta")
+                # Non accende più la sessione di lavoro (Alessio, 24/11/2026: "parte random, non deve più succedere"):
+                # una mano aperta davanti alla webcam capita di continuo. La sessione si apre solo col tasto o a voce.
+                pass
             elif t == "swipe":
                 fin.cycle(1 if e["dir"] == "right" else -1, self._mine())
 
