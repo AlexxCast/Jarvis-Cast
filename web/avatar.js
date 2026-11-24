@@ -165,8 +165,8 @@ function buildBody(F, Bk, Sd) {
       });
     }
   };
-  sample(0.85, 1);
-  sample(1.15, -1);
+  sample(1.0, 1);
+  sample(1.45, -1);
   const bones = BONES.map(([, , [x, y]]) => [(x - BODY_CX) / UNIT, (y - H) / UNIT + 1, (Number.isFinite(prof.center[y]) ? prof.center[y] : 0) / UNIT]);
   return { front, back, bones };
 }
@@ -275,7 +275,7 @@ export function createAvatar() {
   let pose = 0, poseTo = 0, poseAt = -1e9;
   let dragging = false;
   const gestures = [];                                  // { kind, t0 }
-  let lastWave = -1e9;
+  let lastWave = -1e9, lastMs = 0, lastJaw = 0, slowAvg = 0, dirty = [0, 0, 0, 0], scanPat = null;
   const ripples = [];
   const motes = [];
   const mats = Array.from({ length: NB }, () => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] }));
@@ -298,7 +298,7 @@ export function createAvatar() {
     bw = Math.max(1, Math.round(w)); bh = Math.max(1, Math.round(hgt));
     buf.width = bw; buf.height = bh;
     glow.width = Math.max(1, Math.round(bw / 5)); glow.height = Math.max(1, Math.round(bh / 5));
-    img = bctx.createImageData(bw, bh); data = img.data; u32 = new Uint32Array(data.buffer);
+    img = bctx.createImageData(bw, bh); data = img.data; u32 = new Uint32Array(data.buffer); dirty = [0, 0, 0, 0];
   }
 
   const toward = (v, to, k, dt) => v + (to - v) * (1 - Math.exp(-dt * k));
@@ -439,9 +439,10 @@ export function createAvatar() {
     ctx.clearRect(0, 0, w, hgt);
     if (!cloud) return;
     const c = cloud;
+    const tStart = performance.now();
     const AP = animate();
     solve(AP);
-    const jawOpen = AP.jaw * 0.022;
+    const jawOpen = AP.jaw * 0.022; lastJaw = jawOpen;
 
     const S = Math.min(hgt * 0.44, w * 0.5);
     const cx = w / 2, feetY = hgt * 0.47 + S, cy = feetY - S;
@@ -455,12 +456,16 @@ export function createAvatar() {
     for (const rp of ripples) rp.r += dt * 1.6;
     while (ripples.length && ripples[0].r > 2.2) ripples.shift();
 
-    u32.fill(0);
+    // Si pulisce e si ridisegna solo il riquadro dove c'è la figura (molto meno lavoro della tela intera).
+    for (let y = dirty[1]; y < dirty[3]; y++) u32.fill(0, y * bw + dirty[0], y * bw + dirty[2]);
+    let mx0 = bw, my0 = bh, mx1 = 0, my1 = 0;
     const tr = tint[0], tg = tint[1], tb = tint[2], tk = tintA * 0.25;
     const moving = pose > 0.001 && pose < 0.999;
     const P = pose;
     const M = mats;
-    for (let i = 0; i < c.n; i++) {
+    // Qualità adattiva: se il telefono fatica, si disegna un punto su due (più luminoso), così resta fluida.
+    const stride = slowAvg > 14 ? 2 : 1, boost = stride === 2 ? 1.45 : 1;
+    for (let i = (t * 60 | 0) % stride; i < c.n; i += stride) {
       // Corpo con le ossa (fino a due ossa per punto).
       let x = 0, y = 0, z = 0, k = P;
       if (P < 0.999) {
@@ -469,7 +474,7 @@ export function createAvatar() {
         x = m0[0] * rx + m0[1] * ry + m0[2] * rz + t0[0];
         y = m0[3] * rx + m0[4] * ry + m0[5] * rz + t0[1];
         z = m0[6] * rx + m0[7] * ry + m0[8] * rz + t0[2];
-        if (w0 < 0.985) {
+        if (w0 < 0.95) {
           const A1 = M[c.b1[i]], m1 = A1.m, t1 = A1.t, w1 = 1 - w0;
           x = x * w0 + (m1[0] * rx + m1[1] * ry + m1[2] * rz + t1[0]) * w1;
           y = y * w0 + (m1[3] * rx + m1[4] * ry + m1[5] * rz + t1[1]) * w1;
@@ -491,6 +496,7 @@ export function createAvatar() {
       const p = FOV / (FOV - zr);
       const sx = (cx + xr * S * p) | 0, sy = (cy + y * S * p) | 0;
       if (sx < 0 || sy < 0 || sx >= bw - 1 || sy >= bh - 1) continue;
+      if (sx < mx0) mx0 = sx; if (sx > mx1) mx1 = sx; if (sy < my0) my0 = sy; if (sy > my1) my1 = sy;
       let b = c.abr[i] + (c.bbr[i] - c.abr[i]) * k;
       if (zr < 0) b *= 0.55;                              // i punti di là si vedono attraverso, più tenui
       b += c.edge[i] * (0.3 + Math.abs(sn) * 0.8);
@@ -513,12 +519,17 @@ export function createAvatar() {
       let r = c.ar[i] + (c.br[i] - c.ar[i]) * k, g = c.ag[i] + (c.bg[i] - c.ag[i]) * k, bl = c.ab[i] + (c.bb[i] - c.ab[i]) * k;
       if (thinkAmt > 0.01) { const q = thinkAmt * 0.3; r += (VIOLET[0] - r) * q; g += (VIOLET[1] - g) * q; bl += (VIOLET[2] - bl) * q; }
       if (tk > 0.01) { r += (tr - r) * tk; g += (tg - g) * tk; bl += (tb - bl) * tk; }
-      const a = Math.min(1.4, b) * 0.34;
+      const a = Math.min(1.4, b) * 0.34 * boost;
       const o = (sy * bw + sx) * 4;
       data[o] += r * a; data[o + 1] += g * a; data[o + 2] += bl * a; data[o + 3] += 255 * Math.min(1, a * 1.3);
       data[o + 4] += r * a * 0.5; data[o + 5] += g * a * 0.5; data[o + 6] += bl * a * 0.5; data[o + 7] += 255 * Math.min(1, a * 0.8);
     }
-    bctx.putImageData(img, 0, 0);
+    // Riquadro di questo fotogramma unito al precedente (che va cancellato anche sulla tela).
+    const nd = mx1 >= mx0 ? [Math.max(0, mx0 - 2), Math.max(0, my0 - 2), Math.min(bw, mx1 + 3), Math.min(bh, my1 + 2)] : [0, 0, 0, 0];
+    const ux0 = Math.min(nd[0], dirty[0] || nd[0]), uy0 = Math.min(nd[1], dirty[1] || nd[1]);
+    const ux1 = Math.max(nd[2], dirty[2]), uy1 = Math.max(nd[3], dirty[3]);
+    if (ux1 > ux0 && uy1 > uy0) bctx.putImageData(img, 0, 0, ux0, uy0, ux1 - ux0, uy1 - uy0);
+    dirty = nd;
 
     const footW = S * 0.32;
     const tc = mixc([57, 255, 120], tint, tintA * 0.6).map(Math.round).join(',');
@@ -536,7 +547,10 @@ export function createAvatar() {
       ctx.restore();
     }
     gctx.clearRect(0, 0, glow.width, glow.height);
-    gctx.drawImage(buf, 0, 0, glow.width, glow.height);
+    if (ux1 > ux0 && uy1 > uy0) {
+      const gx = glow.width / bw, gy = glow.height / bh;
+      gctx.drawImage(buf, ux0, uy0, ux1 - ux0, uy1 - uy0, ux0 * gx, uy0 * gy, (ux1 - ux0) * gx, (uy1 - uy0) * gy);
+    }
     ctx.globalAlpha = 0.9;
     ctx.drawImage(glow, 0, 0, w, hgt);
     ctx.globalAlpha = 1;
@@ -577,8 +591,16 @@ export function createAvatar() {
     }
     ctx.restore();
 
-    ctx.fillStyle = `rgba(5,2,10,${0.22 + offAmt * 0.2})`;
-    for (let y = (t * 12) % 3; y < hgt; y += 3) ctx.fillRect(0, y, w, 1);
+    // Linee di scansione: un motivo disegnato una volta sola, fatto scorrere.
+    if (!scanPat) { const sc = document.createElement('canvas'); sc.width = 4; sc.height = 3; const sg = sc.getContext('2d'); sg.fillStyle = 'rgb(5,2,10)'; sg.fillRect(0, 0, 4, 1); scanPat = sc; }
+    ctx.save();
+    ctx.globalAlpha = 0.22 + offAmt * 0.2;
+    ctx.translate(0, (t * 12) % 3);
+    ctx.fillStyle = ctx.createPattern(scanPat, 'repeat');
+    ctx.fillRect(0, -3, w, hgt + 3);
+    ctx.restore();
+    lastMs = performance.now() - tStart;
+    slowAvg += (lastMs * (slowAvg > 14 ? 1.6 : 1) - slowAvg) * 0.05; // con un punto su due il costo pieno è circa 1,6 volte
   }
 
   function start() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
@@ -641,6 +663,16 @@ export function createAvatar() {
     setPose(name) { setPose(name === 'azione'); },
     /** Gesto: 'saluto', 'gioia', 'si', 'no', 'sorpresa'. */
     gesture,
+    /** Stato interno per le prove e la diagnostica: punti, gesti in corso, apertura della bocca, mano alzata. */
+    stats() {
+      if (!cloud) return { pronta: false };
+      let hand = null;
+      // Mano del saluto: il punto più alto tra quelli legati alla mano (lato sinistro dell'immagine).
+      for (let i = 0; i < cloud.n; i++) if (cloud.b0[i] === B.mano_sx && cloud.w0[i] > 0.9 && (hand === null || cloud.py[i] < hand)) hand = cloud.py[i];
+      let head = null;
+      for (let i = 0; i < cloud.n; i++) if (cloud.b0[i] === B.testa && (head === null || cloud.py[i] < head)) head = cloud.py[i];
+      return { pronta: true, punti: cloud.n, gesti: gestures.map(g => g.kind), stato: mode, posa: pose, voce: voice, bocca: lastJaw, qualita: slowAvg > 14 ? 'ridotta' : 'piena', manoSx: hand, testa: head, ultimoFotogramma: lastMs };
+    },
     sync() { if (el.isConnected && !document.hidden) { resize(); start(); } else stop(); },
   };
 }

@@ -1038,3 +1038,8 @@ avatar, **senza modello 3D**.
     quando la chiami al massimo una volta al minuto), `si` (quando inizia a rispondere), `gioia`, `no`, `sorpresa`
     (quando cambia l'umore principale in `setTint`).
   - Dito: tocco = saluta; tenere premuto = posa col pugnale (e ritorno); trascinare = girarla.
+  - Controllo prima di unire: l'umore non arrivava all'ologramma (app.js passava solo colore e forza, senza le
+    emozioni), quindi le reazioni non partivano mai: corretto. Disegno più leggero: ~26.000 punti, si pulisce e si
+    ridisegna solo il riquadro della figura, linee di scansione con un motivo invece di centinaia di rettangoli, e
+    qualità adattiva (un punto su due, più luminoso) se un fotogramma supera ~14 ms. `window.kestraAvatar.stats()`
+    dà punti, gesti, bocca, mano, qualità e ms per fotogramma, per la diagnostica e le prove.

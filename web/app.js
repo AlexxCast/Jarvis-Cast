@@ -83,7 +83,7 @@ function applyMood(m) {
   const strength = Math.min(1, Math.max(...Object.keys(MOOD_RGB).map(k => Math.abs((Number(m[k]) || MOOD_BASE[k]) - MOOD_BASE[k]))) * 2.5 + 0.15);
   const parts = Object.keys(w).sort((a, b) => w[b] - w[a]).filter(k => w[k] > 0.01).map(k => ({ rgb: MOOD_RGB[k], w: w[k] }));
   orb.setTint(rgb, strength, parts);
-  avatar.setTint(rgb, strength);
+  avatar.setTint(rgb, strength, parts);
 }
 
 // I rami della sfera sono i moduli di memoria di Jarvis (più dieta, agenda e compiti).
@@ -137,6 +137,8 @@ window.jarvisVoiceEnroll = (done, msg) => {
   render();
 };
 window.jarvisStatus = (status) => { store.voice = String(status || 'OFF'); updateOrb(); };
+// Per la diagnostica e le prove: l'ologramma (stato, gesti, punti).
+window.kestraAvatar = avatar;
 
 /** Azioni che solo il telefono può eseguire (aprire un'app o un indirizzo). */
 function runDeviceActions(list) {
