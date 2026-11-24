@@ -19,6 +19,11 @@ import * as initiative from './initiative.js';
 import * as lessons from './lessons.js';
 import * as places from './places.js';
 import * as agenda from './agenda.js';
+import * as spesa from './spesa.js';
+import * as calendario from './calendario.js';
+import * as pensiero from './pensiero.js';
+import * as autotest from './autotest.js';
+import * as claudePonte from './claude_ponte.js';
 import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as mood from './mood.js';
@@ -56,6 +61,9 @@ function statePayload(db, ms, tz, env = {}) {
     now: nowIsoOf(ms, tz), today: N.todaySummary(d, today), days,
     balance: complete ? (({ dailyProgressList, ...rest }) => rest)(N.cumulativeBalance(d, today)) : null,
     diary: d, reminders: agenda.listReminders(db, tz), jobs: jobs.listJobs(db), places: places.listPlaces(db),
+    // Lista della spesa, impegni e supermercati vicini (questi vanno al telefono insieme ai luoghi).
+    shopping: spesa.list(db), calendar: calendario.upcoming(db, ms, tz, 30), shops: spesa.shopPlaces(db),
+    thoughts: kvGet(db, 'pensieri', []).slice(-10).reverse(),
     liveCards: jarvisCore.listLiveCards(db, ms),
     cooking: cooking.session(db),
     recipes: cooking.listSaved(db).map(r => ({ id: r.id, title: r.title, kcal: r.kcal, minutes: r.minutes, savedAt: r.savedAt })),
@@ -479,14 +487,53 @@ export async function handleApi(db, env, deps, request) {
     if (path === '/api/places' && method === 'POST') {
       const b = await body(request);
       if (!places.savePlace(db, b)) return bad('nome o coordinate non validi');
+      // Con casa salvata (o il primo luogo) si cercano i supermercati attorno, gratis su OpenStreetMap.
+      deps.defer?.(spesa.refreshShops(db, deps.fetchFn, ms, { force: true }).catch(() => null));
       return json({ places: places.listPlaces(db), reminders: agenda.listReminders(db, tz) });
     }
     const plc = /^\/api\/places\/([^/]+)$/.exec(path);
     if (plc && method === 'DELETE') { places.deletePlace(db, decodeURIComponent(plc[1])); return json({ places: places.listPlaces(db) }); }
     if (path === '/api/place-event' && method === 'POST') {
       const b = await body(request);
-      return json({ items: agenda.placeEvent(db, b.place, b.event, ms, tz) });
+      const items = agenda.placeEvent(db, b.place, b.event, ms, tz);
+      // Vicino a un supermercato (trovato su OpenStreetMap o salvato con un nome da negozio): esce la lista della spesa.
+      const key = String(b.place || '');
+      if (b.event !== 'uscita' && (key.startsWith(spesa.SHOP_PREFIX) || spesa.isShopName(key) || spesa.isShopName(kvGet(db, 'places', {})?.[key]?.name))) {
+        const t = spesa.nearShop(db, key, ms);
+        if (t) items.push(t);
+      }
+      return json({ items });
     }
+    // Prova completa con i modelli veri: solo nell'oggetto separato "autotest" (index.js mette l'intestazione e la
+    // toglie da tutte le altre richieste), così il database del Capo non viene mai svuotato.
+    if (path.startsWith('/api/autotest')) {
+      if (request.headers.get('x-kestra-do') !== 'autotest') return json({ error: 'non disponibile' }, 404);
+      if (method === 'GET') return json({ report: autotest.report(db), scenarios: autotest.SCENARIOS.map(x => ({ id: x.id, title: x.title })) });
+      const b = await body(request);
+      return json(await autotest.runStep(db, env, deps, Number(b.step) || 0));
+    }
+    // Risposta di Claude letta dal telefono (ponte con l'app di Claude): Kestra la ricorda e la usa dopo.
+    if (path === '/api/claude/reply' && method === 'POST') {
+      const saved = claudePonte.saveReply(db, await body(request), ms, tz, nowIsoOf(ms, tz));
+      return saved ? json({ ok: true }) : bad('risposta vuota');
+    }
+    if (path === '/api/spesa' && method === 'GET') return json({ shopping: spesa.list(db), shops: spesa.shopPlaces(db) });
+    if (path === '/api/spesa' && method === 'POST') {
+      const b = await body(request);
+      const added = spesa.add(db, Array.isArray(b.add) ? b.add : [], nowIsoOf(ms, tz), 'app');
+      const removed = spesa.remove(db, Array.isArray(b.done) ? b.done : []);
+      return json({ added, removed, shopping: spesa.list(db) });
+    }
+    if (path === '/api/calendario' && method === 'GET') return json({ calendar: calendario.upcoming(db, ms, tz, 60) });
+    if (path === '/api/calendario' && method === 'POST') {
+      const ev = calendario.add(db, { ...(await body(request)), source: 'app' }, ms, tz);
+      if (!ev) return bad('titolo o data non validi');
+      return json({ event: ev.dup || ev, calendar: calendario.upcoming(db, ms, tz, 60), reminders: agenda.listReminders(db, tz) });
+    }
+    const cal = /^\/api\/calendario\/([\w-]+)$/.exec(path);
+    if (cal && method === 'DELETE') { calendario.remove(db, cal[1]); return json({ calendar: calendario.upcoming(db, ms, tz, 60), reminders: agenda.listReminders(db, tz) }); }
+    if (path === '/api/pensiero' && method === 'GET') return json({ thoughts: kvGet(db, 'pensieri', []).slice(-30).reverse(), situation: pensiero.situationText(pensiero.situation(db, ms, tz), ms, tz) });
+    if (path === '/api/pensiero' && method === 'POST') return json({ result: await pensiero.think(db, env, ms, tz, { force: true }), thoughts: kvGet(db, 'pensieri', []).slice(-10).reverse() });
     const rem = /^\/api\/reminders\/([\w-]+)$/.exec(path);
     if (rem && method === 'DELETE') { agenda.deleteReminder(db, rem[1]); return json({ reminders: agenda.listReminders(db, tz) }); }
 
@@ -700,6 +747,7 @@ export async function handleApi(db, env, deps, request) {
         modules: db.all('SELECT * FROM modules'), reminders: db.all('SELECT * FROM reminders'), jobs: db.all('SELECT * FROM jobs'),
         messages: db.all('SELECT session, role, text, at FROM messages ORDER BY id'), sessions: db.all('SELECT id, summary FROM sessions'),
         places: places.listPlaces(db), topics: db.all('SELECT * FROM topics'), layout: ui.loadLayout(db),
+        shopping: spesa.list(db), calendar: calendario.all(db), thoughts: kvGet(db, 'pensieri', []),
         flows: flows.listFlows(db),
         // Progetti completi (istruzioni, file, chat, registro dei progressi): servono per capire come lavora Kestra in un progetto.
         projects: db.all('SELECT * FROM projects').map(p => ({ ...p, log: projects.getLog(db, p.id) })),

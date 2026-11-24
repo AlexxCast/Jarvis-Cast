@@ -250,6 +250,14 @@ class JarvisBridge(
     @JavascriptInterface
     fun runPhoneTask(goal: String): String = PhoneAgent.start(activity, goal)
 
+    /** Kestra passa una richiesta a Claude (dalla chat scritta): la esegue il servizio vocale con l'app di Claude. */
+    @JavascriptInterface
+    fun claudeTask(json: String): String {
+        if (com.jarvisfit.app.device.JarvisAccessibility.instance == null) return "spento"
+        com.jarvisfit.app.voice.JarvisService.claudeTask(activity, json)
+        return "ok"
+    }
+
     /** Post di Monomythos arrivato all'inbox letto dalla pagina: lo prende il telefono. */
     @JavascriptInterface
     fun socialOffer(key: String, platform: String) = com.jarvisfit.app.device.SocialPoster.offer(activity, key, platform)

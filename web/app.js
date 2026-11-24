@@ -135,6 +135,13 @@ function runDeviceActions(list) {
     else if (a.type === 'phone_task') {
       if (!native) { toast('Per usare il telefono serve l\'app Android di Kestra.'); continue; }
       if (nativeCall('runPhoneTask', a.goal) === 'spento') toast('Attiva "Kestra: usa il telefono" in Accessibilità (sezione Altro).');
+    } else if (a.type === 'claude') {
+      // Kestra passa la richiesta a Claude: lo fa il telefono con l'app di Claude, la risposta torna qui.
+      if (!native) { toast('Per parlare con Claude serve l\'app Android di Kestra.'); continue; }
+      const r = nativeCall('claudeTask', JSON.stringify(a));
+      if (r === 'spento') toast('Attiva "Kestra: usa il telefono" in Accessibilità (sezione Altro).');
+      else if (r === null) toast('Per passare le richieste a Claude aggiorna l\'app Android di Kestra.');
+      else toast('Ho passato la richiesta a Claude: ti avviso quando risponde.');
     } else if (a.type === 'start_live_call') {
       openLiveCall();
     }
@@ -265,7 +272,8 @@ async function refresh() {
   store.state = await api('GET', '/state');
   openNewVideo(store.state.latestVideo);
   applyMood(store.state.mood);
-  syncPlaces(store.state.places);
+  // Ai luoghi salvati si aggiungono i supermercati vicini: passandoci accanto il telefono tira fuori la lista della spesa.
+  syncPlaces([...(store.state.places || []), ...(store.state.shops || [])]);
   store.error = '';
 }
 /**
@@ -1995,12 +2003,73 @@ function viewManualAutomationCard(s) {
       : h('p', { class: 'empty' }, 'Nessun automatismo modulare salvato ancora. Quando confermi "ha funzionato", apparirà qui.'));
 }
 
+/** Calendario di Kestra: gli impegni che hai detto a voce o in chat, segnati da sola. */
+function viewCalendario(s) {
+  const list = s.calendar || [];
+  const title = h('input', { placeholder: 'Es. Dentista', 'aria-label': 'Impegno' });
+  const when = h('input', { type: 'datetime-local', 'aria-label': 'Data e ora', value: s.now, style: 'max-width:220px' });
+  const day = (e) => {
+    const d = new Date(e.date + 'T12:00:00');
+    return d.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }) + (e.time ? ' · ' + e.time : '');
+  };
+  return h('div', { class: 'card' }, h('h2', {}, '📅 Calendario'),
+    h('p', { class: 'muted small' }, 'Si riempie da solo: basta dire "domani alle 10 ho il dentista". Ogni impegno ha il suo promemoria.'),
+    list.length ? h('div', { class: 'list' }, list.map(e => h('div', { class: 'item' },
+      h('div', { class: 'grow' }, h('div', {}, e.title), h('div', { class: 'muted num small' }, day(e) + (e.source === 'riflesso' || e.source === 'pensiero' ? ' · segnato da Kestra' : ''))),
+      h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina impegno', onclick: guard(async () => { const r = await api('DELETE', '/calendario/' + e.id); s.calendar = r.calendar; s.reminders = r.reminders; render(); }) }, icon(ICONS.trash)))))
+      : h('p', { class: 'empty' }, 'Nessun impegno nei prossimi giorni.'),
+    h('details', {}, h('summary', { class: 'small' }, 'Aggiungi a mano'),
+      h('div', { class: 'row wrap' }, title, when, h('button', { class: 'btn', onclick: guard(async () => {
+        if (!title.value.trim() || !when.value) return toast('Servono impegno e data.');
+        const [date, time] = when.value.split('T');
+        const r = await api('POST', '/calendario', { title: title.value, date, time });
+        s.calendar = r.calendar; s.reminders = r.reminders; title.value = ''; render();
+      }) }, 'Aggiungi'))));
+}
+
+/** Lista della spesa: "mi manca il latte" la riempie, vicino a un supermercato esce da sola. */
+function viewSpesa(s) {
+  const list = s.shopping || [];
+  const item = h('input', { placeholder: 'Es. latte, uova', 'aria-label': 'Cosa comprare' });
+  const add = guard(async () => {
+    const items = item.value.split(/,|\se\s/).map(x => x.trim()).filter(Boolean);
+    if (!items.length) return;
+    s.shopping = (await api('POST', '/spesa', { add: items })).shopping; item.value = ''; render();
+  });
+  return h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('h2', { class: 'grow' }, '🛒 Lista della spesa'), list.length ? h('span', { class: 'tag' }, String(list.length)) : null),
+    h('p', { class: 'muted small' }, (s.shops || []).length
+      ? `Te la tiro fuori quando passi vicino a uno dei ${s.shops.length} supermercati attorno a casa.`
+      : 'Salva "casa" nei Luoghi e cercherò i supermercati vicini: passandoci accanto la lista esce da sola.'),
+    list.length ? h('div', { class: 'list' }, list.map(x => h('div', { class: 'item' },
+      h('div', { class: 'grow' }, x.name),
+      h('button', { class: 'btn icon ghost', 'aria-label': 'Comprato', title: 'Comprato', onclick: guard(async () => { s.shopping = (await api('POST', '/spesa', { done: [x.name] })).shopping; render(); }) }, '✓'))))
+      : h('p', { class: 'empty' }, 'Vuota. Dimmi pure "è finito il latte" o "devo comprare le uova".'),
+    h('div', { class: 'row wrap' }, item, h('button', { class: 'btn', onclick: add }, 'Aggiungi')));
+}
+
+/** Pensiero di fondo: le domande che Kestra si è fatta da sola e cosa ha deciso. */
+function viewPensieri() {
+  const list = store.state?.thoughts || [];
+  return h('div', { class: 'card' }, h('h2', {}, '💭 Cosa sta pensando'),
+    h('p', { class: 'muted small' }, 'Ogni 15 minuti, e un paio di minuti dopo ogni conversazione, Kestra si guarda attorno e si fa domande da sola: prima con regole a costo zero, poi con un modello piccolo di Cloudflare (senza i tuoi crediti). I modelli grandi restano per le domande vere.'),
+    list.length ? h('div', { class: 'list' }, list.map(t => h('div', { class: 'item small', style: 'display:block' },
+      h('div', { class: 'muted num' }, ago(t.at) + (t.modello ? ' · ' + t.modello.split('/').pop() : ' · regole')),
+      ...(t.domande || []).map(q => h('div', {}, '❓ ', q.d, q.r ? h('span', { class: 'muted' }, ' → ' + q.r) : null)),
+      ...(t.segnati || []).map(x => h('div', {}, '✓ Segnato: ', x)),
+      ...(t.proposte || []).filter(x => x !== 'segnati').map(x => h('div', {}, '💬 ', x)))))
+      : h('p', { class: 'empty' }, 'Ancora nessun pensiero registrato: compare qui quando Kestra decide qualcosa da sola.'),
+    h('button', { class: 'btn ghost', onclick: guard(async () => { const r = await api('POST', '/pensiero'); store.state.thoughts = r.thoughts; render(); toast(r.result?.domande?.length ? 'Ci ho pensato.' : 'Niente di nuovo da pensare.'); }) }, 'Pensaci adesso'));
+}
+
 function viewAttivita() {
   const s = store.state;
   const text = h('input', { placeholder: 'Cosa devo ricordarti?', 'aria-label': 'Testo del promemoria' });
   const due = h('input', { type: 'datetime-local', 'aria-label': 'Data e ora', value: s.now, style: 'max-width:220px' });
   const goal = h('textarea', { rows: 2, placeholder: 'Es. Pianifica i pasti della settimana con lista della spesa', 'aria-label': 'Compito' });
   return [
+    viewCalendario(s),
+    viewSpesa(s),
     viewUpcomingCard(s),
     viewManualAutomationCard(s),
     renderCooking(),
@@ -2322,6 +2391,7 @@ function viewMente() {
     }));
   };
   return [
+    viewPensieri(),
     h('div', { class: 'card' }, h('h2', {}, 'Come lavora'),
       h('div', { class: 'blocks' },
         h('div', { class: 'block' }, h('b', {}, 'Nucleo'), h('span', { class: 'muted small' }, 'Personalità, umore e il tuo profilo: sempre presenti.')),
@@ -2448,6 +2518,38 @@ function viewProfilo() {
     }) }, 'Salva'))];
 }
 
+/** Prova completa con i modelli veri, in un database a parte: come si comporta Kestra su progetti, lezioni, memoria, ricerca. */
+function viewAutotest() {
+  const t = store.autotest || (store.autotest = { running: false, results: [], step: 0, total: 0, loaded: false });
+  if (!t.loaded) {
+    t.loaded = true;
+    api('GET', '/autotest').then(r => { if (!t.running && r.report) { t.results = r.report.results || []; t.at = r.report.at; } t.total = (r.scenarios || []).length; render(); }).catch(() => {});
+  }
+  const run = guard(async () => {
+    t.running = true; t.results = []; t.at = new Date().toISOString(); render();
+    try {
+      for (let i = 0; ; i++) {
+        t.step = i; render();
+        const r = await api('POST', '/autotest', { step: i });
+        t.total = r.total;
+        if (r.done || !r.result) break;
+        t.results.push(r.result); render();
+      }
+    } finally { t.running = false; render(); }
+  });
+  const passed = t.results.reduce((n, r) => n + r.passed, 0), total = t.results.reduce((n, r) => n + r.total, 0);
+  return h('div', { class: 'card' }, h('h2', {}, '🧪 Prova Kestra'),
+    h('p', { class: 'muted small' }, 'Prova completa con i modelli veri: calendario e spesa dalla conversazione, impegni detti in mezzo a un discorso, un progetto complesso, una lezione di inglese B2, memoria tra le chat, ricerca su internet, onestà e pensiero di fondo. Gira in un database a parte: i tuoi dati non si toccano. Ci vogliono 2-4 minuti e qualche richiesta ai modelli gratuiti.'),
+    h('button', { class: 'btn primary', disabled: t.running, onclick: run }, t.running ? `Prova ${t.step + 1} di ${t.total || '…'} in corso…` : 'Avvia la prova'),
+    t.results.length ? h('p', {}, h('b', {}, `${passed} controlli su ${total} superati`), t.at ? h('span', { class: 'muted small' }, ' · ' + ago(t.at)) : null) : null,
+    ...t.results.map(r => h('details', { open: r.passed < r.total },
+      h('summary', {}, `${r.passed === r.total ? '✅' : '⚠️'} ${r.title} (${r.passed}/${r.total}, ${Math.round(r.ms / 1000)} s)`),
+      h('div', { class: 'list' }, r.checks.map(c => h('div', { class: 'item small', style: 'display:block' }, (c.ok ? '✅ ' : '❌ ') + c.label, c.detail ? h('div', { class: 'muted' }, c.detail) : null))),
+      h('details', {}, h('summary', { class: 'small muted' }, 'Conversazione'),
+        h('div', { class: 'list' }, r.turns.map(x => h('div', { class: 'item small', style: 'display:block' },
+          h('div', {}, '👤 ', x.user), h('div', {}, '🤖 ', x.reply), h('div', { class: 'muted' }, `${x.model || '—'} · ${(x.ms / 1000).toFixed(1)} s${x.actions?.length ? ' · ' + x.actions.join(', ') : ''}`))))))));
+}
+
 /** Iniziativa: quanto Kestra può avvisarti da sola, ore di silenzio, notifiche del telefono. */
 function viewIniziativa() {
   if (!store.initiative) { api('GET', '/initiative').then(r => { store.initiative = r; render(); }).catch(() => {}); return h('div', { class: 'card' }, h('h2', {}, 'Iniziativa'), h('p', { class: 'empty' }, 'Carico…')); }
@@ -2541,6 +2643,7 @@ function viewImpostazioni() {
         h('button', { class: 'btn', onclick: guard(async () => { store.state.legacyImported = null; await importLegacyIfNeeded(); render(); }) }, 'Reimporta i dati del telefono'),
         h('button', { class: 'btn ghost danger', onclick: () => nativeCall('disconnectCloud') }, 'Torna all\'app classica'))) : null,
     viewIniziativa(),
+    viewAutotest(),
     viewMonomythos(),
     h('div', { class: 'card' }, h('h2', {}, 'Dati'),
       h('p', { class: 'muted' }, store.state.legacyImported ? `Dati della vecchia app importati il ${store.state.legacyImported.replace('T', ' alle ')}.` : 'I dati vivono sul tuo server Cloudflare.'),

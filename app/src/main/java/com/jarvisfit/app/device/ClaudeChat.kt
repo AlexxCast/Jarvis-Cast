@@ -46,6 +46,17 @@ object ClaudeChat {
     fun isStopButton(label: String): Boolean =
         norm(label).let { it.length <= 30 && Regex("^(?:stop|interrompi|ferma|annulla risposta)\\b").containsMatchIn(it) }
 
+    private val fileRegex = Regex("(?i)(?:^|[\\s\"'(])([\\p{L}\\p{N}_][\\p{L}\\p{N}_ .()\\-]{0,78}\\.(?:pdf|docx?|xlsx?|pptx?|csv|md|txt|zip|png|jpe?g|html?|py|json))(?=$|[\\s\"'),.;:])")
+
+    /**
+     * Nome di un file preparato da Claude nell'etichetta di un riquadro ("Lezione_B2.pdf", "Scarica piano.docx").
+     * null se l'etichetta non nomina un file. Serve a dire "Claude ha preparato il file…" e ad aprirlo.
+     */
+    fun fileName(label: String): String? {
+        if (label.length > 160) return null
+        return fileRegex.find(label)?.groupValues?.get(1)?.trim()?.takeIf { it.length >= 5 }
+    }
+
     /** Vero se il testo di un pulsante è il tasto per inviare il messaggio. */
     fun isSendButton(label: String): Boolean =
         norm(label).let { it.length <= 30 && Regex("^(?:send|invia|submit|manda)\\b").containsMatchIn(it) }

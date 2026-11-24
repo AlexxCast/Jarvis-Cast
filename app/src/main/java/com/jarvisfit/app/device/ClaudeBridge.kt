@@ -65,6 +65,18 @@ object ClaudeBridge {
     private var speakToken = 0                // la voce può essere interrotta da fuori (es. "Kestra"): si riparte senza doppioni
     private var turnDone = false
 
+    // Kestra intermediaria: per chi sta lavorando, cosa dire mentre Claude pensa, dove mandare la risposta.
+    /** Progetto di Claude su cui Kestra sta lavorando (va al server con la risposta). */
+    @Volatile var project: String = ""
+    /** Risposta finita: progetto, domanda, testo, file nuovi. JarvisService la manda al server. */
+    @Volatile var onReply: ((project: String, question: String?, reply: String, files: List<String>) -> Unit)? = null
+    /** Stato da mostrare (notifica e finestra sopra le app): "Claude sta pensando…". */
+    @Volatile var onStatus: ((String) -> Unit)? = null
+    private var thinkingSaid = false
+    private var longWaitSaid = false
+    private val seenFiles = HashSet<String>()
+    private var pendingOpen: AccessibilityNodeInfo? = null
+
     // Diagnosi in Impostazioni › Stato
     @Volatile var info: String = ""
         private set
@@ -97,6 +109,7 @@ object ClaudeBridge {
         active = true
         seen.clear(); sent = null; reply = emptyList(); spokenParts = 0; lastReply = emptyList()
         queue.clear(); speaking = false; turnDone = false; baselined = false; lastInput = ""; listenLang = "en"
+        seenFiles.clear(); pendingOpen = null; thinkingSaid = false; longWaitSaid = false
         lastActivity = System.currentTimeMillis()
         info = "attiva, in attesa dell'app di Claude"
         openClaude(app)
@@ -164,6 +177,7 @@ object ClaudeBridge {
         val inputText: String,
         val sendButton: AccessibilityNodeInfo?,
         val streaming: Boolean,
+        val files: List<Pair<String, AccessibilityNodeInfo>> = emptyList(),
     )
 
     /** La finestra dell'app di Claude, solo se è quella in primo piano. */
@@ -188,6 +202,7 @@ object ClaudeBridge {
         var input: AccessibilityNodeInfo? = null
         var send: AccessibilityNodeInfo? = null
         var streaming = false
+        val files = mutableListOf<Pair<String, AccessibilityNodeInfo>>()
         val lists = mutableListOf<Pair<AccessibilityNodeInfo, Int>>()
         fun scan(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || depth > 40) return
@@ -196,6 +211,8 @@ object ClaudeBridge {
                 val l = labelOf(n)
                 if (ClaudeChat.isStopButton(l)) streaming = true
                 if (ClaudeChat.isSendButton(l) && n.isEnabled) send = n
+                // Un riquadro cliccabile con il nome di un file: un documento preparato da Claude.
+                ClaudeChat.fileName(l)?.let { f -> if (files.none { it.first == f }) files += f to n }
             }
             if (n.isScrollable) lists += n to 0
             for (i in 0 until n.childCount) scan(n.getChild(i), depth + 1)
@@ -237,7 +254,7 @@ object ClaudeBridge {
             val hint = f.hintText?.toString().orEmpty()
             if (f.isShowingHintText || txt == hint) "" else txt
         }.orEmpty()
-        return Shot(blocks, input, shown, send, streaming)
+        return Shot(blocks, input, shown, send, streaming, files)
     }
 
     // ---------------------------------------------------------------- ciclo
@@ -270,6 +287,7 @@ object ClaudeBridge {
         if (!baselined) {
             // Tutto ciò che c'è già sullo schermo all'accensione è "vecchio": mai letto.
             ClaudeChat.messages(v.blocks).forEach { seen += ClaudeChat.norm(it) }
+            v.files.forEach { seenFiles += it.first }
             baselined = true
             lastInput = v.inputText
             info = "attiva: ${seen.size} messaggi già presenti ignorati" + if (v.input == null) ", ma non trovo la casella di testo" else ""
@@ -292,6 +310,18 @@ object ClaudeBridge {
         }
         lastInput = v.inputText
 
+        // Claude sta lavorando: si dice una volta "sta pensando" e, se ci mette molto, che si avviserà a risposta pronta.
+        // Finché scrive la modalità non si spegne per inattività.
+        if (sent != null && !turnDone) {
+            if (v.streaming) lastActivity = now
+            if (!thinkingSaid && (v.streaming || now - sentAt > 4_000L)) { thinkingSaid = true; onStatus?.invoke("Claude sta pensando…") }
+            if (!longWaitSaid && reply.isEmpty() && now - sentAt > 90_000L && !speaking) {
+                longWaitSaid = true
+                lastActivity = now
+                onStatus?.invoke("Claude ci sta lavorando da più di un minuto…")
+                Speaker.speak("Claude ci sta ancora lavorando. Ti avviso appena risponde.")
+            }
+        }
         val parts = ClaudeChat.update(v.blocks, seen, sent, reply)
         if (parts == null) {
             // Nessun punto fermo e nessuna risposta in attesa: un'altra chat aperta. Il suo contenuto diventa "già visto".
@@ -323,6 +353,15 @@ object ClaudeBridge {
             lastReply = parts
             listenLang = replyLang
             readCount++
+            // File nuovi preparati da Claude (PDF, documenti…): si dice e, finita la lettura, si apre il primo.
+            val newFiles = v.files.filter { seenFiles.add(it.first) }
+            if (newFiles.isNotEmpty()) {
+                queue.add(if (newFiles.size == 1) "Claude ha preparato il file ${newFiles[0].first}. Te lo apro."
+                    else "Claude ha preparato ${newFiles.size} file: ${newFiles.joinToString(", ") { it.first }}. Ti apro il primo.")
+                pendingOpen = newFiles[0].second
+            }
+            runCatching { onReply?.invoke(project, sent, parts.joinToString("\n\n"), newFiles.map { it.first }) }
+            onStatus?.invoke("Claude ha risposto")
             if (!speaking) speakNext()
         }
     }
@@ -332,6 +371,7 @@ object ClaudeBridge {
         sentAt = System.currentTimeMillis()
         lastActivity = sentAt
         reply = emptyList(); replySig = ""; spokenParts = 0; turnDone = false
+        thinkingSaid = false; longWaitSaid = false
         queue.clear()
     }
 
@@ -340,6 +380,8 @@ object ClaudeBridge {
         val next = queue.removeFirstOrNull()
         if (next == null) {
             speaking = false
+            // Un file preparato da Claude: si apre (nel visore dell'app di Claude) dopo averlo annunciato.
+            pendingOpen?.let { n -> pendingOpen = null; runCatching { n.performAction(AccessibilityNodeInfo.ACTION_CLICK) } }
             // Risposta finita e letta tutta: si ascolta subito Alessio, senza dover dire "Kestra".
             if (active && turnDone) {
                 if (oneShot) stop(ctx) else JarvisService.claudeTurn(ctx)

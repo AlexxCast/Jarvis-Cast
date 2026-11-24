@@ -103,6 +103,8 @@ object Cloud {
                         "open_url" -> str(a, "url").ifBlank { null }?.let { type to it }
                         "save_place", "call" -> str(a, "name").ifBlank { null }?.let { type to it }
                         "phone_task" -> str(a, "goal").ifBlank { null }?.let { type to it }
+                        // Kestra passa la richiesta a Claude (app di Claude): {project, message, mode} come JSON.
+                        "claude" -> type to a.toString()
                         "visual" -> (a["data"] as? JsonObject)?.let { type to it.toString() }
                         else -> null
                     }
@@ -159,6 +161,17 @@ object Cloud {
             val o = request("POST", "/api/places", buildJsonObject { put("name", name); put("lat", lat); put("lon", lon) }, readTimeoutMs = 20_000)
             (o["places"] as? JsonArray)?.toString()
         }.getOrNull()
+    }
+
+    /** Risposta di Claude letta dallo schermo: va al server, così Kestra sa cosa ha detto Claude. */
+    suspend fun claudeReply(project: String, question: String, reply: String, files: List<String>): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            request("POST", "/api/claude/reply", buildJsonObject {
+                put("project", project); put("question", question); put("reply", reply.take(12_000))
+                put("files", JsonArray(files.map { JsonPrimitive(it) }))
+            }, readTimeoutMs = 15_000)
+            true
+        }.getOrDefault(false)
     }
 
     /** Arrivo/uscita da un luogo: il server risponde con i promemoria da mostrare. */
