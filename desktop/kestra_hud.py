@@ -17,6 +17,7 @@ Clic sul logo o Ctrl+Spazio: barra per scriverle.
 import json
 import math
 import os
+import random
 import socket
 import sys
 import threading
@@ -124,6 +125,15 @@ ORB_CSS = 92          # lato del logo in pixel logici (a 100% di scala)
 KEY = "#010203"
 STATE_FILE = DIR / "hud_state.json"  # scritto dall'ascolto del PC (jarvis_desktop.hud_state)       # colore chiave: diventa trasparente vero (Tk -transparentcolor)
 NEON, VIOLA, LILLA = "#39ff14", "#a855f7", "#c084fc"
+DISC = "#04060a"  # disco scuro dietro il logo: le sfumature "trasparenti" si fanno mescolando verso lui
+
+
+def _shade(col: str, f: float, bg: str = DISC) -> str:
+    """Colore col al f (0..1) sopra lo sfondo bg: Tk non ha trasparenza, così una scia può sfumare."""
+    f = max(0.0, min(1.0, f))
+    a = [int(col[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(bg[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(int(b[i] + (a[i] - b[i]) * f) for i in range(3))
 
 
 class Orb:
@@ -146,6 +156,14 @@ class Orb:
         self._press = None
         self._calls = []           # richieste da altri thread (eseguite nel thread Tk)
         self._lock = threading.Lock()
+        # vita organica: voce con sillabe e pause, onde, scintille tra gli anelli
+        self._last = time.time()
+        self._voice = 0.0
+        self._voice_to = 0.0
+        self._voice_next = 0.0
+        self._ripples = []         # [frazione 0..1, esce (True) o entra (False), forza]
+        self._sparks = []          # [anello, angolo, velocità, vita, durata, colore]
+        self._amt = {"LISTENING": 0.0, "THINKING": 0.0, "SPEAKING": 0.0}
 
     # ── da altri thread ──
     def call(self, fn) -> None:
@@ -276,6 +294,25 @@ class Orb:
         busy = st in ("THINKING", "LISTENING", "SPEAKING")
         # velocità degli anelli: fermi quasi a riposo, veloci quando pensa
         t = now * {"THINKING": 2.4, "SPEAKING": 1.2, "LISTENING": 0.9}.get(st, 0.6)
+        dt = max(0.0, min(0.1, now - self._last))
+        self._last = now
+        amt = self._amt
+        for key in amt:
+            amt[key] += ((1.0 if st == key else 0.0) - amt[key]) * min(1.0, dt * 4)
+        # voce: sillabe e pause verosimili, così il logo "parla" e non pulsa a metronomo
+        if st == "SPEAKING" and now >= self._voice_next:
+            pause = random.random() < 0.16
+            self._voice_to = random.random() * 0.12 if pause else 0.45 + random.random() * 0.55
+            self._voice_next = now + (0.18 + random.random() * 0.3 if pause else 0.07 + random.random() * 0.13)
+            if not pause and self._voice_to > 0.75 and len(self._ripples) < 4:
+                self._ripples.append([0.0, True, self._voice_to])
+        elif st != "SPEAKING":
+            self._voice_to = 0.0
+        rate = 28 if self._voice_to > self._voice else 11
+        self._voice += (self._voice_to - self._voice) * min(1.0, dt * rate)
+        voice = self._voice
+        if amt["LISTENING"] > 0.5 and sum(1 for r in self._ripples if not r[1]) < 2 and random.random() < dt * 1.6:
+            self._ripples.append([0.0, False, 0.9])
 
         def stepped(val, step_deg=22):
             i = math.floor(val)
@@ -283,8 +320,21 @@ class Orb:
             m = (f / 0.35) ** 2 * (3 - 2 * (f / 0.35)) if f < 0.35 else 1.0
             return (i + m) * step_deg
 
-        # disco scuro dietro (pieno, così il colore chiave non "buca" il logo)
-        c.create_oval(cx - 86 * k, cy - 86 * k, cx + 86 * k, cy + 86 * k, fill="#04060a", outline="#1d5c12", width=max(1, k))
+        # disco scuro dietro (pieno, così il colore chiave non "buca" il logo); il bordo respira piano
+        rim = _shade(NEON, 0.28 + 0.14 * math.sin(now * 1.4) + 0.3 * amt["LISTENING"] + 0.4 * voice)
+        c.create_oval(cx - 86 * k, cy - 86 * k, cx + 86 * k, cy + 86 * k, fill=DISC, outline=rim, width=max(1, k))
+        # onde: escono dal simbolo con la voce, entrano verso il simbolo quando ascolta (sotto gli anelli)
+        alive = []
+        for rp in self._ripples:
+            rp[0] += dt * (0.9 if rp[1] else 0.8)
+            if rp[0] >= 1:
+                continue
+            alive.append(rp)
+            f = rp[0] if rp[1] else 1 - rp[0]
+            rr = (30 + f * 54) * k
+            strength = (1 - rp[0] if rp[1] else rp[0]) * rp[2]
+            c.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, outline=_shade(NEON if rp[1] else LILLA, 0.25 + strength * 0.6), width=max(1, 2.2 * k * strength + 0.5))
+        self._ripples = alive
         rings = [
             (36, 48, [(15, 70, 2), (125, 85, 2), (245, 75, 1)], 1.0, 1),
             (54, 68, [(40, 80, 3), (170, 90, 2), (290, 55, 2)], 1.35, -1),
@@ -292,8 +342,11 @@ class Orb:
         ]
         speak = st == "SPEAKING"
         for idx_r, (r_in, r_out, arcs, mult, d) in enumerate(rings):
-            rot = stepped(t * mult, 20) * d
-            r_in, r_out = r_in * k, r_out * k
+            rot = stepped(t * mult, 20) * d + 3 * math.sin(now * 0.6 + idx_r)
+            # ogni anello respira un attimo dopo quello più interno: un'onda lenta verso fuori
+            swell = 1 + math.sin(now * (1.3 + 1.5 * amt["LISTENING"]) - idx_r * 0.9) * (0.025 + 0.02 * amt["LISTENING"])
+            swell += voice * amt["SPEAKING"] * 0.05 * math.sin(now * 9 - idx_r * 1.2)
+            r_in, r_out = r_in * k * swell, r_out * k * swell
             r_mid = (r_in + r_out) / 2
             col = NEON if (idx_r % 2 == 0 or st in ("SPEAKING", "LISTENING")) else VIOLA
             fill_c = "#061a06" if idx_r % 2 == 0 else "#160628"
@@ -313,6 +366,26 @@ class Orb:
                     kx, ky = cx + math.cos(ka) * r_mid, cy + math.sin(ka) * r_mid
                     q = max(1.5, 3 * k)
                     c.create_rectangle(kx - q, ky - q, kx + q, ky + q, outline=NEON, fill="#4c1d95")
+        # scintille con la coda negli spazi tra gli anelli: poche a riposo, tante quando pensa
+        if len(self._sparks) < 10 and random.random() < dt * (1.2 + 8 * amt["THINKING"] + 3 * amt["SPEAKING"]):
+            lane = random.randrange(3)
+            self._sparks.append([lane, random.random() * 6.3, (-1 if lane % 2 else 1) * (1.4 + random.random() * 1.6),
+                                 0.0, 0.7 + random.random() * 0.9, NEON if random.random() < 0.6 else LILLA])
+        keep = []
+        for sp in self._sparks:
+            sp[3] += dt
+            if sp[3] >= sp[4]:
+                continue
+            keep.append(sp)
+            sp[1] += sp[2] * dt * (1 + 0.8 * amt["THINKING"])
+            lr = (51, 70.5, 32)[sp[0]] * k  # negli spazi tra gli anelli
+            fade = math.sin(math.pi * sp[3] / sp[4])
+            for j in range(5, -1, -1):
+                a = sp[1] - sp[2] * j * 0.035
+                q = max(0.8, (2.4 - j * 0.3) * k)
+                x, y = cx + math.cos(a) * lr, cy + math.sin(a) * lr
+                c.create_oval(x - q, y - q, x + q, y + q, fill=_shade(sp[5], fade * (1 - j / 6)), outline="")
+        self._sparks = keep
         if st == "LISTENING":
             # ascolta: onde verdi che partono dal simbolo e si allargano sopra gli anelli, come un radar
             for ph in (0.0, 0.5):
@@ -326,18 +399,28 @@ class Orb:
             # parla: barre del suono attorno al simbolo che si muovono con la voce (finta, ma viva)
             for j in range(24):
                 ang = j / 24 * 2 * math.pi
-                amp = 0.35 + 0.65 * abs(math.sin(now * 9 + j * 1.7) * math.sin(now * 4.3 + j * 0.6))
+                amp = (0.25 + 0.75 * voice) * (0.45 + 0.55 * abs(math.sin(now * 9 + j * 1.7) * math.sin(now * 4.3 + j * 0.6)))
                 r0, r1 = 29 * k, (31 + amp * 10) * k
                 c.create_line(cx + math.cos(ang) * r0, cy + math.sin(ang) * r0, cx + math.cos(ang) * r1, cy + math.sin(ang) * r1,
                               fill=NEON if j % 2 == 0 else LILLA, width=max(1, 2 * k))
-            core = 26 + 1.5 * math.sin(now * 12)
+            core = 25 + 3 * voice
         elif st == "THINKING":
             # pensa: un arco viola che gira veloce attorno al simbolo
             a0 = (now * 420) % 360
             c.create_arc(cx - 32 * k, cy - 32 * k, cx + 32 * k, cy + 32 * k, start=a0, extent=110, style="arc", outline=LILLA, width=max(1, 2.5 * k))
             c.create_arc(cx - 32 * k, cy - 32 * k, cx + 32 * k, cy + 32 * k, start=a0 + 180, extent=60, style="arc", outline=NEON, width=max(1, 2 * k))
+            # e tre scintille su orbite inclinate, con la scia
+            for o in range(3):
+                rr, inc = (36 + o * 3) * k, 0.3 + o * 0.55
+                for j in range(6, -1, -1):
+                    a = now * (4 + o) + o * 2.1 - j * 0.12
+                    q = max(0.8, (2.6 - j * 0.3) * k)
+                    x, y = cx + math.cos(a) * rr, cy + math.sin(a) * rr * math.cos(inc)
+                    c.create_oval(x - q, y - q, x + q, y + q, fill=_shade(VIOLA if o == 1 else NEON, 1 - j / 7), outline="")
         elif st == "LISTENING":
             core = 26 + 2.5 * (0.5 + 0.5 * math.sin(now * 5))
+        else:
+            core = 26 + 0.9 * math.sin(now * 1.2)  # a riposo respira piano
         c.create_oval(cx - core * k, cy - core * k, cx + core * k, cy + core * k, outline=glow, fill="#030204", width=max(1, (2.6 if busy else 2) * k))
         w = max(1, 1.7 * k)
 
