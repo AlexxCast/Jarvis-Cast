@@ -30,7 +30,7 @@ const store = {
   voice: (nativeJson('getConfig') || {}).status || 'OFF', speakingUntil: 0,
   webSpeak: (() => { try { return localStorage.getItem('kestra_web_speak') !== '0'; } catch { return true; } })(),
   hudPos: {}, hudMin: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true, video: false, analysis: false, topo: false },
-  localVideo: null, localAnalysis: null, localVisual: null, hudSwept: false, hudZ: 20,
+  videos: [], videoSeq: 0, localAnalysis: null, localVisual: null, hudSwept: false, hudZ: 20,
 };
 
 // La sfera vive fuori dal ridisegno della pagina, così l'animazione non riparte a ogni aggiornamento.
@@ -274,11 +274,30 @@ async function refresh() {
  */
 function openNewVideo(v) {
   const at = Number(v?.updatedAt || 0);
-  if (!v?.videoId || !at) return;
+  if (!(v?.videoId || v?.open) || !at) return;
   const seen = store.videoSeenAt;
   store.videoSeenAt = Math.max(at, seen || 0);
   if (seen === undefined ? Date.now() - at > 60000 : at <= seen) return;
-  store.localVideo = v; store.hudOpen.video = true; store.hudSwept = false; delete store.hudMin['hud-video'];
+  addVideo(v);
+}
+/**
+ * Ogni video chiesto apre una sua finestra del player (Alessio, 24/11: "più finestre video, non solo una").
+ * Lo stesso video già aperto non si raddoppia; oltre 4 finestre si chiude la più vecchia.
+ */
+const MAX_VIDEO_WINDOWS = 4;
+function addVideo(v) {
+  if (!v) return;
+  store.videoSeenAt = Math.max(Number(v.updatedAt || 0), store.videoSeenAt || 0);
+  // Lo stesso video già aperto: si riporta su. Un player vuoto: si riempie. Altrimenti una finestra nuova.
+  let w = (v.videoId && store.videos.find(x => x.v?.videoId === v.videoId)) || store.videos.find(x => !x.v?.videoId);
+  if (w) w.v = v;
+  else {
+    w = { key: String(++store.videoSeq), v };
+    store.videos.push(w);
+    while (store.videos.length > MAX_VIDEO_WINDOWS) store.videos.shift();
+  }
+  delete store.hudMin['hud-video-' + w.key];
+  store.hudOpen.video = true; store.hudSwept = false;
 }
 async function loadHistory() {
   // In fondo, quello che è ancora solo sul telefono (detto mentre il server era bloccato).
@@ -467,7 +486,7 @@ async function send(text) {
     store.messages.push({ role: 'assistant', text: out.reply, card: out.card, model: out.model, visual: out.visual || null });
     const acts = out.actions || [];
     if (out.visual) { store.localVisual = out.visual; store.hudOpen.visual = true; store.hudSwept = false; delete store.hudMin['hud-visual']; }
-    if (out.video) { store.videoSeenAt = Math.max(Number(out.video.updatedAt || 0), store.videoSeenAt || 0); store.localVideo = out.video; store.hudOpen.video = true; store.hudSwept = false; delete store.hudMin['hud-video']; }
+    if (out.video) addVideo(out.video);
     if (out.analysis) { store.localAnalysis = out.analysis; store.hudOpen.analysis = true; store.hudSwept = false; delete store.hudMin['hud-analysis']; }
     if (acts.includes('live_card')) store.hudSwept = false;
     if (acts.some(a => a === 'add_meal' || a === 'update_meal' || a === 'delete_meal')) { store.hudOpen.diet = true; store.hudSwept = false; delete store.hudMin['hud-diet']; }
@@ -1003,22 +1022,29 @@ function renderHudSportWindow() {
   });
 }
 
-/** Finestra HUD flottante con Player Video YouTube integrato dentro Kestra (zero navigazione schermo). */
-function renderHudVideoWindow() {
+/** Finestre HUD flottanti con il Player Video dentro Kestra (zero navigazione, più video insieme). */
+function renderHudVideoWindows() {
   const s = store.state;
-  const v = store.localVideo || (s?.latestVideo?.clientId === store.clientId ? s.latestVideo : null) || s?.latestVideo || null;
+  // Aperto dal dock senza video: una finestra con l'ultimo video (o vuota, per cercare).
+  if (!store.videos.length) store.videos.push({ key: String(++store.videoSeq), v: s?.latestVideo || null });
+  return store.videos.map((w, i) => renderHudVideoWindow(w, i));
+}
+
+function renderHudVideoWindow(w, i) {
+  const v = w.v;
   const qInput = h('input', {
     placeholder: 'Cerca video o musica in Kestra…',
-    value: v?.query || '',
+    value: v?.query && !/^https?:/.test(v.query) ? v.query : '',
     style: 'min-height:32px;padding:4px 10px;font-size:.82rem',
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } },
   });
+  if (!v?.videoId && v?.open) setTimeout(() => qInput.isConnected && qInput.focus(), 50);
   const doSearch = guard(async () => {
     const q = qInput.value.trim();
     if (!q) return;
     toast(`Cerco video "${q}"…`);
     const res = await api('POST', '/video/search', { query: q, clientId: store.clientId });
-    store.localVideo = res.video;
+    w.v = res.video;
     store.hudOpen.video = true;
     render();
   });
@@ -1026,33 +1052,93 @@ function renderHudVideoWindow() {
   const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
     h('div', { class: 'row', style: 'gap:6px' },
       qInput,
-      h('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 12px;font-size:.82rem', onclick: doSearch }, '▶')),
-    embedSrc ? h('div', { class: 'hud-video-wrap' },
-      h('iframe', {
-        class: 'hud-video-frame',
-        src: embedSrc,
-        title: v?.title || 'Player Video Kestra',
-        allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
-        allowfullscreen: 'true',
-      })) : h('div', { class: 'muted small' }, v?.notFound ? `Nessun video trovato per "${v.query || ''}".${v.why ? ' Dettagli: ' + v.why : ' Prova con altre parole.'}` : 'Scrivi un titolo sopra o di\' "Kestra, fammi vedere un video di…" per riprodurlo direttamente qui.'),
-    v?.videoId ? h('div', { class: 'muted small clip' }, `${v.title || v.query}${v.channel ? ' · ' + v.channel : ''}`) : null,
+      h('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 12px;font-size:.82rem', onclick: doSearch }, '▶'),
+      h('button', {
+        type: 'button', class: 'btn', title: 'Apri un altro player accanto', style: 'min-height:32px;padding:4px 10px;font-size:.82rem',
+        onclick: () => { addVideo({ open: true }); render(); },
+      }, '＋')),
+    // Il player vero sta in uno strato fisso sopra la pagina (syncVideoFrames): così non riparte a ogni aggiornamento.
+    embedSrc ? h('div', { class: 'hud-video-wrap', 'data-vkey': w.key, 'data-src': embedSrc, title: v?.title || 'Player Video Kestra' })
+      : h('div', { class: 'muted small' }, v?.notFound ? `Nessun video trovato per "${v.query || ''}".${v.why ? ' Dettagli: ' + v.why : ' Prova con altre parole.'}` : 'Scrivi qui sopra cosa vuoi vedere, o di\' "Kestra, fammi vedere un video di…".'),
+    v?.videoId ? h('div', { class: 'muted small clip' }, `${v.related ? 'Video collegato · ' : ''}${v.title || v.query}${v.channel ? ' · ' + v.channel : ''}`) : null,
     // Risultati della ricerca dentro Kestra: si sceglie qui, senza aprire YouTube o altri siti.
     (v?.results || []).length > 1 ? h('div', { class: 'hud-video-results' },
       ...v.results.map(r => h('button', {
         type: 'button', class: 'hud-video-result' + (r.videoId === v.videoId ? ' on' : ''),
-        onclick: () => { store.localVideo = { ...r, query: v.query, results: v.results }; render(); },
+        onclick: () => { w.v = { ...r, query: v.query, results: v.results, related: v.related }; render(); },
       },
       h('img', { src: r.thumb || `https://i.ytimg.com/vi/${r.videoId}/mqdefault.jpg`, alt: '', loading: 'lazy' }),
       h('span', { class: 'hud-video-rtext' }, h('b', {}, r.title || v.query), r.channel ? h('small', {}, r.channel) : null)))) : null);
 
   return createHudWindow({
-    id: 'hud-video',
-    title: '🎬 Player Video Kestra',
+    id: 'hud-video-' + w.key,
+    title: store.videos.length > 1 ? `🎬 Player Video ${i + 1}` : '🎬 Player Video Kestra',
     badge: v?.videoId ? 'In Riproduzione' : 'Video',
     wing: 'left',
     body,
-    onClose: () => { store.hudOpen.video = false; render(); },
+    onClose: () => {
+      store.videos = store.videos.filter(x => x !== w);
+      if (!store.videos.length) store.hudOpen.video = false;
+      render();
+    },
   });
+}
+
+/**
+ * I player video vivono in uno strato fisso fuori dalla pagina: la pagina si ridisegna spesso
+ * (replaceChildren) e un iframe ricreato farebbe ripartire il video da capo. Qui ogni player resta
+ * lo stesso e si sposta sopra il suo riquadro; si toglie solo quando chiudi la sua finestra.
+ */
+const videoFrames = new Map();
+let videoFramesLoop = 0;
+function syncVideoFrames() {
+  let layer = document.getElementById('video-layer');
+  if (!layer) { layer = document.createElement('div'); layer.id = 'video-layer'; document.body.append(layer); }
+  const open = new Set(store.hudOpen.video ? store.videos.map(w => w.key) : []);
+  for (const ph of document.querySelectorAll('.hud-video-wrap[data-vkey]')) {
+    const key = ph.dataset.vkey, src = ph.dataset.src;
+    let f = videoFrames.get(key);
+    if (!f || f.src !== src) {
+      f?.iframe.remove();
+      const iframe = document.createElement('iframe');
+      iframe.className = 'hud-video-frame';
+      iframe.src = src;
+      iframe.title = ph.title || 'Player Video Kestra';
+      iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+      iframe.allowFullscreen = true;
+      layer.append(iframe);
+      f = { iframe, src };
+      videoFrames.set(key, f);
+    }
+    f.ph = ph;
+  }
+  for (const [key, f] of videoFrames) if (!open.has(key)) { f.iframe.remove(); videoFrames.delete(key); }
+  placeVideoFrames(true);
+  if (videoFrames.size && !videoFramesLoop) {
+    let n = 0;
+    const tick = () => {
+      if (!videoFrames.size) { videoFramesLoop = 0; return; }
+      placeVideoFrames(++n % 15 === 0);
+      videoFramesLoop = requestAnimationFrame(tick);
+    };
+    videoFramesLoop = requestAnimationFrame(tick);
+  }
+}
+function placeVideoFrames(checkCover) {
+  for (const f of videoFrames.values()) {
+    const ph = f.ph, st = f.iframe.style;
+    const win = ph?.closest('.hud-win');
+    const r = ph?.isConnected ? ph.getBoundingClientRect() : null;
+    if (!r || !r.width || !r.height || win?.classList.contains('minimized')) { st.display = 'none'; continue; }
+    // Coperto da altro (chat aperta, un'altra finestra davanti): il player non deve stare sopra.
+    if (checkCover) {
+      const top = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find(el => !el.closest('#video-layer'));
+      f.covered = !!top && !(win ? win.contains(top) : ph.contains(top));
+    }
+    if (f.covered) { st.display = 'none'; continue; }
+    st.display = 'block';
+    st.left = r.left + 'px'; st.top = r.top + 'px'; st.width = r.width + 'px'; st.height = r.height + 'px';
+  }
 }
 
 /**
@@ -1286,7 +1372,7 @@ function renderHudStage(lastReply, caption) {
     }
     // 4b. Finestra Player Video in-app (aperta sul dispositivo corrente o dal dock)
     if (store.hudOpen.video) {
-      leftWins.push(renderHudVideoWindow());
+      leftWins.push(...renderHudVideoWindows());
     }
     // 4c. Finestra Dinamica di Analisi 360° & Ponte Claude (aperta sul dispositivo corrente o dal dock)
     if (store.hudOpen.analysis) {
@@ -1380,7 +1466,7 @@ function renderHudStage(lastReply, caption) {
       type: 'button',
       class: 'hud-pill' + (store.hudOpen.video && !store.hudSwept ? ' active' : ''),
       title: 'Apri/chiudi Player Video dentro Kestra',
-      onclick: () => { store.hudSwept = false; store.hudOpen.video = !store.hudOpen.video; delete store.hudMin['hud-video']; render(); },
+      onclick: () => { store.hudSwept = false; store.hudOpen.video = !store.hudOpen.video; for (const w of store.videos) delete store.hudMin['hud-video-' + w.key]; render(); },
     }, '🎬 Video'),
     h('button', {
       type: 'button',
@@ -2525,6 +2611,7 @@ function render() {
   if (keep) { const ta = document.querySelector('.composer textarea'); if (ta) ta.value = keep; }
   if (scroll) { const m = document.querySelector('main'); if (m) m.scrollTop = scroll; }
   updateOrb(); orb.sync();
+  syncVideoFrames();
 }
 
 /** Striscia in alto quando il server è bloccato: cosa succede e quante modifiche aspettano sul telefono. */

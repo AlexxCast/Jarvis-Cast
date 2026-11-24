@@ -1356,7 +1356,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 return@launch
             }
             // Parte un video nel player: il microfono non deve restare aperto sopra l'audio.
-            if (reply.device.any { it.first == "kestra_video" }) inConversationMode = false
+            // ("open" = player vuoto dopo "apri YouTube": lì invece Kestra aspetta cosa vuoi vedere.)
+            if (reply.device.any { it.first == "kestra_video" && it.second != "open" }) inConversationMode = false
             if (sensitive) {
                 wakeFromScreenOff = false
                 // Quando parte un'azione sul telefono (es. musica su Joytify), chiude la conversazione vocale

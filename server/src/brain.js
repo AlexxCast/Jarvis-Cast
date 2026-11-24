@@ -540,12 +540,18 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
 
   // 1b. Player Video locale dentro Kestra (zero crediti LLM, zero navigazione schermo, MAI apre l'app esterna YouTube se non chiesta esplicitamente).
   const wantsExternalYt = /\b(?:nell['’]?\s*app\s+youtube|apri\s+l['’]?\s*app\s+youtube|fuori\s+da\s+kestra)\b/i.test(userText);
-  const wantsVideoInApp = !image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
+  // Dopo "apri YouTube" il player aspetta: la frase dopo (corta) è cosa vedere ("DOOM", "il trailer di Thunderbolts").
+  const videoAsk = kvGet(db, 'videoAsk');
+  const answersVideoAsk = !!videoAsk && ms - Number(videoAsk.at || 0) < 180_000 && !image && !fileList.length
+    && userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 8
+    && !/\b(?:no|niente|lascia\s+stare|annulla|chiudi|telefono|pc|computer|calorie|pasto|promemoria|ricordami|chiama)\b/i.test(userText);
+  if (videoAsk) kvSet(db, 'videoAsk', null);
+  const wantsVideoInApp = answersVideoAsk || (!image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
     && !/\b(joytify|spotify|prime\s*video|netflix|tiktok|instagram)\b/i.test(userText)
     && /\b(?:video|youtube|tutorial|trailer|clip)\b/i.test(userText)
     // Con un verbo ("metti un video di…") oppure frase corta ("video di thunderbolts", "un video di dubstep").
     && (/\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|vedere|guardare|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/i.test(userText)
-      || userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 7);
+      || userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 7));
   if (wantsVideoInApp) {
     const cleanVidQuery = userText
       .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
@@ -553,17 +559,20 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       .replace(/\b(?:qui|in\s+app|in\s+locale|dentro\s+kestra|sull['’]?hud|su\s+youtube|da\s+youtube|youtube|un\s+video|il\s+video|dei\s+video|video)\b/gi, ' ')
       .replace(/^(?:\s*(?:di|su|del|della|dello|dei|degli|delle|per|con)\b)+/i, '')
       .replace(/\s+/g, ' ').trim();
-    const vid = await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery || userText, env);
+    // Solo "apri YouTube": niente app esterna e niente video a caso, si apre il player di Kestra pronto per cercare.
+    const bare = cleanVidQuery.replace(/[^\p{L}\p{N}]+/gu, '').length < 2;
+    const vid = bare ? { open: true, videoId: null, query: '', results: [] } : await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery, env);
     const video = { ...vid, clientId, updatedAt: ms };
     kvSet(db, 'latestVideo', video);
-    const vidReply = video.videoId
+    if (bare) kvSet(db, 'videoAsk', { at: ms });
+    const vidReply = bare ? 'Ti ho aperto il player di Kestra, Capo: cosa vuoi vedere?' : video.videoId
       ? `Apro "${video.title || cleanVidQuery || 'il video'}" direttamente nel player video dentro Kestra, Capo.`
       : `Non sono riuscita a trovare "${cleanVidQuery || 'il video'}" su YouTube in questo momento, Capo: ti ho aperto il player con la ricerca, riprova o cambia le parole.`;
     addMessage(db, sessionId, 'user', userText, nowIso, null);
     addMessage(db, sessionId, 'assistant', vidReply, nowIso, { model: 'jarvis-core' });
     continuity.record(db, { ms, tz, sessionId, userText, reply: vidReply, applied: ['play_video'], device: [], touched: ['intrattenimento'], expectReply: false });
     return {
-      reply: vidReply, expectReply: false, card: '', visual: null, analysis: null, video, clientId, deviceKind,
+      reply: vidReply, expectReply: bare, card: '', visual: null, analysis: null, video, clientId, deviceKind,
       photoRequest: null, model: 'jarvis-core', switched: false, actions: ['play_video'], device: [],
       tier: 'local', layoutChanged: false, touched: ['intrattenimento'], touchedLeaves: [],
     };
