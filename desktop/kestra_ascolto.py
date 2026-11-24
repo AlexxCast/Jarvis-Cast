@@ -303,8 +303,14 @@ class WhisperTranscriber:
 class Listener:
     """Thread che ascolta il microfono e parla con Kestra. send(text, followup) → risposta del server."""
 
-    def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None):
+    def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None,
+                 claim=None, release=None):
         self.send, self.speak, self.log = send, speak, log
+        # claim() → True se questo PC può rispondere (il server sceglie un solo dispositivo tra PC e telefono);
+        # release() a fine conversazione. Se il server non risponde si risponde comunque (meglio due voci che nessuna).
+        self.claim = claim
+        self.release = release
+        self.holding = False
         # state(s): WAITING / LISTENING / THINKING / SPEAKING, per l'animazione del logo dell'HUD
         self.state = state or (lambda s: None)
         self.model_size, self.device = model_size, device
@@ -355,6 +361,32 @@ class Listener:
         finally:
             self._drain()
             self.speaking = False
+
+    def _claim(self) -> bool:
+        if not self.claim:
+            return True
+        try:
+            ok = self.claim()
+        except Exception:
+            ok = True
+        ok = ok is not False
+        self.holding = ok
+        return ok
+
+    def _release(self):
+        if not self.holding:
+            return
+        self.holding = False
+        if self.release:
+            try:
+                self.release()
+            except Exception:
+                pass
+
+    def _idle(self):
+        """Fine conversazione: logo in attesa e microfono restituito agli altri dispositivi."""
+        self.state("WAITING")
+        self._release()
 
     @property
     def alive(self):
@@ -414,7 +446,7 @@ class Listener:
                         elif self.follow_until and time.time() > self.follow_until and not self.speaking:
                             self.follow_until = 0.0
                             self.awaiting = False
-                            self.state("WAITING")
+                            self._idle()
             except Exception as e:
                 self.log(f"Ascolto interrotto ({e}). Riparto tra 5 secondi.")
                 self.stop_event.wait(5)
@@ -449,6 +481,11 @@ class Listener:
         if cmd and is_session_on(cmd):
             self.set_session(True)
             return
+        if not in_follow and not self._claim():
+            # Il telefono (o un altro dispositivo) sta già rispondendo, oppure il Capo è al telefono: qui si tace.
+            self.log("Ascolto: risponde un altro dispositivo, resto in silenzio.")
+            self.state("WAITING")
+            return
         if not in_follow:
             self.state("THINKING")
         followup = cmd is None and in_follow and not self.awaiting
@@ -477,7 +514,7 @@ class Listener:
         self.awaiting = False
         self.follow_until = 0.0
         if followup and is_cancel(cmd):
-            self.state("WAITING")
+            self._idle()
             return
         self.log(f"Tu (voce): {cmd}")
         self.state("THINKING")
@@ -485,10 +522,10 @@ class Listener:
             out = self.send(cmd, followup) or {}
         except Exception as e:
             self.log(f"Kestra non risponde: {e}")
-            self.state("WAITING")
+            self._idle()
             return
         if out.get("ignored"):
-            self.state("WAITING")
+            self._idle()
             return
         reply = out.get("reply", "")
         if reply:
@@ -506,7 +543,7 @@ class Listener:
             self.follow_until = time.time() + FOLLOW_S
             self.state("LISTENING")
         else:
-            self.state("WAITING")
+            self._idle()
 
     def _handle_session(self, audio):
         """In sessione ogni frase va a Kestra, senza il nome. Il server scarta quello che non è per lei (TV, altre persone)."""

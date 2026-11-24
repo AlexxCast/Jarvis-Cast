@@ -194,7 +194,7 @@ async function callWorkersAI(env, m, messages, maxTokens, timeoutMs, plain = fal
   } finally { clearTimeout(timer); }
 }
 
-async function callProvider(fetchFn, env, m, messages, maxTokens, tier = 'smart', plain = false, timeoutMs = 0) {
+async function callProvider(fetchFn, env, m, messages, maxTokens, tier = 'smart', plain = false, timeoutMs = 0, temperature = 0.4) {
   const p = PROVIDERS[m.provider];
   if (p.kind === 'cfai') return callWorkersAI(env, m, messages, maxTokens, timeoutMs || TIMEOUT_MS[tier] || 45_000);
   const controller = new AbortController();
@@ -202,7 +202,9 @@ async function callProvider(fetchFn, env, m, messages, maxTokens, tier = 'smart'
   try {
     const anth = p.kind === 'anthropic';
     const reasoning = !anth && !plain && thinks(m);
-    const temp = maxTokens <= 20 ? 0.2 : 0.65;
+    // Classificatori SI/NO (pochi token) freddi; la chat dal vivo chiede 0.65 per un tono più vivo,
+    // tutto il resto (codice, passi su telefono/PC, compiti, revisore) resta a 0.4 per non perdere precisione.
+    const temp = maxTokens <= 20 ? 0.2 : temperature;
     const payload = anth ? toAnthropic(m.model, messages, maxTokens)
       : { model: m.model, messages, max_tokens: maxTokens + (thinks(m) ? 1500 : 0), temperature: temp, ...(reasoning ? { reasoning_effort: 'low' } : {}) };
     const res = await fetchFn(p.url, {
@@ -218,7 +220,7 @@ async function callProvider(fetchFn, env, m, messages, maxTokens, tier = 'smart'
     try { data = JSON.parse(raw); } catch { /* corpo non JSON */ }
     if (!res.ok) {
       // Il provider non accetta "reasoning_effort": si riprova una volta senza, invece di perdere il modello.
-      if (reasoning && (res.status === 400 || res.status === 422)) { clearTimeout(timer); return callProvider(fetchFn, env, m, messages, maxTokens, tier, true, timeoutMs); }
+      if (reasoning && (res.status === 400 || res.status === 422)) { clearTimeout(timer); return callProvider(fetchFn, env, m, messages, maxTokens, tier, true, timeoutMs, temperature); }
       return { ok: false, status: res.status, error: (data?.error?.message || data?.message || raw || '').toString().slice(0, 300), headers: res.headers };
     }
     const msg = data?.choices?.[0]?.message;
@@ -265,7 +267,7 @@ function blockFor(status, error, fails, headers) {
  * Esegue una richiesta provando i modelli in ordine.
  * build(model) → messages: il contesto viene ricostruito per la finestra di ogni modello provato.
  */
-export async function chat(db, env, { tier = 'fast', needsVision = false, preferKey = '', needsActions = false, best = false, avoid = [], timeoutMs = 0, build, maxTokens = 1200, fetchFn = fetch, now = Date.now, tz }) {
+export async function chat(db, env, { tier = 'fast', needsVision = false, preferKey = '', needsActions = false, best = false, avoid = [], timeoutMs = 0, build, maxTokens = 1200, temperature = 0.4, fetchFn = fetch, now = Date.now, tz }) {
   const tried = [];
   const attempted = new Set();
   for (let round = 0; round < 8; round++) {
@@ -284,7 +286,7 @@ export async function chat(db, env, { tier = 'fast', needsVision = false, prefer
 
     // Un modello "deep" pensa a lungo: in background gli si concede più tempo.
     const slow = best && c.model.tiers.includes('deep') && !c.model.tiers.includes('fast');
-    const res = await callProvider(fetchFn, env, c.model, messages, maxTokens, needsVision ? 'vision' : tier, false, timeoutMs || (slow ? 120_000 : best ? 60_000 : 0));
+    const res = await callProvider(fetchFn, env, c.model, messages, maxTokens, needsVision ? 'vision' : tier, false, timeoutMs || (slow ? 120_000 : best ? 60_000 : 0), temperature);
     const st = stateOf(db, c.key);
     if (res.ok) {
       addUsage(db, c.key, ms, res.tokens || promptTokens + estimateTokens(res.text));

@@ -118,6 +118,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
     private var tone: ToneGenerator? = null
     private var foreground = false
     private var busy = false
+    /** Il server ha dato il microfono a questo telefono per la conversazione in corso (vedi Cloud.claimVoice). */
+    private var voiceClaimed = false
 
     // Convivenza con le altre app che usano il microfono
     private val ticker = Handler(Looper.getMainLooper())
@@ -230,7 +232,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 } else if (intent?.action == ACTION_CLAUDE_TASK) {
                     intent.getStringExtra(EXTRA_JSON)?.let { claudeFromServer(it) }
                 } else if (intent?.action == ACTION_ANSWER) {
-                    if (!busy && !yielded) { stopSession(cancel = true); onWakeWordDetected("", openApp = false) }
+                    if (!busy && !yielded) { stopSession(cancel = true); onWakeWordDetected("", openApp = false, skipClaim = true) }
                 } else if (!busy && !yielded) {
                     startWakeWord()
                 }
@@ -788,9 +790,30 @@ class JarvisService : LifecycleService(), SensorEventListener {
         return wakeGreetings[idx]
     }
 
-    private fun onWakeWordDetected(heardCommand: String, openApp: Boolean = true, quick: Boolean = false, cautiousWake: Boolean = false) {
+    private fun onWakeWordDetected(heardCommand: String, openApp: Boolean = true, quick: Boolean = false, cautiousWake: Boolean = false, skipClaim: Boolean = false) {
         if (busy) return
         if (KestraKws.running) KestraKws.stop()
+        // Più dispositivi sentono lo stesso "Kestra" (telefono e PC): prima di salutare si chiede al server chi risponde.
+        // Se stai usando il PC o il PC sta già rispondendo, il telefono resta in silenzio. Server lento o irraggiungibile:
+        // si risponde comunque (meglio due voci che nessuna).
+        if (!skipClaim && !voiceClaimed && Settings.cloudEnabled) {
+            busy = true
+            busySinceMs = System.currentTimeMillis()
+            lifecycleScope.launch {
+                val granted = Cloud.claimVoice()
+                main.post {
+                    busy = false
+                    if (granted) {
+                        voiceClaimed = true
+                        onWakeWordDetected(heardCommand, openApp, quick, cautiousWake, skipClaim = true)
+                    } else {
+                        android.util.Log.i("Kestra", "Microfono: risponde un altro dispositivo, il telefono tace.")
+                        backToWaiting()
+                    }
+                }
+            }
+            return
+        }
         // Ferma immediatamente qualsiasi discorso del TTS per non ascoltare se stesso
         Speaker.stop()
         ClaudeBridge.hush()
@@ -865,7 +888,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
     }
 
     fun onWakeWord(beep: Boolean) {
-        onWakeWordDetected("")
+        // Tocco esplicito sul pulsante: risponde sempre il telefono.
+        onWakeWordDetected("", skipClaim = true)
     }
 
     // ---------------------------------------------------------------- speech to text
@@ -1045,6 +1069,11 @@ class JarvisService : LifecycleService(), SensorEventListener {
 
     private fun backToWaiting() {
         busy = false
+        // Fine conversazione: il microfono torna libero per il PC (e per i futuri Kestra Bot / Pin).
+        if (voiceClaimed) {
+            voiceClaimed = false
+            JarvisApp.scope.launch { Cloud.releaseVoice() }
+        }
         afterWakeTurn = false
         afterWakeMedia = false
         inConversationMode = false

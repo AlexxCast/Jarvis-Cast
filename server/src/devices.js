@@ -92,6 +92,8 @@ export function heartbeat(db, payload = {}, nowMs = Date.now()) {
     lastSeen: nowMs,
     // Ultimo tasto o movimento del mouse su quel PC: serve a capire quale PC stai usando.
     lastInputAt: idle != null ? nowMs - idle * 1000 : Number(existing?.lastInputAt || 0),
+    // Il microfono del PC è acceso (lo dice solo il demone; la finestra non lo manda e non lo cambia).
+    listening: typeof payload.listening === 'boolean' ? payload.listening : !!existing?.listening,
   };
   liveOf(db).set(record.id, record);
   if (legacy) liveOf(db).delete(legacy.id);
@@ -320,7 +322,13 @@ export function devicesPrompt(db, nowMs = Date.now()) {
 // ---------------------------------------------------------------- arbiter microfoni multi-dispositivo (zero scritture DB)
 // Risolve le sovrapposizioni tra microfono del Telefono, del PC e dei futuri Kestra Bot / Kestra Pin.
 // Priorità: Pin (indossabile sul petto) > Bot (microfono centrale da scrivania) > PC > Telefono > Web.
+// Chi sente "Kestra" chiede il microfono (claim) PRIMA di salutare: risponde uno solo.
+// - Se un altro dispositivo sta già parlando col Capo (ultimi 20 s, rinnovati a ogni frase), gli altri tacciono.
+// - Il telefono cede al PC quando il Capo sta usando il PC (tastiera/mouse negli ultimi 3 minuti) e il PC ascolta:
+//   il PC trascrive con Whisper e sente il nome 1-3 s dopo il telefono, quindi "chi arriva prima" darebbe sempre il telefono.
 export const VOICE_PRIORITY = { pin: 4, bot: 3, desktop: 2, pc: 2, android: 1, phone: 1, web: 0 };
+export const VOICE_TTL_MS = 20_000;
+export const PC_PRESENCE_MS = 3 * 60_000;
 const voiceClaimMap = new WeakMap(); // db → { deviceId, kind, priority, rms, claimedAt, until }
 
 function normalizeVoiceKind(kind) {
@@ -330,9 +338,16 @@ function normalizeVoiceKind(kind) {
   return k in VOICE_PRIORITY ? k : 'web';
 }
 
+/** Il PC davanti al quale c'è il Capo (ascolto acceso, battito recente, tastiera o mouse usati da poco), oppure null. */
+export function presentPc(db, nowMs = Date.now()) {
+  const pcs = [...liveOf(db).values()].filter(d => d.kind === 'desktop' && d.listening && nowMs - Number(d.lastSeen || 0) < ONLINE_TTL_MS
+    && d.lastInputAt && nowMs - d.lastInputAt < PC_PRESENCE_MS);
+  return pcs.sort((a, b) => b.lastInputAt - a.lastInputAt)[0] || null;
+}
+
 /**
- * Un dispositivo che ha appena sentito la wake-word o avviato l'ascolto chiede il permesso esclusivo
- * al server. Evita che PC e telefono rispondano entrambi alla stessa frase (e prepara Kestra Bot/Pin).
+ * Un dispositivo che ha appena sentito la wake-word chiede il permesso esclusivo al server.
+ * Evita che PC e telefono rispondano entrambi alla stessa frase (e prepara Kestra Bot/Pin).
  */
 export function claimVoice(db, payload = {}, nowMs = Date.now()) {
   const root = db.root || db;
@@ -340,26 +355,26 @@ export function claimVoice(db, payload = {}, nowMs = Date.now()) {
   const kind = normalizeVoiceKind(payload.kind || payload.deviceKind);
   const priority = VOICE_PRIORITY[kind] ?? 0;
   const rms = Math.max(0, Number(payload.rms) || 0);
-  const ttlMs = Math.max(2000, Math.min(20_000, Number(payload.ttlMs) || 10_000));
+  const ttlMs = Math.max(2000, Math.min(30_000, Number(payload.ttlMs) || VOICE_TTL_MS));
   const cur = voiceClaimMap.get(root);
   const active = cur && nowMs < cur.until ? cur : null;
+  const grant = (reason) => {
+    const next = { deviceId, kind, priority, rms, claimedAt: active?.deviceId === deviceId ? active.claimedAt : nowMs, until: nowMs + ttlMs };
+    voiceClaimMap.set(root, next);
+    return { granted: true, winner: next.deviceId, winnerKind: next.kind, until: next.until, reason };
+  };
+  if (active && active.deviceId === deviceId) return grant('renewed');
+  // Un altro dispositivo sta già parlando col Capo: lo si lascia finire (niente risposte doppie a metà discorso).
+  if (active) return { granted: false, winner: active.deviceId, winnerKind: active.kind, until: active.until, remainingMs: Math.max(0, active.until - nowMs), reason: 'busy' };
+  const pc = priority < VOICE_PRIORITY.desktop ? presentPc(db, nowMs) : null;
+  if (pc && pc.id !== deviceId) return { granted: false, winner: pc.id, winnerKind: 'desktop', until: 0, remainingMs: 0, reason: 'pc_in_uso' };
+  return grant('free');
+}
 
-  if (!active || active.deviceId === deviceId) {
-    const next = { deviceId, kind, priority, rms, claimedAt: nowMs, until: nowMs + ttlMs };
-    voiceClaimMap.set(root, next);
-    return { granted: true, winner: next.deviceId, winnerKind: next.kind, until: next.until, reason: active ? 'renewed' : 'free' };
-  }
-  if (priority > active.priority) {
-    const next = { deviceId, kind, priority, rms, claimedAt: nowMs, until: nowMs + ttlMs };
-    voiceClaimMap.set(root, next);
-    return { granted: true, winner: next.deviceId, winnerKind: next.kind, until: next.until, reason: 'higher_priority' };
-  }
-  if (priority === active.priority && rms > 0 && rms > active.rms * 1.15) {
-    const next = { deviceId, kind, priority, rms, claimedAt: nowMs, until: nowMs + ttlMs };
-    voiceClaimMap.set(root, next);
-    return { granted: true, winner: next.deviceId, winnerKind: next.kind, until: next.until, reason: 'stronger_signal' };
-  }
-  return { granted: false, winner: active.deviceId, winnerKind: active.kind, until: active.until, remainingMs: Math.max(0, active.until - nowMs), reason: 'busy' };
+/** Ogni frase a voce rinnova il microfono di chi lo tiene, così una conversazione lunga non viene interrotta. */
+export function touchVoice(db, deviceId = '', nowMs = Date.now()) {
+  const cur = voiceClaimMap.get(db.root || db);
+  if (cur && nowMs < cur.until && cur.deviceId === String(deviceId || '')) cur.until = Math.max(cur.until, nowMs + VOICE_TTL_MS);
 }
 
 /** Libera il canale vocale quando il dispositivo ha finito di registrare/parlare. */
@@ -371,7 +386,7 @@ export function releaseVoice(db, deviceId = '', nowMs = Date.now()) {
     return { ok: true, released: false };
   }
   const id = String(deviceId || '').trim();
-  if (!id || cur.deviceId === id) {
+  if (id && cur.deviceId === id) {
     voiceClaimMap.delete(root);
     return { ok: true, released: true };
   }
@@ -381,6 +396,8 @@ export function releaseVoice(db, deviceId = '', nowMs = Date.now()) {
 /** Stato attuale dell'arbiter vocale (utile per diagnostica e per Kestra Bot/Pin). */
 export function voiceStatus(db, nowMs = Date.now()) {
   const cur = voiceClaimMap.get(db.root || db);
-  if (!cur || nowMs >= cur.until) return { active: false, winner: null, winnerKind: null, rms: 0, until: 0, remainingMs: 0 };
-  return { active: true, winner: cur.deviceId, winnerKind: cur.kind, rms: cur.rms, until: cur.until, remainingMs: Math.max(0, cur.until - nowMs) };
+  const pc = presentPc(db, nowMs);
+  const presence = { pcPresent: !!pc, pc: pc ? pc.id : null };
+  if (!cur || nowMs >= cur.until) return { active: false, winner: null, winnerKind: null, rms: 0, until: 0, remainingMs: 0, ...presence };
+  return { active: true, winner: cur.deviceId, winnerKind: cur.kind, rms: cur.rms, until: cur.until, remainingMs: Math.max(0, cur.until - nowMs), ...presence };
 }

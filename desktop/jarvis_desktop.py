@@ -1457,8 +1457,17 @@ def manage_listener(listener, cfg: dict):
             def send(text, followup):
                 return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}, timeout=60)
 
+            def claim():
+                # Ha sentito "Kestra": chiede al server se risponde il PC o un altro dispositivo (telefono).
+                res = api_call(load_config(), "POST", "/voice/claim", {"deviceId": pc_id(), "kind": "desktop"}, timeout=3)
+                return res.get("granted", True) is not False
+
+            def release():
+                api_call(load_config(), "POST", "/voice/release", {"deviceId": pc_id()}, timeout=3)
+
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
+                claim=claim, release=release,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
             )
             listener.start()
@@ -1605,6 +1614,8 @@ def run_background_daemon() -> None:
                         "platform": plat,
                         "poll": True,
                         "metrics": get_pc_metrics(),
+                        # Microfono del PC acceso: se stai usando il PC, il telefono lascia rispondere lui.
+                        "listening": bool(listener and listener.alive),
                         "profiles": list_chrome_profiles(),
                         "agent": pc_agent_ready(),
                         "apps": apps,

@@ -149,6 +149,48 @@ class Ascolto(unittest.TestCase):
         self.assertEqual(sent, ["apri chrome"])
 
 
+class MicrofonoCondiviso(unittest.TestCase):
+    """PC e telefono sentono lo stesso "Kestra": il server sceglie chi risponde, l'altro tace."""
+
+    def make(self, heard, granted=True, claim_error=False):
+        sent, spoken, calls = [], [], []
+        texts = iter(heard)
+
+        def claim():
+            calls.append("claim")
+            if claim_error:
+                raise OSError("rete giù")
+            return granted
+
+        lst = ka.Listener(send=lambda t, f: sent.append(t) or {"reply": "Sono le 5, Capo."}, speak=spoken.append,
+                          log=lambda m: None, transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
+                          claim=claim, release=lambda: calls.append("release"))
+        lst._beep = lambda: None
+        for _ in heard:
+            lst.handle(np.zeros(16000, dtype=np.float32))
+        return sent, spoken, calls
+
+    def test_risponde_il_telefono_il_pc_tace(self):
+        sent, spoken, calls = self.make(["Kestra che ore sono"], granted=False)
+        self.assertEqual(sent, [])
+        self.assertEqual(spoken, [])
+        self.assertEqual(calls, ["claim"])
+
+    def test_risponde_il_pc_e_poi_libera_il_microfono(self):
+        sent, spoken, calls = self.make(["Kestra che ore sono"])
+        self.assertEqual(sent, ["che ore sono"])
+        self.assertEqual(calls, ["claim", "release"])
+
+    def test_solo_il_nome_chiede_una_volta_e_tiene_il_microfono_per_la_domanda(self):
+        sent, spoken, calls = self.make(["Kestra", "che ore sono"])
+        self.assertEqual(sent, ["che ore sono"])
+        self.assertEqual(calls, ["claim", "release"])
+
+    def test_server_irraggiungibile_risponde_comunque(self):
+        sent, _, _ = self.make(["Kestra che ore sono"], claim_error=True)
+        self.assertEqual(sent, ["che ore sono"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
