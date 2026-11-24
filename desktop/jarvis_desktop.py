@@ -478,7 +478,32 @@ def open_in_chrome(url: str, cfg: dict, log_fn, profile_hint: str = "") -> bool:
         return False
 
 
+def open_stream_window(url: str, cfg: dict, log_fn) -> bool:
+    """Prime Video, Netflix & co. in una finestra di Kestra a sé (senza schede), una per richiesta."""
+    try:
+        import kestra_stream as ks
+    except Exception:
+        return False
+    if not ks.is_stream_url(url):
+        return False
+    chrome = find_chrome_exe()
+    browser = chrome or ks.find_edge_exe()
+    if not browser:
+        return False
+    hint = ((cfg or {}).get("chrome_profile") or "").strip()
+    prof_dir = find_chrome_profile(hint) if (chrome and hint) else ""
+    try:
+        subprocess.Popen(ks.stream_window_cmd(url, browser, prof_dir))
+        log_fn(f"Finestra streaming di Kestra: {url}")
+        return True
+    except Exception as e:
+        log_fn(f"Errore finestra streaming: {e}")
+        return False
+
+
 def open_url_smart(url: str, cfg: dict, log_fn) -> None:
+    if open_stream_window(url, cfg, log_fn):
+        return
     if (cfg or {}).get("chrome_profile") and open_in_chrome(url, cfg, log_fn):
         return
     webbrowser.open(url)
@@ -1324,7 +1349,7 @@ def _code_version() -> str:
     cambiata a mano e un demone vecchio, per esempio senza la correzione dei certificati, restava acceso)."""
     import hashlib
     h = hashlib.sha1()
-    for name in ("jarvis_desktop.py", "kestra_ascolto.py", "kestra_pc_agent.py", "kestra_hud.py"):
+    for name in ("jarvis_desktop.py", "kestra_ascolto.py", "kestra_pc_agent.py", "kestra_hud.py", "kestra_stream.py"):
         try:
             h.update((DIR / name).read_bytes())
         except Exception:
