@@ -52,3 +52,14 @@ test('lezione: frase giusta → nessuna aggiunta; revisore che non risponde → 
   assert.equal((await handleChat(db, ENV, deps(broken, { ms: T }), { text: 'Last summer we travelled to Spain by car' })).reply, 'Good. Next one.');
   assert.equal(projects.getLog(db, id).entries.length, 0);
 });
+
+test('prova del 24/11: niente asterischi Markdown nelle risposte, azioni scritte nella reply diventano azioni', async () => {
+  const { tidyReply } = await import('../src/brain.js');
+  const { parseReply } = await import('../src/context.js');
+  assert.equal(tidyReply('**Correzioni:** 1. *go* → **went** (passato)\n* punto due\n## Titolo'), 'Correzioni: 1. go → went (passato)\n- punto due\nTitolo');
+  assert.equal(tidyReply('2 * 3 = 6'), '2 * 3 = 6');
+  const p = parseReply(JSON.stringify({ reply: 'Rock in arrivo, Capo. [{"type":"phone_task","goal":"Apri Joytify, cerca playlist rock e avviala"}]', actions: [] }));
+  assert.equal(p.reply, 'Rock in arrivo, Capo.');
+  assert.deepEqual(p.actions, [{ type: 'phone_task', goal: 'Apri Joytify, cerca playlist rock e avviala' }]);
+  assert.equal(parseReply(JSON.stringify({ reply: 'Le parentesi [così] restano.' })).reply, 'Le parentesi [così] restano.');
+});

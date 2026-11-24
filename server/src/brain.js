@@ -263,6 +263,9 @@ export function tidyReply(text) {
   const stripped = s.replace(/^(?:certamente|certo|sicuro)[,!.]?\s*(?:signore|capo)?\s*[,!.]\s+(?=\S)/i, '');
   if (stripped.length >= 3) s = stripped;
   s = s.replace(/\bsignore\b/g, 'Capo').replace(/\bSignore\b/g, 'Capo');
+  // Niente Markdown: l'app non lo disegna e la voce leggerebbe gli asterischi (lezioni del 24/11: "**Correzioni:** *go* → **went**").
+  s = s.replace(/\*\*([^*\n]+?)\*\*/g, '$1').replace(/__([^_\n]+?)__/g, '$1').replace(/(^|[\s(«"“])\*([^*\n]+?)\*(?=$|[\s).,;:!?»"”])/g, '$1$2')
+    .replace(/^#{1,6}\s+/gm, '').replace(/^\s*\*\s+/gm, '- ');
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 

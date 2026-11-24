@@ -229,11 +229,23 @@ export function parseReply(raw) {
     const plain = text.replace(/```[\s\S]*?```/g, '').trim();
     return { reply: plain || 'Non ho capito, può ripetere?', expectReply: true, card: '', actions: [], topics: [], parsed: false };
   }
+  // Azioni scritte dentro la reply ("Rock in arrivo, Capo. [{"type":"phone_task",...}]", prova del 24/11): si
+  // spostano tra le azioni invece di finire lette ad alta voce.
+  let replyText = obj.reply.trim();
+  const leaked = [];
+  const tail = /\s*(\[\s*\{\s*"type"[\s\S]*\]|\{\s*"type"[\s\S]*\})\s*$/.exec(replyText);
+  if (tail) {
+    try {
+      const v = JSON.parse(tail[1]);
+      const arr = (Array.isArray(v) ? v : [v]).filter(a => a && typeof a.type === 'string');
+      if (arr.length) { leaked.push(...arr); replyText = replyText.slice(0, tail.index).trim(); }
+    } catch { /* non era JSON: resta testo */ }
+  }
   return {
-    reply: obj.reply.trim() || 'Fatto.',
+    reply: replyText || 'Fatto.',
     expectReply: obj.expect_reply === true || /\?\s*$/.test(obj.reply.trim()),
     card: typeof obj.card === 'string' ? obj.card.trim() : '',
-    actions: Array.isArray(obj.actions) ? obj.actions.filter(a => a && typeof a.type === 'string') : [],
+    actions: [...(Array.isArray(obj.actions) ? obj.actions.filter(a => a && typeof a.type === 'string') : []), ...leaked],
     mood: obj.mood && typeof obj.mood === 'object' && typeof obj.mood.emozione === 'string' ? { emozione: obj.mood.emozione.slice(0, 30), intensita: Number(obj.mood.intensita) || 0.4 } : null,
     topics: Array.isArray(obj.topics) ? obj.topics.filter(t => t && typeof t.area === 'string' && t.area.trim()).slice(0, 3).map(t => ({ area: t.area.trim().slice(0, 40), topic: String(t.topic || '').trim().slice(0, 60), parent: String(t.parent || '').trim().slice(0, 60) })) : [],
     parsed: true,
