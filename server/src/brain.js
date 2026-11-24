@@ -43,13 +43,17 @@ const CODE_WORDS = /(codice|server|comportament|ragion|impara a|migliora(?:ti)?\
 const UI_WORDS = /(mostra|vedere|vedo|visualizz|schermat|riquadr|togli|nascond|in vista|personalizz|interfaccia|nell'app|sull'app|home|pagina|funzion|modific|riprogramm|riscriv|programm|pulsant|bottone|anteprima|approv|unisci|scarta)/i;
 // Richieste di usare il telefono: solo allora il modello riceve l'elenco delle app installate.
 const DEVICE_WORDS = /(apri|app\b|applicazion|mand|invi|scriv|messagg|chiam|cerca|metti|music|canzon|playlist|ascolt|video|foto|leggi|whatsapp|telegram|instagram|telefono|impostazion|sveglia|naviga|mappa|portami|accendi|spegni|volume)/i;
+// Chat dal vivo un po' più calda (tono vivo); il resto delle chiamate resta a 0.4 (vedi router.callProvider).
+const LIVE_TEMPERATURE = 0.65;
 const SPORT_WORDS = /(allen|corsa|corr[eoi]|palestra|sport|cammin|bici|nuot|esercizi|pesi|passi|scheda\s*[a-d1-4]|giorno\s*[a-d1-4])/i;
 // Argomenti chiaramente non legati a dieta/palestra: impediscono che il contesto dieta "sticky" invada chiacchierate su altro.
-const NON_DIET_TOPIC_RE = /\b(?:robot\w*|hardware|esp32|microfono|telecamera|webcam|sensore|sensori|motore|motori|corpo\s+(?:fisico|robotico|tuo|per\s+te)|costruir(?:ti|[oò]|e)\s+un\s+corpo|codice|server|programmaz\w*|computer|pc\b|lezione|inglese|film|serie|video|musica|canzon\w*|meteo|notizi\w*|whatsapp|telegram)\b/i;
+const NON_DIET_TOPIC_RE = /\b(?:robot\w*|hardware|esp32|microfono|telecamera|webcam|sensore|sensori|motore|motori|corpo\s+(?:fisico|robotico|tuo|per\s+te)|costruir(?:ti|o|ò|e)\s+un\s+corpo|codice|server|programmaz\w*|computer|pc|lezione|inglese|film|serie\s+tv|video|musica|canzon\w*|meteo|notizi\w*|whatsapp|telegram)(?![\wàèéìòù])/i;
+// Esercizi, serie e ripetizioni: sono allenamento anche quando non c'è la parola "palestra".
+const WORKOUT_TALK_RE = /\b(?:serie(?!\s+tv)|ripetizion\w*|panca|squat|stacchi|affondi|trazioni|rematore|piegamenti|plank|curl|crunch|scheda)\b|\d+\s*[x*×]\s*\d+/i;
 // Frasi brevi o di prosecuzione che continuano naturalmente un discorso dieta/palestra già aperto nei turni precedenti.
-const DIET_CONTINUATION_RE = /^(?:e\s+|ma\s+|anche\s+|aggiung\w*|togli\w*|cambi\w*|correg\w*|mett\w*|segn\w*|quant[oiae]\b|riman\w*|restan\w*|invece\b|s[iì]\b|ok\b|okay\b|no\b|pi[uù]\b|meno\b|\d)/i;
+const DIET_CONTINUATION_RE = /^(?:e\s+|ma\s+|anche\s+|aggiung\w*|togli\w*|cambi\w*|correg\w*|mett\w*|segn\w*|quant[oiae]\b|riman\w*|restan\w*|invece\b|s[iì](?![\wàèéìòù])|ok\b|okay\b|no\b|pi[uù](?![\wàèéìòù])|meno\b|\d)/i;
 // Verbi o parole-comando che indicano una richiesta chiara anche in frasi di 1-2 parole.
-const SHORT_COMMAND_RE = /\b(?:s[iì]|no|ok|okay|avanti|indietro|ripeti|stop|fermati|basta|grazie|ciao|buongiorno|buonasera|buonanotte|aiuto|stato|inizia\w*|riprend\w*|continua\w*|prepara\w*|cerca\w*|studia\w*|spiega\w*|riassum\w*|scriv\w*|crea\w*|fai|fammi|fallo|apri\w*|mett\w*|chiama\w*|manda\w*|invia\w*|salva\w*|segna\w*|ricorda\w*|calcola\w*|dimmi|mostra\w*|leggi\w*)\b/i;
+const SHORT_COMMAND_RE = /\b(?:s[iì]|no|ok|okay|certo|certamente|va\s+bene|vai|procedi|perfetto|esatto|giusto|confermo|d['’]accordo|dai|yes|avanti|indietro|ripeti|stop|fermati|basta|grazie|ciao|buongiorno|buonasera|buonanotte|aiuto|stato|inizia\w*|riprend\w*|continua\w*|prepara\w*|cerca\w*|studia\w*|spiega\w*|riassum\w*|scriv\w*|crea\w*|fai|fammi|fallo|apri\w*|mett\w*|chiama\w*|manda\w*|invia\w*|salva\w*|segna\w*|ricorda\w*|calcola\w*|dimmi|mostra\w*|leggi\w*)(?![\wàèéìòù])/i;
 
 /**
  * Decide se caricare il contesto completo Dieta & Palestra (Profilo, Diario, Dispensa, Ricettario).
@@ -60,7 +64,7 @@ export function shouldLoadDiet(userText, recentMsgs = '', { image = false, lesso
   if (image || activeRecipeSession || pendingPhotoRequest) return true;
   if (lessonEn) return false;
   const txt = String(userText || '').trim();
-  if (DIET_KEYWORDS.test(txt) || SPORT_WORDS.test(txt)) return true;
+  if (DIET_KEYWORDS.test(txt) || SPORT_WORDS.test(txt) || WORKOUT_TALK_RE.test(txt)) return true;
   if (!stickyDieta && !DIET_KEYWORDS.test(String(recentMsgs || ''))) return false;
   if (NON_DIET_TOPIC_RE.test(txt)) return false;
   const clean = txt.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim();
@@ -72,7 +76,9 @@ export function shouldLoadDiet(userText, recentMsgs = '', { image = false, lesso
  * Riconosce frammenti vocali troppo brevi e ambigui (1-2 parole senza verbo d'azione, es. "fisico"),
  * per evitare che Kestra avvii compiti in background (start_job) o inventi lezioni fuori contesto.
  */
-export function isAmbiguousFragment(text) {
+export function isAmbiguousFragment(text, { afterQuestion = false } = {}) {
+  // Se Kestra ha appena fatto una domanda, 1-2 parole ("domani", "il primo", "certo") sono la risposta, non un frammento.
+  if (afterQuestion) return false;
   const clean = String(text || '')
     .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
     .replace(/[?!.,;:…]+/g, ' ')
@@ -370,7 +376,8 @@ export function applyActions(db, actions, ctx) {
       else if (coder.CODE_ACTIONS.has(a.type)) out.code.push({ type: a.type, id: String(a.id || ''), request: String(a.request || '').trim().slice(0, 2000) });
       else if (ui.UI_ACTIONS.has(a.type)) { if (!ui.applyUiAction(db, a, ctx.nowIso)) { out.failed.push(a.type); continue; } out.ui = true; }
       else if (a.type === 'start_job') {
-        if (isAmbiguousFragment(ctx.userText)) continue;
+        // Frammento monco (deciso in handleChat, che sa se Kestra aveva appena fatto una domanda): niente compito a caso.
+        if (ctx.ambiguous) continue;
         if (String(a.goal || '').trim()) out.jobs.push({ title: String(a.title || 'Compito').slice(0, 80), goal: String(a.goal).slice(0, 2000) });
       }
       else if (cooking.COOKING_ACTIONS.has(a.type)) { if (!cooking.apply(db, a, ctx.ms)) { out.failed.push(a.type); continue; } }
@@ -762,7 +769,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     activeRecipeSession: !!diary.activeRecipeSession,
     pendingPhotoRequest: !!diary.pendingPhotoRequest,
   });
-  const ambiguousFragment = !image && !fileList.length && !lessonEn && isAmbiguousFragment(userText);
+  const lastReply = db.get("SELECT text FROM messages WHERE session = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1", sessionId)?.text || '';
+  const afterQuestion = /\?/.test(lastReply.slice(-300)) || !!phone.pendingContext(db, ms);
+  const ambiguousFragment = !image && !fileList.length && !lessonEn && isAmbiguousFragment(userText, { afterQuestion });
   const agendaOn = AGENDA_KEYWORDS.test(probe) || sticky.includes('agenda');
   // Impronta di significato del messaggio (Gemini, ~0,1 s, tetto 1,5 s): se manca si usa solo la ricerca per parole.
   const qvec = await semantic.embedQuery(env, deps.fetchFn, userText).catch(() => null);
@@ -832,7 +841,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const lessonCheck = lessonEn ? revisore.check(db, env, { text: userText, lastTutor: [...history].reverse().find(h => h.role === 'assistant')?.text || '', voice: source === 'voice', fetchFn: deps.fetchFn, now: deps.now, tz }).catch(() => null) : null;
   try {
     let res = await router.chat(db, env, {
-      tier, needsVision: !!image || !!pdfBase64, preferKey: sess.model, needsActions, maxTokens: 2000,
+      tier, needsVision: !!image || !!pdfBase64, preferKey: sess.model, needsActions, maxTokens: 2000, temperature: LIVE_TEMPERATURE,
       build: (model) => buildMessages(model, parts), fetchFn: deps.fetchFn, now: deps.now, tz,
     });
     let parsed = parseReply(res.text);
@@ -881,7 +890,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       const prevText = res.text;
       try {
         res = await router.chat(db, env, {
-          tier, needsVision: !!image, preferKey: res.key, needsActions, maxTokens: 2000,
+          tier, needsVision: !!image, preferKey: res.key, needsActions, maxTokens: 2000, temperature: LIVE_TEMPERATURE,
           build: (model) => [...buildMessages(model, parts), { role: 'assistant', content: String(prevText).slice(0, 3000) },
             { role: 'user', content: passi.continuePrompt({ found, announced, round, last: round === passi.MAX_ROUNDS - 1, pending: carried }) }],
           fetchFn: deps.fetchFn, now: deps.now, tz,
@@ -912,7 +921,11 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         if (!parsed.actions.some(a => a?.type === 'project_log' && (a.errors || a.mistakes))) parsed.actions.push({ type: 'project_log', kind: 'errore', topic: 'correzioni', text: userText.slice(0, 200), errors: errs.map(e => `${e.wrong} → ${e.right}`) });
       }
     }
-    let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, project: proj?.project || null, rxEvents: rx?.events || [] });
+    let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, ambiguous: ambiguousFragment, project: proj?.project || null, rxEvents: rx?.events || [] });
+    if (ambiguousFragment && (parsed.actions || []).some(x => x?.type === 'start_job')) {
+      // Il compito non parte: la risposta non deve promettere un lavoro che non c'è.
+      parsed = { ...parsed, reply: `Mi sa che ho sentito solo "${userText}", Capo: di cosa parliamo?`, expectReply: true };
+    }
     // Quello che i riflessi hanno già fatto conta come fatto (controllo di onestà).
     if (rx?.applied.length) done.applied.push(...rx.applied);
     done.applied.push(...projectFileActions);
@@ -936,7 +949,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
           });
           const fixed = parseReply(again.text);
           if (fixed.parsed && !LATER_RE.test(fixed.reply)) {
-            const redo = applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, project: proj?.project || null });
+            const redo = applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, ambiguous: ambiguousFragment, project: proj?.project || null });
             parsed = { ...fixed, topics: fixed.topics?.length ? fixed.topics : parsed.topics };
             done = redo;
           }
@@ -975,7 +988,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         });
         fixed = parseReply(again.text);
       } catch { /* resta la risposta onesta qui sotto */ }
-      const redo = fixed?.parsed ? applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, project: proj?.project || null }) : null;
+      const redo = fixed?.parsed ? applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, ambiguous: ambiguousFragment, project: proj?.project || null }) : null;
       if (redo && (!nothing(redo) || !CLAIM_WORDS.test(fixed.reply))) {
         parsed = { ...fixed, topics: fixed.topics?.length ? fixed.topics : parsed.topics };
         done = redo;

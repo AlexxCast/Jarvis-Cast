@@ -135,3 +135,49 @@ test('devices.heartbeat riconosce i nuovi dispositivi hardware bot e pin', () =>
   assert.equal(list.some(d => d.id === 'kestra-bot-1' && d.kind === 'bot' && d.name === 'Kestra Bot'), true);
   assert.equal(list.some(d => d.id === 'kestra-pin-1' && d.kind === 'pin' && d.name === 'Kestra Pin'), true);
 });
+
+// ---- verifica 24/11 (modifiche fatte fuori da Claude): risposte brevi a una domanda di Kestra non sono frammenti
+test('isAmbiguousFragment: conferme e risposte brevi non sono frammenti ("sì", "certo", "va bene", "il primo" dopo una domanda)', () => {
+  for (const t of ['sì', 'Sì.', 'certo', 'va bene', 'procedi', 'perfetto', "d'accordo", 'Kestra sì']) assert.equal(isAmbiguousFragment(t), false, t);
+  assert.equal(isAmbiguousFragment('il primo'), true);
+  assert.equal(isAmbiguousFragment('il primo', { afterQuestion: true }), false);
+  assert.equal(isAmbiguousFragment('domani', { afterQuestion: true }), false);
+});
+
+test('handleChat: "il primo" in risposta a una domanda di Kestra avvia il compito proposto', async () => {
+  const db = makeDb();
+  const fetchFn = fakeFetch((_url, _body, n) => n === 1
+    ? reply({ reply: 'Preferisci il piano A o il piano B, Capo?', expect_reply: true, actions: [] })
+    : reply({ reply: 'Preparo il piano A, ti avviso a lavoro finito.', actions: [{ type: 'start_job', title: 'Piano A', goal: 'Prepara il piano A settimanale' }] }));
+  const d = deps(fetchFn, { ms: T0 });
+  await handleChat(db, ENV, d, { text: 'mi prepari un piano di studio per la settimana?' });
+  await handleChat(db, ENV, d, { text: 'il primo', source: 'voice' });
+  assert.equal(d.jobs.length, 1);
+});
+
+test('handleChat: frammento ambiguo con start_job → domanda di chiarimento, nessuna promessa', async () => {
+  const db = makeDb();
+  const fetchFn = fakeFetch(() => reply({ reply: 'Ci lavoro subito, Capo.', actions: [{ type: 'start_job', title: 'x', goal: 'fai x' }] }));
+  const d = deps(fetchFn, { ms: T0 });
+  const res = await handleChat(db, ENV, d, { text: 'fisico', source: 'voice' });
+  assert.equal(d.jobs.length, 0);
+  assert.match(res.reply, /ho sentito solo/);
+});
+
+test('shouldLoadDiet: serie ed esercizi restano allenamento anche con il modulo dieta acceso', () => {
+  const recent = 'Ho mangiato 150g di pollo e riso a pranzo.';
+  assert.equal(shouldLoadDiet('quante serie mi mancano?', recent, { stickyDieta: true }), true);
+  assert.equal(shouldLoadDiet('metti anche 3 serie di panca piana con 60 chili e poi segna tutto', recent, { stickyDieta: true }), true);
+  assert.equal(shouldLoadDiet('stasera guardiamo una serie tv al pc, che ne dici?', recent, { stickyDieta: true }), false);
+});
+
+test('temperature: 0.65 solo per la chat dal vivo, 0.4 per gli altri usi', async () => {
+  const db = makeDb();
+  const fetchFn = fakeFetch(() => reply({ reply: 'Ciao Capo!', actions: [] }));
+  await handleChat(db, ENV, deps(fetchFn, { ms: T0 }), { text: 'ciao Kestra, come va oggi?' });
+  assert.equal(fetchFn.calls[0].body.temperature, 0.65);
+  const { chat } = await import('../src/router.js');
+  const f2 = fakeFetch(() => reply({ reply: 'ok' }));
+  await chat(makeDb(), ENV, { tier: 'smart', maxTokens: 800, fetchFn: f2, now: () => T0, build: () => [{ role: 'user', content: 'x' }] });
+  assert.equal(f2.calls[0].body.temperature, 0.4);
+});
