@@ -1111,6 +1111,12 @@ function syncVideoFrames() {
       videoFrames.set(key, f);
     }
     f.ph = ph;
+    // I contenitori che tagliano (colonne che scorrono): il player non deve uscire sopra la barra della chat.
+    f.clips = [];
+    for (let el = ph.parentElement; el && el !== document.body; el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      if (cs.overflowY !== 'visible' || cs.overflowX !== 'visible') f.clips.push(el);
+    }
   }
   for (const [key, f] of videoFrames) if (!open.has(key)) { f.iframe.remove(); videoFrames.delete(key); }
   placeVideoFrames(true);
@@ -1136,8 +1142,15 @@ function placeVideoFrames(checkCover) {
       f.covered = !!top && !(win ? win.contains(top) : ph.contains(top));
     }
     if (f.covered) { st.display = 'none'; continue; }
+    let top = 0, left = 0, bottom = innerHeight, right = innerWidth;
+    for (const el of f.clips || []) {
+      const c = el.getBoundingClientRect();
+      top = Math.max(top, c.top); left = Math.max(left, c.left); bottom = Math.min(bottom, c.bottom); right = Math.min(right, c.right);
+    }
+    if (bottom - Math.max(top, r.top) < 20 || right - Math.max(left, r.left) < 20) { st.display = 'none'; continue; }
     st.display = 'block';
     st.left = r.left + 'px'; st.top = r.top + 'px'; st.width = r.width + 'px'; st.height = r.height + 'px';
+    st.clipPath = `inset(${Math.max(0, top - r.top)}px ${Math.max(0, r.right - right)}px ${Math.max(0, r.bottom - bottom)}px ${Math.max(0, left - r.left)}px)`;
   }
 }
 
