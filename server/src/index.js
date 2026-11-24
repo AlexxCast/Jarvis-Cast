@@ -12,6 +12,8 @@ import { forwardToBrain } from './forward.js';
 import * as semantic from './semantic.js';
 import * as coder from './coder.js';
 import * as social from './social.js';
+import * as pensiero from './pensiero.js';
+import * as spesa from './spesa.js';
 
 function sameToken(a, b) {
   const x = new TextEncoder().encode(String(a)), y = new TextEncoder().encode(String(b));
@@ -56,7 +58,9 @@ export class JarvisDO extends DurableObject {
         }
       }
     }
-    if (!this.beat) { this.beat = true; this.ctx.waitUntil(this.schedule(Date.now() + 15 * 60_000)); }
+    // L'oggetto della prova non ha battito: niente compiti, social o pensieri che consumano crediti da soli.
+    const isTest = request.headers.get('x-kestra-do') === 'autotest';
+    if (!this.beat && !isTest) { this.beat = true; this.ctx.waitUntil(this.schedule(Date.now() + 15 * 60_000)); }
     try {
       return await handleApi(this.db, this.env, this.deps(), request);
     } catch (e) {
@@ -67,6 +71,7 @@ export class JarvisDO extends DurableObject {
   }
 
   async alarm() {
+    try { if (kvGet(this.db, 'autotestDb', false)) return; } catch { /* database illeggibile: si prosegue */ }
     setWriteSource('battito');
     const deps = this.deps();
     const pulse = jarvisCore.selfInterrogate(this.db, this.env, Date.now(), deps.tz);
@@ -77,6 +82,10 @@ export class JarvisDO extends DurableObject {
     try { codeWait = await coder.checkTests(this.db, this.env, deps); } catch { /* riprova al prossimo battito */ }
     // Monomythos: post nuovi da pubblicare su TikTok e Instagram (ogni ora, ogni 15 minuti dopo la notifica di Centro social).
     try { await social.check(this.db, this.env, deps); } catch { /* riprova al prossimo battito */ }
+    // Pensiero di fondo: Kestra si guarda attorno e si fa domande (regole + modello piccolo di Cloudflare, zero crediti).
+    try { await pensiero.think(this.db, this.env, Date.now(), deps.tz); } catch (e) { console.error('pensiero:', e?.message || e); }
+    // Supermercati vicino a casa (OpenStreetMap, ogni 14 giorni).
+    try { await spesa.refreshShops(this.db, deps.fetchFn, Date.now()); } catch { /* riprova al prossimo battito */ }
     // Impronte di significato dei ricordi che non ce l'hanno ancora (40 per battito, una scrittura ciascuno).
     try { await semantic.backfill(this.db, this.env, deps.fetchFn, 40); } catch { /* riprova al prossimo battito */ }
     // Battito: anche senza promemoria o compiti, Kestra si risveglia ogni 15 minuti per il motore di iniziativa.
@@ -104,6 +113,18 @@ export default {
     const given = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
     if (!given || !sameToken(given, env.JARVIS_TOKEN)) return Response.json({ error: 'Token non valido.' }, { status: 401 });
 
+    // La prova completa gira in un Durable Object a parte, con un database suo (autotest.js).
+    if (url.pathname.startsWith('/api/autotest')) {
+      const r = new Request(request);
+      r.headers.set('x-kestra-do', 'autotest');
+      return env.JARVIS.get(env.JARVIS.idFromName('autotest')).fetch(r);
+    }
+    // Nessuno da fuori può fingersi l'oggetto della prova.
+    if (request.headers.has('x-kestra-do')) {
+      const r = new Request(request);
+      r.headers.delete('x-kestra-do');
+      return forwardToBrain(env, r);
+    }
     return forwardToBrain(env, request);
   },
 };

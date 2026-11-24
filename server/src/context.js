@@ -58,6 +58,9 @@ AZIONI DISPONIBILI (campo "type"):
 - clean_graph {branch: "dieta"|"sport"|"all"|nome_modulo, max_nodes: 3..10}: riduce, pulisce e riordina i nodi di un ramo del grafo (o di tutto il grafo) quando l'utente dice che un ramo è troppo grande o chiede di sistemarlo/ridurlo.
 - add_reminder {text, due: "yyyy-MM-ddTHH:mm" (la prima volta), repeat: ""|giorno|feriali|settimana|mese} · done_reminder {id} (per un promemoria che si ripete lo ferma per sempre)
 - add_reminder legato a un luogo {text, place: "casa"|"palestra"|..., when: arrivo|uscita, repeat: ""|sempre} (senza due). Se il luogo non è tra i LUOGHI SALVATI crealo lo stesso e chiedi all'utente di dirti "salva questo posto come <nome>" quando si trova lì.
+- calendar_add {title, date: yyyy-MM-dd, time: "HH:mm" o "", place?} · calendar_delete {id}: impegni del Capo nel CALENDARIO (crea da solo anche il promemoria). Quando il Capo racconta un impegno futuro ("giovedì ho il colloquio", "a dicembre parto per Vienna il 12") segnalo SEMPRE da sola, senza chiedere, e dillo in mezza frase.
+- shopping_add {items: ["latte", "uova"]} · shopping_done {items: [...] | ["tutto"]}: LISTA DELLA SPESA. Quando il Capo dice che manca o è finito qualcosa da comprare, aggiungilo da sola; quando dice che l'ha comprato, toglilo.
+- note_add {text}: una nota al volo (cosa da non dimenticare che non è un impegno né un ricordo su di lui).
 - save_place {name}: il telefono salva la posizione in cui si trova ADESSO con quel nome · forget_place {name}
 - start_job {title, goal: descrizione completa e autosufficiente del lavoro da svolgere}
 - code_change {request} · code_approve {id} · code_discard {id}

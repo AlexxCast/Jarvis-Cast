@@ -20,6 +20,7 @@ const LABELS = {
   add_activity: 'allenamento registrato', add_reminder: 'promemoria creato', remember: 'ricordo salvato', learn: 'regola imparata',
   start_job: 'compito avviato', pc_action: 'comando al PC', call: 'chiamata', show: 'grafica mostrata', web_search: 'ricerca sul web',
   update_profile: 'profilo aggiornato', add_place: 'luogo salvato', note_improvement: 'miglioria annotata',
+  shopping_add: 'lista della spesa aggiornata', shopping_done: 'tolto dalla lista della spesa', calendar_add: 'impegno in calendario', note_add: 'nota salvata',
 };
 
 const WEEKDAYS = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];

@@ -25,6 +25,10 @@ import * as agenda from './agenda.js';
 import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as cooking from './cooking.js';
+import * as riflessi from './riflessi.js';
+import * as spesa from './spesa.js';
+import * as calendario from './calendario.js';
+import * as pensiero from './pensiero.js';
 import * as mood from './mood.js';
 import * as N from './nutrition.js';
 import { today as todayOf, nowIso as nowIsoOf, nowHuman } from './clock.js';
@@ -115,6 +119,9 @@ function loadWorkoutPlanMemories(db, userText, history = []) {
 }
 const SUMMARIZE_AFTER = 24;   // messaggi non ancora riassunti oltre i quali si comprime
 const KEEP_VERBATIM = 10;     // messaggi recenti che restano sempre per intero
+// Domande e frasi su lista della spesa e calendario: il modello riceve la lista e gli impegni veri.
+const PROPOSED_YES_RE = /^\W*(?:(?:kestra|chestra)\W+)?(?:s[iì]\W+|ok\W+|okay\W+|va\s+bene\W+)?(?:fallo|preparamelo|preparalo|preparala|preparameli|fallo\s+pure|vai\s+fallo)\W*$/i;
+const SHOP_CAL_WORDS = /(spesa|lista|comprar|supermercat|frigo|dispensa|calendari|impegn|appuntament|agenda|settimana|domani|dopodomani|luned|marted|mercoled|gioved|venerd|sabato|domenica|stasera|note|nota\b|annotat)/i;
 const AGENDA_KEYWORDS = /(ricord|ogni (sera|mattina|giorno|settimana|mese|luned|marted|mercoled|gioved|venerd|sabato|domenica)|tutti i giorni|promemoria|quando (arriv|esc|torn|sono a|entro)|arrivo a|esco da|torno a casa|luogh|posizione|salva (questo|il) (posto|luogo)|appuntament|agenda|scadenz|sveglia|domani|dopodomani|stasera|settimana prossima|luned|marted|mercoled|gioved|venerd|sabato|domenica|alle \d|tra \d+ (minut|or))/i;
 
 function session(db, id) {
@@ -205,7 +212,7 @@ const PROJECT_NEWCHAT_RE = /^\W*(?:(?:apri|inizia|fai|crea)\s+(?:una\s+)?)?nuova
 export const PROJECT_OPEN_RE = /^\W*(?:(?:ok|ehi|kestra|chestra)\s+)?(apri|entra\s+nel|vai\s+(?:nel|al)|riprendi|torna\s+(?:nel|al)|crea|fai|nuovo|apri\s+un\s+nuovo)\s+(?:il\s+|un\s+)?(?:nuovo\s+)?progetto\s+(?:chiamato\s+|di\s+nome\s+|sul(?:l[ao'])?\s+|di\s+|per\s+)?["“]?(.{2,60}?)["”]?\W*$/i;
 
 // In lezione, con una frase in inglese, niente azioni sulla vita del Capo: solo la lezione.
-const LESSON_BLOCKED = new Set(['add_reminder', 'phone_task', 'open_app', 'open_url', 'call', 'pc_action', 'save_place', 'live_card', 'ui_pin', 'ui_note', 'recipe']);
+const LESSON_BLOCKED = new Set(['calendar_add', 'calendar_delete', 'shopping_add', 'shopping_done', 'note_add', 'add_reminder', 'phone_task', 'open_app', 'open_url', 'call', 'pc_action', 'save_place', 'live_card', 'ui_pin', 'ui_note', 'recipe']);
 const SILENT_FAILS = new Set(['project_log']);
 // "Usa questo PDF come istruzioni del progetto", "queste sono le caratteristiche del progetto".
 const SPEC_AS_INSTR_RE = /\b(?:usa(?:lo|la|li)?|prendi|imposta|metti|tieni|segui)\b[^.?!]{0,40}\b(?:come|per\s+le|nelle|sono\s+le)\s+(?:istruzioni|regole|caratteristiche|impostazioni)\b|\b(?:queste|ecco)\s+(?:sono\s+)?le\s+(?:istruzioni|caratteristiche|regole)\b/i;
@@ -219,6 +226,8 @@ const PROJECT_CREATE_WITH_FILE_RE = /\b(crea(?:mi|re)?|fai|nuovo|apri\s+un\s+nuo
 /** Nome pulito dal parlato: "imparare l'inglese B2 con queste caratteristiche" → "Inglese B2". */
 export function projectName(raw) {
   let n = String(raw || '').replace(/[.!?]+$/, '').trim();
+  // "per l'inglese B2, ecco il profilo per il tutor" → "Inglese B2"
+  n = n.replace(/\s*[,;:(].*$/, '').replace(/\s+(?:ecco|eccoti|qui|guarda|allora)\b.*$/i, '');
   n = n.replace(/\s+(?:con|usando|seguendo|secondo|dal|dai|da|in\s+base|come|che|e\s+ti|ti\s+(?:mando|invio|allego)|allegat\w*|nel\s+pdf|questo|questa)\b.*$/i, '');
   n = n.replace(/^(?:per\s+)?(?:imparare|studiare|migliorare|preparare|fare|arrivare\s+a(?:l)?)\s+/i, '').replace(/^(?:il|lo|la|l['’]\s*|i|gli|le|un|una|mio|mia)\s*/i, '');
   n = n.replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -295,7 +304,15 @@ export function applyActions(db, actions, ctx) {
       else if (a.type === 'forget') memory.forget(db, a.id);
       else if (a.type === 'learn') { if (!lessons.learn(db, a.rule || a.text, ctx.nowIso)) { out.failed.push(a.type); continue; } }
       else if (a.type === 'clean_graph') agents.GraphAgent.cleanBranch(db, a.branch || 'all', a.max_nodes);
-      else if (a.type === 'add_reminder') { if (!agenda.addReminder(db, a, ctx.ms, ctx.tz)) { out.failed.push(a.type); continue; } }
+      else if (a.type === 'add_reminder') {
+        // Lo stesso impegno l'hanno già segnato i riflessi (con il suo promemoria): non si raddoppia.
+        if (!(ctx.rxEvents || []).some(ev => riflessi.sameAsEvent(ev, a, ctx.tz)) && !agenda.addReminder(db, a, ctx.ms, ctx.tz)) { out.failed.push(a.type); continue; }
+      }
+      else if (a.type === 'shopping_add') { const items = riflessi.itemsOf(a); if (!items.length) { out.failed.push(a.type); continue; } spesa.add(db, items, ctx.nowIso, 'modello'); }
+      else if (a.type === 'shopping_done') { const items = riflessi.itemsOf(a); if (!items.length) { out.failed.push(a.type); continue; } spesa.remove(db, items); }
+      else if (a.type === 'calendar_add') { if (!calendario.add(db, { title: a.title, date: a.date, time: a.time, place: a.place, source: 'modello' }, ctx.ms, ctx.tz)) { out.failed.push(a.type); continue; } }
+      else if (a.type === 'calendar_delete') { if (!calendario.remove(db, a.id)) { out.failed.push(a.type); continue; } }
+      else if (a.type === 'note_add') { if (!memory.remember(db, { module: 'note', text: a.text, description: 'note prese al volo dal Capo' }, ctx.nowIso)) { out.failed.push(a.type); continue; } }
       else if (a.type === 'done_reminder') agenda.doneReminder(db, a.id);
       else if (coder.CODE_ACTIONS.has(a.type)) out.code.push({ type: a.type, id: String(a.id || ''), request: String(a.request || '').trim().slice(0, 2000) });
       else if (ui.UI_ACTIONS.has(a.type)) { if (!ui.applyUiAction(db, a, ctx.nowIso)) { out.failed.push(a.type); continue; } out.ui = true; }
@@ -361,7 +378,7 @@ export function applyActions(db, actions, ctx) {
 /** Azioni che si possono ripetere più tardi da /api/sync (diario, ricordi, promemoria, cucina): niente telefono né PC. */
 export function isReplayable(type) {
   return (DIET_ACTIONS.has(type) && type !== 'request_photo') || cooking.COOKING_ACTIONS.has(type) ||
-    ['remember', 'forget', 'add_reminder', 'done_reminder'].includes(type);
+    ['remember', 'forget', 'add_reminder', 'done_reminder', 'shopping_add', 'shopping_done', 'calendar_add', 'note_add'].includes(type);
 }
 
 /**
@@ -499,6 +516,33 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     } else if (docs.length && !proj.project.instructions) {
       projectFileNote += ' Il progetto non ha ancora istruzioni: se questo file descrive come deve funzionare il progetto, chiedi al Capo se usarlo come istruzioni.';
     }
+  }
+
+  // "Fallo" / "preparamelo" dopo un compito proposto dal pensiero di fondo: parte il compito vero, con i modelli forti.
+  if (!image && !fileList.length && PROPOSED_YES_RE.test(userText) && !phone.pendingContext(db, ms) && !devices.pendingPcQuestion(db, ms)) {
+    const task = pensiero.takeProposedTask(db, ms);
+    if (task) {
+      deps.startJob?.({ title: task.slice(0, 60), goal: `${task}\n\n(Proposto da Kestra stessa ripensando alla situazione del Capo: fallo bene e completo, in italiano.)` });
+      const r = local('Ci lavoro, Capo. Ti avviso quando è pronto.', { actions: ['start_job'], touched: ['compiti'] });
+      return r;
+    }
+  }
+  // Riflessi a zero token (riflessi.js): impegni in calendario, lista della spesa e note si segnano da soli
+  // mentre il Capo parla, senza aspettare un "segnalo". Se la frase è solo questo, la risposta è immediata.
+  // Le frasi inglesi di una lezione sono esercizi: non passano di qui.
+  const rxScan = !lessonEn && !image && !fileList.length ? riflessi.scan(userText, ms, tz) : null;
+  const rx = rxScan && riflessi.any(rxScan) ? riflessi.apply(db, rxScan, { ms, tz, nowIso }) : null;
+  if (rx && rxScan.consumed && rx.lines.length) {
+    const rxReply = rx.lines.join(' ');
+    const rxTouched = [...new Set(rx.applied.map(a => a.startsWith('shopping') ? 'spesa' : a === 'note_add' ? 'note' : 'agenda').concat(rxScan.showList ? ['spesa'] : []))];
+    addMessage(db, sessionId, 'user', userText, nowIso, null);
+    addMessage(db, sessionId, 'assistant', rxReply, nowIso, { model: 'kestra-riflessi' });
+    continuity.record(db, { ms, tz, sessionId, userText, reply: rxReply, applied: rx.applied, device: [], touched: rxTouched, expectReply: false });
+    return {
+      reply: rxReply, expectReply: false, card: '', visual: null, photoRequest: null, model: 'kestra-riflessi', switched: false,
+      actions: rx.applied, device: [], tier: 'local', layoutChanged: false, touched: rxTouched, touchedLeaves: [],
+      ...(rxScan.showList || rx.applied.some(a => a.startsWith('shopping')) ? { shopping: spesa.list(db) } : {}),
+    };
   }
 
   // Se l'utente chiede di ridurre, sistemare o pulire il grafo (es. "il grafo della dieta è troppo grande, riducilo"),
@@ -681,12 +725,12 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms)].filter(Boolean).join('\n\n'),
+    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
       memory.topicsIndex(db, mods.map(m => m.name).slice(0, 30))].filter(Boolean).join('\n').slice(0, 1500),
-    agenda: agendaOn ? agenda.agendaContext(db, tz) : '',
+    agenda: agendaOn ? agenda.agendaContext(db, tz) + '\n' + calendario.context(db, ms, tz) : '',
     weather: WEATHER_WORDS.test(userText) ? await weatherContext(db, deps.fetchFn, userText) : '',
     // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda.
     web: firstWeb !== undefined ? web.webBlock(userText, firstWeb) : '',
@@ -787,7 +831,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       const explicitMem = agents.MemoryAgent.extractExplicit(userText);
       if (explicitMem) parsed.actions.push({ type: 'remember', module: explicitMem.module, text: explicitMem.text });
     }
-    let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, project: proj?.project || null });
+    let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, project: proj?.project || null, rxEvents: rx?.events || [] });
+    // Quello che i riflessi hanno già fatto conta come fatto (controllo di onestà).
+    if (rx?.applied.length) done.applied.push(...rx.applied);
     done.applied.push(...projectFileActions);
     // Correzione del Capo senza una regola dal modello: si impara comunque dallo scambio.
     if (lessons.CORRECTION_RE.test(userText) && !parsed.actions.some(a => a?.type === 'learn')) {
@@ -1114,6 +1160,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   result.touchedLeaves = [...new Set([...topicHits.leaves, ...(result.rememberedIds || []).map(id => 'm:' + id), ...(result.autoLeaves || []), ...recalled.entries.map(m => 'm:' + m.id)])];
   kvSet(db, 'lastTouched', { at: nowIso + '#' + ms, touched: result.touched, leaves: result.touchedLeaves });
   if (!result.error) continuity.record(db, { ms, tz, sessionId, chatTitle: proj ? `${proj.project.name}${proj.chat?.title ? ' › ' + proj.chat.title : ''}` : '', userText, reply: result.reply, applied: result.actions || [], device: result.device || [], touched: result.touched, expectReply: result.expectReply });
+  // Il pensiero di fondo rilegge questo scambio tra un paio di minuti (impegni o spese sfuggiti ai riflessi).
+  if (!result.error && !lessonEn) deps.schedule?.(ms + 2 * 60_000);
   memory.markUsed(db, recalled.entries.map(m => m.id), nowIso);
   memory.noteUse(db, result.touched, ms);
 
