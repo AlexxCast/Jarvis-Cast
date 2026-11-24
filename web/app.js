@@ -862,14 +862,21 @@ function codeBanner() {
 
 /** Crea una finestra olografica HUD trascinabile, riducibile a pillola e chiudibile liberamente. */
 function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', body, subtitle, onClose }) {
-  const pos = store.hudPos[id] || { x: 0, y: 0 };
+  // Una finestra spostata vive sopra tutta la pagina (position: fixed, coordinate dello schermo): si può portare
+  // ovunque, anche fuori dalla colonna e sopra la sfera, ma la sua barra resta sempre dentro lo schermo.
+  const pos = store.hudPos[id] || {};
   const isMin = !!store.hudMin[id];
-  const hasMoved = pos.x !== 0 || pos.y !== 0;
+  const hasMoved = !!pos.fixed;
+  const place = (x, y, w) => {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    return [Math.round(Math.max(60 - w, Math.min(vw - 60, x))), Math.round(Math.max(0, Math.min(vh - 40, y)))];
+  };
+  if (hasMoved) [pos.x, pos.y] = place(pos.x, pos.y, pos.w || 300);
 
   const win = h('section', {
     class: `hud-win hud-${wing}` + (isMin ? ' minimized' : '') + (hasMoved ? ' floating' : ''),
     'data-hud-id': id,
-    style: hasMoved ? `transform:translate3d(${pos.x}px,${pos.y}px,0);z-index:${pos.z || 20}` : '',
+    style: hasMoved ? `position:fixed;left:${pos.x}px;top:${pos.y}px;${isMin ? '' : `width:${pos.w}px;`}z-index:${pos.z || 20}` : '',
     onpointerdown: () => {
       store.hudZ = (store.hudZ || 20) + 1;
       if (store.hudPos[id]) store.hudPos[id].z = store.hudZ;
@@ -890,13 +897,16 @@ function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', bo
       e.preventDefault();
       bar.setPointerCapture?.(e.pointerId);
       const startX = e.clientX, startY = e.clientY;
-      const base = store.hudPos[id] || { x: 0, y: 0, z: (store.hudZ = (store.hudZ || 20) + 1) };
+      const r = win.getBoundingClientRect();
+      const z = store.hudPos[id]?.z || (store.hudZ = (store.hudZ || 20) + 1);
+      const base = { x: r.left, y: r.top, w: store.hudPos[id]?.w || Math.round(r.width) };
       win.classList.add('dragging', 'floating');
+      Object.assign(win.style, { position: 'fixed', left: base.x + 'px', top: base.y + 'px', zIndex: String(z), transform: 'none' });
+      if (!isMin) win.style.width = base.w + 'px';
       const onMove = (ev) => {
-        const nx = Math.round(base.x + (ev.clientX - startX));
-        const ny = Math.round(base.y + (ev.clientY - startY));
-        store.hudPos[id] = { x: nx, y: ny, z: base.z };
-        win.style.transform = `translate3d(${nx}px,${ny}px,0)`;
+        const [nx, ny] = place(base.x + (ev.clientX - startX), base.y + (ev.clientY - startY), base.w);
+        store.hudPos[id] = { fixed: true, x: nx, y: ny, w: base.w, z };
+        win.style.left = nx + 'px'; win.style.top = ny + 'px';
       };
       const onUp = (ev) => {
         bar.releasePointerCapture?.(ev.pointerId);
