@@ -72,6 +72,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
         const val ACTION_ANSWER = "answer"     // ascolta la risposta a una domanda, senza portare Jarvis in primo piano
         const val ACTION_REFRESH = "refresh"   // l'app è in primo piano: Android ridà il microfono vero al servizio
         const val ACTION_CLAUDE = "claude"     // modalità Claude: risposta letta, ascolta subito Alessio in inglese (senza saluto)
+        const val ACTION_CLAUDE_TASK = "claude_task" // dalla chat scritta: Kestra passa una richiesta a Claude
+        const val EXTRA_JSON = "json"
         private const val NOTIF_ID = 1
         private const val PHOTO_NOTIF_ID = 2
         private const val INBOX_POLL_MS = 90_000L // Timer interno di 1 minuto e mezzo per controllare attività, messaggi e stato
@@ -97,6 +99,10 @@ class JarvisService : LifecycleService(), SensorEventListener {
         fun listenNow(ctx: Context) =
             ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACTION_LISTEN))
         /** Jarvis ha fatto una domanda mentre usava un'altra app: ascolta la risposta restando dov'è. */
+        /** Dalla web app: Kestra ha deciso di passare la richiesta a Claude ({project, message, mode}). */
+        fun claudeTask(ctx: Context, json: String) {
+            runCatching { ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACTION_CLAUDE_TASK).putExtra(EXTRA_JSON, json)) }
+        }
         fun claudeTurn(ctx: Context) {
             runCatching { ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACTION_CLAUDE)) }
         }
@@ -168,6 +174,12 @@ class JarvisService : LifecycleService(), SensorEventListener {
         super.onCreate()
         Speaker.init(this)
         Speaker.addListener(speechListener)
+        // Kestra intermediaria: ogni risposta di Claude letta dallo schermo va al server (così Kestra sa cosa ha
+        // detto Claude e può riprenderla), e mentre Claude pensa la notifica e la finestra sopra le app lo dicono.
+        ClaudeBridge.onReply = { project, question, reply, files ->
+            JarvisApp.scope.launch { Cloud.claudeReply(project, question.orEmpty(), reply, files) }
+        }
+        ClaudeBridge.onStatus = { status -> main.post { updateNotification(status); Overlay.caption(this, status) } }
         tone = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }.getOrNull()
         (getSystemService(SENSOR_SERVICE) as SensorManager).let { sm ->
             sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let {
@@ -215,6 +227,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
                         lastConversationActivityTime = System.currentTimeMillis()
                         main.postDelayed({ listenForCommand() }, 150)
                     }
+                } else if (intent?.action == ACTION_CLAUDE_TASK) {
+                    intent.getStringExtra(EXTRA_JSON)?.let { claudeFromServer(it) }
                 } else if (intent?.action == ACTION_ANSWER) {
                     if (!busy && !yielded) { stopSession(cancel = true); onWakeWordDetected("", openApp = false) }
                 } else if (!busy && !yielded) {
@@ -1050,6 +1064,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 "open_app" -> AppLauncher.open(this@JarvisService, value)
                 "open_url" -> AppLauncher.openUrl(this@JarvisService, value)
                 "phone_task" -> PhoneAgent.start(this@JarvisService, value)
+                // A Claude si passa dopo che Kestra ha finito di dire "lo chiedo a Claude".
+                "claude" -> whenQuiet { claudeFromServer(value) }
                 "kestra_video" -> showKestraVideo()
                 "save_place" -> when (Places.saveHere(this@JarvisService, value)) {
                     "permesso" -> notifyInfoPopup("Per salvare \"$value\" apri Jarvis e concedi la posizione (Consenti sempre).", 12)
@@ -1096,6 +1112,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
      * e passa alla modalità Claude dal vivo (la lezione la guida Claude con le istruzioni del suo progetto).
      */
     private fun claudeWork(project: String) {
+        ClaudeBridge.project = project
         stopSession(cancel = false)
         inConversationMode = false
         ClaudeBridge.stop(this)
@@ -1116,8 +1133,39 @@ class JarvisService : LifecycleService(), SensorEventListener {
         }
     }
 
+    /** Esegue [then] appena la voce di Kestra ha finito di parlare (al massimo dopo 40 secondi). */
+    private fun whenQuiet(then: () -> Unit) {
+        var waited = 0L
+        val check = object : Runnable {
+            override fun run() {
+                if (Speaker.isSpeaking() && waited < 40_000L) { waited += 300L; main.postDelayed(this, 300L) } else main.postDelayed(then, 400L)
+            }
+        }
+        // La risposta di Kestra parte un attimo dopo: si aspetta che cominci prima di controllare.
+        main.postDelayed(check, 1_500L)
+    }
+
+    /**
+     * Il modello di Kestra ha deciso di passare la richiesta a Claude (azione `claude` del server):
+     * "chiedi" = domanda in una chat nuova del progetto; "lezione"/"continua" = si lavora dal vivo nella chat più
+     * recente; "leggi" = legge il progetto e lo riassume.
+     */
+    private fun claudeFromServer(json: String) {
+        val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject }.getOrNull() ?: return
+        fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
+        val project = str("project")
+        val message = str("message")
+        ClaudeBridge.project = project
+        when (str("mode")) {
+            "lezione", "continua" -> if (project.isNotBlank()) claudeWork(project) else claudeAsk(ClaudeChat.Ask(null, message.ifBlank { return }))
+            "leggi" -> claudeStudy(ClaudeChat.Study(project.ifBlank { null }, current = project.isBlank(), list = false))
+            else -> if (message.isNotBlank()) claudeAsk(ClaudeChat.Ask(project.ifBlank { null }, message))
+        }
+    }
+
     /** "Chiedi a Claude nel progetto X …": apre il progetto, scrive la domanda, legge la risposta e chiude. */
     private fun claudeAsk(ask: ClaudeChat.Ask) {
+        ClaudeBridge.project = ask.project.orEmpty()
         stopSession(cancel = false)
         inConversationMode = false
         JarvisState.status.value = JarvisState.Status.THINKING

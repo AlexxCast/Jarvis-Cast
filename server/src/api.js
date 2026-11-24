@@ -23,6 +23,7 @@ import * as spesa from './spesa.js';
 import * as calendario from './calendario.js';
 import * as pensiero from './pensiero.js';
 import * as autotest from './autotest.js';
+import * as claudePonte from './claude_ponte.js';
 import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as mood from './mood.js';
@@ -510,6 +511,11 @@ export async function handleApi(db, env, deps, request) {
       if (method === 'GET') return json({ report: autotest.report(db), scenarios: autotest.SCENARIOS.map(x => ({ id: x.id, title: x.title })) });
       const b = await body(request);
       return json(await autotest.runStep(db, env, deps, Number(b.step) || 0));
+    }
+    // Risposta di Claude letta dal telefono (ponte con l'app di Claude): Kestra la ricorda e la usa dopo.
+    if (path === '/api/claude/reply' && method === 'POST') {
+      const saved = claudePonte.saveReply(db, await body(request), ms, tz, nowIsoOf(ms, tz));
+      return saved ? json({ ok: true }) : bad('risposta vuota');
     }
     if (path === '/api/spesa' && method === 'GET') return json({ shopping: spesa.list(db), shops: spesa.shopPlaces(db) });
     if (path === '/api/spesa' && method === 'POST') {

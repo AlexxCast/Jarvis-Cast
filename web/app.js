@@ -135,6 +135,13 @@ function runDeviceActions(list) {
     else if (a.type === 'phone_task') {
       if (!native) { toast('Per usare il telefono serve l\'app Android di Kestra.'); continue; }
       if (nativeCall('runPhoneTask', a.goal) === 'spento') toast('Attiva "Kestra: usa il telefono" in Accessibilità (sezione Altro).');
+    } else if (a.type === 'claude') {
+      // Kestra passa la richiesta a Claude: lo fa il telefono con l'app di Claude, la risposta torna qui.
+      if (!native) { toast('Per parlare con Claude serve l\'app Android di Kestra.'); continue; }
+      const r = nativeCall('claudeTask', JSON.stringify(a));
+      if (r === 'spento') toast('Attiva "Kestra: usa il telefono" in Accessibilità (sezione Altro).');
+      else if (r === null) toast('Per passare le richieste a Claude aggiorna l\'app Android di Kestra.');
+      else toast('Ho passato la richiesta a Claude: ti avviso quando risponde.');
     } else if (a.type === 'start_live_call') {
       openLiveCall();
     }

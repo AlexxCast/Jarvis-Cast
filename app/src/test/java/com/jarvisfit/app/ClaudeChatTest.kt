@@ -172,4 +172,12 @@ class ClaudeChatTest {
         assertNull(ClaudeChat.workRequest("apri WhatsApp"))
         assertNull(ClaudeChat.workRequest("riprendiamo domani"))
     }
+
+    @Test fun fileNameFromLabels() {
+        assertEquals("Lezione_B2.pdf", ClaudeChat.fileName("Lezione_B2.pdf"))
+        assertEquals("piano studio.docx", ClaudeChat.fileName("Scarica \"piano studio.docx\""))
+        assertEquals("esercizi.md", ClaudeChat.fileName("esercizi.md Markdown · 2 KB"))
+        assertNull(ClaudeChat.fileName("Copia"))
+        assertNull(ClaudeChat.fileName("vai su example.com per info"))
+    }
 }
