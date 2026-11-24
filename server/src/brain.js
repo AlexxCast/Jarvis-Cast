@@ -213,7 +213,7 @@ const PROJECT_NEWCHAT_RE = /^\W*(?:(?:apri|inizia|fai|crea)\s+(?:una\s+)?)?nuova
 export const PROJECT_OPEN_RE = /^\W*(?:(?:ok|ehi|kestra|chestra)\s+)?(apri|entra\s+nel|vai\s+(?:nel|al)|riprendi|torna\s+(?:nel|al)|crea|fai|nuovo|apri\s+un\s+nuovo)\s+(?:il\s+|un\s+)?(?:nuovo\s+)?progetto\s+(?:chiamato\s+|di\s+nome\s+|sul(?:l[ao'])?\s+|di\s+|per\s+)?["“]?(.{2,60}?)["”]?\W*$/i;
 
 // In lezione, con una frase in inglese, niente azioni sulla vita del Capo: solo la lezione.
-const LESSON_BLOCKED = new Set(['claude', 'calendar_add', 'calendar_delete', 'shopping_add', 'shopping_done', 'note_add', 'add_reminder', 'phone_task', 'open_app', 'open_url', 'call', 'pc_action', 'save_place', 'live_card', 'ui_pin', 'ui_note', 'recipe']);
+const LESSON_BLOCKED = new Set(['claude', 'progetto', 'calendar_add', 'calendar_delete', 'shopping_add', 'shopping_done', 'note_add', 'add_reminder', 'phone_task', 'open_app', 'open_url', 'call', 'pc_action', 'save_place', 'live_card', 'ui_pin', 'ui_note', 'recipe']);
 const SILENT_FAILS = new Set(['project_log']);
 // "Usa questo PDF come istruzioni del progetto", "queste sono le caratteristiche del progetto".
 const SPEC_AS_INSTR_RE = /\b(?:usa(?:lo|la|li)?|prendi|imposta|metti|tieni|segui)\b[^.?!]{0,40}\b(?:come|per\s+le|nelle|sono\s+le)\s+(?:istruzioni|regole|caratteristiche|impostazioni)\b|\b(?:queste|ecco)\s+(?:sono\s+)?le\s+(?:istruzioni|caratteristiche|regole)\b/i;
@@ -313,11 +313,13 @@ export function applyActions(db, actions, ctx) {
       else if (a.type === 'shopping_done') { const items = riflessi.itemsOf(a); if (!items.length) { out.failed.push(a.type); continue; } spesa.remove(db, items); }
       else if (a.type === 'calendar_add') { if (!calendario.add(db, { title: a.title, date: a.date, time: a.time, place: a.place, source: 'modello' }, ctx.ms, ctx.tz)) { out.failed.push(a.type); continue; } }
       else if (a.type === 'calendar_delete') { if (!calendario.remove(db, a.id)) { out.failed.push(a.type); continue; } }
-      else if (a.type === 'claude') {
-        // Kestra passa la richiesta a Claude: lo fa il telefono con l'app di Claude (device/ClaudeBridge.kt).
-        const d = claudePonte.deviceAction(a);
-        if (!d) { out.failed.push(a.type); continue; }
-        out.device.push(d);
+      else if (a.type === 'progetto' || a.type === 'claude') {
+        // I progetti vivono in Kestra e funzionano sempre; l'app di Claude solo se il Capo la nomina (claude_ponte.js).
+        const r = claudePonte.projectAction(db, a, { userText: ctx.userText || '', activeProject: ctx.project, nowIso: ctx.nowIso, ms: ctx.ms });
+        if (!r) { out.failed.push(a.type); continue; }
+        if (r.job) out.jobs.push(r.job);
+        if (r.device) out.device.push(r.device);
+        if (r.enter) out.entered = r.project;
       }
       else if (a.type === 'note_add') { if (!memory.remember(db, { module: 'note', text: a.text, description: 'note prese al volo dal Capo' }, ctx.nowIso)) { out.failed.push(a.type); continue; } }
       else if (a.type === 'done_reminder') agenda.doneReminder(db, a.id);
@@ -523,6 +525,13 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     } else if (docs.length && !proj.project.instructions) {
       projectFileNote += ' Il progetto non ha ancora istruzioni: se questo file descrive come deve funzionare il progetto, chiedi al Capo se usarlo come istruzioni.';
     }
+  }
+
+  // "Informati sul progetto X su Claude": quello che il telefono ha letto diventa un file del progetto di Kestra,
+  // così il progetto funziona anche senza l'app di Claude.
+  if (!proj && !fileList.length) {
+    const imported = claudePonte.importSeen(db, userText, nowIso, ms);
+    if (imported) projectFileNote = `Quanto letto su Claude è ora salvato nel progetto di Kestra "${imported.name}" (file "Visto su Claude.txt"): dillo al Capo in mezza frase; da ora il progetto funziona anche senza l'app di Claude.`;
   }
 
   // "Fallo" / "preparamelo" dopo un compito proposto dal pensiero di fondo: parte il compito vero, con i modelli forti.
@@ -732,7 +741,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.CLAUDE_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
+    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -838,7 +847,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       const explicitMem = agents.MemoryAgent.extractExplicit(userText);
       if (explicitMem) parsed.actions.push({ type: 'remember', module: explicitMem.module, text: explicitMem.text });
     }
-    let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, project: proj?.project || null, rxEvents: rx?.events || [] });
+    let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, project: proj?.project || null, rxEvents: rx?.events || [] });
     // Quello che i riflessi hanno già fatto conta come fatto (controllo di onestà).
     if (rx?.applied.length) done.applied.push(...rx.applied);
     done.applied.push(...projectFileActions);
@@ -862,7 +871,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
           });
           const fixed = parseReply(again.text);
           if (fixed.parsed && !LATER_RE.test(fixed.reply)) {
-            const redo = applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, project: proj?.project || null });
+            const redo = applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, project: proj?.project || null });
             parsed = { ...fixed, topics: fixed.topics?.length ? fixed.topics : parsed.topics };
             done = redo;
           }
@@ -898,7 +907,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         });
         fixed = parseReply(again.text);
       } catch { /* resta la risposta onesta qui sotto */ }
-      const redo = fixed?.parsed ? applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, project: proj?.project || null }) : null;
+      const redo = fixed?.parsed ? applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, project: proj?.project || null }) : null;
       if (redo && (!nothing(redo) || !CLAIM_WORDS.test(fixed.reply))) {
         parsed = { ...fixed, topics: fixed.topics?.length ? fixed.topics : parsed.topics };
         done = redo;
@@ -1124,7 +1133,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       const autoProj = jarvisCore.detectComplexProject(userText);
       if (autoProj) { done.jobs.push(autoProj); done.applied.push('start_job'); }
     }
-    for (const j of done.jobs) deps.startJob?.(proj ? { ...j, project: proj.project.id } : j);
+    for (const j of done.jobs) deps.startJob?.(proj && !j.project ? { ...j, project: proj.project.id } : j);
     for (const c of done.code) {
       try {
         if (!coder.enabled(env)) { done.applied.push('code_disabled'); continue; }
