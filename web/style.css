@@ -634,3 +634,24 @@ body[data-k="listening"] .composer textarea { animation: kx-field 1.6s ease-in-o
   :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before, :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::after,
   #app.kx-enter main > *, nav.tabs button[aria-current="page"]::before, .composer textarea { animation: none !important; }
 }
+
+/* Finestre HUD ingrandibili e ridimensionabili (Alessio, 24/11/2026: "se voglio ingrandire una di queste finestre devo
+   poterlo fare, anche sul telefono"; "il video lo devo poter vedere a tutto schermo"). */
+.hud-win.maximized { position: fixed !important; inset: calc(env(safe-area-inset-top, 0px) + 8px) 8px calc(env(safe-area-inset-bottom, 0px) + 8px) 8px;
+  width: auto !important; height: auto !important; z-index: 55 !important; animation: none; }
+.hud-win.maximized .hud-win-body, .hud-win.sized .hud-win-body { max-height: none; flex: 1 1 auto; min-height: 0; }
+.hud-win.maximized .hud-win-body > div:first-child, .hud-win.sized .hud-win-body > div:first-child { flex: 1 1 auto; min-height: 0; }
+.hud-win.maximized .hud-video-wrap, .hud-win.sized .hud-video-wrap { aspect-ratio: auto; flex: 1 1 auto; min-height: 160px; }
+.hud-win.maximized .hud-video-results { max-height: 30vh; overflow-y: auto; }
+/* schermo intero col video: resta solo il video (e la barra per uscire) */
+.hud-win.video-only { inset: 0 !important; border: 0; background: #000; }
+.hud-win.video-only .hud-win-body { padding: 0; }
+.hud-win.video-only .hud-win-body > div:first-child > :not(.hud-video-wrap) { display: none; }
+.hud-win.video-only .hud-video-wrap { border: 0; border-radius: 0; height: 100%; }
+.hud-win.video-only .hud-video-wrap.vertical { width: auto; aspect-ratio: 9 / 16; margin: 0 auto; }
+.hud-resize { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; touch-action: none; z-index: 2;
+  background: linear-gradient(135deg, transparent 50%, rgba(57,255,20,.55) 50%, rgba(57,255,20,.55) 58%, transparent 58%, transparent 70%, rgba(57,255,20,.55) 70%, rgba(57,255,20,.55) 78%, transparent 78%); }
+.hud-win { position: relative; }
+.hud-win.floating, .hud-win.sized { overflow: hidden; }
+/* la colonna che contiene la finestra ingrandita passa sopra barra e pulsanti (resta sotto il video, z 60) */
+.hud-wing:has(.hud-win.maximized) { z-index: 50; }

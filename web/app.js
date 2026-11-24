@@ -29,7 +29,7 @@ const store = {
   memory: null, models: null, inbox: [], openJob: null, error: '', chatOpen: false,
   voice: (nativeJson('getConfig') || {}).status || 'OFF', speakingUntil: 0,
   webSpeak: (() => { try { return localStorage.getItem('kestra_web_speak') !== '0'; } catch { return true; } })(),
-  hudPos: {}, hudMin: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true, video: false, analysis: false, topo: false },
+  hudPos: {}, hudMin: {}, hudMax: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true, video: false, analysis: false, topo: false },
   videos: [], videoSeq: 0, localAnalysis: null, localVisual: null, hudSwept: false, hudZ: 20,
 };
 
@@ -861,11 +861,14 @@ function codeBanner() {
 }
 
 /** Crea una finestra olografica HUD trascinabile, riducibile a pillola e chiudibile liberamente. */
-function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', body, subtitle, onClose }) {
+function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', body, subtitle, onClose, video = false }) {
   // Una finestra spostata vive sopra tutta la pagina (position: fixed, coordinate dello schermo): si può portare
   // ovunque, anche fuori dalla colonna e sopra la sfera, ma la sua barra resta sempre dentro lo schermo.
   const pos = store.hudPos[id] || {};
   const isMin = !!store.hudMin[id];
+  // Ingrandita (Alessio, 24/11/2026: "se voglio ingrandire una di queste finestre devo poterlo fare, anche sul
+  // telefono"): occupa tutto lo schermo dell'app. 'video' = schermo intero solo col video.
+  const max = isMin ? null : store.hudMax[id] || null;
   const hasMoved = !!pos.fixed;
   const place = (x, y, w) => {
     const vw = window.innerWidth, vh = window.innerHeight;
@@ -874,9 +877,10 @@ function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', bo
   if (hasMoved) [pos.x, pos.y] = place(pos.x, pos.y, pos.w || 300);
 
   const win = h('section', {
-    class: `hud-win hud-${wing}` + (isMin ? ' minimized' : '') + (hasMoved ? ' floating' : ''),
+    class: `hud-win hud-${wing}` + (isMin ? ' minimized' : '') + (hasMoved && !max ? ' floating' : '')
+      + (max ? ' maximized' + (max === 'video' ? ' video-only' : '') : '') + (!isMin && !max && pos.h ? ' sized' : ''),
     'data-hud-id': id,
-    style: hasMoved ? `position:fixed;left:${pos.x}px;top:${pos.y}px;${isMin ? '' : `width:${pos.w}px;`}z-index:${pos.z || 20}` : '',
+    style: max ? '' : hasMoved ? `position:fixed;left:${pos.x}px;top:${pos.y}px;${isMin ? '' : `width:${pos.w}px;${pos.h ? `height:${pos.h}px;` : ''}`}z-index:${pos.z || 20}` : '',
     onpointerdown: () => {
       store.hudZ = (store.hudZ || 20) + 1;
       if (store.hudPos[id]) store.hudPos[id].z = store.hudZ;
@@ -893,19 +897,19 @@ function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', bo
       render();
     },
     onpointerdown: (e) => {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button') || max) return;
       e.preventDefault();
       bar.setPointerCapture?.(e.pointerId);
       const startX = e.clientX, startY = e.clientY;
       const r = win.getBoundingClientRect();
       const z = store.hudPos[id]?.z || (store.hudZ = (store.hudZ || 20) + 1);
-      const base = { x: r.left, y: r.top, w: store.hudPos[id]?.w || Math.round(r.width) };
+      const base = { x: r.left, y: r.top, w: store.hudPos[id]?.w || Math.round(r.width), h: store.hudPos[id]?.h };
       win.classList.add('dragging', 'floating');
       Object.assign(win.style, { position: 'fixed', left: base.x + 'px', top: base.y + 'px', zIndex: String(z), transform: 'none' });
       if (!isMin) win.style.width = base.w + 'px';
       const onMove = (ev) => {
         const [nx, ny] = place(base.x + (ev.clientX - startX), base.y + (ev.clientY - startY), base.w);
-        store.hudPos[id] = { fixed: true, x: nx, y: ny, w: base.w, z };
+        store.hudPos[id] = { fixed: true, x: nx, y: ny, w: base.w, h: base.h, z };
         win.style.left = nx + 'px'; win.style.top = ny + 'px';
       };
       const onUp = (ev) => {
@@ -923,7 +927,15 @@ function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', bo
   h('span', { class: 'hud-dot' }),
   h('span', { class: 'hud-win-title grow clip' }, title),
   badge ? h('span', { class: `tag ${badgeKind}` }, badge) : null,
-  hasMoved ? h('button', {
+  video && !isMin ? h('button', {
+    type: 'button', class: 'hud-ctl', title: max === 'video' ? 'Esci da schermo intero' : 'Video a schermo intero',
+    onclick: (e) => { e.stopPropagation(); toggleMax(id, max === 'video' ? null : 'video'); },
+  }, max === 'video' ? '🗗' : '⛶') : null,
+  !isMin ? h('button', {
+    type: 'button', class: 'hud-ctl', title: max ? 'Rimpicciolisci' : 'Ingrandisci finestra',
+    onclick: (e) => { e.stopPropagation(); toggleMax(id, max ? null : 'win'); },
+  }, max ? '❐' : '⤢') : null,
+  hasMoved && !max ? h('button', {
     type: 'button', class: 'hud-ctl', title: 'Riporta in posizione',
     onclick: (e) => { e.stopPropagation(); delete store.hudPos[id]; render(); },
   }, '⌖') : null,
@@ -941,8 +953,49 @@ function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', bo
   win.append(bar);
   if (!isMin) {
     win.append(h('div', { class: 'hud-win-body' }, body, subtitle ? h('div', { class: 'muted small clip', style: 'margin-top:4px' }, subtitle) : null));
+    if (!max) win.append(resizeHandle(win, id));
   }
   return win;
+}
+
+/** Ingrandisce una finestra HUD a tutto lo schermo dell'app (e, per il video, anche a schermo intero vero se si può). */
+function toggleMax(id, mode) {
+  if (mode) store.hudMax[id] = mode; else delete store.hudMax[id];
+  try {
+    if (mode === 'video' && !native && document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else if (!mode && document.fullscreenElement) document.exitFullscreen?.();
+  } catch { /* lo schermo intero vero è un di più: la finestra resta comunque ingrandita */ }
+  render();
+}
+
+/** Angolo in basso a destra: trascinandolo (mouse o dito) la finestra si allarga o si stringe. */
+function resizeHandle(win, id) {
+  const grip = h('div', { class: 'hud-resize', title: 'Trascina per ridimensionare', 'aria-hidden': 'true' });
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    grip.setPointerCapture?.(e.pointerId);
+    const r = win.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+    const z = store.hudPos[id]?.z || (store.hudZ = (store.hudZ || 20) + 1);
+    win.classList.add('dragging', 'floating', 'sized');
+    Object.assign(win.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', zIndex: String(z) });
+    const onMove = (ev) => {
+      const w = Math.round(Math.max(220, Math.min(innerWidth - r.left - 4, r.width + ev.clientX - sx)));
+      const hh = Math.round(Math.max(140, Math.min(innerHeight - r.top - 4, r.height + ev.clientY - sy)));
+      win.style.width = w + 'px'; win.style.height = hh + 'px';
+      store.hudPos[id] = { fixed: true, x: Math.round(r.left), y: Math.round(r.top), w, h: hh, z };
+    };
+    const onUp = (ev) => {
+      grip.releasePointerCapture?.(ev.pointerId);
+      win.classList.remove('dragging');
+      grip.removeEventListener('pointermove', onMove);
+      grip.removeEventListener('pointerup', onUp);
+      grip.removeEventListener('pointercancel', onUp);
+    };
+    grip.addEventListener('pointermove', onMove);
+    grip.addEventListener('pointerup', onUp);
+    grip.addEventListener('pointercancel', onUp);
+  });
+  return grip;
 }
 
 /** Costruisce il corpo di una singola scheda viva dentro una finestra HUD. */
@@ -1100,6 +1153,7 @@ function renderHudVideoWindow(w, i) {
     title: store.videos.length > 1 ? `🎬 Player Video ${i + 1}` : '🎬 Player Video Kestra',
     badge: v?.videoId ? 'In Riproduzione' : 'Video',
     wing: 'left',
+    video: !!embedSrc,
     body,
     onClose: () => {
       store.videos = store.videos.filter(x => x !== w);
@@ -1162,7 +1216,10 @@ function placeVideoFrames(checkCover) {
     const r = ph?.isConnected ? ph.getBoundingClientRect() : null;
     if (!r || !r.width || !r.height || win?.classList.contains('minimized')) { st.display = 'none'; continue; }
     let top = 0, left = 0, bottom = innerHeight, right = innerWidth;
-    for (const el of f.clips || []) {
+    // Una finestra spostata o ingrandita sta sopra tutto (position: fixed): la colonna da cui viene non la taglia più.
+    // Prima il video spariva quando si spostava la finestra fuori dalla colonna (Alessio, 24/11/2026).
+    const free = win && /\b(floating|maximized)\b/.test(win.className);
+    for (const el of free ? [] : f.clips || []) {
       const c = el.getBoundingClientRect();
       top = Math.max(top, c.top); left = Math.max(left, c.left); bottom = Math.min(bottom, c.bottom); right = Math.min(right, c.right);
     }
