@@ -145,7 +145,9 @@ export function rank(db, env, { tier, needsVision = false, promptTokens = 0, pre
     + (avoidSet.has(c.key) ? 100 : 0)
     + (best ? (10 - (c.model.q || 5)) * 2 + (isLiteModel(c.model) ? 6 : 0) + c.model.prio / 100 : 0)
     + (best ? 0 : scoreLive(c));
-  const scoreLive = (c) => (c.key === preferKey && !isLiteModel(c.model) ? -2.5 : 0)
+  // Bonus moderato (-0.4 = 4 punti di prio): mantiene coerenza tra modelli vicini, ma NON intrappola la chat
+  // per sempre su un modello di ripiego (es. gpt-oss-120b prio 21) quando torna sano Gemini (prio 10) o Qwen (prio 15).
+  const scoreLive = (c) => (c.key === preferKey && !isLiteModel(c.model) ? -0.4 : 0)
     + (tier === 'smart' && isHeavyModel(c.model) ? -1.2 : 0)
     + ((needsActions || tier === 'smart') && isLiteModel(c.model) ? 4 : 0)
     + c.model.prio / 10;
@@ -200,8 +202,9 @@ async function callProvider(fetchFn, env, m, messages, maxTokens, tier = 'smart'
   try {
     const anth = p.kind === 'anthropic';
     const reasoning = !anth && !plain && thinks(m);
+    const temp = maxTokens <= 20 ? 0.2 : 0.65;
     const payload = anth ? toAnthropic(m.model, messages, maxTokens)
-      : { model: m.model, messages, max_tokens: maxTokens + (thinks(m) ? 1500 : 0), temperature: 0.4, ...(reasoning ? { reasoning_effort: 'low' } : {}) };
+      : { model: m.model, messages, max_tokens: maxTokens + (thinks(m) ? 1500 : 0), temperature: temp, ...(reasoning ? { reasoning_effort: 'low' } : {}) };
     const res = await fetchFn(p.url, {
       method: 'POST',
       signal: controller.signal,
