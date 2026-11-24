@@ -40,6 +40,8 @@ LOCAL_CFG = DIR / "config.local.json"
 HUD_STATE = DIR / "hud_state.json"
 LOG = DIR / "kestra_os.log"
 PORT = 47840
+APP_PORT = 47841  # la web app VERA di Kestra dentro il desktop (stesso grafo, stesse funzioni)
+APP_TOKEN = "kestra-os"  # segnaposto nella pagina: il token vero lo aggiunge solo il server locale
 TITLE = "Kestra OS"
 
 sys.path.insert(0, str(DIR))
@@ -54,6 +56,7 @@ DEFAULTS = {
     "os_taskbar": True,        # False = modalità totale: niente barra delle applicazioni di Windows
     "os_blocca_assente": False,  # blocca il PC se il Capo va via e davanti c'è un altro volto
     "os_camera": 0,
+    "os_ascolto": True,        # Kestra ascolta sempre dal microfono del PC (accende l'ascolto di Kestra Desktop)
 }
 
 
@@ -114,8 +117,10 @@ def pc_id() -> str:
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *a):
         # la pagina e i suoi file (non le chiamate /api, troppe): serve a capire se WebView2 la sta caricando
-        if not str(getattr(self, "path", "")).startswith("/api/"):
-            log(f"pagina: {self.command} {self.path} -> {a[1] if len(a) > 1 else ''}")
+        code = str(a[1]) if len(a) > 1 else ""
+        path = str(getattr(self, "path", ""))
+        if code[:1] in ("4", "5") or path in ("/", "/index.html", "/os/os.html"):
+            log(f"pagina {self.server.server_port}: {self.command} {path} -> {code}")
 
     def _send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8") -> None:
         self.send_response(code)
@@ -178,6 +183,53 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/"):
             return self._proxy("POST")
         self._send(404, b"non trovato")
+
+
+class AppHandler(Handler):
+    """La web app di Kestra, intera, servita in locale e messa al centro del desktop.
+
+    Perché (Alessio, 24/11/2026: "Kestra deve essere integrata al 100%, il grafo deve essere quello di Kestra, le
+    stesse funzioni tutte quante"): invece di rifare pezzi dell'app, il desktop mostra l'app vera. I file arrivano
+    dal server (sempre l'ultima versione pubblicata; se il server non risponde, dalla cartella web/ del PC) e le
+    chiamate /api passano di qui, dove si aggiunge il token vero. Nella pagina c'è solo un segnaposto."""
+
+    _cache = {}
+
+    def _static(self, path: str):
+        now = time.time()
+        hit = self._cache.get(path)
+        if hit and now - hit[0] < 600:
+            return hit[1], hit[2]
+        base = server_base(load_cfg())
+        if base:
+            try:
+                with urllib.request.urlopen(base + path, timeout=10, context=ssl_ctx()) as r:
+                    body, ctype = r.read(), r.headers.get("Content-Type", "application/octet-stream")
+                    self._cache[path] = (now, body, ctype)
+                    return body, ctype
+            except Exception:
+                pass
+        p = (WEB_DIR / path.lstrip("/")).resolve()
+        if WEB_DIR.exists() and WEB_DIR.resolve() in p.parents and p.is_file():
+            ctype = "text/javascript; charset=utf-8" if p.suffix == ".js" else (mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+            return p.read_bytes(), ctype
+        return None, None
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path.startswith("/api/"):
+            return self._proxy("GET")
+        if path in ("/", "/index.html"):
+            path = "/index.html"
+        body, ctype = self._static(path)
+        if body is None:
+            return self._send(404, b"non trovato")
+        if path == "/index.html":
+            # l'app parte già "collegata": il segnaposto basta, il token vero lo mette _proxy
+            inject = (b"<script>try{if(!localStorage.getItem('jarvis_token'))localStorage.setItem('jarvis_token','"
+                      + APP_TOKEN.encode() + b"')}catch(e){}</script>")
+            body = body.replace(b"<head>", b"<head>" + inject, 1)
+        self._send(200, body, ctype)
 
 
 # ── tasti finti (per "mano aperta = Kestra ascolta": preme il tasto della sessione di lavoro) ──
@@ -427,6 +479,47 @@ class Shell:
         self._vision = kestra_visione.Vision(self._on_hands, self._on_face, log=log, camera=int(self._cfg.get("os_camera") or 0))
         self._vision.start()
 
+    # ── ascolto: Kestra sente tutto dal PC ──
+    def _ensure_listening(self):
+        """Accende l'ascolto del microfono di Kestra Desktop e il suo demone (chi ascolta davvero è kestra_ascolto).
+
+        Così da Kestra OS si parla con la stessa Kestra di sempre: "Kestra…" al microfono del PC, stesse funzioni,
+        stessi ricordi. Se mancano i pacchetti dell'ascolto lo dice nella pagina."""
+        if not self._cfg.get("os_ascolto", True):
+            return
+        try:
+            import kestra_ascolto
+            miss = kestra_ascolto.missing_dependencies()
+        except Exception as e:
+            miss = str(e)
+        if miss:
+            log(f"Ascolto non acceso: mancano {miss}.")
+            time.sleep(4)
+            self._js("KOS.toast", f"Per l'ascolto manca {miss}: riavvia Installa_Kestra_OS.bat")
+            return
+        try:
+            data = json.loads(LOCAL_CFG.read_text(encoding="utf-8")) if LOCAL_CFG.exists() else {}
+            if not data.get("listen"):
+                data["listen"] = True  # letto dal demone di Kestra Desktop a ogni giro
+                LOCAL_CFG.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+                log("Ascolto dal microfono acceso (config listen).")
+        except Exception as e:
+            log(f"Config ascolto non salvata: {e}")
+        try:
+            with socket.create_connection(("127.0.0.1", 47621), timeout=0.4):
+                return  # demone di Kestra Desktop già acceso
+        except OSError:
+            pass
+        import subprocess
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        exe = str(pyw) if pyw.exists() else sys.executable
+        try:
+            subprocess.Popen([exe, str(DIR / "jarvis_desktop.py"), "--bg"], cwd=str(DIR),
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            log("Demone di Kestra Desktop avviato (ascolto, HUD, comandi).")
+        except Exception as e:
+            log(f"Demone non avviato: {e}")
+
     # ── volto ──
     def _on_face(self, info):
         was = self._face.get("owner")
@@ -470,25 +563,23 @@ class Shell:
                     self._last_push = time.time()
                     self._js("KOS.hand", {"x": e["x"], "y": e["y"], "pinch": e["pinch"], "shape": e["shape"],
                                           "grab": bool(self._grab or self._zoom)})
-            elif t == "pinch_start":
+            elif t in ("pinch_start", "double_pinch"):
+                # Pizzico = la mano fa da mouse: pizzica e lascia = clic (anche dentro l'app di Kestra), due
+                # pizzichi = doppio clic (sulla barra del titolo: tutto schermo). Pizzica e muovi = sposta la finestra.
                 h = fin.window_at(px, py, self._mine())
-                if h:
-                    self._grab = {"hwnd": h, "rect": fin.rect(h), "p0": (px, py)}
-                else:
-                    self._js("KOS.pinch", {"phase": "start", "x": e["x"], "y": e["y"]})
-            elif t == "pinch_move":
-                if self._grab:
-                    x, y, w, h = self._grab["rect"]
-                    fin.move(self._grab["hwnd"], x + px - self._grab["p0"][0], y + py - self._grab["p0"][1], w, h)
-                else:
-                    self._js("KOS.pinch", {"phase": "move", "x": e["x"], "y": e["y"]})
+                self._grab = {"hwnd": h, "rect": fin.rect(h) if h else None, "p0": (px, py), "last": (px, py), "moved": False}
+            elif t == "pinch_move" and self._grab:
+                g = self._grab
+                g["last"] = (px, py)
+                if not g["moved"] and abs(px - g["p0"][0]) + abs(py - g["p0"][1]) > 30:
+                    g["moved"] = True
+                if g["moved"] and g["hwnd"]:
+                    x, y, w, h = g["rect"]
+                    fin.move(g["hwnd"], x + px - g["p0"][0], y + py - g["p0"][1], w, h)
             elif t == "pinch_end":
-                if not self._grab:
-                    self._js("KOS.pinch", {"phase": "end"})
-                self._grab = None
-            elif t == "double_pinch":
-                self._grab = None
-                fin.toggle_max(fin.window_at(px, py, self._mine()))
+                g, self._grab = self._grab, None
+                if g and not g["moved"]:
+                    fin.click(*g["p0"])
             elif t == "zoom_start":
                 self._grab = None
                 h = fin.window_at(px, py, self._mine())
@@ -500,8 +591,7 @@ class Shell:
                     cx, cy = x + w / 2, y + h / 2
                     nw, nh = min(sw, w * s), min(sh, h * s)
                     fin.move(self._zoom["hwnd"], cx - nw / 2, cy - nh / 2, nw, nh)
-                else:
-                    self._js("KOS.zoom", s)  # sul desktop di Kestra: zoom della sfera
+
             elif t == "zoom_end":
                 self._zoom = None
             elif t == "fist":
@@ -539,6 +629,7 @@ class Shell:
             import ctypes
             self._hwnd = ctypes.windll.user32.FindWindowW(None, TITLE) if os.name == "nt" else 0
         fin.as_desktop_window(self._hwnd)
+        threading.Thread(target=self._ensure_listening, daemon=True).start()
         fin.desktop_icons(False)
         fin.taskbar(bool(self._cfg.get("os_taskbar", True)))
         self._layout()
@@ -567,6 +658,8 @@ def main() -> None:
     lock.close()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    app_server = ThreadingHTTPServer(("127.0.0.1", APP_PORT), AppHandler)
+    threading.Thread(target=app_server.serve_forever, daemon=True).start()
     if "--server" in sys.argv:  # solo la pagina, per provarla nel browser
         print(f"http://127.0.0.1:{PORT}/")
         server.serve_forever()

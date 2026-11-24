@@ -17,7 +17,7 @@ set "PYW=%PY:python.exe=pythonw.exe%"
 if "%PY%"=="py" set "PYW=pyw"
 
 echo Installo i componenti (una volta sola, qualche minuto)...
-"%PY%" -m pip install --upgrade pywebview psutil pillow keyboard certifi numpy opencv-python mediapipe
+"%PY%" -m pip install --upgrade pywebview psutil pillow keyboard certifi numpy opencv-python mediapipe faster-whisper sounddevice edge-tts
 if %errorlevel% neq 0 (
     echo.
     echo Installazione non riuscita. Controlla la connessione e riprova.

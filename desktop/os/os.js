@@ -13,7 +13,7 @@ async function api(name, ...args) {
   demo = demo || await fetch('/os/demo.json').then(r => r.json()).catch(() => ({}));
   const d = {
     info: () => demo.info, apps: () => demo.folders, windows: () => demo.windows, stats: () => demo.stats, state: () => 'WAITING',
-    ask: (t) => ({ reply: `(anteprima) Kestra risponderebbe a: "${t}"` }), set_cfg: (c) => { Object.assign(demo.info.cfg, c); return demo.info; },
+    set_cfg: (c) => { Object.assign(demo.info.cfg, c); return demo.info; },
     move_app: (key, folder) => { moveDemo(key, folder); return demo.folders; },
   }[name];
   return d ? d(...args) : null;
@@ -102,56 +102,31 @@ function renderResults() {
   const r = store.results;
   $('results').hidden = !r.length;
   $('results').innerHTML = r.map((a, i) => `<button type="button" class="${i === store.sel ? 'sel' : ''}" data-i="${i}">${icon(a)}<span>${esc(a.name)}</span><small>${esc(a.folder)}</small></button>`).join('')
-    + (r.length ? `<button type="button" data-ask="1">◆ <span>Chiedi a Kestra: "${esc($('ask').value)}"</span></button>` : '');
-  for (const b of $('results').querySelectorAll('button')) b.onclick = () => b.dataset.ask ? askKestra() : launch(r[Number(b.dataset.i)]);
+    ;
+  for (const b of $('results').querySelectorAll('button')) b.onclick = () => launch(r[Number(b.dataset.i)]);
 }
 $('ask').oninput = () => { store.results = search($('ask').value); store.sel = 0; renderResults(); };
 $('ask').onkeydown = (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('askbar').requestSubmit(); return; }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const a = store.results[store.sel];
+    if (a) launch(a);
+    $('ask').value = ''; store.results = []; renderResults();
+    return;
+  }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     store.sel = Math.max(0, Math.min(store.results.length - 1, store.sel + (e.key === 'ArrowDown' ? 1 : -1)));
     renderResults();
   }
 };
-$('askbar').onsubmit = (e) => {
-  e.preventDefault();
-  const a = store.results[store.sel];
-  if (a && a.name.toLowerCase().startsWith($('ask').value.trim().toLowerCase())) launch(a); else askKestra();
-  store.results = []; renderResults();
-};
-async function askKestra() {
-  const t = $('ask').value.trim();
-  if (!t) return;
-  $('ask').value = ''; store.results = []; renderResults();
-  setState('thinking');
-  $('reply').hidden = false;
-  $('reply').innerHTML = `<span class="you">${esc(t)}</span>…`; $('reply').classList.add('pending');
-  const r = await api('ask', t);
-  $('reply').classList.remove('pending');
-  $('reply').innerHTML = `<span class="you">${esc(t)}</span>${esc(r?.reply || 'Nessuna risposta.')}`;
-  setState('idle');
+// ── la web app vera di Kestra al centro ──
+function initApp() {
+  // anteprima nel browser: l'app di prova su ?app=…; sul PC il server locale di Kestra OS (porta 47841)
+  const src = new URLSearchParams(location.search).get('app') || `http://${location.hostname}:47841/`;
+  $('kapp').src = src;
 }
-
-// ── sfera di Kestra (la stessa della web app) ──
-let orb = null;
-async function initOrb() {
-  try {
-    const { createOrb } = await import('/web/orb.js');
-    orb = createOrb();
-    $('orb').append(orb.el);
-    orb.sync();
-    window.addEventListener('resize', () => orb.sync());
-    const g = await fetch('/api/graph').then(r => r.ok ? r.json() : null).catch(() => null);
-    const branches = g?.data?.branches || demo?.graph || (await api('info'), demo?.graph);
-    if (branches) orb.setGraph(branches);
-    orb.onPick?.((id) => orb.focus(orb.focused === id ? null : id));
-  } catch (e) { console.warn('sfera', e); }
-}
-function setState(s) {
-  document.body.dataset.k = s;
-  orb?.setState(s);
-}
+function setState(s) { document.body.dataset.k = s; }
 const VOICE = { LISTENING: 'listening', THINKING: 'thinking', SPEAKING: 'speaking', WAITING: 'idle', OFF: 'off' };
 
 // ── orologio, sistema, finestre ──
@@ -183,7 +158,7 @@ function renderFace() {
 }
 
 // ── mani: puntatore, pizzico come clic, zoom della sfera ──
-let hover = null, pinchAt = null;
+let hover = null;
 function under(x, y) {
   const hand = $('hand'); hand.style.display = 'none';
   const el = document.elementFromPoint(x, y); hand.style.display = '';
@@ -198,18 +173,8 @@ const KOS = {
     if (el !== hover) { hover?.classList.remove('hover'); el?.classList.add('hover'); hover = el; }
     clearTimeout(KOS._hide); KOS._hide = setTimeout(() => { h.hidden = true; hover?.classList.remove('hover'); hover = null; }, 700);
   },
-  pinch({ phase, x, y }) {
-    if (phase === 'start') pinchAt = { x, y, moved: false, el: under(x * innerWidth, y * innerHeight) };
-    else if (phase === 'move' && pinchAt) {
-      if (Math.hypot(x - pinchAt.x, y - pinchAt.y) > 0.03) pinchAt.moved = true;
-      if (pinchAt.moved) $('folders').scrollTop -= (y - (pinchAt.ly ?? y)) * innerHeight * 1.5;
-      pinchAt.ly = y;
-    } else if (phase === 'end' && pinchAt) {
-      if (!pinchAt.moved && pinchAt.el) pinchAt.el.click();  // pizzico e lascia = clic
-      pinchAt = null;
-    }
-  },
-  zoom(s) { $('orbwrap').style.transform = `scale(${Math.max(0.6, Math.min(1.5, s))})`; clearTimeout(KOS._z); KOS._z = setTimeout(() => { $('orbwrap').style.transform = ''; }, 2500); },
+  pinch() {},  // il pizzico ora è un clic vero del mouse (kestra_os.py), vale anche dentro l'app
+  zoom() {},
   face(info) { store.face = info || {}; renderFace(); },
   windows(list) { store.wins = list || []; renderWins(); },
   state(s) { setState(VOICE[s] || 'idle'); },
@@ -249,7 +214,7 @@ async function boot() {
   store.cfg = info.cfg || {}; store.face = info.face || {}; store.vision = info.vision;
   $('pc').textContent = info.pc ? `· ${info.pc}` : '';
   renderFace();
-  initOrb();
+  initApp();
   store.folders = await api('apps') || []; renderFolders();
   store.wins = await api('windows') || []; renderWins();
   stats(); setInterval(stats, 3000);
