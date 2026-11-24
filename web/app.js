@@ -141,7 +141,7 @@ function runDeviceActions(list) {
       const r = nativeCall('claudeTask', JSON.stringify(a));
       if (r === 'spento') toast('Attiva "Kestra: usa il telefono" in Accessibilità (sezione Altro).');
       else if (r === null) toast('Per passare le richieste a Claude aggiorna l\'app Android di Kestra.');
-      else toast('Ho passato la richiesta a Claude: ti avviso quando risponde.');
+      else toast('Ho chiesto anche a Claude: se non risponde entro 10 minuti lo faccio io nel progetto.');
     } else if (a.type === 'start_live_call') {
       openLiveCall();
     }
@@ -2160,31 +2160,26 @@ async function enterProject(id, body = {}) {
 }
 
 /**
- * Scheda "Claude": i progetti sono quelli dell'app di Claude (Inglese B2, Monomitos, ...). Kestra fa da voce:
- * legge le risposte e scrive ciò che detti (modalità Claude, nell'APK dalla 2.48). I vecchi progetti di Kestra
- * restano salvati e si aprono dal pulsante in fondo.
+ * Scheda "Progetti": i progetti vivono in Kestra e funzionano sempre (telefono bloccato, PC, un domani il robot).
+ * L'app di Claude sul telefono è un aiuto in più: la modalità Claude e "Apri Claude" restano in fondo.
  */
 function viewProgetti() {
   if (store.projectOpen) return viewProgetto(store.projectOpen);
-  if (store.kestraProjects) return [h('button', { class: 'btn ghost', onclick: () => { store.kestraProjects = false; render(); } }, '‹ Claude'), ...viewProgettiKestra()];
-  const name = h('input', { placeholder: 'Progetto da aprire (facoltativo, es. Monomitos)', 'aria-label': 'Progetto di Claude' });
+  return [...viewProgettiKestra(), viewClaudeExtra()];
+}
+
+function viewClaudeExtra() {
+  const name = h('input', { placeholder: 'Progetto su Claude (facoltativo, es. Monomitos)', 'aria-label': 'Progetto di Claude' });
   const can = native && typeof native.claudeMode === 'function';
-  return [
-    h('div', { class: 'card' }, h('h2', {}, 'Progetti su Claude'),
-      h('p', { class: 'muted small' }, 'I progetti sono quelli che hai già nell\'app di Claude. Con la modalità Claude, Kestra ti legge ogni risposta nuova (in italiano o in inglese) e scrive e invia quello che detti.'),
-      name,
-      h('div', { class: 'row wrap' },
-        h('button', { class: 'btn primary', onclick: () => {
-          if (can) { native.claudeMode(name.value || ''); toast('Modalità Claude attiva.'); }
-          else toast('Serve l\'app Kestra 2.48 o più recente.');
-        } }, 'Modalità Claude'),
-        h('button', { class: 'btn', onclick: () => { if (!native?.openApp?.('Claude')) toast('Non trovo l\'app di Claude.'); } }, 'Apri Claude'))),
-    h('div', { class: 'card' }, h('h2', {}, 'A voce'),
-      h('p', { class: 'small' }, '"Kestra, modalità Claude" · "Kestra, modalità Claude, progetto Monomitos"'),
-      h('p', { class: 'small' }, 'Dentro la modalità: parli e il testo va a Claude · "apri il progetto…", "torna ai progetti", "nuova chat" li fa Kestra · "ripeti" · "basta" per uscire.'),
-      h('p', { class: 'muted small' }, 'Serve l\'Accessibilità "Kestra: usa il telefono". Lo stato è in Altro › Impostazioni.')),
-    h('button', { class: 'btn ghost', onclick: () => { store.kestraProjects = true; render(); } }, 'Vecchi progetti di Kestra'),
-  ];
+  return h('details', { class: 'card' }, h('summary', {}, 'Anche su Claude (facoltativo)'),
+    h('p', { class: 'muted small' }, 'Kestra non ha bisogno dell\'app di Claude: i progetti qui sopra lavorano da soli. Se nomini Claude ("chiedilo a Claude"), Kestra prova anche l\'app sul telefono; se non risponde entro 10 minuti fa lei. "Kestra, informati sul progetto X su Claude" copia quello che vede nel progetto di Kestra.'),
+    name,
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: () => {
+        if (can) { native.claudeMode(name.value || ''); toast('Modalità Claude attiva.'); }
+        else toast('Serve l\'app Kestra 2.48 o più recente.');
+      } }, 'Modalità Claude'),
+      h('button', { class: 'btn ghost', onclick: () => { if (!native?.openApp?.('Claude')) toast('Non trovo l\'app di Claude.'); } }, 'Apri Claude')));
 }
 
 function viewProgettiKestra() {
@@ -2684,7 +2679,7 @@ function viewLogin() {
     h('p', { class: 'muted', style: 'text-align:center' }, 'Inserisci il token scelto durante l\'installazione (JARVIS_TOKEN).'), input, h('button', { class: 'btn primary', onclick: submit }, 'Entra'));
 }
 
-const TABS = [['chat', 'Kestra'], ['oggi', 'Oggi'], ['progetti', 'Claude'], ['altro', 'Altro']];
+const TABS = [['chat', 'Kestra'], ['oggi', 'Oggi'], ['progetti', 'Progetti'], ['altro', 'Altro']];
 function go(tab, sub) {
   if (tab === 'cucina' || tab === 'attivita') {
     store.tab = 'oggi';
@@ -2713,7 +2708,7 @@ function render() {
       store.error ? h('button', { class: 'btn primary', onclick: boot }, 'Riprova') : null));
   }
   const listening = !!(nativeJson('getConfig') || {}).listening;
-  const title = { chat: 'Kestra', progetti: store.kestraProjects || store.projectOpen ? 'Progetti di Kestra' : 'Claude', oggi: 'Oggi', cucina: 'Cucina', attivita: 'Attività', altro: 'Altro' }[store.tab];
+  const title = { chat: 'Kestra', progetti: 'Progetti', oggi: 'Oggi', cucina: 'Cucina', attivita: 'Attività', altro: 'Altro' }[store.tab];
   app.append(h('header', { class: 'top' },
     h('img', { src: '/logo.png', alt: '', class: 'brand-logo' }),
     h('h1', { class: 'brand-title' }, title),
