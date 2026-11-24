@@ -306,8 +306,11 @@ class Listener:
     """Thread che ascolta il microfono e parla con Kestra. send(text, followup) → risposta del server."""
 
     def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None,
-                 claim=None, release=None):
+                 claim=None, release=None, local=None):
         self.send, self.speak, self.log = send, speak, log
+        # local(text) → {"reply": ...} se il PC fa la cosa da solo ("apri Steam", "passa a WhatsApp"): subito,
+        # senza chiedere il microfono al server e senza modello. None = va a Kestra come sempre.
+        self.local = local
         # claim() → True se questo PC può rispondere (il server sceglie un solo dispositivo tra PC e telefono);
         # release() a fine conversazione. Se il server non risponde si risponde comunque (meglio due voci che nessuna).
         self.claim = claim
@@ -363,6 +366,31 @@ class Listener:
         finally:
             self._drain()
             self.speaking = False
+
+    def _do_local(self, cmd, claim=True, session=False) -> bool:
+        """Comando del desktop fatto subito sul PC. Il microfono si prende sul server in sottofondo,
+        così il telefono non risponde alla stessa frase, ma l'app si apre senza aspettare."""
+        if not self.local:
+            return False
+        try:
+            out = self.local(cmd)
+        except Exception as e:
+            self.log(f"Comando locale non riuscito: {e}")
+            out = None
+        if not out:
+            return False
+        if claim and self.claim:
+            threading.Thread(target=self._claim, daemon=True).start()
+        self.log(f"Tu (voce): {cmd}")
+        reply = out.get("reply", "")
+        if reply:
+            self.log(f"Kestra: {reply}")
+            self._say(reply)
+        if not session:
+            self.awaiting = False
+            self.follow_until = time.time() + FOLLOW_S
+        self.state("LISTENING")
+        return True
 
     def _claim(self) -> bool:
         if not self.claim:
@@ -493,6 +521,9 @@ class Listener:
         if cmd and is_session_on(cmd):
             self.set_session(True)
             return
+        quick = cmd if cmd else (normalize(text) if in_follow and cmd is None else "")
+        if quick and not is_cancel(quick) and self._do_local(quick, claim=not in_follow):
+            return
         if not in_follow and not self._claim():
             # Il telefono (o un altro dispositivo) sta già rispondendo, oppure il Capo è al telefono: qui si tace.
             self.log("Ascolto: risponde un altro dispositivo, resto in silenzio.")
@@ -585,6 +616,9 @@ class Listener:
             return
         if is_session_on(cmd):
             self.state("LISTENING")
+            return
+        if self._do_local(cmd, claim=False, session=True):
+            self.session_last = time.time()
             return
         self.log(f"Tu (sessione): {cmd}")
         try:

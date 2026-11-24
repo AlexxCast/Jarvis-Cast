@@ -709,6 +709,11 @@ export function isPcTarget(db, text) {
   return false;
 }
 
+/** Il PC è nominato come dispositivo (non basta "chrome", che c'è anche sul telefono). */
+export function isPcNamed(db, text) {
+  return isPcTarget(db, String(text || '').replace(/\b(?:(?:profilo|account)\s+)?(?:google\s+)?chrome\b/gi, ' '));
+}
+
 function stripPcWords(db, text) {
   let out = String(text || '')
     .replace(/\b(?:su|sul|sullo|in|nel|da|dal|al|il|lo|col|con\s+il)?\s*(?:pc|computer|desktop|portatile|laptop|notebook|fisso|windows|gh?ideon)(?:\s+(?:gh?ideon|pc|computer|desktop|fisso|portatile))?\b/gi, ' ');
@@ -862,7 +867,7 @@ export function dispatchPcScreenView(db, nowMs = Date.now()) {
  * Riconosce comandi diretti al PC Desktop, Antigravity, diagnostica, cattura schermo o parola d'ordine
  * e li esegue localmente tramite il nucleo proprietario Jarvis Core (zero chiamate a modelli esterni).
  */
-export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, sessionId = 'main', tz = 'Europe/Rome') {
+export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, sessionId = 'main', tz = 'Europe/Rome', origin = '') {
   const raw = String(userText || '').trim();
   if (!raw) return null;
 
@@ -1153,9 +1158,10 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
   // 5. Comandi verso il PC Desktop (espliciti oppure ereditati dal contesto attivo "dispositivo(pc(...))")
   const PC_CONTINUATION_RE = /^(?:per\s+favore\s+)?(?:(?:ok|no|s[iì]|ora|adesso|poi|invece|dai)\s+){0,3}(?:apri|aprire|aprilo|aprila|avvia|avviare|lancia|chiudi|chiudere|chiudilo|chiudila|termina|cerca|cercare|trova|vai\s+su|scrivi|digita|nuova\s+scheda|chiudi\s+(?:la\s+)?(?:scheda|pagina)|ricarica|aggiorna|schermo\s+intero|scorri|cambia\s+finestra|mostra\s+desktop|minimizza|alza\s+il\s+volume|abbassa\s+il\s+volume|muto|pausa|play|prossim[ao]|precedente|blocca|fallo|falla|clicca|cliccami|premi|scegli|seleziona|fai\s+partire|seleziona\s+(?:il\s+)?(?:profilo|account)|usa\s+(?:il\s+|l')?(?:profilo|account))\b/i;
   const PC_EXPLICIT_APP_RE = /^(?:per\s+favore\s+)?(?:(?:ok|no|s[iì]|ora|adesso|poi|invece|dai)\s+){0,3}(?:chiudi|chiudere|termina|apri|aprire|avvia)\s+(?:google\s+chrome|chrome|prime\s+video|prime|vscode|vs\s+code|esplora\s+file|blocco\s+note|task\s+manager)\b/i;
-  const inheritPc = !isPcTarget(db, clean) && !PHONE_REF_RE.test(clean) && ((focus?.domain === 'dispositivo' && focus?.device === 'pc' && PC_CONTINUATION_RE.test(clean)) || PC_EXPLICIT_APP_RE.test(clean));
+  // Detto al telefono senza nominare il PC: "apri chrome" si apre sul telefono, non sul PC (dispositivo in uso).
+  const inheritPc = origin !== 'phone' && !isPcTarget(db, clean) && !PHONE_REF_RE.test(clean) && ((focus?.domain === 'dispositivo' && focus?.device === 'pc' && PC_CONTINUATION_RE.test(clean)) || PC_EXPLICIT_APP_RE.test(clean));
 
-  if (isPcTarget(db, clean) || inheritPc) {
+  if ((origin === 'phone' ? isPcNamed(db, clean) : isPcTarget(db, clean)) || inheritPc) {
     const withoutPc = stripPcWords(db, clean);
 
     // Anafora contestuale ("aprilo", "sì aprila", "chiudilo", "fallo") usando focus.target o l'ultimo servizio citato nella chat

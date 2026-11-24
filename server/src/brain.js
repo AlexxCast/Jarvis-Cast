@@ -16,6 +16,7 @@ import * as web from './web.js';
 import * as videoSiti from './video_siti.js';
 import * as passi from './passi.js';
 import * as hud from './hud.js';
+import * as dispositivo from './dispositivo.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
 import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
@@ -626,12 +627,13 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // 1. JARVIS CORE (IA proprietaria interna): gestisce direttamente controllo multi-dispositivo (PC/Telefono), Antigravity, timer e diagnostica.
   // In cucina con le mani occupate: "avanti", "indietro", "ripeti" scorrono i passaggi senza chiamare un modello.
   const cookStep = (!image && !fileList.length && !lessonEn) ? cooking.voiceStep(db, userText, ms) : null;
-  // Detto al PC ("apri prime video su helluva boss" dal microfono del PC): film e serie si aprono su quel PC.
-  const coreText = deviceKind === 'pc' && !jarvisCore.isPcTarget(db, userText) && !/\b(?:telefono|cellulare|smartphone)\b/i.test(userText)
-    && jarvisCore.parseStreamingAsk(userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')) ? `${userText} sul pc` : userText;
+  // Detto al PC ("apri prime video su helluva boss", "apri steam") senza nominare il telefono: si fa su quel PC,
+  // subito dal nucleo locale (Alessio, 24/11: "deve sapere su quale dispositivo sto lavorando").
+  const origin = dispositivo.originOf({ deviceKind, clientId, deviceId });
+  const coreText = dispositivo.coreText(userText, origin, { isPcTarget: s => jarvisCore.isPcTarget(db, s), parseStreamingAsk: jarvisCore.parseStreamingAsk });
   const coreHit = cookStep
     ? { reply: cookStep, expectReply: true, actions: ['recipe_step'], device: [], touched: ['cucina'], touchedLeaves: [] }
-    : (!image && !fileList.length && !lessonEn) ? jarvisCore.handleCoreIntent(db, coreText, ms, env, sessionId, tz) : null;
+    : (!image && !fileList.length && !lessonEn) ? jarvisCore.handleCoreIntent(db, coreText, ms, env, sessionId, tz, origin) : null;
   if (coreHit) {
     if (coreHit.scheduleAt) deps.schedule?.(coreHit.scheduleAt);
     if (coreHit.reply) {
@@ -644,7 +646,10 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       memory.noteUse(db, coreHit.touched, ms);
     }
     if (coreHit.reply) continuity.record(db, { ms, tz, sessionId, userText, reply: coreHit.reply, applied: coreHit.actions || [], device: coreHit.device || [], touched: coreHit.touched || [], expectReply: !!coreHit.expectReply });
-    const devActions = deviceKind === 'pc' ? (coreHit.device || []).filter(d => d.type !== 'visual') : (coreHit.device || []);
+    let devActions = deviceKind === 'pc' ? (coreHit.device || []).filter(d => d.type !== 'visual') : (coreHit.device || []);
+    const routed = dispositivo.routeDeviceToPc(db, devActions, origin, userText, ms);
+    devActions = routed.device;
+    if (routed.moved && !(coreHit.actions || []).includes('pc_action')) coreHit.actions = [...(coreHit.actions || []), 'pc_action'];
     return {
       reply: coreHit.reply, expectReply: !!coreHit.expectReply, card: '', visual: coreHit.visual || null,
       analysis: coreHit.analysis || null, video: coreHit.video || null, clientId, deviceKind,
@@ -804,7 +809,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
+    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -921,6 +926,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         if (!parsed.actions.some(a => a?.type === 'project_log' && (a.errors || a.mistakes))) parsed.actions.push({ type: 'project_log', kind: 'errore', topic: 'correzioni', text: userText.slice(0, 200), errors: errs.map(e => `${e.wrong} → ${e.right}`) });
       }
     }
+    parsed = { ...parsed, actions: dispositivo.routeModelActions(parsed.actions, origin, userText, t => jarvisCore.isPcNamed(db, t)) };
     let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, ambiguous: ambiguousFragment, project: proj?.project || null, rxEvents: rx?.events || [] });
     if (ambiguousFragment && (parsed.actions || []).some(x => x?.type === 'start_job')) {
       // Il compito non parte: la risposta non deve promettere un lavoro che non c'è.
@@ -949,6 +955,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
           });
           const fixed = parseReply(again.text);
           if (fixed.parsed && !LATER_RE.test(fixed.reply)) {
+            fixed.actions = dispositivo.routeModelActions(fixed.actions, origin, userText, t => jarvisCore.isPcNamed(db, t));
             const redo = applyActions(db, fixed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, ambiguous: ambiguousFragment, project: proj?.project || null });
             parsed = { ...fixed, topics: fixed.topics?.length ? fixed.topics : parsed.topics };
             done = redo;
@@ -1069,7 +1076,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     // Rete di sicurezza per il PC: se l'utente o il modello parla di fare qualcosa sul PC/Ghideon/Gideon,
     // svuota sempre le azioni sul telefono (così non parte MAI sul telefono per errore) e invia il comando al PC.
-    if (jarvisCore.isPcTarget(db, userText) || jarvisCore.isPcTarget(db, parsed.reply)) {
+    // Dal telefono serve il PC nominato davvero ("chrome" c'è anche sul telefono).
+    const pcNamedFn = origin === 'phone' ? jarvisCore.isPcNamed : jarvisCore.isPcTarget;
+    if (pcNamedFn(db, userText) || pcNamedFn(db, parsed.reply)) {
       done.device = [];
       if (!done.applied.includes('pc_action')) {
         const primeTitleM = /\b(?:apri|apro|cerca|cerco|metti|metto)\s+(.{2,60}?)\s+(?:su|in)\s+prime(?:\s+video)?\b/i.exec(userText + ' ' + parsed.reply);
@@ -1177,6 +1186,12 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     if (deviceKind === 'pc') {
       done.device = (done.device || []).filter(d => d.type !== 'visual');
+    }
+    {
+      // Detto al PC senza nominare il telefono: apri app, siti e compiti si fanno sul PC.
+      const routed = dispositivo.routeDeviceToPc(db, done.device, origin, userText, ms);
+      done.device = routed.device;
+      if (routed.moved && !done.applied.includes('pc_action')) done.applied.push('pc_action');
     }
     // Notizie, studio e spiegazioni: i video allegati alle fonti (o, se mancano, quelli più pertinenti su YouTube)
     // si aprono da soli nel player di Kestra (Alessio, 24/11). Mai su un'altra pagina web.

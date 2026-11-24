@@ -60,6 +60,8 @@ DESK_RE = re.compile(r"^(?:mostra(?: il)? desktop|riduci tutto|minimizza tutto|t
 NEXT_RE = re.compile(r"^(?:finestra successiva|prossima finestra|cambia finestra|altra finestra)$")
 PREV_RE = re.compile(r"^(?:finestra precedente|torna alla finestra di prima|finestra di prima)$")
 CLOSE_FOLDER_RE = re.compile(r"^chiudi(?: la)? cartella$")
+# Cose che fa Kestra stessa (i video SEMPRE nel player di Kestra, i progetti, le liste): mai un'app di Windows.
+KESTRA_OWN_RE = re.compile(r"\b(?:youtube|video|player|musica|canzone|playlist|progett\w*|lista|spesa|note|chat|impostazioni|calendario|agenda|timer|sveglia|promemoria|lezion\w*|ricett\w*)\b")
 
 
 def parse(text: str, apps: list = (), folders: list = (), windows: list = ()):
@@ -92,6 +94,8 @@ def parse(text: str, apps: list = (), folders: list = (), windows: list = ()):
     m = OPEN_RE.match(t)
     if m:
         what = m.group(1)
+        if KESTRA_OWN_RE.search(what):
+            return None
         a = _best(what, list(apps), key=lambda a: a.get("name", ""))
         if a:
             return {"do": "launch", "app": a}
