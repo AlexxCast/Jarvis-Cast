@@ -497,9 +497,12 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // 1. JARVIS CORE (IA proprietaria interna): gestisce direttamente controllo multi-dispositivo (PC/Telefono), Antigravity, timer e diagnostica.
   // In cucina con le mani occupate: "avanti", "indietro", "ripeti" scorrono i passaggi senza chiamare un modello.
   const cookStep = (!image && !fileList.length && !lessonEn) ? cooking.voiceStep(db, userText, ms) : null;
+  // Detto al PC ("apri prime video su helluva boss" dal microfono del PC): film e serie si aprono su quel PC.
+  const coreText = deviceKind === 'pc' && !jarvisCore.isPcTarget(db, userText) && !/\b(?:telefono|cellulare|smartphone)\b/i.test(userText)
+    && jarvisCore.parseStreamingAsk(userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')) ? `${userText} sul pc` : userText;
   const coreHit = cookStep
     ? { reply: cookStep, expectReply: true, actions: ['recipe_step'], device: [], touched: ['cucina'], touchedLeaves: [] }
-    : (!image && !fileList.length && !lessonEn) ? jarvisCore.handleCoreIntent(db, userText, ms, env, sessionId, tz) : null;
+    : (!image && !fileList.length && !lessonEn) ? jarvisCore.handleCoreIntent(db, coreText, ms, env, sessionId, tz) : null;
   if (coreHit) {
     if (coreHit.scheduleAt) deps.schedule?.(coreHit.scheduleAt);
     if (coreHit.reply) {

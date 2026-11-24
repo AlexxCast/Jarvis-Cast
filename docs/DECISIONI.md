@@ -915,3 +915,18 @@ Alessio: "quando Kestra dice ti preparo la ricerca, finisce la frase e poi non f
 - Alessio: "quando chiedo dei video devo avere la ricerca qui, non su YouTube o altri siti". Con "DOOM" il player diceva "Nessun video trovato": la pagina dei risultati di YouTube non rispondeva più al server.
 - `web.searchYoutubeVideos` prova quattro strade di fila: l'API interna di YouTube (`youtubei/v1/search`, solo video), la pagina dei risultati, DuckDuckGo (`site:youtube.com`), Google tramite Gemini. Gli id trovati via Gemini vengono controllati con oEmbed, così non ci sono mai id inventati.
 - Il player dentro Kestra mostra fino a 8 risultati (miniatura, titolo, canale) e si sceglie lì. Il pulsante "Apri in YouTube" è stato tolto.
+
+### Film e serie sul PC: "apri prime video su helluva boss" (24/11/2026)
+
+- Chat reali: "apri prime video su helluva boss" e "apri prime video e vai su helluvaBoss" aprivano solo la home di Prime Video; il microfono capisce "l'uva boss".
+- `jarvisCore.parseStreamingAsk` legge servizio e titolo in qualunque ordine (Prime Video, Netflix, Disney+, Crunchyroll). `fixSpokenTitle` corregge le storpiature note: "l'uva boss" diventa Helluva Boss, "as bin hotel" diventa Hazbin Hotel. Per un titolo nuovo, aggiungilo a `SPOKEN_TITLES`.
+- **Con l'agente del PC:** un compito passo passo apre la ricerca della piattaforma, trova il titolo e apre la pagina della serie. Il goal dice al modello che il titolo può essere storpiato.
+- **Senza agente:** si apre la pagina di ricerca con il titolo corretto.
+- Detto dal microfono del PC senza dire "sul pc", va comunque a quel PC.
+
+### I video partono sempre dentro Kestra (24/11/2026)
+
+- Alessio: "ogni volta che chiedo di far partire un video deve essere dentro Kestra; togli gli automatismi che aprono direttamente le pagine web".
+- **Sul PC:** `devices.enqueueCommand` non mette più in coda comandi che aprirebbero YouTube nel browser (`play_youtube`, `open_url` o `search_web` verso YouTube). Diventano un evento video nell'HUD di Kestra (`devices.videoToPc`). L'HUD è quello acceso o, se è spento, quello del PC scelto, che lo mostra appena si accende. Vale anche quando è il modello a chiederlo.
+- **Automatismi:** quelli imparati che aprivano YouTube (`service` youtube, passi `play_youtube` o link YouTube) non si eseguono più (`flows.isSaneSkill`).
+- **Telefono e web app:** il player di Kestra c'era già. Prime Video e Netflix restano siti esterni: i loro video non si possono incorporare.
