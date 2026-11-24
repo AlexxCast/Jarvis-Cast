@@ -996,3 +996,22 @@ Alessio: "la grafica mi piace ma la vedo statica, la voglio più viva, organica,
   `--kt` (impostato a ogni `render`) tiene le animazioni continue allo stesso punto del tempo, così il ridisegno non le fa scattare. `prefers-reduced-motion` spegne tutto.
 - Prova Kestra con i modelli veri (24/11, 32 su 34). I 2 controlli falliti erano troppo severi: un esercizio proposto in italiano ("Ti propongo di tradurre…") e una domanda sul pasto senza punto interrogativo. Dalla prova sono emersi anche due problemi veri, ora corretti: il Markdown (`**`, `*`) veniva mostrato e letto così com'è (`tidyReply` ora lo toglie), e un modello aveva scritto le azioni dentro la reply (`[{"type":"phone_task"…}]`, che `parseReply` ora sposta tra le azioni).
 - Ricordi appena detti (24/11, seconda prova): "il mio colore preferito è il verde smeraldo", e poco dopo, in un'altra chat, "non ho quell'informazione". Il modello salva il ricordo con parole sue, diverse da quelle della domanda. Ora `memory.recall` mette nel contesto gli ultimi ricordi delle ultime 3 ore, ma solo se il Capo chiede qualcosa di suo ("qual è il mio…", "ti ricordi…"): la memoria si usa comunque solo quando serve.
+
+## 2026-11-24 · Kestra come ologramma (volto alternativo alla sfera)
+
+Alessio ha mandato il disegno del personaggio (vista frontale, retro e posa d'azione) e ha chiesto di vederla come
+avatar, **senza modello 3D**.
+- `web/kestra-ologramma.png`: la vista frontale ritagliata dal disegno (sfondo tolto), 170×560 con trasparenza.
+- `web/avatar.js` (`createAvatar`): l'immagine diventa una nuvola di ~25.000 punti di luce. La profondità viene dalla
+  distanza dal bordo della sagoma (corpo più spesso al centro), più un guscio posteriore tenue per il volume. I colori
+  passano alla palette Kestra: mantello e pantaloni viola, capelli e giacca verde acqua, pelle luce chiara; le linee
+  d'inchiostro restano vuote. Sopra c'è il disegno stesso ricolorato e tenue, così il viso si legge.
+- Effetti: bordi che brillano quando ruota, banda di scansione, linee di scansione, sfarfallio e piccoli glitch,
+  particelle che salgono, piattaforma del proiettore ai piedi. L'umore colora appena la piattaforma e i punti.
+- Stati come la sfera: in ascolto respira e un'onda sale dai piedi (gli anelli si stringono); pensa con colonne di dati
+  che salgono e tinta più viola; parla con la luce che parte dalla bocca a ogni sillaba e anelli sulle sillabe forti
+  (`setLevel` per il volume vero, come la sfera). Si gira trascinandola col dito, poi torna da sola.
+- **Dove sta:** al posto della sfera sulla scena principale. Si sceglie in Altro › Impostazioni › "Volto di Kestra"
+  (Ologramma / Sfera, salvato in `localStorage` `kestra_volto`, predefinito Ologramma) oppure col pulsante in alto sulla
+  scena (`.face-switch`). La sfera continua a ricevere grafo e accensioni anche quando non si vede.
+- Prestazioni: niente `filter: blur`; l'alone è il buffer dei punti rimpicciolito e ingrandito. Nessun APK.

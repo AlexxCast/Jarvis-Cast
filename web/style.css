@@ -626,3 +626,13 @@ body[data-k="listening"] .composer textarea { animation: kx-field 1.6s ease-in-o
   :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before, :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::after,
   #app.kx-enter main > *, nav.tabs button[aria-current="page"]::before, .composer textarea { animation: none !important; }
 }
+
+/* VOLTO DI KESTRA: pulsante per passare da sfera a ologramma (in alto sulla scena) */
+.fui-corner-bar .face-switch {
+  pointer-events: auto; cursor: pointer;
+  font: inherit; letter-spacing: inherit; color: var(--neon, #39ff14);
+  background: rgba(5, 2, 10, .6); border: 1px solid rgba(168, 85, 247, .55);
+  padding: 3px 8px; clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+.fui-corner-bar .face-switch:active { background: rgba(168, 85, 247, .25); }
+.orb.avatar canvas { touch-action: pan-y; }

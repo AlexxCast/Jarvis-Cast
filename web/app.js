@@ -2,6 +2,7 @@
 // (dove window.JarvisNative dà accesso a microfono, voce, contapassi e ai dati della vecchia app).
 
 import { createOrb } from './orb.js';
+import { createAvatar } from './avatar.js';
 import { renderVisual, VISUAL_CSS } from './visual.js';
 import { cacheGet, cacheSet, queue, enqueue, dequeue, pendingMessages, REPLAYABLE, localAnswer, OFFLINE_HELP } from './offline.js';
 
@@ -35,6 +36,17 @@ const store = {
 
 // La sfera vive fuori dal ridisegno della pagina, così l'animazione non riparte a ogni aggiornamento.
 const orb = createOrb();
+// Il volto di Kestra: la sfera (rete dei ricordi) o l'ologramma della figura disegnata da Alessio. Si sceglie in
+// Impostazioni o col pulsante in alto sulla scena; entrambi ricevono sempre lo stato e l'umore.
+const avatar = createAvatar();
+const FACES = { ologramma: 'Ologramma', sfera: 'Sfera' };
+store.face = (() => { try { const v = localStorage.getItem('kestra_volto'); return FACES[v] ? v : 'ologramma'; } catch { return 'ologramma'; } })();
+const faceEl = () => (store.face === 'sfera' ? orb.el : avatar.el);
+function setFace(v) {
+  store.face = FACES[v] ? v : 'ologramma';
+  try { localStorage.setItem('kestra_volto', store.face); } catch {}
+  render();
+}
 let speakTimer = 0;
 function orbState() {
   if (store.sending || store.voice === 'THINKING') return 'thinking';
@@ -49,7 +61,7 @@ const aura = Object.assign(document.createElement('div'), { id: 'kx-aura' });
 aura.setAttribute('aria-hidden', 'true');
 aura.append(Object.assign(document.createElement('i'), { className: 'beam' }), Object.assign(document.createElement('i'), { className: 'edge' }));
 document.body.append(aura);
-function updateOrb() { const s = orbState(); orb.setState(s); if (document.body.dataset.k !== s) document.body.dataset.k = s; }
+function updateOrb() { const s = orbState(); orb.setState(s); avatar.setState(s); if (document.body.dataset.k !== s) document.body.dataset.k = s; }
 let lastTabDrawn = '';
 
 // Umore di Kestra: colora solo i raggi che partono dal centro (i nodi hanno ognuno il suo colore).
@@ -71,6 +83,7 @@ function applyMood(m) {
   const strength = Math.min(1, Math.max(...Object.keys(MOOD_RGB).map(k => Math.abs((Number(m[k]) || MOOD_BASE[k]) - MOOD_BASE[k]))) * 2.5 + 0.15);
   const parts = Object.keys(w).sort((a, b) => w[b] - w[a]).filter(k => w[k] > 0.01).map(k => ({ rgb: MOOD_RGB[k], w: w[k] }));
   orb.setTint(rgb, strength, parts);
+  avatar.setTint(rgb, strength);
 }
 
 // I rami della sfera sono i moduli di memoria di Jarvis (più dieta, agenda e compiti).
@@ -104,6 +117,8 @@ function syncCompact() {
   // Chat chiusa: la sfera occupa lo schermo. Chat aperta: la sfera si rimpicciolisce (se non c'è un ramo aperto).
   orb.el.classList.toggle('full', !store.chatOpen || !!orb.focused);
   orb.el.classList.toggle('compact', store.chatOpen && !orb.focused);
+  avatar.el.classList.toggle('full', !store.chatOpen);
+  avatar.el.classList.toggle('compact', store.chatOpen);
 }
 // Toccare un ramo lo apre (zoom); toccarlo di nuovo, o toccare altrove, torna alla vista intera.
 orb.onPick((id) => { orb.focus(id && id !== orb.focused ? id : null); syncCompact(); if (store.hudOpen.topo && !store.chatOpen) render(); });
@@ -1568,8 +1583,10 @@ function renderHudStage(lastReply, caption) {
     h('div', { class: 'hud-core fui-core-frame' },
       h('div', { class: 'fui-corner-bar top', 'aria-hidden': 'true' },
         h('span', {}, `SYS // ${store.offline ? 'CACHE' : 'ONLINE'}`),
+        h('button', { class: 'face-switch', title: 'Cambia volto di Kestra', 'aria-label': store.face === 'sfera' ? 'Mostra l\'ologramma di Kestra' : 'Mostra la sfera dei ricordi',
+          onclick: () => setFace(store.face === 'sfera' ? 'ologramma' : 'sfera') }, store.face === 'sfera' ? '◇ OLOGRAMMA' : '◎ SFERA'),
         h('span', {}, `CH:${store.deviceKind.toUpperCase()}`)),
-      orb.el,
+      faceEl(),
       caption),
     rightWins.length ? h('div', { class: 'hud-wing right' }, rightWins) : null));
 }
@@ -1647,7 +1664,7 @@ function viewChat() {
   const wsPanel = ws ? renderAdaptiveWorkspace(ws) : null;
   document.getElementById('app')?.classList.toggle('hud-mode', !store.chatOpen);
   return store.chatOpen
-    ? [wsPanel, orb.el, list, attachBar, recBar, composer]
+    ? [wsPanel, faceEl(), list, attachBar, recBar, composer]
     : [wsPanel, renderHudStage(lastReply, caption), attachBar, recBar, composer];
 }
 
@@ -2647,6 +2664,12 @@ function viewImpostazioni() {
     viewIniziativa(),
     viewAutotest(),
     viewMonomythos(),
+    h('div', { class: 'card' }, h('h2', {}, 'Volto di Kestra'),
+      h('div', { class: 'row wrap' }, Object.entries(FACES).map(([id, label]) =>
+        h('button', { class: 'btn' + (store.face === id ? ' primary' : ''), onclick: () => setFace(id) }, label))),
+      h('div', { class: 'muted small' }, store.face === 'sfera'
+        ? 'Sfera: la rete dei tuoi argomenti e ricordi. Tocca un ramo per aprirlo.'
+        : 'Ologramma: Kestra in figura intera, fatta di punti di luce. Respira quando ascolta, scorre di dati quando pensa e si illumina sulle sillabe quando parla. Trascinala col dito per girarla. La sfera resta a un tocco, in alto sulla scena.')),
     h('div', { class: 'card' }, h('h2', {}, 'Dati'),
       h('p', { class: 'muted' }, store.state.legacyImported ? `Dati della vecchia app importati il ${store.state.legacyImported.replace('T', ' alle ')}.` : 'I dati vivono sul tuo server Cloudflare.'),
       store.writes ? h('p', { class: 'small' }, `Scritture di oggi su Cloudflare: ${store.writes.total.toLocaleString('it-IT')} su ${store.writes.limit.toLocaleString('it-IT')}` +
@@ -2734,7 +2757,7 @@ function render() {
     h('button', { 'aria-current': store.tab === id ? 'page' : null, onclick: () => go(id) }, icon(ICONS[id]), label))));
   if (keep) { const ta = document.querySelector('.composer textarea'); if (ta) ta.value = keep; }
   if (scroll) { const m = document.querySelector('main'); if (m) m.scrollTop = scroll; }
-  updateOrb(); orb.sync();
+  updateOrb(); orb.sync(); avatar.sync();
   syncVideoFrames();
 }
 
