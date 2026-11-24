@@ -33,6 +33,9 @@ URLS = {  # più indirizzi: se uno non risponde si prova il successivo
 }
 FILES = {"yunet": "face_detection_yunet_2023mar.onnx", "sface": "face_recognition_sface_2021dec.onnx", "hand": "hand_landmarker.task"}
 OWNER_MIN = 0.40
+# MediaPipe dice "Right"/"Left" pensando a un'immagine NON specchiata; noi specchiamo il fotogramma prima, quindi le
+# etichette arrivano scambiate (Alessio, 24/11/2026: "devi invertire mano destra e mano sinistra").
+SWAP = {"Left": "Right", "Right": "Left"}
 
 
 def missing_dependencies() -> list:
@@ -108,12 +111,12 @@ class _Hands:
         if self.kind == "solutions":
             r = self.h.process(rgb)
             for lm, hd in zip(r.multi_hand_landmarks or [], r.multi_handedness or []):
-                out.append({"lm": [(p.x, p.y) for p in lm.landmark], "side": hd.classification[0].label})
+                out.append({"lm": [(p.x, p.y) for p in lm.landmark], "side": SWAP.get(hd.classification[0].label, hd.classification[0].label)})
         else:
             img = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
             r = self.h.detect_for_video(img, t_ms)
             for lm, hd in zip(r.hand_landmarks or [], r.handedness or []):
-                out.append({"lm": [(p.x, p.y) for p in lm], "side": hd[0].category_name})
+                out.append({"lm": [(p.x, p.y) for p in lm], "side": SWAP.get(hd[0].category_name, hd[0].category_name)})
         return out
 
 

@@ -59,14 +59,31 @@ class Gesti(unittest.TestCase):
             ev += [e for e in g.feed(hands, t) if e["type"] != "cursor"]
         return ev
 
-    def test_pizzico_sposta_e_lascia(self):
-        ev = self.run_seq([(0, [hand()]), (0.04, [hand(shape="pinch")]), (0.08, [hand(0.6, 0.5, "pinch")]),
-                           (0.12, [hand(0.6, 0.5, "point")])])
-        self.assertEqual([e["type"] for e in ev], ["pinch_start", "pinch_move", "pinch_end"])
+    def test_pizzico_e_solo_clic_e_il_cursore_resta_fermo(self):
+        g, ev = kg.Gestures(), []
+        for i in range(5):
+            ev += g.feed([hand(0.5, 0.5)], i / 30)
+        ev += g.feed([hand(0.53, 0.5, "pinch")], 5 / 30)   # chiudendo le dita la mano scivola
+        ev += g.feed([hand(0.58, 0.5, "pinch")], 6 / 30)
+        cur = [e for e in ev if e["type"] == "cursor"]
+        self.assertAlmostEqual(cur[-1]["x"], cur[4]["x"], delta=0.003)   # fermo mentre pizzichi
+        ev2 = g.feed([hand(0.6, 0.5)], 7 / 30)
+        clicks = [e for e in ev2 if e["type"] == "click"]
+        self.assertEqual(len(clicks), 1)
+        self.assertAlmostEqual(clicks[0]["x"], cur[4]["x"], delta=0.003)
+        self.assertFalse([e for e in ev + ev2 if e["type"].startswith("grab")])  # niente finestre spostate
 
-    def test_doppio_pizzico(self):
-        ev = self.run_seq([(0, [hand(shape="pinch")]), (0.1, [hand()]), (0.3, [hand(shape="pinch")]), (0.4, [hand()])])
-        self.assertIn("double_pinch", [e["type"] for e in ev])
+    def test_doppio_pizzico_due_clic(self):
+        ev = self.run_seq([(0, [hand()]), (0.05, [hand(shape="pinch")]), (0.1, [hand()]), (0.3, [hand(shape="pinch")]), (0.4, [hand()])])
+        self.assertEqual([e["type"] for e in ev].count("click"), 2)
+
+    def test_pugno_prende_e_sposta(self):
+        frames = [(i / 30, [hand(0.5 + (0.01 * i if i > 8 else 0), 0.5, "fist")]) for i in range(15)] + [(0.6, [hand(0.6, 0.5, "palm")])]
+        kinds = [e["type"] for e in self.run_seq(frames)]
+        self.assertIn("grab_start", kinds)
+        self.assertIn("grab_move", kinds)
+        self.assertEqual(kinds[-1], "grab_end")
+        self.assertNotIn("click", kinds)
 
     def test_due_mani_zoom(self):
         a = dict(hand(0.4, 0.5, "pinch"), side="Left")
@@ -85,11 +102,7 @@ class Gesti(unittest.TestCase):
 
     def test_mano_aperta_ferma(self):
         ev = self.run_seq([(t / 10, [hand(shape="palm")]) for t in range(0, 13)])
-        self.assertEqual([e["type"] for e in ev], ["palm"])
-
-    def test_pugno(self):
-        ev = self.run_seq([(t / 10, [hand(shape="fist")]) for t in range(0, 9)])
-        self.assertEqual([e["type"] for e in ev], ["fist"])
+        self.assertEqual([e["type"] for e in ev], [])  # mano aperta ferma: non fa niente (niente sessione a caso)
 
     def test_scorrimento(self):
         frames = [(i * 0.04, [hand(0.25 + i * 0.07, 0.5, "palm")]) for i in range(8)]
@@ -108,14 +121,6 @@ class Gesti(unittest.TestCase):
             ev = g.feed([hand(0.8, 0.5)], i / 30)
         x = [e for e in ev if e["type"] == "cursor"][0]["x"]
         self.assertAlmostEqual(x, kg.to_screen((0.8 - 0.06, 0))[0], delta=0.01)
-
-    def test_clic_dove_era_il_puntatore(self):
-        g = kg.Gestures()
-        for i in range(10):
-            g.feed([hand(0.5, 0.5)], i / 30)
-        ev = g.feed([hand(0.53, 0.5, "pinch")], 10 / 30)  # chiudendo le dita la mano scivola
-        start = [e for e in ev if e["type"] == "pinch_start"][0]
-        self.assertAlmostEqual(start["x"], kg.to_screen((0.5 - 0.06, 0))[0], delta=0.005)
 
     def test_puntatore_ai_bordi(self):
         self.assertEqual(kg.to_screen((0.1, 0.9)), (0.0, 1.0))

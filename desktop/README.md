@@ -71,6 +71,6 @@ Finestrelle e musica dell'HUD compaiono solo sul PC scelto. Per dare un nome tuo
 Avvia una volta **`Installa_Kestra_OS.bat`**: installa i componenti, accende Kestra OS e lo fa partire con Windows.
 - Al posto del desktop c'è Kestra: al centro l'app vera di Kestra (grafo, chat, Oggi, Progetti, tutto), a sinistra le app raggruppate da sole in cartelle, a destra le finestre aperte. Kestra ascolta sempre dal microfono del PC ("Kestra…").
 - Trascina un'app su un'altra cartella per spostarla: la scelta resta.
-- Con la webcam: indice = puntatore, pizzica e lascia = clic, pizzica e muovi = sposta la finestra, due pizzichi = doppio clic, due mani = ingrandisci/rimpicciolisci, pugno = riduci, mano che scorre = cambia finestra.
+- Con la webcam: mano dominante = puntatore, pizzica e lascia = clic (il puntatore resta fermo), pugno e muovi = sposta la finestra, due pizzichi = doppio clic, due mani = ingrandisci/rimpicciolisci, mano che scorre = cambia finestra; riduci la finestra a voce ("riduci").
 - Impostazioni (ingranaggio): registra il tuo volto (resta solo su questo PC), gesti solo quando vede te, blocco del PC se vai via, modalità totale (senza barra delle applicazioni).
 - Windows resta sotto: programmi, file e driver non cambiano. Uscita di sicurezza **Ctrl+Alt+Fine**; per toglierlo del tutto **`Disinstalla_Kestra_OS.bat`**.
