@@ -155,3 +155,19 @@ test('fallback smart → fast: se i modelli smart sono esauriti usa un modello f
   assert.equal(res.key, 'groq:only-fast');
   assert.equal(res.text, 'risposta da fast');
 });
+
+test('preferKey non intrappola la chat su gpt-oss-120b quando Gemini o Qwen sono disponibili', () => {
+  const db = makeDb();
+  const ranked = router.rank(db, { GEMINI_API_KEY: 'g', CEREBRAS_API_KEY: 'c' }, {
+    tier: 'fast',
+    preferKey: 'cerebras:gpt-oss-120b',
+    ms: T0,
+  });
+  assert.equal(ranked[0].key, 'gemini:gemini-flash-latest');
+  const cerOnly = router.rank(db, { CEREBRAS_API_KEY: 'c' }, {
+    tier: 'fast',
+    preferKey: 'cerebras:gpt-oss-120b',
+    ms: T0,
+  });
+  assert.equal(cerOnly[0].key, 'cerebras:qwen-3.8-27b');
+});

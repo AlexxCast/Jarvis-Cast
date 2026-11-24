@@ -40,15 +40,15 @@ export const DEFAULT_MODELS = [
   { provider: 'gemini', model: 'gemini-3.1-flash-lite',    tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 28, q: 3 },
 
   // --- Cerebras (ultra-veloci, gratuiti, 1M token al giorno) ---
-  { provider: 'cerebras', model: 'gpt-oss-120b',  tiers: ['fast', 'smart'], ctx: 64000, rpm: 30, rpd: 14400, tpm: 60000, tpd: 1000000, free: true, prio: 16, q: 6 },
+  // Qwen 3.8 27B (q:7) prima di gpt-oss-120b (q:6): molto più naturale, caldo e vivo in italiano.
+  { provider: 'cerebras', model: 'qwen-3.8-27b',  tiers: ['fast', 'smart'], ctx: 64000, rpm: 30, rpd: 14400, tpm: 60000, tpd: 1000000, free: true, prio: 15, q: 7 },
+  { provider: 'cerebras', model: 'gpt-oss-120b',  tiers: ['fast', 'smart'], ctx: 64000, rpm: 30, rpd: 14400, tpm: 60000, tpd: 1000000, free: true, prio: 21, q: 6 },
 
   // --- Groq (velocissimi, gratuiti) ---
-  { provider: 'groq', model: 'openai/gpt-oss-120b',         tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 7500,  tpd: 200000, free: true, prio: 18, q: 6 },
-  { provider: 'groq', model: 'qwen/qwen3.8-27b',            tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 500000, free: true, prio: 20, q: 7 },
-  { provider: 'groq', model: 'meta-models/muse-spark-open', tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 200000, free: true, prio: 22, q: 6 },
+  { provider: 'groq', model: 'qwen/qwen3.8-27b',            tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 500000, free: true, prio: 17, q: 7 },
+  { provider: 'groq', model: 'meta-models/muse-spark-open', tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 200000, free: true, prio: 19, q: 6 },
+  { provider: 'groq', model: 'openai/gpt-oss-120b',         tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 7500,  tpd: 200000, free: true, prio: 23, q: 6 },
   { provider: 'groq', model: 'openai/gpt-oss-20b',          tiers: ['fast'],          ctx: 131072, rpm: 30, rpd: 2000, tpm: 7500,  tpd: 300000, free: true, prio: 29, q: 3 },
-
-  { provider: 'cerebras', model: 'qwen-3.8-27b',  tiers: ['fast', 'smart'], ctx: 64000, rpm: 30, rpd: 14400, tpm: 60000, tpd: 1000000, free: true, prio: 31, q: 7 },
 
   // --- SambaNova Cloud (richiede metodo di pagamento su account attuale) ---
   { provider: 'sambanova', model: 'Meta-Llama-3.3-70B-Instruct', tiers: ['fast', 'smart'], ctx: 128000, rpm: 30, free: false, prio: 39, q: 4 },
