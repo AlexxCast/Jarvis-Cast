@@ -132,7 +132,7 @@ function addVideoCard(v) {
   const frame = el('div', { class: 'vframe' });
   const t = el('span', { class: 'title' }, v?.title || 'Player Kestra');
   const show = (x) => {
-    if (x?.videoId) { t.textContent = x.title || x.query || 'Video'; frame.replaceChildren(el('iframe', { src: embed(x.videoId), allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: 'true' })); }
+    if (x?.videoId) { t.textContent = x.title || x.query || 'Video'; frame.replaceChildren(el('iframe', { class: x.vertical ? 'vertical' : '', src: x.embedUrl || embed(x.videoId), allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: 'true' })); }
     else frame.replaceChildren(el('div', { class: 'text' }, x?.query ? `Non ho trovato "${x.query}".` : 'Scrivi qui sopra cosa vuoi vedere.'));
     fit();
   };

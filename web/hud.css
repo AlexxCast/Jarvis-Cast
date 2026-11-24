@@ -289,3 +289,6 @@ html.embed .card, html.embed #player { max-width: none; }
 /* Player video dell'HUD (più di uno insieme), con la ricerca dentro */
 .card.vid .vq { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 4px 8px; font: inherit; font-size: .78rem; color: inherit; background: rgba(0, 0, 0, .45); border: 1px solid rgba(57, 255, 20, .35); outline: none; }
 .card.vid .vq:focus { border-color: var(--neon); }
+
+/* TikTok, Instagram: video in verticale */
+.card iframe.vertical { aspect-ratio: 9/16; width: min(100%, 300px); margin-left: auto; margin-right: auto; }

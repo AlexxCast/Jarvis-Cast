@@ -1058,7 +1058,7 @@ function renderHudVideoWindow(w, i) {
         onclick: () => { addVideo({ open: true }); render(); },
       }, '＋')),
     // Il player vero sta in uno strato fisso sopra la pagina (syncVideoFrames): così non riparte a ogni aggiornamento.
-    embedSrc ? h('div', { class: 'hud-video-wrap', 'data-vkey': w.key, 'data-src': embedSrc, title: v?.title || 'Player Video Kestra' })
+    embedSrc ? h('div', { class: 'hud-video-wrap' + (v?.vertical ? ' vertical' : ''), 'data-vkey': w.key, 'data-src': embedSrc, title: v?.title || 'Player Video Kestra' })
       : h('div', { class: 'muted small' }, v?.notFound ? `Nessun video trovato per "${v.query || ''}".${v.why ? ' Dettagli: ' + v.why : ' Prova con altre parole.'}` : 'Scrivi qui sopra cosa vuoi vedere, o di\' "Kestra, fammi vedere un video di…".'),
     v?.videoId ? h('div', { class: 'muted small clip' }, `${v.related ? 'Video collegato · ' : ''}${v.title || v.query}${v.channel ? ' · ' + v.channel : ''}`) : null,
     // Risultati della ricerca dentro Kestra: si sceglie qui, senza aprire YouTube o altri siti.
@@ -1067,7 +1067,7 @@ function renderHudVideoWindow(w, i) {
         type: 'button', class: 'hud-video-result' + (r.videoId === v.videoId ? ' on' : ''),
         onclick: () => { w.v = { ...r, query: v.query, results: v.results, related: v.related }; render(); },
       },
-      h('img', { src: r.thumb || `https://i.ytimg.com/vi/${r.videoId}/mqdefault.jpg`, alt: '', loading: 'lazy' }),
+      r.thumb || !String(r.videoId).includes(':') ? h('img', { src: r.thumb || `https://i.ytimg.com/vi/${r.videoId}/mqdefault.jpg`, alt: '', loading: 'lazy' }) : h('span', { class: 'hud-video-noimg' }, '▶'),
       h('span', { class: 'hud-video-rtext' }, h('b', {}, r.title || v.query), r.channel ? h('small', {}, r.channel) : null)))) : null);
 
   return createHudWindow({
@@ -1136,21 +1136,22 @@ function placeVideoFrames(checkCover) {
     const win = ph?.closest('.hud-win');
     const r = ph?.isConnected ? ph.getBoundingClientRect() : null;
     if (!r || !r.width || !r.height || win?.classList.contains('minimized')) { st.display = 'none'; continue; }
-    // Coperto da altro (chat aperta, un'altra finestra davanti): il player non deve stare sopra.
-    if (checkCover) {
-      const top = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find(el => !el.closest('#video-layer'));
-      f.covered = !!top && !(win ? win.contains(top) : ph.contains(top));
-    }
-    if (f.covered) { st.display = 'none'; continue; }
     let top = 0, left = 0, bottom = innerHeight, right = innerWidth;
     for (const el of f.clips || []) {
       const c = el.getBoundingClientRect();
       top = Math.max(top, c.top); left = Math.max(left, c.left); bottom = Math.min(bottom, c.bottom); right = Math.min(right, c.right);
     }
-    if (bottom - Math.max(top, r.top) < 20 || right - Math.max(left, r.left) < 20) { st.display = 'none'; continue; }
+    const vt = Math.max(top, r.top), vb = Math.min(bottom, r.bottom), vl = Math.max(left, r.left), vr = Math.min(right, r.right);
+    if (vb - vt < 20 || vr - vl < 20) { st.display = 'none'; continue; }
+    // Coperto da altro (chat aperta, un'altra finestra davanti): il player non deve stare sopra.
+    if (checkCover) {
+      const hit = document.elementsFromPoint((vl + vr) / 2, (vt + vb) / 2).find(el => !el.closest('#video-layer'));
+      f.covered = !!hit && !(win ? win.contains(hit) : ph.contains(hit));
+    }
+    if (f.covered) { st.display = 'none'; continue; }
     st.display = 'block';
     st.left = r.left + 'px'; st.top = r.top + 'px'; st.width = r.width + 'px'; st.height = r.height + 'px';
-    st.clipPath = `inset(${Math.max(0, top - r.top)}px ${Math.max(0, r.right - right)}px ${Math.max(0, r.bottom - bottom)}px ${Math.max(0, left - r.left)}px)`;
+    st.clipPath = `inset(${vt - r.top}px ${r.right - vr}px ${r.bottom - vb}px ${vl - r.left}px)`;
   }
 }
 

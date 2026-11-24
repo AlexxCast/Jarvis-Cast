@@ -13,6 +13,7 @@ import * as semantic from './semantic.js';
 import * as continuity from './continuity.js';
 import { WEATHER_WORDS, weatherContext } from './weather.js';
 import * as web from './web.js';
+import * as videoSiti from './video_siti.js';
 import * as passi from './passi.js';
 import * as hud from './hud.js';
 import * as router from './router.js';
@@ -546,12 +547,19 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     && userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 8
     && !/\b(?:no|niente|lascia\s+stare|annulla|chiudi|telefono|pc|computer|calorie|pasto|promemoria|ricordami|chiama)\b/i.test(userText);
   if (videoAsk) kvSet(db, 'videoAsk', null);
-  const wantsVideoInApp = answersVideoAsk || (!image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
-    && !/\b(joytify|spotify|prime\s*video|netflix|tiktok|instagram)\b/i.test(userText)
-    && /\b(?:video|youtube|tutorial|trailer|clip)\b/i.test(userText)
+  // Altri siti con un player incorporabile (TikTok, Instagram, Vimeo, Dailymotion…): un link incollato
+  // o "video di X su TikTok" si apre nel player di Kestra come YouTube (Alessio, 24/11).
+  const videoSite = videoSiti.siteOf(userText);
+  const pastedVideo = !image && !fileList.length ? videoSiti.embedsIn(userText, 1)[0] : null;
+  // "apri TikTok" da solo: il feed non si può incorporare, resta l'app (decide il modello come prima).
+  const bareSite = !!videoSite && !pastedVideo && videoSiti.stripSite(userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+    .replace(/\b(?:apri(?:mi)?|metti(?:mi)?|vai\s+su|avvia|l['’]?\s*app|app)\b/gi, ' ')).replace(/[^\p{L}\p{N}]+/gu, '').length < 2;
+  const wantsVideoInApp = !bareSite && (answersVideoAsk || (!!pastedVideo && !jarvisCore.isPcTarget(db, userText)) || (!image && !fileList.length && !lessonEn && !wantsExternalYt && !jarvisCore.isPcTarget(db, userText)
+    && !/\b(joytify|spotify|prime\s*video|netflix)\b/i.test(userText)
+    && /\b(?:video|youtube|tutorial|trailer|clip|reels?|tik\s*tok)\b/i.test(userText)
     // Con un verbo ("metti un video di…") oppure frase corta ("video di thunderbolts", "un video di dubstep").
     && (/\b(?:apri(?:mi)?|metti(?:mi)?|riproduci|cerca(?:mi)?|fammi\s+vedere|vedere|guardare|mostra(?:mi)?|guarda|fai\s+partire|avvia)\b/i.test(userText)
-      || userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 7));
+      || userText.replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '').trim().split(/\s+/).length <= 7)));
   if (wantsVideoInApp) {
     const cleanVidQuery = userText
       .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
@@ -559,15 +567,19 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       .replace(/\b(?:qui|in\s+app|in\s+locale|dentro\s+kestra|sull['’]?hud|su\s+youtube|da\s+youtube|youtube|un\s+video|il\s+video|dei\s+video|video)\b/gi, ' ')
       .replace(/^(?:\s*(?:di|su|del|della|dello|dei|degli|delle|per|con)\b)+/i, '')
       .replace(/\s+/g, ' ').trim();
+    const siteQuery = videoSite ? videoSiti.stripSite(cleanVidQuery).replace(/^(?:\s*(?:di|su|del|della|dei|delle|per|con)\b)+/i, '').trim() : '';
     // Solo "apri YouTube": niente app esterna e niente video a caso, si apre il player di Kestra pronto per cercare.
-    const bare = cleanVidQuery.replace(/[^\p{L}\p{N}]+/gu, '').length < 2;
-    const vid = bare ? { open: true, videoId: null, query: '', results: [] } : await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery, env);
+    const bare = !pastedVideo && (videoSite ? siteQuery : cleanVidQuery).replace(/[^\p{L}\p{N}]+/gu, '').length < 2;
+    const vid = bare ? { open: true, videoId: null, query: '', results: [] }
+      : pastedVideo ? await videoSiti.searchVideo(deps.fetchFn, userText, env)
+      : videoSite ? await videoSiti.searchSiteVideo(deps.fetchFn, siteQuery, videoSite, env)
+      : await web.searchYoutubeVideo(deps.fetchFn, cleanVidQuery, env);
     const video = { ...vid, clientId, updatedAt: ms };
     kvSet(db, 'latestVideo', video);
     if (bare) kvSet(db, 'videoAsk', { at: ms });
     const vidReply = bare ? 'Ti ho aperto il player di Kestra, Capo: cosa vuoi vedere?' : video.videoId
       ? `Apro "${video.title || cleanVidQuery || 'il video'}" direttamente nel player video dentro Kestra, Capo.`
-      : `Non sono riuscita a trovare "${cleanVidQuery || 'il video'}" su YouTube in questo momento, Capo: ti ho aperto il player con la ricerca, riprova o cambia le parole.`;
+      : `Non sono riuscita a trovare "${(videoSite ? siteQuery : cleanVidQuery) || 'il video'}" su ${videoSite ? videoSiti.SITES[videoSite].name : 'YouTube'} in questo momento, Capo: ti ho aperto il player con la ricerca, riprova o cambia le parole.`;
     addMessage(db, sessionId, 'user', userText, nowIso, null);
     addMessage(db, sessionId, 'assistant', vidReply, nowIso, { model: 'jarvis-core' });
     continuity.record(db, { ms, tz, sessionId, userText, reply: vidReply, applied: ['play_video'], device: [], touched: ['intrattenimento'], expectReply: false });
