@@ -344,6 +344,18 @@ class Interruzione(unittest.TestCase):
         self.assertFalse(ka.is_echo("kestra apri steam", "Sono Kestra, la tua assistente, Capo."))
 
 
+class DiagnosiMicrofono(unittest.TestCase):
+    def test_scrive_se_il_microfono_non_sente(self):
+        logs = []
+        lst = ka.Listener(send=lambda t, f: {}, speak=lambda m: None, log=logs.append, transcriber=lambda a: "",
+                          stream_factory=lambda cb: None)
+        lst._on_audio(np.zeros(ka.FRAME, dtype=np.int16))
+        lst._report_mic(now=lst._lvl["since"] + 10)
+        self.assertEqual(logs, [])  # troppo presto
+        lst._report_mic(now=lst._lvl["since"] + 50)
+        self.assertIn("Quasi silenzio", logs[0])
+
+
 if __name__ == "__main__":
     unittest.main()
 
