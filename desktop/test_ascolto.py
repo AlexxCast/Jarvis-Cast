@@ -151,3 +151,47 @@ class Ascolto(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessioneDiLavoro(unittest.TestCase):
+    """Un tasto (o "Kestra, sessione di lavoro") e Kestra ascolta tutto senza il nome, finché non la chiudi."""
+
+    def make(self, heard, replies):
+        sent, spoken, states = [], [], []
+        texts, replies = iter(heard), iter(replies)
+        lst = ka.Listener(send=lambda t, f: sent.append((t, f)) or next(replies, {"reply": ""}), speak=spoken.append,
+                          log=lambda m: None, transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
+                          state=states.append)
+        lst._beep = lambda: None
+        return lst, sent, spoken, states
+
+    def test_frasi_senza_nome_in_sessione(self):
+        lst, sent, spoken, states = self.make(["quante calorie mi restano", "e domani che tempo fa", "grazie", "fine sessione", "che ore sono"],
+                                              [{"reply": "764, Capo."}, {"reply": "Sole, Capo."}])
+        lst.set_session(True)
+        for _ in range(5):
+            lst.handle(np.zeros(16000, dtype=np.float32))
+        # Le frasi vanno a Kestra (il server scarta TV e altre persone); "grazie" non chiude e non si manda.
+        self.assertEqual(sent, [("quante calorie mi restano", True), ("e domani che tempo fa", True)])
+        self.assertFalse(lst.session)
+        self.assertIn("Sessione di lavoro attiva", spoken[0])
+        self.assertIn("chiusa", spoken[-1])
+        self.assertEqual(states[-1], "WAITING")
+
+    def test_accesa_a_voce_e_dal_tasto(self):
+        lst, sent, spoken, _ = self.make(["Kestra, sessione di lavoro"], [])
+        lst.handle(np.zeros(16000, dtype=np.float32))
+        self.assertTrue(lst.session)
+        self.assertEqual(sent, [])
+        lst.request_session_toggle()
+        self.assertTrue(lst._toggle.is_set())
+
+    def test_tasti(self):
+        self.assertEqual(ka.parse_hotkey("ctrl+alt+k"), (0x2 | 0x1 | 0x4000, ord("K")))
+        self.assertEqual(ka.parse_hotkey("F9"), (0x4000, 0x78))
+        self.assertEqual(ka.parse_hotkey("pause"), (0x4000, 0x13))
+        self.assertIsNone(ka.parse_hotkey("ctrl+boh"))
+        self.assertIsNone(ka.parse_hotkey("meta+k"))
+        self.assertTrue(ka.is_session_off("ok chiudi la sessione grazie"))
+        self.assertFalse(ka.is_session_off("chiudi chrome"))
+        self.assertTrue(ka.is_session_on("modalità conversazione"))

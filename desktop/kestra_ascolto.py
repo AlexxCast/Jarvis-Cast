@@ -124,6 +124,100 @@ def is_cancel(text: str) -> bool:
     ))
 
 
+# ------------------------------------------------------------------ sessione di lavoro
+
+# Sessione di lavoro (Alessio, 24/11): un tasto (o "Kestra, sessione di lavoro") e Kestra resta sempre in ascolto,
+# senza bisogno del nome, per un colloquio continuo. Si chiude col tasto, con "fine sessione" o dopo 20 minuti di silenzio.
+SESSION_IDLE_S = 20 * 60
+SESSION_ON = re.compile(r"(?:avvia |apri |inizia |attiva |facciamo |iniziamo |accendi )?(?:la |una )?(?:sessione(?: di lavoro)?|modalit[aà] (?:conversazione|sessione|lavoro)|conversazione continua)( capo)?")
+SESSION_OFF = re.compile(
+    r"(?:ok |okay |va bene |perfetto )?(?:(?:chiudi|ferma|termina|fine|stop|basta(?: con)?|esci dalla) (?:la )?(?:sessione(?: di lavoro)?|modalit[aà] conversazione)|fine sessione|basta così per ora)( kestra| grazie| capo)*"
+)
+
+
+def is_session_on(text: str) -> bool:
+    return bool(SESSION_ON.fullmatch(normalize(text)))
+
+
+def is_session_off(text: str) -> bool:
+    return bool(SESSION_OFF.fullmatch(normalize(text)))
+
+
+MODS = {"ctrl": 0x2, "control": 0x2, "alt": 0x1, "shift": 0x4, "win": 0x8}
+NAMED_KEYS = {"pause": 0x13, "pausa": 0x13, "scrolllock": 0x91, "insert": 0x2D, "ins": 0x2D, "space": 0x20, "spazio": 0x20,
+              "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22}
+
+
+def parse_hotkey(combo: str):
+    """'ctrl+alt+k' → (modificatori, tasto virtuale) per RegisterHotKey di Windows; None se non valido."""
+    parts = [p.strip().lower() for p in str(combo or "").split("+") if p.strip()]
+    if not parts:
+        return None
+    mods, key = 0, parts[-1]
+    for p in parts[:-1]:
+        if p not in MODS:
+            return None
+        mods |= MODS[p]
+    if len(key) == 1 and key.isalnum():
+        vk = ord(key.upper())
+    elif re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", key):
+        vk = 0x70 + int(key[1:]) - 1
+    elif key in NAMED_KEYS:
+        vk = NAMED_KEYS[key]
+    else:
+        return None
+    return mods | 0x4000, vk  # 0x4000 = MOD_NOREPEAT: tenerlo premuto non lo ripete
+
+
+class Hotkey:
+    """Tasto globale di Windows (funziona con qualunque finestra davanti), senza librerie in più."""
+
+    def __init__(self, combo, on_press, log=print):
+        self.combo, self.on_press, self.log = combo, on_press, log
+        self.thread = None
+        self.thread_id = 0
+
+    def start(self):
+        parsed = parse_hotkey(self.combo)
+        if not parsed:
+            self.log(f"Tasto della sessione non valido: {self.combo!r} (esempi: ctrl+alt+k, f9, pause).")
+            return False
+        self.thread = threading.Thread(target=self._run, args=parsed, daemon=True)
+        self.thread.start()
+        return True
+
+    def _run(self, mods, vk):
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+        except Exception:
+            return  # non è Windows
+        self.thread_id = kernel32.GetCurrentThreadId()
+        if not user32.RegisterHotKey(None, 1, mods, vk):
+            self.log(f"Il tasto {self.combo} è già usato da un altro programma: scegline un altro (session_hotkey in config.json).")
+            return
+        self.log(f"Sessione di lavoro: premi {self.combo} per accenderla o spegnerla.")
+        msg = wintypes.MSG()
+        try:
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x0312:  # WM_HOTKEY
+                    try:
+                        self.on_press()
+                    except Exception as e:
+                        self.log(f"Tasto sessione: {e}")
+        finally:
+            user32.UnregisterHotKey(None, 1)
+
+    def stop(self):
+        if self.thread_id:
+            try:
+                import ctypes
+                ctypes.windll.user32.PostThreadMessageW(self.thread_id, 0x0012, 0, 0)  # WM_QUIT
+            except Exception:
+                pass
+
+
 # ------------------------------------------------------------------ rilevatore di voce
 
 class Segmenter:
@@ -223,6 +317,9 @@ class Listener:
         self.awaiting = False
         self.speaking = False
         self._wake_idx = 0
+        self.session = False
+        self.session_last = 0.0
+        self._toggle = threading.Event()
 
     def start(self):
         self.thread = threading.Thread(target=self.run, daemon=True)
@@ -230,6 +327,34 @@ class Listener:
 
     def stop(self):
         self.stop_event.set()
+
+    def request_session_toggle(self):
+        """Dal tasto (altro thread): la sessione si accende o spegne nel thread dell'ascolto."""
+        self._toggle.set()
+
+    def set_session(self, on: bool, why: str = ""):
+        if on == self.session:
+            return
+        self.session = on
+        self.session_last = time.time()
+        self.awaiting = False
+        self.follow_until = 0.0
+        msg = ("Sessione di lavoro attiva, Capo: ti ascolto senza bisogno del nome. Per chiudere ripremi il tasto o di' fine sessione."
+               if on else (why or "Sessione di lavoro chiusa, Capo."))
+        self.log(f"Kestra: {msg}")
+        self._say(msg)
+        self.state("LISTENING" if on else "WAITING")
+
+    def _say(self, msg):
+        self.speaking = True
+        self.state("SPEAKING")
+        try:
+            self.speak(msg)
+        except Exception:
+            self._beep()
+        finally:
+            self._drain()
+            self.speaking = False
 
     @property
     def alive(self):
@@ -270,6 +395,12 @@ class Listener:
             try:
                 with stream:
                     while not self.stop_event.is_set():
+                        if self._toggle.is_set():
+                            self._toggle.clear()
+                            self.set_session(not self.session)
+                            seg.reset()
+                        if self.session and time.time() - self.session_last > SESSION_IDLE_S and not self.speaking:
+                            self.set_session(False, "Chiudo la sessione di lavoro, Capo: non ti sento da un po'.")
                         try:
                             frame = self.frames.get(timeout=0.5)
                         except queue.Empty:
@@ -297,6 +428,8 @@ class Listener:
 
     def handle(self, audio, started=None):
         started = time.time() if started is None else started
+        if self.session:
+            return self._handle_session(audio)
         in_follow = started < self.follow_until
         if in_follow:
             self.state("THINKING")  # ha sentito la domanda: la sta capendo
@@ -312,6 +445,9 @@ class Listener:
             return
         cmd = wake_command(text)
         if cmd is None and not in_follow:
+            return
+        if cmd and is_session_on(cmd):
+            self.set_session(True)
             return
         if not in_follow:
             self.state("THINKING")
@@ -371,6 +507,41 @@ class Listener:
             self.state("LISTENING")
         else:
             self.state("WAITING")
+
+    def _handle_session(self, audio):
+        """In sessione ogni frase va a Kestra, senza il nome. Il server scarta quello che non è per lei (TV, altre persone)."""
+        self.state("THINKING")
+        try:
+            text = self.transcriber(audio)
+        except Exception as e:
+            self.log(f"Trascrizione non riuscita: {e}")
+            text = ""
+        cmd = wake_command(text)
+        if cmd is None:
+            cmd = normalize(text)
+        if not cmd or is_cancel(cmd):
+            self.state("LISTENING")
+            return
+        self.session_last = time.time()
+        if is_session_off(cmd):
+            self.set_session(False)
+            return
+        if is_session_on(cmd):
+            self.state("LISTENING")
+            return
+        self.log(f"Tu (sessione): {cmd}")
+        try:
+            out = self.send(cmd, True) or {}
+        except Exception as e:
+            self.log(f"Kestra non risponde: {e}")
+            self.state("LISTENING")
+            return
+        reply = "" if out.get("ignored") else out.get("reply", "")
+        if reply:
+            self.log(f"Kestra: {reply}")
+            self._say(reply)
+        self.session_last = time.time()
+        self.state("LISTENING")
 
     def _beep(self):
         try:

@@ -1437,9 +1437,14 @@ def manage_listener(listener, cfg: dict):
     want = bool(cfg.get("listen")) and bool(cfg.get("server_url")) and bool(cfg.get("server_token"))
     if listener and listener.alive and not want:
         listener.stop()
+        if getattr(listener, "hotkey", None):
+            listener.hotkey.stop()
         bg_log("Ascolto dal microfono spento.")
         return None
     if want and not (listener and listener.alive):
+        if listener and getattr(listener, "hotkey", None):
+            listener.hotkey.stop()  # il tasto del vecchio ascolto si libera prima di registrarlo di nuovo
+            time.sleep(0.2)
         try:
             import kestra_ascolto
             missing = kestra_ascolto.missing_dependencies()
@@ -1457,6 +1462,9 @@ def manage_listener(listener, cfg: dict):
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
             )
             listener.start()
+            # Sessione di lavoro: un tasto globale tiene Kestra sempre in ascolto (config "session_hotkey").
+            listener.hotkey = kestra_ascolto.Hotkey(cfg.get("session_hotkey") or "ctrl+alt+k", listener.request_session_toggle, bg_log)
+            listener.hotkey.start()
         except Exception as e:
             bg_log(f"Ascolto non avviato: {e}")
             return None
