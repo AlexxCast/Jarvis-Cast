@@ -43,7 +43,14 @@ function orbState() {
   if (native && store.voice === 'OFF') return 'off';
   return 'idle';
 }
-function updateOrb() { orb.setState(orbState()); }
+// Tutta l'app respira con Kestra: lo stato (ascolta, pensa, parla) arriva anche al body, così schede, barra e sfondo reagiscono.
+// Il velo #kx-aura resta fuori dal ridisegno della pagina, come la sfera.
+const aura = Object.assign(document.createElement('div'), { id: 'kx-aura' });
+aura.setAttribute('aria-hidden', 'true');
+aura.append(Object.assign(document.createElement('i'), { className: 'beam' }), Object.assign(document.createElement('i'), { className: 'edge' }));
+document.body.append(aura);
+function updateOrb() { const s = orbState(); orb.setState(s); if (document.body.dataset.k !== s) document.body.dataset.k = s; }
+let lastTabDrawn = '';
 
 // Umore di Kestra: colora solo i raggi che partono dal centro (i nodi hanno ognuno il suo colore).
 // Tranquilla -> verde, gioia (stato intermedio) -> azzurro, tensione/rabbia -> rosso magenta, confusione -> arancione rosato.
@@ -2707,6 +2714,11 @@ function render() {
   const keep = document.querySelector('.composer textarea')?.value;
   const scroll = document.querySelector('main')?.scrollTop;
   app.replaceChildren();
+  // Le animazioni che girano sempre ripartono dallo stesso punto del tempo a ogni ridisegno: niente scatti.
+  document.documentElement.style.setProperty('--kt', -(performance.now() / 1000).toFixed(2) + 's');
+  // Cambiando scheda i riquadri entrano uno dopo l'altro; nei ridisegni normali restano fermi.
+  app.classList.toggle('kx-enter', store.tab !== lastTabDrawn);
+  lastTabDrawn = store.tab;
   if (!store.token) return app.append(viewLogin());
   if (!store.state) {
     return app.append(h('div', { class: 'card login' }, h('p', { class: 'empty' }, store.error ? 'Non riesco a contattare il server: ' + store.error : 'Carico…'),
