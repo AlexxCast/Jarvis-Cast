@@ -16,6 +16,8 @@ class ComandoDebug(unittest.TestCase):
             self.assertEqual(kc.debug_command(t), "on", t)
         for t in ["ferma debug", "Kestra stop debug", "spegni il debug", "fine debug"]:
             self.assertEqual(kc.debug_command(t), "off", t)
+        self.assertIsNone(kc.debug_command("debug", woke=False))  # senza "Kestra" la parola da sola non basta
+        self.assertEqual(kc.debug_command("avvia debug", woke=False), "on")
         for t in ["apri steam", "che cos'è il debug di un programma"]:
             self.assertIsNone(kc.debug_command(t), t)
 

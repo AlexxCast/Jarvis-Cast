@@ -64,9 +64,11 @@ DEBUG_ON_RE = re.compile(r"^(?:avvia|attiva|accendi|inizia|fai partire|metti|apr
 DEBUG_OFF_RE = re.compile(r"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|fine|disattiva|salva)(?: il| la| col)? (?:modalita )?(?:debug|di bug|debag|debugging)$")
 
 
-def debug_command(text: str):
-    """'avvia debug' → 'on', 'ferma debug' → 'off', altrimenti None."""
+def debug_command(text: str, woke: bool = True):
+    """'avvia debug' → 'on', 'ferma debug' → 'off', altrimenti None. Senza "Kestra" non basta la parola "debug" da sola."""
     t = norm(text)
+    if not woke and t == "debug":
+        return None
     if DEBUG_ON_RE.match(t):
         return "on"
     if DEBUG_OFF_RE.match(t):

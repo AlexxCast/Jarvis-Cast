@@ -249,7 +249,7 @@ class ComandiVeloci(unittest.TestCase):
     def make(self, heard, session=False):
         sent, spoken, calls = [], [], []
         texts = iter(heard)
-        local = lambda t: {"reply": "Apro Steam."} if "steam" in t else None
+        local = lambda t, woke=True: {"reply": "Apro Steam."} if "steam" in t else None
         lst = ka.Listener(send=lambda t, f: sent.append(t) or {"reply": "Sono le 5, Capo."}, speak=spoken.append,
                           log=lambda m: None, transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
                           claim=lambda: calls.append("claim") or True, release=lambda: None, local=local)
@@ -271,6 +271,17 @@ class ComandiVeloci(unittest.TestCase):
         _, sent, spoken, _ = self.make(["Kestra che ore sono"])
         self.assertEqual(sent, ["che ore sono"])
         self.assertEqual(spoken, ["Sono le 5, Capo."])
+
+    def test_senza_nome_i_comandi_del_pc_partono_lo_stesso(self):
+        lst, sent, spoken, calls = self.make(["apri steam"])
+        self.assertEqual(sent, [])
+        self.assertEqual(spoken, ["Apro Steam."])
+        self.assertEqual(calls, [])  # niente conversazione aperta, niente microfono preso
+        self.assertEqual(lst.follow_until, 0.0)
+
+    def test_senza_nome_le_domande_restano_ignorate(self):
+        _, sent, spoken, _ = self.make(["che ore sono"])
+        self.assertEqual((sent, spoken), ([], []))
 
     def test_anche_dopo_il_nome_e_in_sessione(self):
         _, sent, spoken, _ = self.make(["Kestra", "apri steam"])

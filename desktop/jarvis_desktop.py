@@ -1491,27 +1491,27 @@ def manage_listener(listener, cfg: dict):
     return listener
 
 
-def local_command(text: str):
+def local_command(text: str, woke: bool = True):
     """'Apri Steam', 'passa a WhatsApp': lo fa il PC all'istante, senza server né modello (Alessio, 24/11:
     "se dico apri ... app lo deve fare all'istante"). Con Kestra OS acceso decide lui (cartelle, "mi vedi?");
     senza, si aprono le app installate e si passa alle finestre aperte. None = la frase va a Kestra."""
-    dbg = debug_voice(text)
+    dbg = debug_voice(text, woke)
     if dbg:
         return dbg
-    out = kestra_os_command(text)
+    out = kestra_os_command(text, woke)
     if out:
         return out
     return desktop_app_command(text)
 
 
-def debug_voice(text: str):
+def debug_voice(text: str, woke: bool = True):
     """'Kestra, avvia debug' / 'ferma debug': registra schermo e trascrizione in desktop/debug (kestra_debug.py)."""
     try:
         import kestra_os_comandi as comandi
         import kestra_debug
     except Exception:
         return None
-    what = comandi.debug_command(text)
+    what = comandi.debug_command(text, woke)
     if what == "on":
         return {"reply": kestra_debug.start(bg_log)[1]}
     if what == "off":
@@ -1587,7 +1587,7 @@ def desktop_app_command(text: str):
     return None  # cartelle, "mi vedi?", calibrazione: solo con Kestra OS
 
 
-def kestra_os_command(text: str):
+def kestra_os_command(text: str, woke: bool = True):
     """Chiede a Kestra OS (127.0.0.1:47840) se la frase è un comando del desktop. None se non è acceso o non lo è."""
     try:
         with socket.create_connection(("127.0.0.1", 47840), timeout=0.2):
@@ -1595,7 +1595,7 @@ def kestra_os_command(text: str):
     except OSError:
         return None
     try:
-        req = urllib.request.Request("http://127.0.0.1:47840/os/comando", data=json.dumps({"text": text}).encode("utf-8"),
+        req = urllib.request.Request("http://127.0.0.1:47840/os/comando", data=json.dumps({"text": text, "woke": woke}).encode("utf-8"),
                                      method="POST", headers={"Content-Type": "application/json"})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # locale: mai attraverso un proxy
         with opener.open(req, timeout=60) as r:

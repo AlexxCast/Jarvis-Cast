@@ -375,13 +375,15 @@ class Listener:
             self._drain()
             self.speaking = False
 
-    def _do_local(self, cmd, claim=True, session=False) -> bool:
+    def _do_local(self, cmd, claim=True, session=False, woke=True) -> bool:
         """Comando del desktop fatto subito sul PC. Il microfono si prende sul server in sottofondo,
         così il telefono non risponde alla stessa frase, ma l'app si apre senza aspettare."""
         if not self.local:
             return False
+        if not cmd or self.speaking:
+            return False
         try:
-            out = self.local(cmd)
+            out = self.local(cmd, woke)
         except Exception as e:
             self.log(f"Comando locale non riuscito: {e}")
             out = None
@@ -389,11 +391,14 @@ class Listener:
             return False
         if claim and self.claim:
             threading.Thread(target=self._claim, daemon=True).start()
-        self.log(f"Tu (voce): {cmd}")
+        self.log(f"Tu (voce): {cmd}" if woke else f"Comando diretto: {cmd}")
         reply = out.get("reply", "")
         if reply:
             self.log(f"Kestra: {reply}")
             self._say(reply)
+        if not woke:
+            self.state("LISTENING" if self.session or time.time() < self.follow_until else "WAITING")
+            return True
         if not session:
             self.awaiting = False
             self.follow_until = time.time() + FOLLOW_S
@@ -526,6 +531,9 @@ class Listener:
             return
         cmd = wake_command(text)
         if cmd is None and not in_follow:
+            # Senza "Kestra": i comandi chiari del PC (apri app, cartelle, finestre, calibra visione, debug) partono
+            # lo stesso, subito. Kestra serve per le domande (Alessio, 25/11).
+            self._do_local(normalize(text), claim=False, woke=False)
             return
         if cmd and is_session_on(cmd):
             self.set_session(True)
