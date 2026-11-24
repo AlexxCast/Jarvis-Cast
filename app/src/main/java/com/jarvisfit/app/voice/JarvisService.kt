@@ -731,9 +731,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
     /** Il prossimo comando arriva dalla conversazione aperta (senza "Kestra"): va filtrato dal server. */
     private var followupTurn = false
     private var lastConversationActivityTime = 0L
-    // Dopo una risposta resta in ascolto senza parola chiave per 45 s (dall'ultima frase rivolta a Kestra).
-    // Ciò che sente in questa finestra passa dal filtro "è rivolto a me?" del server: TV e altre persone vengono ignorate.
-    private val CONVERSATION_TIMEOUT_MS = 45_000L
+    // A prescindere dalla chiamata o dalla risposta, resta in ascolto senza parola chiave per almeno 1 minuto (60 s)
+    // poi si spegne da sola tornando in attesa di "Kestra". Ciò che sente nei follow-up passa dal filtro del server.
+    private val CONVERSATION_TIMEOUT_MS = 60_000L
 
     private fun onGoogleDetected() {
         if (busy) return
@@ -871,6 +871,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
         } else if (cautious) {
             softBuzz()
             Overlay.caption(this, "Ti ascolto")
+            lastConversationActivityTime = System.currentTimeMillis()
             main.postDelayed({ listenForCommand() }, 150)
         } else if (Settings.speakReplies) {
             val greet = nextWakeGreeting()
@@ -879,10 +880,12 @@ class JarvisService : LifecycleService(), SensorEventListener {
             JarvisState.status.value = JarvisState.Status.SPEAKING
             Overlay.caption(this, greet)
             Speaker.speak(greet) {
+                lastConversationActivityTime = System.currentTimeMillis()
                 main.postDelayed({ listenForCommand() }, 150)
             }
         } else {
             tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+            lastConversationActivityTime = System.currentTimeMillis()
             main.postDelayed({ listenForCommand() }, 250)
         }
     }
@@ -957,7 +960,6 @@ class JarvisService : LifecycleService(), SensorEventListener {
                         handleSilence()
                         return
                     }
-                    lastConversationActivityTime = System.currentTimeMillis()
                     process(chosen)
                 } else {
                     handleSilence()
@@ -973,7 +975,6 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 val recovered = lastCommandPartial
                 lastCommandPartial = ""
                 if (recovered.length >= 2 && !isSelfSpeechEcho(recovered)) {
-                    lastConversationActivityTime = System.currentTimeMillis()
                     process(recovered)
                     return
                 }
@@ -1031,22 +1032,19 @@ class JarvisService : LifecycleService(), SensorEventListener {
 
     private fun handleSilence() {
         if (yielded) return
-        if (firstCommandPending) {
-            // Nome sentito ma nessuna richiesta: probabile falso allarme (TV, parola simile). Niente conversazione.
-            firstCommandPending = false
-            KestraKws.emptyWakes++
-            backToWaiting()
-            return
-        }
         if (inConversationMode) {
             val elapsed = System.currentTimeMillis() - lastConversationActivityTime
-            if (elapsed > CONVERSATION_TIMEOUT_MS) {
-                // Silenzio prolungato: torna discretamente in ascolto della parola chiave senza interrompere l'utente.
+            if (elapsed >= CONVERSATION_TIMEOUT_MS) {
+                // Scaduto il minuto minimo di ascolto senza nuove richieste: torna discretamente ad aspettare "Kestra".
+                if (firstCommandPending) {
+                    firstCommandPending = false
+                    KestraKws.emptyWakes++
+                }
                 inConversationMode = false
                 busy = false
                 backToWaiting()
             } else {
-                // Ancora dentro i 90 secondi: continua ad ascoltare l'utente
+                // Sempre dentro il minuto minimo garantito (60 s): continua ad ascoltare senza spegnersi prima.
                 busy = false
                 main.postDelayed({
                     if (inConversationMode && Settings.listeningEnabled && !busy) {
@@ -1055,6 +1053,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 }, 400)
             }
         } else {
+            firstCommandPending = false
             backToWaiting()
         }
     }
@@ -1333,10 +1332,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
             }
             return
         }
-        // Se l'utente sta chiaramente parlando con altre persone nella stanza, mette in pausa la conversazione attiva senza disturbare.
-        if (inConversationMode && !awaitingPassphrase && VoiceText.isTalkingToOthers(text)) {
-            inConversationMode = false
-            backToWaiting()
+        // Se durante un follow-up l'utente sta parlando con altre persone, non risponde ma resta in ascolto fino allo scadere del minuto.
+        if (inConversationMode && followupTurn && !awaitingPassphrase && VoiceText.isTalkingToOthers(text)) {
+            handleSilence()
             return
         }
 
@@ -1398,8 +1396,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 return@launch
             }
             if (reply.ignored) {
-                // TV, radio o persone nella stanza: nessuna risposta. Dopo due frasi ignorate di fila chiude la conversazione.
-                if (++ignoredFollowups >= 2) { inConversationMode = false; backToWaiting(); return@launch }
+                // TV, radio o persone nella stanza: nessuna risposta, ma non spegne l'ascolto prima dello scadere del minuto.
+                val elapsed = System.currentTimeMillis() - lastConversationActivityTime
+                if (elapsed >= CONVERSATION_TIMEOUT_MS) { inConversationMode = false; backToWaiting(); return@launch }
                 busy = false
                 followupTurn = true
                 JarvisState.status.value = JarvisState.Status.LISTENING
@@ -1407,6 +1406,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 return@launch
             }
             ignoredFollowups = 0
+            lastConversationActivityTime = System.currentTimeMillis()
             JarvisState.exchanges.value = JarvisState.exchanges.value + 1
             if (cloud) scheduleInbox(20_000) // un promemoria appena creato può scadere a breve
             if (reply.photoRequest != null) notifyPhotoRequest(reply.photoRequest)

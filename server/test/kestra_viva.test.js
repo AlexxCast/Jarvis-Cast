@@ -190,12 +190,17 @@ test('temperature: 0.65 solo per la chat dal vivo, 0.4 per gli altri usi', async
   assert.equal(f2.calls[0].body.temperature, 0.4);
 });
 
-test('/api/chat a voce rinnova il microfono di chi lo tiene', async () => {
+test('/api/chat a voce rinnova il microfono di chi lo tiene e copre il minuto minimo di ascolto', async () => {
   const db = makeDb();
   const clock = { ms: T0 };
   const d = deps(fakeFetch(() => reply({ reply: 'Fatto, Capo.' })), clock);
   assert.equal(devices.claimVoice(db, { deviceId: 'android', kind: 'android' }, T0).granted, true);
-  clock.ms = T0 + 8000;
+  // Resta bloccato per almeno 60 secondi di ascolto continuo prima di scadere da solo.
+  assert.equal(devices.voiceStatus(db, T0 + 55_000).winner, 'android');
+  assert.equal(devices.voiceStatus(db, T0 + 66_000).active, false);
+  // Rinnovo tramite /api/chat a voce
+  assert.equal(devices.claimVoice(db, { deviceId: 'android', kind: 'android' }, T0).granted, true);
+  clock.ms = T0 + 30_000;
   await handleApi(db, ENV, d, new Request('https://kestra.local/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'che ore sono', source: 'voice', deviceId: 'android' }) }));
-  assert.equal(devices.voiceStatus(db, T0 + 15_000).winner, 'android');
+  assert.equal(devices.voiceStatus(db, T0 + 85_000).winner, 'android');
 });

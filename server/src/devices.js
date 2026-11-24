@@ -323,11 +323,11 @@ export function devicesPrompt(db, nowMs = Date.now()) {
 // Risolve le sovrapposizioni tra microfono del Telefono, del PC e dei futuri Kestra Bot / Kestra Pin.
 // Priorità: Pin (indossabile sul petto) > Bot (microfono centrale da scrivania) > PC > Telefono > Web.
 // Chi sente "Kestra" chiede il microfono (claim) PRIMA di salutare: risponde uno solo.
-// - Se un altro dispositivo sta già parlando col Capo (ultimi 20 s, rinnovati a ogni frase), gli altri tacciono.
+// - Se un altro dispositivo sta già parlando col Capo (finestra di ascolto minimo 1 minuto, rinnovata a ogni frase), gli altri tacciono.
 // - Il telefono cede al PC quando il Capo sta usando il PC (tastiera/mouse negli ultimi 3 minuti) e il PC ascolta:
 //   il PC trascrive con Whisper e sente il nome 1-3 s dopo il telefono, quindi "chi arriva prima" darebbe sempre il telefono.
 export const VOICE_PRIORITY = { pin: 4, bot: 3, desktop: 2, pc: 2, android: 1, phone: 1, web: 0 };
-export const VOICE_TTL_MS = 20_000;
+export const VOICE_TTL_MS = 65_000;
 export const PC_PRESENCE_MS = 3 * 60_000;
 const voiceClaimMap = new WeakMap(); // db → { deviceId, kind, priority, rms, claimedAt, until }
 
@@ -355,7 +355,7 @@ export function claimVoice(db, payload = {}, nowMs = Date.now()) {
   const kind = normalizeVoiceKind(payload.kind || payload.deviceKind);
   const priority = VOICE_PRIORITY[kind] ?? 0;
   const rms = Math.max(0, Number(payload.rms) || 0);
-  const ttlMs = Math.max(2000, Math.min(30_000, Number(payload.ttlMs) || VOICE_TTL_MS));
+  const ttlMs = Math.max(2000, Math.min(90_000, Number(payload.ttlMs) || VOICE_TTL_MS));
   const cur = voiceClaimMap.get(root);
   const active = cur && nowMs < cur.until ? cur : null;
   const grant = (reason) => {
