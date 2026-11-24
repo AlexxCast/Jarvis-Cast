@@ -39,8 +39,8 @@ function renderFolders() {
   const n = store.folders.reduce((s, f) => s + f.apps.length, 0);
   $('appcount').textContent = `${n} APP · ${store.folders.length} CARTELLE`;
   $('folders').innerHTML = store.folders.map((f, i) => `
-    <div class="fold" data-i="${i}" data-name="${esc(f.name)}" role="button" tabindex="0">
-      <div class="fh"><span class="fi">${esc(f.icon)}</span><span class="fn">${esc(f.name)}</span><span class="fc">${f.apps.length}</span></div>
+    <div class="hud-win fold" data-i="${i}" data-name="${esc(f.name)}" role="button" tabindex="0">
+      <div class="hud-win-bar"><span class="fi">${esc(f.icon)}</span><span class="hud-win-title">${esc(f.name)}</span><i class="count">${f.apps.length}</i></div>
       <div class="mini">${f.apps.slice(0, 4).map(icon).join('')}</div>
     </div>`).join('') || '<p class="empty">Sto leggendo le app installate…</p>';
   for (const el of $('folders').querySelectorAll('.fold')) {
@@ -54,9 +54,9 @@ function openFolder(i) {
   if (!f) return;
   store.open = f.name;
   $('ftitle').textContent = `${f.icon} ${f.name.toUpperCase()}`;
-  $('fdrop').innerHTML = store.folders.filter(x => x.name !== f.name).map(x => `<span class="chip" data-name="${esc(x.name)}">${esc(x.icon)} ${esc(x.name)}</span>`).join('')
-    + '<span class="chip" data-name="__new">＋ nuova cartella</span>';
-  for (const c of $('fdrop').querySelectorAll('.chip')) dropTarget(c, c.dataset.name);
+  $('fdrop').innerHTML = store.folders.filter(x => x.name !== f.name).map(x => `<span class="hud-pill" data-name="${esc(x.name)}">${esc(x.icon)} ${esc(x.name)}</span>`).join('')
+    + '<span class="hud-pill sweep" data-name="__new">＋ nuova cartella</span>';
+  for (const c of $('fdrop').querySelectorAll('.hud-pill')) dropTarget(c, c.dataset.name);
   $('fapps').innerHTML = f.apps.map((a, j) => `<button class="app" draggable="true" data-j="${j}" title="${esc(a.name)}">${icon(a)}<span>${esc(a.name)}</span></button>`).join('');
   for (const el of $('fapps').querySelectorAll('.app')) {
     const a = f.apps[Number(el.dataset.j)];
@@ -107,6 +107,7 @@ function renderResults() {
 }
 $('ask').oninput = () => { store.results = search($('ask').value); store.sel = 0; renderResults(); };
 $('ask').onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('askbar').requestSubmit(); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     store.sel = Math.max(0, Math.min(store.results.length - 1, store.sel + (e.key === 'ArrowDown' ? 1 : -1)));
@@ -124,9 +125,11 @@ async function askKestra() {
   if (!t) return;
   $('ask').value = ''; store.results = []; renderResults();
   setState('thinking');
-  $('reply').hidden = false; $('reply').querySelector('p').textContent = '…';
+  $('reply').hidden = false;
+  $('reply').innerHTML = `<span class="you">${esc(t)}</span>…`; $('reply').classList.add('pending');
   const r = await api('ask', t);
-  $('reply').querySelector('p').textContent = r?.reply || 'Nessuna risposta.';
+  $('reply').classList.remove('pending');
+  $('reply').innerHTML = `<span class="you">${esc(t)}</span>${esc(r?.reply || 'Nessuna risposta.')}`;
   setState('idle');
 }
 
@@ -165,14 +168,14 @@ async function stats() {
 }
 function renderWins() {
   $('wincount').textContent = store.wins.length || '';
-  $('wins').innerHTML = store.wins.map(w => `<div class="win" data-id="${w.id}" title="${esc(w.title)}">${esc(w.title)}</div>`).join('')
+  $('wins').innerHTML = store.wins.map(w => `<div class="hud-item win" data-id="${w.id}" title="${esc(w.title)}">${esc(w.title)}</div>`).join('')
     || '<p class="empty">Nessuna finestra aperta: il desktop è tutto tuo.</p>';
   for (const el of $('wins').querySelectorAll('.win')) el.onclick = () => api('focus_window', Number(el.dataset.id));
 }
 function renderFace() {
   const f = store.face || {}, cfg = store.cfg || {}, el = $('eye');
   const on = cfg.os_gesti || cfg.os_volto;
-  el.className = 'chip eye' + (f.owner ? ' owner' : f.faces && f.enrolled ? ' stranger' : on && store.vision === 'accesa' ? ' on' : '');
+  el.className = 'hud-pill' + (f.owner ? ' owner' : f.faces && f.enrolled ? ' stranger' : on && store.vision === 'accesa' ? ' on' : '');
   el.textContent = f.owner ? '◉ TI VEDO, CAPO' : f.faces && f.enrolled ? '◉ VOLTO SCONOSCIUTO'
     : f.faces ? '◉ VOLTO (non registrato)' : store.vision === 'accesa' ? '◉ webcam accesa' : `◉ webcam ${store.vision || 'spenta'}`;
   document.body.classList.toggle('nohands', !cfg.os_gesti);
@@ -184,7 +187,7 @@ let hover = null, pinchAt = null;
 function under(x, y) {
   const hand = $('hand'); hand.style.display = 'none';
   const el = document.elementFromPoint(x, y); hand.style.display = '';
-  return el?.closest('.fold, .app, .win, button, .chip, label, input') || null;
+  return el?.closest('.fold, .app, .win, button, .hud-pill, label, input, textarea') || null;
 }
 const KOS = {
   hand({ x, y, pinch, shape, grab }) {
@@ -215,8 +218,8 @@ const KOS = {
 window.KOS = KOS;
 
 function toast(msg) {
-  const t = $('toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 2600);
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');  // stesso avviso dell'app
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.classList.remove('show'); }, 2600);
 }
 
 // ── impostazioni ──
