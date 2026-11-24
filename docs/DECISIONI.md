@@ -1023,3 +1023,18 @@ avatar, **senza modello 3D**.
   staccare le particelle, che volano e si ricompongono nell'altra posa; dopo 25 s torna in piedi da sola
   (`setPose('azione'|'piedi')` per usarla da codice). I punti delle due pose sono accoppiati per altezza, così la
   testa va verso la testa e i piedi verso i piedi.
+- **Corpo con scheletro (stesso giorno):** Alessio ha mandato la scheda del personaggio (davanti, dietro e profilo
+  senza mantello, primi piani, dettagli): "devi proprio mappare tutto il corpo così può animarsi, salutare, parlare e
+  reagire". Ora il corpo in piedi viene da `kestra-corpo-fronte.png`, `kestra-corpo-retro.png` (specchiata e allineata)
+  e `kestra-corpo-profilo.png` (173×335). Le immagini della prima versione (`kestra-ologramma.png`, `kestra-retro.png`)
+  sono state tolte; `kestra-azione.png` resta per la posa col pugnale.
+  - Spessore: per ogni riga, mezzo spessore e centro del profilo, ma mai più della distanza dal bordo (braccia sottili).
+  - Scheletro in `BONES` (avatar.js): radice, busto, testa, braccio/avambraccio/mano per lato, coscia/gamba per lato,
+    con perni misurati sulla vista frontale. Ogni punto segue le due ossa più vicine (distanza divisa per il raggio
+    dell'osso, pesi morbidi), così le articolazioni si piegano senza strappi. Mascella: i punti sotto la bocca
+    scendono con la voce.
+  - Animazioni sommate (`animate()`): respiro e sguardo a riposo; ascolto = testa inclinata e busto in avanti;
+    pensiero = mano al mento; parla = mascella, cenni e mani. Gesti a tempo (`gesture`): `saluto` (all'avvio, al tocco,
+    quando la chiami al massimo una volta al minuto), `si` (quando inizia a rispondere), `gioia`, `no`, `sorpresa`
+    (quando cambia l'umore principale in `setTint`).
+  - Dito: tocco = saluta; tenere premuto = posa col pugnale (e ritorno); trascinare = girarla.

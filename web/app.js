@@ -2669,7 +2669,7 @@ function viewImpostazioni() {
         h('button', { class: 'btn' + (store.face === id ? ' primary' : ''), onclick: () => setFace(id) }, label))),
       h('div', { class: 'muted small' }, store.face === 'sfera'
         ? 'Sfera: la rete dei tuoi argomenti e ricordi. Tocca un ramo per aprirlo.'
-        : 'Ologramma: Kestra in figura intera, fatta di punti di luce. Respira quando ascolta, scorre di dati quando pensa e si illumina sulle sillabe quando parla. Trascinala col dito per girarla. La sfera resta a un tocco, in alto sulla scena.')),
+        : 'Ologramma: Kestra in corpo intero, fatta di punti di luce e con lo scheletro. Ti saluta quando la chiami, inclina la testa quando ascolta, porta la mano al mento quando pensa, muove bocca e mani quando parla e reagisce al suo umore. Toccala per farla salutare, tienila premuta per la posa col pugnale, trascinala per girarla. La sfera resta a un tocco, in alto sulla scena.')),
     h('div', { class: 'card' }, h('h2', {}, 'Dati'),
       h('p', { class: 'muted' }, store.state.legacyImported ? `Dati della vecchia app importati il ${store.state.legacyImported.replace('T', ' alle ')}.` : 'I dati vivono sul tuo server Cloudflare.'),
       store.writes ? h('p', { class: 'small' }, `Scritture di oggi su Cloudflare: ${store.writes.total.toLocaleString('it-IT')} su ${store.writes.limit.toLocaleString('it-IT')}` +
