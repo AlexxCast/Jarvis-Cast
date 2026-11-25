@@ -1108,6 +1108,8 @@ class Shell:
     def _gestures_allowed(self) -> bool:
         if not self._cfg.get("os_gesti", True):
             return False
+        if (DIR / "kestra_dorme.flag").exists():  # Kestra dorme: anche le mani non comandano (kestra_ascolto.set_sleep)
+            return False
         if self._cfg.get("os_solo_capo", True) and self._face.get("enrolled"):
             return time.time() - self._owner_seen < 15
         return True

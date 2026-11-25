@@ -323,7 +323,7 @@ class Orb:
         now = time.time()
         busy = st in ("THINKING", "LISTENING", "SPEAKING")
         # velocità degli anelli: fermi quasi a riposo, veloci quando pensa
-        t = now * {"THINKING": 2.4, "SPEAKING": 1.2, "LISTENING": 0.9}.get(st, 0.6)
+        t = now * {"THINKING": 2.4, "SPEAKING": 1.2, "LISTENING": 0.9}.get(st, 0.15 if st == "SLEEP" else 0.6)
         dt = max(0.0, min(0.1, now - self._last))
         self._last = now
         amt = self._amt

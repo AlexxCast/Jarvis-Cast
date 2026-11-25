@@ -20,6 +20,7 @@ import re
 import threading
 import time
 import wave
+from pathlib import Path
 
 SR = 16000
 FRAME = 480  # 30 ms
@@ -459,6 +460,65 @@ class Hotkey:
 
 # ------------------------------------------------------------------ rilevatore di voce
 
+# ── Modalità sonno (Alessio, 25/11/2026 sera) ──
+# "Quando non devo interagire con lei: vai a dormire, e non risponde proprio finché non batto le mani almeno una
+# volta e dico Kestra al lavoro / svegliati / è il momento di svegliarsi. Non basta Kestra: deve essere una frase."
+# Dormendo non si trascrive niente (zero chiamate al server): si ascolta solo il battito di mani. Dopo il battito,
+# per CLAP_WINDOW_S secondi si ascolta UNA frase: se è una frase di risveglio col nome si sveglia, se no torna a dormire.
+SLEEP_RE = re.compile(r"^(?:(?:ora|adesso|ok|dai|puoi) )?(?:vai a dormire|vai a nanna|vai in pausa|mettiti a dormire|"
+                      r"metti(?:ti)? in (?:modalit[aà] )?(?:sonno|pausa|riposo)|modalit[aà] (?:sonno|riposo)|dormi|buonanotte|"
+                      r"buona notte|riposati|addormentati|vai a riposare|stacca)(?: un po| per ora| adesso| capo| grazie)*$")
+WAKEUP_RE = re.compile(r"\b(?:svegliati|sveglia|si sveglia|risvegliati|al lavoro|a lavoro|si torna al lavoro|torniamo al lavoro|"
+                       r"(?:[eè]|ed [eè]) (?:il momento|ora|l ora) di (?:svegliarsi|svegliarti|lavorare|tornare al lavoro)|"
+                       r"torna (?:attiva|operativa|al lavoro|sveglia)|riprendi(?:amo)?|rimettiti al lavoro|buongiorno|"
+                       r"si riparte|operativa|in piedi|attivati)\b")
+CLAP_WINDOW_S = 6.0
+
+
+def is_sleep(cmd: str) -> bool:
+    return bool(SLEEP_RE.match(normalize(cmd or "")))
+
+
+def is_wakeup(text: str) -> bool:
+    """Frase di risveglio: il nome di Kestra E una frase da sveglia. "Kestra" da solo non basta."""
+    cmd = wake_command(text or "")
+    return cmd is not None and bool(WAKEUP_RE.search(normalize(cmd)))
+
+
+class ClapDetector:
+    """Battito di mani: un colpo forte e improvviso (molto sopra il rumore della stanza), a banda larga (non voce),
+    che si spegne in meno di un decimo di secondo. Un tasto della tastiera è molto più debole; la voce dura di più."""
+
+    def __init__(self, ratio=9.0, min_peak=3500.0):
+        self.noise = 200.0
+        self.ratio, self.min_peak = ratio, min_peak
+        self.cand = None   # (picco, fotogrammi dopo il picco, energie dopo)
+        self.last = 0.0
+
+    def push(self, frame, t=None) -> bool:
+        import numpy as np
+        t = time.time() if t is None else t
+        x = frame.astype(np.float32)
+        rms = float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0
+        peak = float(np.max(np.abs(x))) if len(x) else 0.0
+        if self.cand is not None:
+            p, n, after = self.cand
+            after.append(rms)
+            if len(after) >= 3:  # 90 ms dopo il colpo
+                self.cand = None
+                if max(after[1:]) < p * 0.35 and t - self.last > 0.3:
+                    self.last = t
+                    return True
+            else:
+                self.cand = (p, n, after)
+            return False
+        if rms > max(self.min_peak / 4, self.noise * self.ratio) and peak > self.min_peak and not voice_like(frame):
+            self.cand = (rms, 0, [rms])
+            return False
+        self.noise = self.noise * 0.98 + min(rms, self.noise * 2) * 0.02
+        return False
+
+
 # Quanto deve superare il rumore della stanza la voce per contare (config "soglia_voce", 2.0-5.0).
 THR_MULT = 3.0
 THR_MIN = 180.0
@@ -734,6 +794,13 @@ class Listener:
         self._wake_idx = 0
         self.session = False
         self.session_last = 0.0
+        self.asleep = False        # modalità sonno: niente risposte finché non batti le mani e dici "Kestra, svegliati"
+        try:  # all'avvio Kestra è sveglia: via il segnale rimasto da prima
+            (Path(__file__).resolve().parent / "kestra_dorme.flag").unlink()
+        except OSError:
+            pass
+        self.clap_until = 0.0
+        self._clap = ClapDetector()
         self._toggle = threading.Event()
 
     def start(self):
@@ -1029,6 +1096,11 @@ class Listener:
                             frame = self.frames.get(timeout=0.5)
                         except queue.Empty:
                             continue
+                        if self.asleep and self._clap.push(frame):
+                            self.clap_until = time.time() + CLAP_WINDOW_S
+                            self.log("Battito di mani: ti ascolto per la frase di risveglio.")
+                            _debug_note("Battito di mani sentito: aspetto la frase di risveglio.")
+                            self.state("LISTENING")
                         audio = seg.push(frame)
                         if audio is not None:
                             self._lvl["phrases"] += 1
@@ -1049,8 +1121,49 @@ class Listener:
             except queue.Empty:
                 return
 
+    def set_sleep(self, on: bool, why: str = ""):
+        """Dorme / si sveglia. Dormendo i gesti di Kestra OS si fermano (file kestra_dorme.flag)."""
+        self.asleep = bool(on)
+        self.clap_until = 0.0
+        flag = Path(__file__).resolve().parent / "kestra_dorme.flag"
+        try:
+            flag.write_text("1") if on else (flag.unlink() if flag.exists() else None)
+        except OSError:
+            pass
+        if on:
+            self.session = False
+            self.follow_until = 0.0
+            self.awaiting = False
+        self.log("Kestra dorme: battimani + \"Kestra, svegliati\" per svegliarla." if on else "Kestra è sveglia.")
+        _debug_note("Modalità sonno accesa." if on else "Modalità sonno spenta: sveglia.")
+        if why:
+            self._say(why)
+        self.state("SLEEP" if on else "WAITING")
+
+    def _handle_asleep(self, audio, started, text=None):
+        """Dormendo: si trascrive solo la frase subito dopo un battito di mani, e conta solo una frase di risveglio."""
+        if not (started <= self.clap_until or time.time() <= self.clap_until):
+            return  # niente battito: non si ascolta niente (nemmeno si trascrive)
+        if text is None:
+            try:
+                text = self.transcriber(audio)
+            except Exception as e:
+                self.log(f"Trascrizione non riuscita: {e}")
+                text = ""
+        _debug_note(text, getattr(self.transcriber, "last", None))
+        text = self._fixed(text)
+        if text and is_wakeup(text):
+            self.set_sleep(False, "Eccomi, Capo. Si torna al lavoro.")
+            self.follow_until = time.time() + FOLLOW_S
+            self.state("LISTENING")
+            return
+        self.log(f"Dormo ancora (serve \"Kestra, svegliati\" dopo il battito): {normalize(text)[:60]}")
+        self.state("SLEEP")
+
     def handle(self, audio, started=None, text=None):
         started = time.time() if started is None else started
+        if self.asleep:
+            return self._handle_asleep(audio, started, text=text)
         if self.session:
             return self._handle_session(audio, text=text)
         call_app = self._check_call()
@@ -1090,6 +1203,9 @@ class Listener:
             if not self._do_local(text, claim=False, woke=False) and any(COMMAND_LIKE.match(normalize(p)) for p in re.split(r"[.!?;:]+", text)):
                 # Sembrava un comando del PC ma non si è trovato cosa aprire: lo si scrive, per capire perché.
                 self.log(f"Comando non riconosciuto (senza nome): {normalize(text)[:80]}")
+            return
+        if (cmd or in_follow) and is_sleep(cmd if cmd else text):
+            self.set_sleep(True, "Vado a dormire, Capo. Batti le mani e dimmi Kestra, svegliati.")
             return
         if cmd and is_session_on(cmd):
             self.set_session(True)
@@ -1225,6 +1341,10 @@ class Listener:
             self.state("LISTENING")
             return
         self.session_last = time.time()
+        if is_sleep(cmd):
+            self.set_session(False)
+            self.set_sleep(True, "Vado a dormire, Capo. Batti le mani e dimmi Kestra, svegliati.")
+            return
         if is_session_off(cmd):
             self.set_session(False)
             return
