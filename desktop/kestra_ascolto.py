@@ -12,11 +12,14 @@ Il telefono sul comodino non sente il Capo alla scrivania: qui ascolta il PC, co
 Dipendenze (una volta sola): Installa_Ascolto.bat, cioè  pip install faster-whisper sounddevice numpy
 """
 
+import base64
+import io
 import os
 import queue
 import re
 import threading
 import time
+import wave
 
 SR = 16000
 FRAME = 480  # 30 ms
@@ -520,6 +523,54 @@ class WhisperTranscriber:
             out.append(s.text)
         text = " ".join(out).strip()
         return "" if normalize(text) in (normalize(PROMPT), "kestra ehi kestra") else text
+
+
+def audio_to_wav_bytes(audio, sr: int = SR) -> bytes:
+    """Converte un array numpy (float32 [-1,1] o int16) in un file WAV PCM 16-bit mono."""
+    import numpy as np
+    arr = np.asarray(audio)
+    if arr.dtype != np.int16:
+        arr = np.clip(arr, -1.0, 1.0)
+        arr = (arr * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(arr.tobytes())
+    return buf.getvalue()
+
+
+class CloudTranscriber:
+    """Trascrive via server (/api/transcribe → Groq whisper-large-v3-turbo, gratis e 10x più preciso in italiano).
+    Se il server è irraggiungibile o in errore, ripiega automaticamente su faster-whisper locale."""
+
+    def __init__(self, call_fn, fallback_size="small", log=None):
+        self.call_fn = call_fn
+        self.fallback_size = fallback_size
+        self.log = log or (lambda m: None)
+        self._local = None
+        self._logged_cloud = False
+
+    def _get_local(self):
+        if self._local is None:
+            self.log(f"Ascolto: ripiego sul modello vocale locale '{self.fallback_size}'...")
+            self._local = WhisperTranscriber(self.fallback_size)
+        return self._local
+
+    def __call__(self, audio) -> str:
+        try:
+            wav_b64 = base64.b64encode(audio_to_wav_bytes(audio)).decode("ascii")
+            res = self.call_fn(wav_b64, PROMPT)
+            if isinstance(res, dict) and "text" in res and not res.get("error"):
+                if not self._logged_cloud:
+                    self._logged_cloud = True
+                    self.log(f"Ascolto HD attivo ({res.get('model') or 'groq:whisper-large-v3-turbo'}).")
+                text = str(res.get("text") or "").strip()
+                return "" if normalize(text) in (normalize(PROMPT), "kestra ehi kestra") else text
+        except Exception as e:
+            self.log(f"Ascolto cloud non disponibile ({e}), uso il modello locale.")
+        return self._get_local()(audio)
 
 
 def _debug_note(text):

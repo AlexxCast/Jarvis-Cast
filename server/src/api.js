@@ -32,6 +32,7 @@ import * as social from './social.js';
 import * as router from './router.js';
 import * as videoSiti from './video_siti.js';
 import * as web from './web.js';
+import * as transcribe from './transcribe.js';
 import { sanitizeModels, DEFAULT_MODELS, PROVIDERS } from './models.js';
 import { today as todayOf, nowIso as nowIsoOf, localToMs } from './clock.js';
 
@@ -103,7 +104,7 @@ export async function handleApi(db, env, deps, request) {
   const ms = deps.now(), tz = deps.tz;
   // Letture e chat non si bloccano se finiscono le scritture: si salta quello che non si può salvare.
   // Le altre richieste restano rigide (rispondono 503 e il telefono mette la modifica in coda).
-  if (db.view) db = db.view({ tolerant: method === 'GET' || path === '/api/chat' || path === '/api/devices/heartbeat' || path === '/api/voice/claim' || path === '/api/voice/release', pendingReplay: [] });
+  if (db.view) db = db.view({ tolerant: method === 'GET' || path === '/api/chat' || path === '/api/devices/heartbeat' || path === '/api/voice/claim' || path === '/api/voice/release' || path === '/api/transcribe', pendingReplay: [] });
   const startJob = (j) => { jobs.createJob(db, j, deps.now(), tz); deps.schedule?.(deps.now() + 500); };
   setWriteSource(`${method} ${path.replace(/\/[0-9a-z_-]*\d[0-9a-z_-]*(?=\/|$)/gi, '/:id')}`);
   const chatDeps = { ...deps, startJob };
@@ -160,6 +161,36 @@ export async function handleApi(db, env, deps, request) {
     }
     if (path === '/api/voice/status' && method === 'GET') {
       return json(devices.voiceStatus(db, ms));
+    }
+    if (path === '/api/transcribe' && method === 'POST') {
+      // Trascrizione vocale ad alta precisione (Groq whisper-large-v3-turbo, gratis, 0 scritture DB).
+      // Accetta JSON ({ audioBase64, mimeType, language, prompt }), multipart/form-data (file/audio) o WAV grezzo (ESP32-S3).
+      const ct = String(request.headers.get('content-type') || '').toLowerCase();
+      let bytes = new Uint8Array(0);
+      let mimeType = 'audio/wav';
+      let language = url.searchParams.get('language') || 'it';
+      let prompt = url.searchParams.get('prompt') || '';
+      if (ct.includes('application/json')) {
+        const b = await body(request);
+        bytes = transcribe.base64ToBytes(b.audioBase64 || b.audio || '');
+        mimeType = String(b.mimeType || b.mime || 'audio/wav');
+        if (b.language) language = String(b.language);
+        if (b.prompt) prompt = String(b.prompt);
+      } else if (ct.includes('multipart/form-data')) {
+        const fd = await request.formData();
+        const f = fd.get('file') || fd.get('audio');
+        if (f && typeof f.arrayBuffer === 'function') {
+          bytes = new Uint8Array(await f.arrayBuffer());
+          mimeType = f.type || 'audio/wav';
+        }
+        if (fd.get('language')) language = String(fd.get('language'));
+        if (fd.get('prompt')) prompt = String(fd.get('prompt'));
+      } else {
+        bytes = new Uint8Array(await request.arrayBuffer());
+        if (ct && !ct.includes('octet-stream')) mimeType = ct.split(';')[0].trim();
+      }
+      const out = await transcribe.transcribeAudio(env, deps.fetchFn, { bytes, mimeType, language, prompt });
+      return out.ok ? json(out) : bad(out.error || 'errore trascrizione', out.status || 502);
     }
     if (path === '/api/video/search' && method === 'POST') {
       const b = await body(request);
