@@ -394,3 +394,96 @@ class SessioneDiLavoro(unittest.TestCase):
         self.assertFalse(ka.is_session_on("sessione"))
         self.assertFalse(ka.is_session_on("la sessione"))
         self.assertFalse(ka.is_session_on("conversazione continua"))
+
+
+class ChiamataSulPc(unittest.TestCase):
+    """Durante una call sul PC (Meet, Teams, Discord, Zoom, WhatsApp...) Kestra resta silenziosa finché non la chiami chiaramente."""
+
+    def test_rilevamento_titoli_call(self):
+        self.assertEqual(ka.is_call_window_title("Meet - abc-defg-hij - Google Chrome"), "Google Meet")
+        self.assertEqual(ka.is_call_window_title("Zoom Meeting"), "Zoom")
+        self.assertEqual(ka.is_call_window_title("Riunione giornaliera | Microsoft Teams"), "Teams")
+        self.assertEqual(ka.is_call_window_title("Videochiamata con Marco"), "Chiamata")
+        self.assertEqual(ka.is_call_window_title("Slack Huddle - #dev"), "Slack Huddle")
+        self.assertEqual(ka.is_call_window_title("YouTube - Google Chrome"), "")
+        self.assertEqual(ka.is_call_window_title("Discord - #generale"), "")
+        self.assertEqual(ka.is_call_window_title("Microsoft Teams"), "")
+
+    def test_rilevamento_app_microfono_esclude_python_e_app_chiuse(self):
+        entries = [
+            ("C:#Python#python.exe", True, 100, 0),
+            ("C:#Resolve#Resolve.exe", True, 100, 0),  # crashata in passato: non è nei processi attivi
+            ("C:#Discord#Discord.exe", True, 200, 0),
+        ]
+        # Senza Discord in esecuzione non segnala nulla
+        self.assertEqual(ka.detect_mic_app_in_use(running_procs={"python.exe", "explorer.exe"}, entries=entries), "")
+        # Con Discord attivo lo rileva
+        self.assertEqual(ka.detect_mic_app_in_use(running_procs={"python.exe", "discord.exe"}, entries=entries), "discord")
+        # UWP Teams attivo
+        uwp = [("MSTeams_8wekyb3d8bbwe", False, 300, 0)]
+        self.assertEqual(ka.detect_mic_app_in_use(running_procs={"ms-teams.exe"}, entries=uwp), "msteams")
+        self.assertEqual(ka.detect_mic_app_in_use(running_procs={"explorer.exe"}, entries=uwp), "")
+
+    def test_in_call_ignora_comandi_senza_nome_e_parole_vicine(self):
+        sent, spoken, local_calls = [], [], []
+        texts = iter(["apri steam", "Questa.", "ehi questa", "kesta che ore sono", "condivido lo schermo ragazzi"])
+        lst = ka.Listener(
+            send=lambda t, f: sent.append((t, f)) or {"reply": "Ok."},
+            speak=spoken.append, log=lambda m: None,
+            transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
+            local=lambda t, woke=True: local_calls.append((t, woke)) or {"reply": "Apro Steam."},
+            in_call=lambda: "discord",
+        )
+        for _ in range(5):
+            lst.handle(np.zeros(16000, dtype=np.float32))
+        self.assertEqual(sent, [])
+        self.assertEqual(spoken, [])
+        self.assertEqual(local_calls, [])
+
+    def test_in_call_risponde_solo_a_kestra_e_torna_subito_zitta(self):
+        sent, spoken, states, calls = [], [], [], []
+        texts = iter(["Kestra che ore sono", "ok ragazzi andiamo avanti", "Kestra apri Steam", "perfetto grazie Marco"])
+        lst = ka.Listener(
+            send=lambda t, f: sent.append((t, f)) or {"reply": "Sono le 15, Capo.", "expectReply": False},
+            speak=spoken.append, log=lambda m: None,
+            transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
+            state=states.append,
+            claim=lambda: calls.append("claim") or True,
+            release=lambda: calls.append("release"),
+            local=lambda t, woke=True: {"reply": "Apro Steam."} if "steam" in t else None,
+            in_call=lambda: "Google Meet",
+        )
+        for _ in range(4):
+            lst.handle(np.zeros(16000, dtype=np.float32))
+        self.assertEqual(sent, [("che ore sono", False)])
+        self.assertEqual(spoken, ["Sono le 15, Capo.", "Apro Steam."])
+        self.assertEqual(lst.follow_until, 0.0)
+        self.assertEqual(states[-1], "WAITING")
+        self.assertIn("release", calls)
+
+    def test_inizio_call_chiude_ascolto_aperto_e_comando_sono_in_call(self):
+        in_call_state = {"app": ""}
+        states, calls = [], []
+        texts = iter(["Kestra che ore sono", "Kestra sono in call"])
+        lst = ka.Listener(
+            send=lambda t, f: {"reply": "Sono le 15, Capo.", "expectReply": False},
+            speak=lambda t: None, log=lambda m: None,
+            transcriber=lambda a: next(texts, ""), stream_factory=lambda cb: None,
+            state=states.append,
+            claim=lambda: calls.append("claim") or True,
+            release=lambda: calls.append("release"),
+            in_call=lambda: in_call_state["app"],
+        )
+        lst.handle(np.zeros(16000, dtype=np.float32))
+        self.assertGreater(lst.follow_until, time.time())
+        # Parte una call: chiude subito la finestra aperta da 60 s
+        in_call_state["app"] = "Teams"
+        lst._check_call()
+        self.assertEqual(lst.follow_until, 0.0)
+        self.assertEqual(states[-1], "WAITING")
+        self.assertEqual(calls, ["claim", "release"])
+        # Anche dire "Kestra sono in call" chiude subito senza aprire finestra
+        in_call_state["app"] = ""
+        lst.handle(np.zeros(16000, dtype=np.float32))
+        self.assertEqual(lst.follow_until, 0.0)
+        self.assertEqual(states[-1], "WAITING")

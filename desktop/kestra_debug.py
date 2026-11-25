@@ -17,6 +17,7 @@ import html
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -38,6 +39,57 @@ _lock = threading.Lock()
 def active() -> bool:
     r = _state["rec"]
     return bool(r and r.running)
+
+
+def status() -> dict:
+    """Stato corrente del debug locale: {'active': bool, 'elapsed': secondi}."""
+    r = _state["rec"]
+    if r and r.running:
+        return {"active": True, "elapsed": max(0, int(time.time() - r.started))}
+    return {"active": False, "elapsed": 0}
+
+
+def handle_daemon_command(raw: str, log=print, speak=None):
+    """Comandi locali ricevuti sul socket del demone (127.0.0.1:47621): debug:status|toggle|start|stop."""
+    cmd = str(raw or "").strip().lower()
+    if cmd == "debug:status":
+        return status()
+    if cmd == "debug:start":
+        _, msg = start(log)
+    elif cmd == "debug:stop":
+        _, msg = stop()
+    elif cmd == "debug:toggle":
+        msg = toggle(log)
+    else:
+        return None
+    if log:
+        log(f"Kestra: {msg}")
+    if speak:
+        try:
+            speak(msg)
+        except Exception:
+            pass
+    out = status()
+    out["msg"] = msg
+    return out
+
+
+def daemon_call(action: str, port: int = 47621, timeout: float = 4.0):
+    """Invia un comando debug:* al demone in background (dove girano microfono e log). None se non raggiungibile."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=min(0.6, timeout)) as s:
+            s.settimeout(timeout)
+            s.sendall(f"debug:{action}\n".encode("utf-8"))
+            chunks = []
+            while True:
+                data = s.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+            raw = b"".join(chunks).decode("utf-8", errors="ignore").strip()
+            return json.loads(raw) if raw else None
+    except Exception:
+        return None
 
 
 def note(line: str) -> None:

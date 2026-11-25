@@ -1059,6 +1059,8 @@ class JarvisDesktopApp:
         self.tele_lbl = tk.Label(tele, text=f"PC: {socket.gethostname()} ({platform.system()} {platform.release()}) • RAM: --%", font=(CY_MONO, 9), fg=CY_NEON, bg=CY_PANEL)
         self.tele_lbl.pack(side="left")
         cy_button(tele, "APRI SFERA / WEB APP", lambda: open_jarvis_webapp(self.cfg), primary=False).pack(side="right")
+        self.debug_btn = cy_button(tele, "● DEBUG", self.toggle_debug, primary=False)
+        self.debug_btn.pack(side="right", padx=(0, 6))
 
         # Configurazione Server
         cfg_frame = cy_panel(root, "CONNESSIONE KESTRA CLOUD")
@@ -1137,7 +1139,46 @@ class JarvisDesktopApp:
                 self.log_box.see("end")
         except Exception:
             pass
+        self._refresh_debug_btn()
         self.root.after(2000, self.tail_bg_log)
+
+    def _apply_debug_btn(self, st: dict) -> None:
+        if not self.running:
+            return
+        on = bool((st or {}).get("active"))
+        sec = int((st or {}).get("elapsed") or 0)
+        if on:
+            mm, ss = divmod(sec, 60)
+            self.debug_btn.configure(text=f"■ STOP DEBUG {mm}:{ss:02d}", bg=CY_ERR, fg="#ffffff", activebackground="#ff7be2", highlightbackground="#ffffff")
+        else:
+            self.debug_btn.configure(text="● DEBUG", bg="#000000", fg=CY_NEON, activebackground=CY_NEON, highlightbackground=CY_NEON)
+
+    def _refresh_debug_btn(self) -> None:
+        def work():
+            try:
+                import kestra_debug
+                st = kestra_debug.daemon_call("status", port=DAEMON_PORT, timeout=0.6) or kestra_debug.status()
+            except Exception:
+                st = {"active": False, "elapsed": 0}
+            self.root.after(0, lambda s=st: self._apply_debug_btn(s))
+        threading.Thread(target=work, daemon=True).start()
+
+    def toggle_debug(self) -> None:
+        self.debug_btn.configure(text="… DEBUG")
+        def work():
+            try:
+                import kestra_debug
+                res = kestra_debug.daemon_call("toggle", port=DAEMON_PORT, timeout=8.0)
+                if not res:
+                    msg = kestra_debug.toggle(self.log)
+                    res = {**kestra_debug.status(), "msg": msg}
+                if res.get("msg"):
+                    self.log(res["msg"])
+                self.root.after(0, lambda s=res: self._apply_debug_btn(s))
+            except Exception as e:
+                self.log(f"Debug non disponibile: {e}")
+                self.root.after(0, lambda: self._apply_debug_btn({"active": False, "elapsed": 0}))
+        threading.Thread(target=work, daemon=True).start()
 
     def _draw_header(self) -> None:
         c = self.hdr
@@ -1491,7 +1532,10 @@ def manage_listener(listener, cfg: dict):
                 return None
 
             def send(text, followup):
-                return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}, timeout=60)
+                payload = {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}
+                if kestra_ascolto.detect_pc_call():
+                    payload["inCall"] = True
+                return api_call(load_config(), "POST", "/chat", payload, timeout=60)
 
             def claim():
                 # Ha sentito "Kestra": chiede al server se risponde il PC o un altro dispositivo (telefono).
@@ -1508,6 +1552,7 @@ def manage_listener(listener, cfg: dict):
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
                 claim=claim, release=release, local=local_command, stop_speak=stop_tts,
+                in_call=kestra_ascolto.detect_pc_call,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
                 transcriber=transcriber,
             )
@@ -1711,11 +1756,28 @@ def run_background_daemon() -> None:
     except OSError:
         return  # già attivo in background
 
+    def _serve_ctl(conn):
+        try:
+            conn.settimeout(0.08)
+            raw = conn.recv(128).decode("utf-8", errors="ignore").strip()
+            if raw.startswith("debug:"):
+                import kestra_debug
+                out = kestra_debug.handle_daemon_command(raw, log=bg_log, speak=lambda t: speak_tts(t, wait=False))
+                if out is not None:
+                    conn.sendall(json.dumps(out, ensure_ascii=False).encode("utf-8"))
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
     def accept_loop():
         while True:
             try:
                 conn, _ = lock_sock.accept()
-                conn.close()
+                threading.Thread(target=_serve_ctl, args=(conn,), daemon=True).start()
             except Exception:
                 break
 

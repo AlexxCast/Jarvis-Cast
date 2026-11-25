@@ -449,7 +449,7 @@ export function isReplayable(type) {
  * Gestisce un messaggio dell'utente.
  * deps: { now, fetchFn, tz, defer(promise), startJob({title, goal}) }
  */
-export async function handleChat(db, env, deps, { text, image = null, files = [], sessionId = 'main', source = 'app', followup = false, afterWake = false, media = false, clientId = '', deviceKind = '', deviceId = '' }) {
+export async function handleChat(db, env, deps, { text, image = null, files = [], sessionId = 'main', source = 'app', followup = false, afterWake = false, media = false, inCall = false, clientId = '', deviceKind = '', deviceId = '' }) {
   const ms = deps.now();
   const tz = deps.tz;
   const today = todayOf(ms, tz);
@@ -467,7 +467,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // Solo con un video/musica sul telefono (media): senza, la 2.45 scartava anche richieste vere di Alessio
   // ("eccomi" e poi niente, 20/11). Con la TV nella stanza il nome sentito risponde come prima.
   if ((followup || (afterWake && media)) && !image && !fileList.length) {
-    const addressed = await isFollowupAddressed(db, env, deps, userText, sessionId, { afterWake: afterWake && !followup, media });
+    const addressed = await isFollowupAddressed(db, env, deps, userText, sessionId, { afterWake: afterWake && !followup, media, inCall });
     if (!addressed) {
       const heard = kvGet(db, 'ignoredHeard', []);
       kvSet(db, 'ignoredHeard', [...heard.slice(-19), { at: nowIso, text: userText.slice(0, 200) }]);
@@ -1326,13 +1326,22 @@ export async function isAddressed(db, env, deps, text) {
   return /^\s*s[iìí]/i.test(res.text);
 }
 
+// Frasi chiaramente dette in una call/riunione o rivolte ad altre persone (mai a Kestra senza il suo nome).
+const CALL_OR_OTHERS_RE = /\b(?:mi\s+sentite|non\s+(?:ti|vi)\s+sento|ti\s+sento\s+(?:male|basso|a\s+scatti)|vi\s+sento(?:\s+male|\s+bene)?|sei\s+mut[oa]|sei\s+mutat[oa]|siete\s+mut[ai]|togli\s+il\s+muto|hai\s+il\s+microfono\s+spento|condivid[oei]\s+(?:lo\s+)?schermo|ved(?:i|ete)\s+(?:lo\s+)?schermo|sono\s+in\s+(?:call|chiamata|riunione)|entra(?:te)?\s+in\s+(?:call|chiamata)|su\s+(?:teams|meet|zoom|discord|slack|webex)|ciao\s+(?:ragazzi|ragazze|a\s+tutti)|buongiorno\s+a\s+tutti|buonasera\s+a\s+tutti|ci\s+sentiamo\s+dopo|a\s+dopo\s+ragazzi|ti\s+richiamo|parlavo\s+con|stavo\s+dicendo\s+a|aspetta\s+un\s+(?:secondo|attimo)|scusa\s+un\s+(?:secondo|attimo)|ragazzi|ragazze|colleghi)\b/;
+const CALL_HINT_RE = /\b(?:voi|tutti|schermo|call|riunione|meet|teams|zoom|discord|microfono|telecamera|muto|mutato|slide)\b/;
+
 /**
  * Frase sentita a conversazione aperta (senza dire "Kestra"): verdetto locale veloce.
- * 'yes' = chiaramente rivolta all'assistente, 'ask' = decide il modello (TV, altre persone, frasi fuori contesto).
+ * 'yes' = chiaramente rivolta all'assistente, 'no' = chiaramente call/altre persone, 'ask' = decide il modello.
  */
-export function followupVerdict(text, lastAssistant = '', { afterWake = false } = {}) {
+export function followupVerdict(text, lastAssistant = '', { afterWake = false, inCall = false } = {}) {
   const t = String(text || '').toLowerCase().replace(/[^a-z0-9àèéìòóù' ]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t) return 'no';
+  const mentionsKestra = /\b(?:kestra|chestra|questra|kesra)\b/.test(t);
+  if (!mentionsKestra && CALL_OR_OTHERS_RE.test(t)) return 'no';
+  if (inCall) return mentionsKestra ? 'yes' : 'ask';
+  // Parole tipiche di call o discorsi rivolti a un gruppo ("voi", "schermo", "muto", "Teams"...): mai via libera cieco.
+  if (!mentionsKestra && CALL_HINT_RE.test(t)) return 'ask';
   const words = t.split(' ');
   // Dopo un nome forse sentito dalla TV le frasi corte ("ma dai", "andiamo via") e la domanda di Kestra di prima
   // non bastano: decide il modello, a meno che sia chiaramente una richiesta (sotto).
@@ -1343,11 +1352,11 @@ export function followupVerdict(text, lastAssistant = '', { afterWake = false } 
   return 'ask';
 }
 
-/** Conversazione aperta: l'utente sta ancora parlando con Kestra o il microfono ha sentito altro (TV, altre persone)? */
-export async function isFollowupAddressed(db, env, deps, text, sessionId = 'main', { afterWake = false, media = false } = {}) {
+/** Conversazione aperta: l'utente sta ancora parlando con Kestra o il microfono ha sentito altro (call, TV, altre persone)? */
+export async function isFollowupAddressed(db, env, deps, text, sessionId = 'main', { afterWake = false, media = false, inCall = false } = {}) {
   const last = db.all('SELECT role, text FROM messages WHERE session = ? ORDER BY id DESC LIMIT 4', sessionId).reverse();
   const lastAssistant = [...last].reverse().find(m => m.role === 'assistant')?.text || '';
-  const v = followupVerdict(text, lastAssistant, { afterWake });
+  const v = followupVerdict(text, lastAssistant, { afterWake, inCall });
   if (v !== 'ask') return v === 'yes';
   if (afterWake) {
     try {
@@ -1360,19 +1369,22 @@ export async function isFollowupAddressed(db, env, deps, text, sessionId = 'main
       });
       return !/^\W*no\b/i.test(res.text);
     } catch {
-      return true; // nel dubbio non si perde una richiesta vera
+      return !inCall;
     }
   }
   try {
+    const sysPrompt = inCall
+      ? 'Kestra è un assistente vocale. ATTENZIONE: l\'utente è IN CHIAMATA / CALL sul PC (Meet, Teams, Zoom, Discord, WhatsApp...) e sta parlando con altre persone. Ricevi gli ultimi scambi con Kestra e la nuova frase sentita dal microfono. Rispondi SI SOLO se la frase è chiaramente e inequivocabilmente rivolta a Kestra (continua in modo diretto l\'ultimo scambio con Kestra o la chiama per nome). In tutti gli altri casi (dialogo di lavoro/call, saluti, commenti, domande a colleghi/amici, o qualsiasi dubbio) rispondi NO. Rispondi solo SI oppure NO.'
+      : 'Kestra è un assistente vocale. Dopo una sua risposta il microfono resta aperto e trascrive ciò che sente senza che l\'utente ripeta il nome. Ricevi gli ultimi scambi con Kestra e la nuova frase trascritta. Rispondi SI solo se la frase è rivolta chiaramente a Kestra (continua il discorso con lei, risponde a una sua domanda, o è una richiesta/comando diretto per l\'assistente). Rispondi NO se l\'utente è in call/riunione (Meet, Teams, Zoom, Discord), parla con colleghi/amici/famiglia nella stanza, fa commenti a voce alta mentre lavora o gioca, se è audio di TV/video/musica, se non c\'entra nulla con gli ultimi scambi, o se è la voce di Kestra stessa. Nel dubbio, se non è collegata al discorso con Kestra, rispondi NO. Rispondi solo SI oppure NO.';
     const res = await router.chat(db, env, {
       tier: 'fast', maxTokens: 5, fetchFn: deps.fetchFn, now: deps.now, tz: deps.tz,
       build: () => [
-        { role: 'system', content: 'Kestra è un assistente vocale. Dopo una sua risposta il microfono resta aperto qualche secondo e trascrive ciò che sente, senza che l\'utente ripeta il nome. Ricevi gli ultimi scambi e la nuova frase trascritta. Rispondi SI se la frase è rivolta a Kestra (continua il discorso, risponde a una sua domanda, è una richiesta o un comando). Rispondi NO se sembra audio di TV, radio, video o serie, una persona che parla con altri, una frase che non c\'entra nulla con il discorso, o la voce di Kestra stessa. Rispondi solo SI oppure NO.' },
+        { role: 'system', content: sysPrompt },
         { role: 'user', content: `ULTIMI SCAMBI:\n${last.map(m => `${m.role === 'user' ? 'Utente' : 'Kestra'}: ${String(m.text).slice(0, 200)}`).join('\n')}\n\nNUOVA FRASE: ${String(text).slice(0, 400)}` },
       ],
     });
     return !/^\W*no\b/i.test(res.text);
   } catch {
-    return true; // nel dubbio non si perde una richiesta vera
+    return !inCall; // in call mai interrompere su errore; fuori call nel dubbio non si perde una richiesta vera
   }
 }

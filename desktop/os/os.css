@@ -20,6 +20,7 @@ header.top#bar { position: relative; }
 #eye.on { border-color: var(--neon); color: var(--neon); }
 #eye.owner { background: rgba(57,255,20,.16); border-color: var(--neon); color: var(--neon); box-shadow: inset 0 -2px 0 var(--neon); }
 #eye.stranger { background: rgba(255,79,216,.18); border-color: var(--error); color: #fff; }
+#dbg.rec { background: rgba(255,79,216,.24); border-color: var(--error); color: #fff; box-shadow: 0 0 12px rgba(255,79,216,.45); }
 
 /* tre colonne */
 /* simmetrico (Alessio, 24/11/2026: "tutto un po' più simmetrico e centrato"): colonne laterali uguali, app al centro */

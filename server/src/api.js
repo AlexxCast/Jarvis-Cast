@@ -126,6 +126,7 @@ export async function handleApi(db, env, deps, request) {
         sessionId: String(b.session || 'main').slice(0, 40),
         source: b.source === 'voice' ? 'voice' : 'app',
         followup: b.followup === true, afterWake: b.afterWake === true, media: b.media === true,
+        inCall: b.inCall === true,
         clientId: String(b.clientId || '').slice(0, 60),
         deviceKind: String(b.deviceKind || '').slice(0, 20),
         deviceId: String(b.deviceId || '').slice(0, 60),

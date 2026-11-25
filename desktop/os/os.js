@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let demo = null;
 const DEMO = new URLSearchParams(location.search).has('demo');  // anteprima nel browser, con dati finti
-const store = { folders: [], cfg: {}, face: {}, wins: [], open: null, sel: 0, results: [] };
+const store = { folders: [], cfg: {}, face: {}, wins: [], open: null, sel: 0, results: [], debug: { active: false, elapsed: 0 } };
 
 async function api(name, ...args) {
   const p = window.pywebview?.api;
@@ -15,6 +15,8 @@ async function api(name, ...args) {
     info: () => demo.info, apps: () => demo.folders, windows: () => demo.windows, stats: () => demo.stats, state: () => 'WAITING',
     set_cfg: (c) => { Object.assign(demo.info.cfg, c); return demo.info; },
     move_app: (key, folder) => { moveDemo(key, folder); return demo.folders; },
+    debug_status: () => store.debug,
+    debug_toggle: () => { store.debug = { active: !store.debug.active, elapsed: 0 }; return { ...store.debug, msg: store.debug.active ? 'Debug acceso (demo).' : 'Debug fermato (demo).' }; },
   }[name];
   return d ? d(...args) : null;
 }
@@ -205,6 +207,38 @@ $('gear').onclick = () => { renderSettings(); $('settings').hidden = false; };
 $('sclose').onclick = () => { $('settings').hidden = true; };
 $('fclose').onclick = () => { $('folder').hidden = true; };
 $('desk').onclick = () => api('show_desktop');
+function renderDebug(d) {
+  if (d) store.debug = { active: !!d.active, elapsed: Number(d.elapsed || 0) };
+  const on = !!store.debug.active;
+  const sec = Math.max(0, Math.floor(store.debug.elapsed || 0));
+  const mm = Math.floor(sec / 60), ss = String(sec % 60).padStart(2, '0');
+  const b = $('dbg');
+  if (b) {
+    b.classList.toggle('rec', on);
+    b.textContent = on ? `■ Debug ${mm}:${ss}` : '● Debug';
+    b.title = on ? 'Ferma registrazione debug e salva lo zip (Ctrl+Alt+D)' : 'Modalità debug: registra schermo e trascrizione (Ctrl+Alt+D)';
+  }
+  const sb = $('dbgbtn');
+  if (sb) {
+    sb.classList.toggle('danger', on);
+    sb.textContent = on ? `Ferma debug (${mm}:${ss})` : 'Avvia debug';
+  }
+}
+let dbgBusy = false;
+async function toggleDebug() {
+  if (dbgBusy) return;
+  dbgBusy = true;
+  if ($('dbg')) $('dbg').textContent = '… Debug';
+  try {
+    const res = await api('debug_toggle');
+    if (res) {
+      renderDebug(res);
+      if (res.msg) toast(res.msg);
+    }
+  } finally { dbgBusy = false; }
+}
+if ($('dbg')) $('dbg').onclick = toggleDebug;
+if ($('dbgbtn')) $('dbgbtn').onclick = () => { $('settings').hidden = true; toggleDebug(); };
 for (const c of $('settings').querySelectorAll('input[data-k]')) {
   c.onchange = async () => { const i = await api('set_cfg', { [c.dataset.k]: c.checked }); if (i) { store.cfg = i.cfg; store.vision = i.vision; renderFace(); } };
 }
@@ -324,11 +358,13 @@ async function boot() {
   store.cfg = info.cfg || {}; store.face = info.face || {}; store.vision = info.vision;
   $('pc').textContent = info.pc ? `· ${info.pc}` : '';
   renderFace();
+  renderDebug(info.debug);
   initApp();
   store.folders = await api('apps') || []; renderFolders();
   store.wins = await api('windows') || []; renderWins();
   stats(); setInterval(stats, 3000);
-  setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); } }, 4000);
+  setInterval(() => { if (store.debug.active) { store.debug.elapsed += 1; renderDebug(); } }, 1000);
+  setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 4000);
 }
 // pywebview prepara window.pywebview.api poco dopo il caricamento della pagina
 if (window.pywebview?.api) boot();
