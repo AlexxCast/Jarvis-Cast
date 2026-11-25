@@ -283,6 +283,12 @@ class ComandiVeloci(unittest.TestCase):
         _, sent, spoken, _ = self.make(["che ore sono"])
         self.assertEqual((sent, spoken), ([], []))
 
+    def test_sono_in_chiamata_tace_subito(self):
+        lst, sent, spoken, _ = self.make(["Kestra", "Sono in chiamata, non rispondere più."])
+        self.assertEqual(sent, [])
+        self.assertEqual(lst.follow_until, 0.0)
+        self.assertEqual(len(spoken), 1)  # solo il saluto al nome
+
     def test_anche_dopo_il_nome_e_in_sessione(self):
         _, sent, spoken, _ = self.make(["Kestra", "apri steam"])
         self.assertEqual(sent, [])

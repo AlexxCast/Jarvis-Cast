@@ -461,6 +461,12 @@ class Shell:
                     else f"Non posso calibrare: {r.get('why')}."}
         if do == "see":
             return {"handled": True, "reply": self.see()}
+        if do == "click":
+            pos = fin.cursor_pos() or getattr(self, "_last_cursor", None)
+            if not pos:
+                return {"handled": True, "reply": "Non vedo dove sta il cursore."}
+            fin.click(*pos, double=bool(c.get("double")))
+            return {"handled": True, "reply": ""}  # niente voce: si vede subito
         return None
 
     def see(self):

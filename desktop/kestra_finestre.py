@@ -109,6 +109,14 @@ def set_cursor(x: int, y: int) -> None:
         user32.SetCursorPos(int(x), int(y))
 
 
+def cursor_pos():
+    """Dove è adesso il cursore di Windows (lo muove la mano o il mouse). None fuori da Windows."""
+    if not IS_WIN:
+        return None
+    pt = wintypes.POINT()
+    return (pt.x, pt.y) if user32.GetCursorPos(ctypes.byref(pt)) else None
+
+
 def click(x: int, y: int, double: bool = False) -> None:
     """Clic vero del mouse nel punto dello schermo (la mano fa da mouse)."""
     if not IS_WIN:

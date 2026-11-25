@@ -130,7 +130,16 @@ def is_cancel(text: str) -> bool:
 STOP_TALK = re.compile(r"(?:ok |okay |dai )?(?:basta|zitta|stop|fermati|silenzio|smettila|aspetta|taci|ferma)(?: un attimo| cosi| capo| grazie)*")
 
 
-COMMAND_LIKE = re.compile(r"^(?:apri|avvia|lancia|chiudi|passa|vai|mostra|riduci|ingrandisci|calibra|ferma|cambia|torna|metti)\b")
+COMMAND_LIKE = re.compile(r"^(?:apri|aprei|avvia|lancia|chiudi|passa|vai|mostra|riduci|ingrandisci|calibra|ferma|cambia|torna|metti)\b")
+
+
+# "Sono in chiamata, non rispondere più" (debug del portatile, 25/11: l'ha dovuto dire due volte): Kestra tace
+# e chiude l'ascolto senza nome finché non la richiami.
+QUIET = re.compile(r"\b(?:sono (?:in|al) (?:chiamata|telefono)|non (?:rispondere|parlare) pi[uù]|stai zitta|resta zitta|fai silenzio|silenzio per favore)\b")
+
+
+def is_quiet(text: str) -> bool:
+    return bool(QUIET.search(normalize(text or "")))
 
 
 def is_stop_talk(cmd: str) -> bool:
@@ -703,7 +712,8 @@ class Listener:
         if cmd is None and not in_follow:
             # Senza "Kestra": i comandi chiari del PC (apri app, cartelle, finestre, calibra visione, debug) partono
             # lo stesso, subito. Kestra serve per le domande (Alessio, 25/11).
-            if not self._do_local(normalize(text), claim=False, woke=False) and COMMAND_LIKE.match(normalize(text)):
+            # Il testo con la punteggiatura: il comando può essere l'ultima frase ("Non lo apre. Apri Chrome.").
+            if not self._do_local(text, claim=False, woke=False) and any(COMMAND_LIKE.match(normalize(p)) for p in re.split(r"[.!?;:]+", text)):
                 # Sembrava un comando del PC ma non si è trovato cosa aprire: lo si scrive, per capire perché.
                 self.log(f"Comando non riconosciuto (senza nome): {normalize(text)[:80]}")
             return
@@ -712,6 +722,12 @@ class Listener:
             return
         quick = cmd if cmd else (normalize(text) if in_follow and cmd is None else "")
         if quick and not is_cancel(quick) and self._do_local(quick, claim=not in_follow):
+            return
+        if (cmd or in_follow) and is_quiet(cmd if cmd else text):
+            self.log("Kestra: resto in silenzio finché non mi chiami.")
+            self.awaiting = False
+            self.follow_until = 0.0
+            self._idle()
             return
         if not in_follow and not self._claim():
             # Il telefono (o un altro dispositivo) sta già rispondendo, oppure il Capo è al telefono: qui si tace.

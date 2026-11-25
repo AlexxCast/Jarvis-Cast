@@ -186,6 +186,20 @@ class Comandi(unittest.TestCase):
         self.assertEqual(self.p("apri word per favore")["app"]["id"], "w")
         self.assertEqual(self.p("avvia whats app")["app"]["id"], "wa")
 
+    def test_comando_in_fondo_alla_frase(self):
+        # debug del portatile (25/11): il microfono unisce quello che dici prima al comando
+        self.assertEqual(self.p("Non lo apre. Apri Steam.")["app"]["id"], "s")
+        self.assertEqual(self.p("Aprei Word")["app"]["id"], "w")
+        self.assertIsNone(self.p("Io devo parlare per attivare le cose, quindi se dico apri Steam,"))
+        import kestra_os_comandi as kc
+        self.assertEqual(kc.debug_command("Va bene. Ferma debug.", woke=False), "off")
+
+    def test_seleziona_a_voce(self):
+        self.assertEqual(self.p("seleziona quello"), {"do": "click"})
+        self.assertEqual(self.p("Clicca qui."), {"do": "click"})
+        self.assertEqual(self.p("apri quello"), {"do": "click", "double": True})
+        self.assertEqual(self.p("apri Steam")["do"], "launch")
+
     def test_resta_al_server(self):
         self.assertIsNone(self.p("apri prime video su the mentalist"))
         self.assertIsNone(self.p("apri youtube"))
