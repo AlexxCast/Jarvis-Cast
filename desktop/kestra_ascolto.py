@@ -12,6 +12,7 @@ Il telefono sul comodino non sente il Capo alla scrivania: qui ascolta il PC, co
 Dipendenze (una volta sola): Installa_Ascolto.bat, cioè  pip install faster-whisper sounddevice numpy
 """
 
+import os
 import queue
 import re
 import threading
@@ -20,7 +21,8 @@ import time
 SR = 16000
 FRAME = 480  # 30 ms
 PROMPT = "Kestra. Ehi Kestra, che ore sono? Kestra, metti la musica."
-FOLLOW_S = 60.0  # minimo 1 minuto di ascolto garantito dopo ogni chiamata/risposta (poi si spegne da sola)
+FOLLOW_S = 60.0  # minimo 1 minuto di ascolto garantito dopo ogni chiamata/risposta (fuori call, poi si spegne da sola)
+CALL_FOLLOW_S = 15.0  # durante una call sul PC: finestra breve solo dopo "Kestra" da solo o una domanda esplicita di Kestra
 WAKE_REPLIES = ("Dimmi, Capo.", "Eccomi, Capo.", "Ti ascolto, Capo.", "Sì, Capo?")
 
 # ------------------------------------------------------------------ riconoscere la chiamata
@@ -92,13 +94,16 @@ def _near_call(tokens):
     return None
 
 
-def wake_command(text: str):
-    """None se la frase non chiama Kestra; altrimenti il comando che segue il nome ("" se c'è solo il nome)."""
+def wake_command(text: str, strict_only: bool = False):
+    """None se la frase non chiama Kestra; altrimenti il comando che segue il nome ("" se c'è solo il nome).
+    Con strict_only=True (es. durante una call sul PC) accetta solo "Kestra" vero e chiaro, mai parole vicine come "questa"."""
     norm = normalize(text)
     if not norm:
         return None
     m = STRICT.search(norm)
     if not m:
+        if strict_only:
+            return None
         tokens = norm.split()
         r = _near_call(tokens)
         if r is None:
@@ -112,16 +117,213 @@ def wake_command(text: str):
         return None if (about and after) else after
     if about:
         return None
-    if not after and len(before) <= 12:
+    if not after and len(before) <= (6 if strict_only else 12):
         return " ".join(before)
+    if strict_only:
+        return None
     return " ".join(before + after.split()).strip()
 
 
 def is_cancel(text: str) -> bool:
     return bool(re.fullmatch(
-        r"(ok |okay |va bene |perfetto )?(basta( così)?|grazie( mille| kestra)?|a posto( così)?|stop|annulla|lascia stare|ho finito|niente)( kestra| grazie| capo)*",
+        r"(ok |okay |va bene |perfetto )?(basta( così)?|grazie( mille| kestra)?|a posto( così)?|stop|annulla|lascia stare|ho finito|niente|silenzio|taci|zitta|non ascoltare|sono in (?:call|chiamata|riunione))( kestra| grazie| capo)*",
         normalize(text),
     ))
+
+
+# ------------------------------------------------------------------ rilevamento call sul PC (Windows)
+
+CALL_TITLE_RE = re.compile(
+    r"(?:\bmeet\s*[-–—]\s*[a-z]{3}-[a-z]{4}-[a-z]{3}\b|"
+    r"\bgoogle meet\b|"
+    r"\bzoom meeting\b|\briunione zoom\b|"
+    r"\bvideochiamata\b|\bchiamata vocale\b|\bchiamata in corso\b|\bin chiamata\b|\bchiamata di gruppo\b|"
+    r"\bvoice call\b|\bvideo call\b|\bjitsi meet\b|\bslack huddle\b|\bwebex meeting\b|"
+    r"(?:\briunione\b|\bmeeting\b|\bchiamata\b|\bcall\b).*\bmicrosoft teams\b|"
+    r"\bmicrosoft teams\b.*(?:\briunione\b|\bmeeting\b|\bchiamata\b|\bcall\b))",
+    re.IGNORECASE,
+)
+
+# Processi che non indicano una call (Kestra stessa o servizi di sistema Windows)
+_MIC_IGNORE = {
+    "python.exe", "pythonw.exe", "py.exe", "speechruntime.exe", "explorer.exe",
+    "rundll32.exe", "searchhost.exe", "shellexperiencehost.exe", "lockapp.exe", "sihost.exe",
+}
+_UWP_PROC_HINTS = {
+    "msteams": ("ms-teams.exe", "teams.exe"),
+    "whatsapp": ("whatsapp.exe",),
+    "skype": ("skype.exe", "skypeapp.exe"),
+    "telegram": ("telegram.exe",),
+    "zoom": ("zoom.exe",),
+    "discord": ("discord.exe",),
+    "slack": ("slack.exe",),
+    "webex": ("ciscocollabhost.exe", "webex.exe"),
+    "phone": ("phoneexperiencehost.exe",),
+    "chatgpt": ("chatgpt.exe",),
+}
+_CALL_CACHE = {"at": 0.0, "val": ""}
+
+
+def is_call_window_title(title: str) -> str:
+    """Ritorna un'etichetta leggibile se il titolo della finestra indica una call/riunione attiva, altrimenti ''."""
+    t = str(title or "").strip()
+    if not t or not CALL_TITLE_RE.search(t):
+        return ""
+    low = t.lower()
+    for name, key in (("Zoom", "zoom"), ("Teams", "teams"), ("Slack Huddle", "huddle"), ("Webex", "webex"),
+                      ("Jitsi", "jitsi"), ("Google Meet", "meet"), ("Chiamata", "chiamata"), ("Call", "call")):
+        if key in low:
+            return name
+    return "Call"
+
+
+def _running_process_names() -> set:
+    """Elenco dei processi attivi su Windows (minuscoli) via Toolhelp32: veloce (~1 ms), senza sottoprocessi."""
+    if os.name != "nt":
+        return set()
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_void_p),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        k32 = ctypes.windll.kernel32
+        snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+        if snap in (-1, 0, ctypes.c_void_p(-1).value):
+            return set()
+        out = set()
+        try:
+            pe = PROCESSENTRY32W()
+            pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            if k32.Process32FirstW(snap, ctypes.byref(pe)):
+                while True:
+                    if pe.szExeFile:
+                        out.add(pe.szExeFile.lower())
+                    if not k32.Process32NextW(snap, ctypes.byref(pe)):
+                        break
+        finally:
+            k32.CloseHandle(snap)
+        return out
+    except Exception:
+        return set()
+
+
+def _visible_window_titles() -> list:
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        titles = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def _cb(hwnd, _):
+            if user32.IsWindowVisible(hwnd):
+                n = user32.GetWindowTextLengthW(hwnd)
+                if 2 <= n <= 220:
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    user32.GetWindowTextW(hwnd, buf, n + 1)
+                    txt = buf.value.strip()
+                    if txt:
+                        titles.append(txt)
+            return True
+
+        user32.EnumWindows(_cb, 0)
+        return titles
+    except Exception:
+        return []
+
+
+def detect_mic_app_in_use(running_procs=None, entries=None) -> str:
+    """Ritorna il nome dell'app che sta usando il microfono su Windows (esclusa Kestra/Python), oppure ''.
+    entries (per test): lista di tuple (key_name, is_non_packaged, start_ts, stop_ts)."""
+    if entries is None:
+        if os.name != "nt":
+            return ""
+        entries = []
+        try:
+            import winreg
+            base = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as root:
+                for i in range(winreg.QueryInfoKey(root)[0]):
+                    sub = winreg.EnumKey(root, i)
+                    if sub.lower() == "nonpackaged":
+                        continue
+                    try:
+                        with winreg.OpenKey(root, sub) as sk:
+                            st = int(winreg.QueryValueEx(sk, "LastUsedTimeStart")[0])
+                            sp = int(winreg.QueryValueEx(sk, "LastUsedTimeStop")[0])
+                            entries.append((sub, False, st, sp))
+                    except OSError:
+                        pass
+                try:
+                    with winreg.OpenKey(root, "NonPackaged") as npk:
+                        for i in range(winreg.QueryInfoKey(npk)[0]):
+                            sub = winreg.EnumKey(npk, i)
+                            try:
+                                with winreg.OpenKey(npk, sub) as sk:
+                                    st = int(winreg.QueryValueEx(sk, "LastUsedTimeStart")[0])
+                                    sp = int(winreg.QueryValueEx(sk, "LastUsedTimeStop")[0])
+                                    entries.append((sub, True, st, sp))
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+        except Exception:
+            return ""
+    if running_procs is None:
+        running_procs = _running_process_names()
+    procs = {p.lower() for p in (running_procs or ())}
+    for key_name, non_pkg, start_ts, stop_ts in entries:
+        if not start_ts or stop_ts != 0:
+            continue
+        low = str(key_name or "").lower()
+        if "python" in low:
+            continue
+        if non_pkg:
+            exe = low.replace("#", "/").rsplit("/", 1)[-1]
+            if not exe or exe in _MIC_IGNORE:
+                continue
+            if procs and exe not in procs:
+                continue  # app chiusa/crashata in passato con LastUsedTimeStop rimasto a 0
+            return exe.removesuffix(".exe") if hasattr(exe, "removesuffix") else (exe[:-4] if exe.endswith(".exe") else exe)
+        # App Store/UWP (es. MSTeams, WhatsAppDesktop): verifica che il processo corrispondente sia davvero in esecuzione
+        for hint, candidates in _UWP_PROC_HINTS.items():
+            if hint in low:
+                if not procs or any(c in procs for c in candidates):
+                    return hint
+                break
+    return ""
+
+
+def detect_pc_call(force: bool = False) -> str:
+    """Ritorna il nome dell'app/finestra se sul PC è attiva una call o un'altra app sta usando il microfono, altrimenti ''."""
+    if os.name != "nt":
+        return ""
+    now = time.time()
+    if not force and now - _CALL_CACHE["at"] < 2.0:
+        return _CALL_CACHE["val"]
+    found = detect_mic_app_in_use()
+    if not found:
+        for title in _visible_window_titles():
+            found = is_call_window_title(title)
+            if found:
+                break
+    _CALL_CACHE["at"] = now
+    _CALL_CACHE["val"] = found
+    return found
 
 
 # Interrompere Kestra mentre parla (Alessio, 25/11: "posso interrompere Kestra mentre sta parlando: se dico Kestra
@@ -332,8 +534,11 @@ class Listener:
     """Thread che ascolta il microfono e parla con Kestra. send(text, followup) → risposta del server."""
 
     def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None,
-                 claim=None, release=None, local=None, stop_speak=None):
+                 claim=None, release=None, local=None, stop_speak=None, in_call=None):
         self.send, self.speak, self.log = send, speak, log
+        # in_call() → nome dell'app/call se sul PC c'è una chiamata attiva (Meet, Teams, Discord, Zoom, ...), altrimenti "".
+        self.in_call = in_call
+        self._last_call = ""
         # stop_speak() zittisce subito la voce: con questo si può interrompere Kestra mentre parla ("Kestra, …").
         self.stop_speak = stop_speak
         self.barge_frames = queue.Queue(maxsize=2000)
@@ -436,7 +641,7 @@ class Listener:
                 continue
             if not text or self._barge_stop.is_set():
                 continue
-            cmd = wake_command(text)
+            cmd = wake_command(text, strict_only=bool(self._last_call))
             in_session_stop = self.session and is_stop_talk(normalize(text))
             if (cmd is None and not in_session_stop) or is_echo(text, speaking_text):
                 continue
@@ -464,7 +669,27 @@ class Listener:
         else:
             self.handle(None, text=text)
 
-    def _do_local(self, cmd, claim=True, session=False, woke=True) -> bool:
+    def _check_call(self) -> str:
+        """Verifica se sul PC è attiva una call: all'inizio della call chiude subito eventuali finestre di ascolto aperto."""
+        if not self.in_call:
+            return ""
+        try:
+            cur = str(self.in_call() or "").strip()
+        except Exception:
+            cur = ""
+        if cur != self._last_call:
+            if cur:
+                self.log(f"Chiamata attiva sul PC ({cur}): resto silenziosa e rispondo solo se dici chiaramente 'Kestra'.")
+                if not self.session and self.follow_until and not self.speaking:
+                    self.follow_until = 0.0
+                    self.awaiting = False
+                    self._idle()
+            else:
+                self.log("Chiamata terminata sul PC: torno all'ascolto normale.")
+            self._last_call = cur
+        return cur
+
+    def _do_local(self, cmd, claim=True, session=False, woke=True, in_call=False) -> bool:
         """Comando del desktop fatto subito sul PC. Il microfono si prende sul server in sottofondo,
         così il telefono non risponde alla stessa frase, ma l'app si apre senza aspettare."""
         if not self.local:
@@ -487,6 +712,12 @@ class Listener:
             self._say(reply)
         if not woke:
             self.state("LISTENING" if self.session or time.time() < self.follow_until else "WAITING")
+            return True
+        if in_call and not session:
+            # In call esegue il comando richiesto con "Kestra" ma torna subito silenziosa.
+            self.awaiting = False
+            self.follow_until = 0.0
+            self._idle()
             return True
         if not session:
             self.awaiting = False
@@ -581,6 +812,8 @@ class Listener:
                             seg.reset()
                         if self.session and time.time() - self.session_last > SESSION_IDLE_S and not self.speaking:
                             self.set_session(False, "Chiudo la sessione di lavoro, Capo: non ti sento da un po'.")
+                        if not self.speaking:
+                            self._check_call()
                         if not self.session and seg.buf is None:
                             self._check_follow_timeout()
                         try:
@@ -610,6 +843,7 @@ class Listener:
         started = time.time() if started is None else started
         if self.session:
             return self._handle_session(audio, text=text)
+        call_app = self._check_call()
         in_follow = started < self.follow_until
         if in_follow:
             self.state("THINKING")  # ha sentito la domanda: la sta capendo
@@ -625,8 +859,11 @@ class Listener:
                 self.log("Ascolto: non ho capito la frase, ripeti pure.")
                 self.state("LISTENING")
             return
-        cmd = wake_command(text)
+        cmd = wake_command(text, strict_only=bool(call_app))
         if cmd is None and not in_follow:
+            # In chiamata sul PC niente comandi locali senza il nome: evita di aprire/chiudere finestre parlando in call.
+            if call_app:
+                return
             # Senza "Kestra": i comandi chiari del PC (apri app, cartelle, finestre, calibra visione, debug) partono
             # lo stesso, subito. Kestra serve per le domande (Alessio, 25/11).
             self._do_local(normalize(text), claim=False, woke=False)
@@ -635,7 +872,7 @@ class Listener:
             self.set_session(True)
             return
         quick = cmd if cmd else (normalize(text) if in_follow and cmd is None else "")
-        if quick and not is_cancel(quick) and self._do_local(quick, claim=not in_follow):
+        if quick and not is_cancel(quick) and self._do_local(quick, claim=not in_follow, in_call=bool(call_app)):
             return
         if not in_follow and not self._claim():
             # Il telefono (o un altro dispositivo) sta già rispondendo, oppure il Capo è al telefono: qui si tace.
@@ -647,22 +884,24 @@ class Listener:
         followup = cmd is None and in_follow and not self.awaiting
         if cmd is None:
             cmd = normalize(text)
-        if in_follow and is_cancel(text):
+        if (in_follow and is_cancel(text)) or (cmd and is_cancel(cmd)):
             self.awaiting = False
             self.follow_until = 0.0
             self._idle()
             return
         if not cmd:
-            # Solo il nome: risponde con una frase standard ("Dimmi, Capo.", "Eccomi, Capo.", ...) e resta in ascolto almeno 1 minuto.
+            # Solo il nome: risponde con una frase standard ("Dimmi, Capo.", "Eccomi, Capo.", ...) e resta in ascolto.
+            # In call finestra breve (15 s) solo per raccogliere il comando; fuori call almeno 1 minuto (60 s).
             self.log(f"Sentito: {text}")
             wake_msg = WAKE_REPLIES[self._wake_idx % len(WAKE_REPLIES)]
             self._wake_idx += 1
             self.log(f"Kestra: {wake_msg}")
             self._say(wake_msg)
+            wait_s = CALL_FOLLOW_S if call_app else FOLLOW_S
             self.awaiting = True
-            self.follow_until = time.time() + FOLLOW_S
+            self.follow_until = time.time() + wait_s
             self.state("LISTENING")
-            self.log(f"Ascolto: ti sento per {int(FOLLOW_S)} secondi, fai pure la domanda.")
+            self.log(f"Ascolto: ti sento per {int(wait_s)} secondi, fai pure la domanda.")
             return
         if followup and is_cancel(cmd):
             self.awaiting = False
@@ -677,7 +916,12 @@ class Listener:
             out = self.send(cmd, followup) or {}
         except Exception as e:
             self.log(f"Kestra non risponde: {e}")
-            # Non spegne l'ascolto prima dello scadere del minuto minimo garantito.
+            if call_app:
+                self.follow_until = 0.0
+                self.awaiting = False
+                self._idle()
+                return
+            # Fuori call non spegne l'ascolto prima dello scadere del minuto minimo garantito.
             self.awaiting = prev_awaiting if in_follow else False
             self.follow_until = prev_follow_until if in_follow else (time.time() + FOLLOW_S)
             if time.time() < self.follow_until:
@@ -688,7 +932,12 @@ class Listener:
                 self._idle()
             return
         if out.get("ignored"):
-            # Rumore/TV o frase non rivolta a Kestra: resta in ascolto fino allo scadere del minuto.
+            # Rumore/TV o frase non rivolta a Kestra: in call chiude subito; fuori call resta fino allo scadere del minuto.
+            if call_app:
+                self.follow_until = 0.0
+                self.awaiting = False
+                self._idle()
+                return
             self.awaiting = prev_awaiting
             self.follow_until = prev_follow_until
             if time.time() < self.follow_until:
@@ -704,10 +953,19 @@ class Listener:
             self._say(reply)
         elif not out.get("expectReply"):
             self.log("Kestra: nessuna risposta dal server.")
-        # A prescindere dalla risposta, resta in ascolto almeno 1 minuto (poi si spegne da sola).
+        # In call: resta silenziosa dopo la risposta (finestra breve solo se Kestra ha fatto una domanda diretta).
+        # Fuori call: a prescindere dalla risposta, resta in ascolto almeno 1 minuto (poi si spegne da sola).
         self.awaiting = False
-        self.follow_until = time.time() + FOLLOW_S
-        self.state("LISTENING")
+        if call_app:
+            if out.get("expectReply"):
+                self.follow_until = time.time() + CALL_FOLLOW_S
+                self.state("LISTENING")
+            else:
+                self.follow_until = 0.0
+                self._idle()
+        else:
+            self.follow_until = time.time() + FOLLOW_S
+            self.state("LISTENING")
 
     def _handle_session(self, audio, text=None):
         """In sessione ogni frase va a Kestra, senza il nome. Il server scarta quello che non è per lei (TV, altre persone)."""

@@ -1491,7 +1491,10 @@ def manage_listener(listener, cfg: dict):
                 return None
 
             def send(text, followup):
-                return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}, timeout=60)
+                payload = {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}
+                if kestra_ascolto.detect_pc_call():
+                    payload["inCall"] = True
+                return api_call(load_config(), "POST", "/chat", payload, timeout=60)
 
             def claim():
                 # Ha sentito "Kestra": chiede al server se risponde il PC o un altro dispositivo (telefono).
@@ -1504,6 +1507,7 @@ def manage_listener(listener, cfg: dict):
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
                 claim=claim, release=release, local=local_command, stop_speak=stop_tts,
+                in_call=kestra_ascolto.detect_pc_call,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
             )
             listener.start()

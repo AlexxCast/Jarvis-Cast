@@ -54,3 +54,29 @@ test('dopo il nome senza video sul telefono: la richiesta non viene mai scartata
   assert.equal(out.reply, 'Bravo Capo, quanti chilometri?');
   assert.equal(kvGet(db, 'ignoredHeard', []).length, 0);
 });
+
+test('in call dal PC o parlando con altri: verdetto locale scarta frasi di call e inCall non fa passare frasi corte', async () => {
+  assert.equal(followupVerdict('non ti sento'), 'no');
+  assert.equal(followupVerdict('condivido lo schermo'), 'no');
+  assert.equal(followupVerdict('ciao ragazzi'), 'no');
+  assert.equal(followupVerdict('sei mutato'), 'no');
+  assert.equal(followupVerdict('aspetta un secondo'), 'no');
+  // In call: anche le frasi corte o i comandi generici passano dal classificatore (mai via libera cieco)
+  assert.equal(followupVerdict('sì esatto', '', { inCall: true }), 'ask');
+  assert.equal(followupVerdict('che ore sono', '', { inCall: true }), 'ask');
+  assert.equal(followupVerdict('Kestra che ore sono', '', { inCall: true }), 'yes');
+
+  // Frase in call scartata dal classificatore con prompt dedicato
+  const db = makeDb();
+  let sysPrompt = '';
+  const f = fakeFetch((url, body) => { sysPrompt = body.messages?.[0]?.content || ''; return 'NO'; });
+  const out = await handleChat(db, ENV, deps(f), { text: 'sì esatto poi te lo mando', source: 'voice', followup: true, inCall: true });
+  assert.equal(out.ignored, true);
+  assert.equal(out.reply, '');
+  assert.match(sysPrompt, /IN CHIAMATA/i);
+
+  // In call, se il classificatore fallisce per errore di rete, NON interrompe la call
+  const failFetch = fakeFetch(() => { throw new Error('rete'); });
+  const outErr = await handleChat(makeDb(), ENV, deps(failFetch), { text: 'ok perfetto', source: 'voice', followup: true, inCall: true });
+  assert.equal(outErr.ignored, true);
+});
