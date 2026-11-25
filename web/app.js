@@ -121,7 +121,107 @@ window.jarvisVoiceEnroll = (done, msg) => {
   if (done) toast(msg ? String(msg) : 'Voce registrata: ora Kestra la riconosce.');
   render();
 };
-window.jarvisStatus = (status) => { store.voice = String(status || 'OFF'); updateOrb(); };
+window.jarvisStatus = (status) => { store.voice = String(status || 'OFF'); debugNote('Stato voce: ' + store.voice); updateOrb(); };
+
+// ── Modalità Debug sul telefono / web app: registra stato voce, diagnostica, chat, azioni ed errori, poi salva in Download.
+const DEBUG_MAX_MS = 15 * 60 * 1000;
+const debugRec = { active: false, startedAt: 0, notes: [], timer: 0, snapTimer: 0 };
+function debugNote(line) {
+  if (!debugRec.active) return;
+  const t = +((Date.now() - debugRec.startedAt) / 1000).toFixed(1);
+  debugRec.notes.push({ t, s: String(line || '').slice(0, 1500) });
+  if (debugRec.notes.length > 600) debugRec.notes.shift();
+}
+function fmtDebugTime() {
+  const sec = Math.max(0, Math.floor((Date.now() - debugRec.startedAt) / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+function debugPhoneSnap(tag = 'snapshot') {
+  if (!debugRec.active) return;
+  const cfg = nativeJson('getConfig');
+  if (cfg) {
+    debugNote(`[${tag}] app=${cfg.version || '?'} stato=${cfg.status || store.voice} ascolto=${!!cfg.listening} strongWake=${!!cfg.strongWake} micGuard=${!!cfg.micGuard} | ${cfg.strongWakeInfo || ''}`);
+  } else {
+    debugNote(`[${tag}] web stato=${store.voice} offline=${store.offline?.reason || 'no'}`);
+  }
+}
+function startPhoneDebug() {
+  if (debugRec.active) return;
+  debugRec.active = true;
+  debugRec.startedAt = Date.now();
+  debugRec.notes = [];
+  debugNote('Debug avviato sul ' + (native ? 'telefono (app Android).' : 'browser web.'));
+  debugPhoneSnap('avvio');
+  clearInterval(debugRec.timer);
+  clearInterval(debugRec.snapTimer);
+  debugRec.timer = setInterval(() => {
+    if (!debugRec.active) return;
+    if (Date.now() - debugRec.startedAt >= DEBUG_MAX_MS) { stopPhoneDebug('Debug fermato da solo dopo 15 minuti.'); return; }
+    const elapsed = fmtDebugTime();
+    document.querySelectorAll('[data-debug-btn]').forEach(el => {
+      el.textContent = el.dataset.debugBtn === 'settings' ? `■ Ferma e salva debug (${elapsed})` : `■ Debug ${elapsed}`;
+    });
+  }, 1000);
+  debugRec.snapTimer = setInterval(() => debugPhoneSnap('controllo'), 10000);
+  toast('Debug acceso: registro voce, stato ed errori. Ripremi Debug per salvare.');
+  render();
+}
+async function stopPhoneDebug(why = '') {
+  if (!debugRec.active) return;
+  if (why) debugNote(why);
+  debugPhoneSnap('fine');
+  debugNote('Debug spento.');
+  debugRec.active = false;
+  clearInterval(debugRec.timer); debugRec.timer = 0;
+  clearInterval(debugRec.snapTimer); debugRec.snapTimer = 0;
+  const startedIso = new Date(debugRec.startedAt).toISOString();
+  const durSec = Math.max(0, Math.round((Date.now() - debugRec.startedAt) / 1000));
+  let serverDiag = null;
+  try {
+    const m = await api('GET', '/mind');
+    serverDiag = { ignoredHeard: m?.ignoredHeard || [], recentEvents: (m?.events || []).slice(0, 15) };
+  } catch {}
+  const cfg = nativeJson('getConfig');
+  const recentMsgs = (store.messages || []).slice(-12).map(m => ({ role: m.role, text: String(m.text || '').slice(0, 400), model: m.model || '', at: m.at || '' }));
+  const trascrizione = [
+    `Debug Kestra (${native ? 'Telefono Android' : 'Web App'}) - ${startedIso} - ${durSec} s - ${debugRec.notes.length} eventi`,
+    '',
+    ...debugRec.notes.map(n => `[+${String(n.t.toFixed(1)).padStart(6, ' ')}s] ${n.s}`),
+  ];
+  const report = {
+    dispositivo: native ? 'android' : 'web',
+    appVersion: cfg?.version || '',
+    inizio: startedIso,
+    durata_s: durSec,
+    statoTelefono: cfg ? { listening: cfg.listening, speakReplies: cfg.speakReplies, micGuard: cfg.micGuard, strongWake: cfg.strongWake, strongWakeReady: cfg.strongWakeReady, sensitivity: cfg.sensitivity, status: cfg.status, strongWakeInfo: cfg.strongWakeInfo } : null,
+    trascrizione,
+    eventi: debugRec.notes,
+    ultimiMessaggi: recentMsgs,
+    server: serverDiag,
+  };
+  const stamp = startedIso.slice(0, 19).replace('T', '_').replace(/:/g, '-');
+  const name = `kestra-debug-${native ? 'telefono' : 'web'}-${stamp}.json`;
+  const payload = JSON.stringify(report, null, 2);
+  let savedMsg = '';
+  if (native?.saveDownload) {
+    const where = native.saveDownload(name, payload);
+    savedMsg = where ? `Debug salvato in ${where}` : 'Non sono riuscita a salvare il file debug sul telefono.';
+  } else {
+    try {
+      const a = h('a', { href: URL.createObjectURL(new Blob([payload], { type: 'application/json' })), download: name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      savedMsg = `Debug scaricato: ${name}`;
+    } catch { savedMsg = 'Debug fermato.'; }
+  }
+  toast(savedMsg);
+  render();
+}
+function togglePhoneDebug() {
+  if (debugRec.active) stopPhoneDebug(); else startPhoneDebug();
+}
+window.addEventListener('error', (e) => debugNote(`Errore JS: ${e.message || 'sconosciuto'} @ ${e.lineno || 0}`));
+window.addEventListener('unhandledrejection', (e) => debugNote(`Promise fallita: ${e.reason?.message || e.reason || 'errore'}`));
 
 /** Azioni che solo il telefono può eseguire (aprire un'app o un indirizzo). */
 function runDeviceActions(list) {
@@ -233,8 +333,12 @@ function setOffline(reason) {
 }
 async function api(method, path, body) {
   const ctrl = new AbortController();
+  const startedMs = Date.now();
   // Le letture non aspettano all'infinito un server bloccato: dopo 9 secondi vale la copia sul telefono.
   const timer = method === 'GET' ? setTimeout(() => ctrl.abort(), 9000) : 0;
+  if (debugRec.active && method === 'POST' && path === '/chat') {
+    debugNote(`Chat -> "${String(body?.text || '').slice(0, 200)}" (source=${body?.source || 'app'})`);
+  }
   let res;
   try {
     res = await fetch('/api' + path, {
@@ -243,6 +347,7 @@ async function api(method, path, body) {
     });
   } catch {
     clearTimeout(timer);
+    debugNote(`API ${method} ${path} fallita (offline=${navigator.onLine === false})`);
     const hit = method === 'GET' ? cacheGet(path) : null;
     setOffline(navigator.onLine === false ? 'rete' : 'server');
     if (hit) return hit.data;
@@ -253,12 +358,17 @@ async function api(method, path, body) {
   try { data = await res.json(); } catch { /* corpo vuoto */ }
   if (res.status === 401) { logout(false); throw new Error('Token non valido'); }
   if (!res.ok) {
+    debugNote(`API ${method} ${path} HTTP ${res.status}: ${data?.error || 'errore'}`);
     // 502/503/504 o scritture finite: il server è bloccato, non è un errore della richiesta.
     const down = [502, 503, 504].includes(res.status) || !!data?.writesBlocked;
     if (down) setOffline(data?.writesBlocked ? 'scritture' : 'server');
     const hit = res.status >= 500 && method === 'GET' ? cacheGet(path) : null;
     if (hit) return hit.data;
     throw Object.assign(new Error(data?.error || `Errore ${res.status}`), { offline: down, writesBlocked: !!data?.writesBlocked });
+  }
+  if (debugRec.active && method === 'POST' && path === '/chat' && data) {
+    const dt = Date.now() - startedMs;
+    debugNote(`Chat <- (${dt}ms, model=${data.model || '-'}, ignored=${!!data.ignored}, actions=${(data.actions || []).length}, device=${(data.device || []).length}): "${String(data.reply || '').slice(0, 220)}"`);
   }
   if (method === 'GET') cacheSet(path, data);
   // Lo stato dice anche se le scritture sono finite; le altre risposte riuscite tolgono solo "senza rete/server".
@@ -1605,6 +1715,13 @@ function renderHudStage(lastReply, caption) {
       title: 'Schermo intero HUD su PC',
       onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); },
     }, '⛶') : null,
+    h('button', {
+      type: 'button',
+      'data-debug-btn': 'dock',
+      class: 'hud-pill' + (debugRec.active ? ' debug-rec' : ''),
+      title: debugRec.active ? 'Ferma debug e salva il file in Download' : 'Avvia modalità debug: registra voce, stato, risposte ed errori',
+      onclick: () => togglePhoneDebug(),
+    }, debugRec.active ? `■ Debug ${fmtDebugTime()}` : '● Debug'),
     (totalOpenWins > 0 || (store.hudSwept && hasAnyRestorable)) ? h('button', {
       type: 'button',
       class: 'hud-pill sweep' + (store.hudSwept ? ' active' : ''),
@@ -2711,6 +2828,16 @@ function viewImpostazioni() {
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn', onclick: guard(async () => { store.state.legacyImported = null; await importLegacyIfNeeded(); render(); }) }, 'Reimporta i dati del telefono'),
         h('button', { class: 'btn ghost danger', onclick: () => nativeCall('disconnectCloud') }, 'Torna all\'app classica'))) : null,
+    h('div', { class: 'card' }, h('h2', {}, '🐞 Modalità Debug'),
+      h('p', { class: 'muted small' }, 'Registra stato vocale, diagnostica microfono/Kestra, messaggi, risposte, azioni ed errori (massimo 15 minuti). Quando fermi salva un file pronto da mandare nella cartella Download.'),
+      h('div', { class: 'row wrap' },
+        h('button', {
+          type: 'button',
+          'data-debug-btn': 'settings',
+          class: 'btn ' + (debugRec.active ? 'danger' : 'primary'),
+          onclick: () => togglePhoneDebug(),
+        }, debugRec.active ? `■ Ferma e salva debug (${fmtDebugTime()})` : '● Avvia debug'),
+        debugRec.active ? h('span', { class: 'muted small' }, `${debugRec.notes.length} eventi raccolti…`) : null)),
     viewIniziativa(),
     viewAutotest(),
     viewMonomythos(),

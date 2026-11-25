@@ -373,6 +373,7 @@ nav.tabs button[aria-current="page"]::before { content: ''; position: absolute; 
   clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%); padding: 5px 14px; }
 .hud-pill.active { background: rgba(168,85,247,.25); border-color: var(--viola); color: #fff; box-shadow: inset 0 -2px 0 var(--viola); }
 .hud-pill.sweep { color: var(--neon); border-color: var(--neon); background: rgba(57,255,20,.08); }
+.hud-pill.debug-rec { background: rgba(255,79,216,.24); border-color: var(--error, #ff4fd8); color: #fff; box-shadow: 0 0 12px rgba(255,79,216,.48); }
 .hud-win { animation: hudMaterialize .24s cubic-bezier(.22,1,.36,1), kx-flicker .5s steps(2) 1; }
 .hud-win:hover { border-color: rgba(57,255,20,.45); }
 .hud-win.dragging { border-color: var(--neon); }
