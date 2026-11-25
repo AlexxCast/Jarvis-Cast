@@ -351,6 +351,73 @@ class CapitoMale(unittest.TestCase):
         self.assertNotIn("apri", ka.normalize(ka.PROMPT))
 
 
+class Sonno(unittest.TestCase):
+    """Alessio 25/11 sera: "vai a dormire" e non risponde finché non batti le mani e dici "Kestra, svegliati"."""
+
+    def make(self, heard):
+        sent, spoken, done, calls = [], [], [], []
+        texts = iter(heard)
+
+        def tr(a):
+            calls.append(1)
+            return next(texts, "")
+        lst = ka.Listener(send=lambda t, f: sent.append(t) or {"reply": "Sono le 5."}, speak=spoken.append, log=lambda m: None,
+                          transcriber=tr, stream_factory=lambda cb: None, claim=lambda: True, release=lambda: None,
+                          local=lambda t, woke=True: done.append(t) or {"reply": ""} if "steam" in t else None)
+        lst._beep = lambda: None
+        return lst, sent, spoken, done, calls
+
+    def test_frasi(self):
+        for t in ("vai a dormire", "dormi", "buonanotte", "mettiti in modalità sonno", "ora vai in pausa"):
+            self.assertTrue(ka.is_sleep(t), t)
+        self.assertFalse(ka.is_sleep("che ore sono"))
+        for t in ("Kestra, svegliati", "Kestra al lavoro", "Ehi Kestra, è il momento di svegliarsi", "Kestra a lavoro"):
+            self.assertTrue(ka.is_wakeup(t), t)
+        for t in ("Kestra", "svegliati", "Kestra che ore sono"):
+            self.assertFalse(ka.is_wakeup(t), t)
+
+    def test_dorme_e_non_risponde_poi_battimani_e_frase(self):
+        lst, sent, spoken, done, calls = self.make(["Kestra vai a dormire", "Kestra svegliati", "Kestra", "Kestra svegliati"])
+        z = np.zeros(16000, dtype=np.float32)
+        lst.handle(z)
+        self.assertTrue(lst.asleep)
+        n = len(calls)
+        for _ in range(3):  # niente battito: non trascrive neanche
+            lst.handle(z)
+        self.assertEqual(len(calls), n)
+        lst.clap_until = time.time() + 5  # battito di mani
+        lst.handle(z)  # "Kestra svegliati" → sveglia
+        self.assertFalse(lst.asleep)
+        self.assertIn("Eccomi", spoken[-1])
+        self.assertEqual(sent, [])
+
+    def test_solo_kestra_dopo_il_battito_non_basta(self):
+        lst, sent, spoken, done, calls = self.make(["Kestra vai a dormire", "Kestra", "apri steam"])
+        z = np.zeros(16000, dtype=np.float32)
+        lst.handle(z)
+        lst.clap_until = time.time() + 5
+        lst.handle(z)
+        lst.handle(z)
+        self.assertTrue(lst.asleep)
+        self.assertEqual((sent, done), ([], []))  # dormendo nemmeno i comandi del PC
+
+    def test_battito_di_mani(self):
+        rng = np.random.default_rng(5)
+        c = ka.ClapDetector()
+        quiet = lambda: rng.normal(0, 60, ka.FRAME).astype(np.int16)
+        for _ in range(40):
+            self.assertFalse(c.push(quiet(), 0))
+        n = ka.FRAME
+        clap = (rng.normal(0, 12000, n) * np.exp(-np.arange(n) / 90)).clip(-32000, 32000).astype(np.int16)
+        hits = [c.push(clap, 1.0)] + [c.push(quiet(), 1.0 + i * 0.03) for i in range(1, 6)]
+        self.assertTrue(any(hits))
+        # la voce (anche forte) non è un battito
+        c2 = ka.ClapDetector()
+        t = np.arange(ka.SR) / ka.SR
+        v = (sum(np.sin(2 * np.pi * 140 * k * t) / k for k in range(1, 8)) * 6000).astype(np.int16)
+        self.assertFalse(any(c2.push(v[i:i + ka.FRAME], i / ka.SR) for i in range(0, len(v) - ka.FRAME, ka.FRAME)))
+
+
 class Interruzione(unittest.TestCase):
     """Mentre Kestra parla, "Kestra, …" la zittisce e il nuovo comando parte subito (Alessio, 25/11)."""
 
