@@ -48,6 +48,9 @@ GRAB_HOLD_S_VOLUTO = 0.35
 SELECT_HOLD_S = 0.5
 OPEN_HOLD_S = 1.2
 PRESS_MOVE = 0.035     # quanto può muoversi la mano mentre premi (frazione di schermo), oltre si annulla
+PRESS_GRACE_S = 0.15  # mentre premi, la mano può "sfarfallare" fuori dal pugno per così tanto senza annullare
+SCROLL_NOTCHES = 16    # scatti della rotellina per un'altezza di schermo di movimento con due dita
+SCROLL_DEAD = 0.002    # movimenti più piccoli (per fotogramma) sono tremolio: non scorrono
 STABLE_S = 0.12        # una forma conta come "di prima" se è stata tenuta almeno così
 RELEASE_GRACE_S = 0.12 # la presa si lascia solo se la mano resta aperta un attimo (il pugno che "tremola" non la fa cadere)
 MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo schermo (si arriva ai bordi senza sforzo)
@@ -55,6 +58,15 @@ MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo sche
 
 def _d(a, b) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def _d3(a, b) -> float:
+    """Distanza anche in profondità (z di MediaPipe) quando c'è. Debug del portatile 25/11 sera: puntando il dito
+    verso lo schermo l'indice "si accorcia" nell'immagine e sembrava piegato, così stare fermi a puntare selezionava.
+    Con la profondità un dito puntato verso la webcam resta lungo."""
+    if len(a) > 2 and len(b) > 2:
+        return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+    return _d(a, b)
 
 
 def hand_size(lm) -> float:
@@ -68,14 +80,21 @@ def pinch_ratio(lm) -> float:
 def is_fist(lm) -> bool:
     """Pugno: medio, anulare e mignolo piegati e anche l'indice chiuso verso il palmo (nel pizzico l'indice resta fuori)."""
     w = lm[WRIST]
-    curled = all(_d(lm[tip], w) < _d(lm[pip], w) for tip, pip in FINGERS[1:])
-    return curled and _d(lm[INDEX_TIP], w) < _d(lm[INDEX_MCP], w) * 1.05
+    curled = all(_d3(lm[tip], w) < _d3(lm[pip], w) for tip, pip in FINGERS[1:])
+    return curled and _d3(lm[INDEX_TIP], w) < _d3(lm[INDEX_MCP], w) * 1.05
 
 
 def fingers_up(lm) -> int:
     """Quante dita (escluso il pollice) sono distese: la punta è più lontana dal polso della sua falange."""
     w = lm[WRIST]
-    return sum(1 for tip, pip in FINGERS if _d(lm[tip], w) > _d(lm[pip], w) * 1.12)
+    return sum(1 for tip, pip in FINGERS if _d3(lm[tip], w) > _d3(lm[pip], w) * 1.12)
+
+
+def two_up(lm) -> bool:
+    """Indice e medio distesi, anulare e mignolo piegati (la "V"): scorre dentro la finestra."""
+    w = lm[WRIST]
+    up = [_d3(lm[tip], w) > _d3(lm[pip], w) * 1.12 for tip, pip in FINGERS]
+    return up[0] and up[1] and not up[2] and not up[3]
 
 
 DEFAULT_AREA = (MARGIN, MARGIN, 1 - MARGIN, 1 - MARGIN)
@@ -199,8 +218,10 @@ class Gestures:
             return "palm"
         if n == 0:
             return "fist"
-        if n == 1 and _d(lm[INDEX_TIP], lm[WRIST]) > _d(lm[INDEX_PIP], lm[WRIST]) * 1.12:
+        if n == 1 and _d3(lm[INDEX_TIP], lm[WRIST]) > _d3(lm[INDEX_PIP], lm[WRIST]) * 1.12:
             return "point"
+        if n == 2 and two_up(lm):
+            return "two"
         return "other"
 
     def feed(self, hands: list, t: float = None) -> list:
@@ -288,6 +309,8 @@ class Gestures:
             x, y = frozen if hold else st.pos
             if st.press and st.press.get("stage", 0) >= 0:
                 x, y, hold = st.press["pos"][0], st.press["pos"][1], True  # mentre premi il puntatore resta fermo
+            elif getattr(st, "scroll_at", None) is not None:
+                x, y, hold = st.scroll_at[0], st.scroll_at[1], True  # rotellina: il puntatore non si muove
             ev.insert(0, {"type": "cursor", "x": x, "y": y, "pinch": st.pinch, "shape": st.shape, "hand": primary,
                           "held": bool(hold)})
         for key, st in self.hands.items():
@@ -306,6 +329,28 @@ class Gestures:
             if self.zooming:
                 continue
             grabbing = getattr(st, "grabbing", False)
+            # Due dita (indice e medio) alzate = rotellina del mouse (Alessio 25/11 sera: "lo scorrimento deve
+            # funzionare come la rotellina"): il puntatore resta fermo dove hai alzato le due dita, la mano su = su,
+            # giù = giù, a piccoli scatti morbidi (un quarto di scatto della rotellina alla volta). Una zona morta
+            # ferma il tremolio: tenendo la mano ferma non scorre.
+            if st.shape == "two" and not grabbing and st.press is None:
+                if t - st.shape_since >= STABLE_S:
+                    if getattr(st, "scroll_at", None) is None:
+                        st.scroll_at = st.trail[0][1] if st.trail else st.pos
+                    last = getattr(st, "scroll_y", None)
+                    if last is not None:
+                        dy = last - st.pos[1]  # mano che sale = positivo = rotellina in avanti (su)
+                        if abs(dy) > SCROLL_DEAD:
+                            st.scroll_acc = getattr(st, "scroll_acc", 0.0) + dy * SCROLL_NOTCHES * 4
+                        n = int(getattr(st, "scroll_acc", 0.0))
+                        if n:
+                            st.scroll_acc -= n
+                            x, y = st.scroll_at
+                            ev.append({"type": "scroll", "notches": n / 4, "x": x, "y": y, "hand": key})
+                    st.scroll_y = st.pos[1]
+                continue
+            st.scroll_at = None
+            st.scroll_y, st.scroll_acc = None, 0.0
             # indice piegato dopo aver puntato: premi e tieni per selezionare (mai una presa)
             if self.press_select and not grabbing and self._press(st, key, t, ev):
                 continue
@@ -340,6 +385,9 @@ class Gestures:
             return False
         p = st.press
         if st.shape != "fist":
+            # un fotogramma in cui il pugno "sfarfalla" non annulla la pressione (debug 25/11 sera: "non sempre va")
+            if t - st.shape_since < PRESS_GRACE_S and p["stage"] >= 0:
+                return True
             st.press = None
             st.origin = st.stable
             ev.append({"type": "press_end" if p["stage"] else "press_cancel", "hand": key})

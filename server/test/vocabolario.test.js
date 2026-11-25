@@ -61,3 +61,18 @@ test('troppo tempo tra i due comandi: niente', () => {
   assert.deepEqual(voc.noteOutcome(db, 'apri chrome', true, T0 + 60_000), []);
   assert.deepEqual(voc.getVocab(db), {});
 });
+
+test('insegnare a mano: "quando dico cloud intendo Claude" (anche dal telefono)', async () => {
+  assert.deepEqual(voc.parseTeach('Kestra, quando dico cloud intendo Claude'), { wrong: 'cloud', right: 'claude' });
+  assert.deepEqual(voc.parseTeach('impara che breve vuol dire Brave'), { wrong: 'breve', right: 'brave' });
+  assert.equal(voc.parseTeach('ricorda che Marco è mio cugino'), null);
+  assert.equal(voc.parseTeach('impara che Marco è mio cugino'), null);
+  assert.equal(voc.parseTeach('cosa vuol dire resilienza'), null);
+  assert.equal(voc.parseTeach('la vita vuol dire amore'), null); // solo le forme esplicite
+  const db = makeDb();
+  const d = deps(fakeFetch(() => { throw new Error('nessun modello'); }), { ms: T0 });
+  const res = await handleApi(db, ENV, d, post('/api/chat', { text: 'quando dico cloud intendo Claude', source: 'voice', deviceId: 'android' }));
+  const out = await res.json();
+  assert.match(out.reply, /claude/);
+  assert.equal(voc.getVocab(db).cloud.to, 'claude');
+});

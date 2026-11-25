@@ -67,6 +67,27 @@ def learn_pairs(wrong: str, right: str) -> list:
     return [(a, b)] if ok(a, b) else []
 
 
+# Insegnare a mano (Alessio 25/11 sera: "implementa un'opzione per inserire a mano se non capisce"):
+# "quando dico cloud intendo Claude", "impara che breve vuol dire Brave". Solo forme esplicite: "X vuol dire Y" da solo è una frase normale.
+TEACH_RE = re.compile(r"^(?:kestra )?(?:quando dico|se dico|quando senti|se senti)\s+(.{2,40}?)\s+(?:intendo|vuol dire|significa|cioe|voglio dire)\s+(.{2,40})$")
+TEACH2_RE = re.compile(r"^(?:kestra )?(?:impara che)\s+(.{2,40}?)\s+(?:vuol dire|significa|sta per|si dice|si scrive)\s+(.{2,40})$")
+NOT_WRONG = re.compile(r"^(?:che|cosa|come|cos|chi|quale|perche|dove|questo|quello|non)\b")
+
+
+def parse_teach(text: str, woke: bool = True):
+    """(sbagliato, giusto) se la frase insegna una parola, altrimenti None."""
+    t = norm(text)
+    m = TEACH_RE.match(t) or TEACH2_RE.match(t)
+    if not m:
+        return None
+    wrong, right = m.group(1).strip(), m.group(2).strip()
+    wrong = re.sub(r"^(?:apri |la parola |il nome )", "", wrong)
+    right = re.sub(r"^(?:apri |l app |l applicazione |il programma |la parola )", "", right)
+    if NOT_WRONG.match(wrong) or wrong == right or len(wrong.split()) > 3 or len(right.split()) > 4 or wrong in KEEP:
+        return None
+    return wrong, right
+
+
 def fix_text(text: str, vocab: dict) -> str:
     """Corregge la frase col vocabolario ({sbagliato: {"to": giusto}}), solo parole intere."""
     out = str(text or "")
@@ -90,12 +111,44 @@ class Vocab:
         except (OSError, ValueError):
             self.vocab = {}
 
+    def _reload(self):
+        """Il file lo cambiano anche Kestra OS (impostazioni) e il demone: si rilegge se è cambiato."""
+        try:
+            m = self.path.stat().st_mtime
+        except OSError:
+            return
+        if m != getattr(self, "_mtime", None):
+            self._mtime = m
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.vocab = data
+            except (OSError, ValueError):
+                pass
+
     def fix(self, text: str) -> str:
+        self._reload()
         return fix_text(text, self.vocab) if self.vocab else text
+
+    def remove(self, wrong: str) -> bool:
+        k = norm(wrong)
+        with self.lock:
+            self._reload()
+            if k not in self.vocab:
+                return False
+            del self.vocab[k]
+            self._save()
+        return True
+
+    def items(self) -> list:
+        self._reload()
+        return sorted(({"wrong": k, "right": v.get("to", ""), "n": v.get("n", 1)} for k, v in self.vocab.items()
+                       if isinstance(v, dict)), key=lambda e: e["wrong"])
 
     def _save(self):
         try:
             self.path.write_text(json.dumps(self.vocab, ensure_ascii=False, indent=1), encoding="utf-8")
+            self._mtime = self.path.stat().st_mtime
         except OSError:
             pass
 

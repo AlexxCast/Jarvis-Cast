@@ -1610,8 +1610,18 @@ def local_command(text: str, woke: bool = True):
     """'Apri Steam', 'passa a WhatsApp': lo fa il PC all'istante, senza server né modello (Alessio, 24/11:
     "se dico apri ... app lo deve fare all'istante"). Con Kestra OS acceso decide lui (cartelle, "mi vedi?");
     senza, si aprono le app installate e si passa alle finestre aperte. None = la frase va a Kestra."""
-    out = _local_command(text, woke)
     v = _VOCAB["v"]
+    if v:
+        # "quando dico cloud intendo Claude": si impara a mano (Alessio 25/11 sera)
+        try:
+            import kestra_vocabolario
+            pair = kestra_vocabolario.parse_teach(text, woke)
+        except Exception:
+            pair = None
+        if pair:
+            v.add([pair])
+            return {"reply": f"Ok: quando dici {pair[0]} capisco {pair[1]}."}
+    out = _local_command(text, woke)
     if v:
         try:
             import kestra_ascolto

@@ -53,5 +53,44 @@ class Vocabolario(unittest.TestCase):
         self.assertEqual(done, ["apri chrome."])
 
 
+class InsegnareAMano(unittest.TestCase):
+    """Alessio 25/11 sera: "implementa un'opzione per inserire a mano se non capisce"."""
+
+    def test_frasi_per_insegnare(self):
+        self.assertEqual(kv.parse_teach("Kestra, quando dico cloud intendo Claude"), ("cloud", "claude"))
+        self.assertEqual(kv.parse_teach("se dico i tab intendo GitHub Desktop"), ("i tab", "github desktop"))
+        self.assertEqual(kv.parse_teach("quando dico apri cloud intendo apri Claude"), ("cloud", "claude"))
+        self.assertIsNone(kv.parse_teach("ricorda che Marco è mio cugino"))
+        self.assertIsNone(kv.parse_teach("cosa vuol dire resilienza"))
+        self.assertIsNone(kv.parse_teach("la vita vuol dire amore"))
+
+    def test_aggiungi_togli_e_rilettura(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "v.json"
+            a, b = kv.Vocab(path), kv.Vocab(path)  # Kestra OS e il demone: due processi, un file
+            a.add([("cloud", "Claude")])
+            self.assertEqual(b.fix("apri cloud"), "apri claude")  # l'altro lo rilegge da solo
+            self.assertEqual(a.items()[0]["right"], "claude")
+            a.remove("cloud")
+            self.assertEqual(b.fix("apri cloud"), "apri cloud")
+
+
+class Suono(unittest.TestCase):
+    """Le storpiature dei nomi delle app si riconoscono dal suono, per tutte le app (non solo una lista)."""
+
+    def test_nomi_storpiati(self):
+        import kestra_os_comandi as kc
+        names = ["Claude", "Brave", "GitHub Desktop", "Google Chrome", "Steam", "WhatsApp", "Discord", "Microsoft Word",
+                 "Spotify", "Telegram", "Antigravity", "Blender 4.3"]
+        apps = [{"name": n, "id": n} for n in names]
+        for heard, want in (("clod", "Claude"), ("brev", "Brave"), ("gitab", "GitHub Desktop"), ("kroma", "Google Chrome"),
+                            ("uotsap", "WhatsApp"), ("discorde", "Discord"), ("uord", "Microsoft Word"),
+                            ("spotifai", "Spotify"), ("telegramma", "Telegram"), ("antigraviti", "Antigravity")):
+            got = (kc.parse("apri " + heard, apps, [], []) or {}).get("app", {}).get("name")
+            self.assertEqual(got, want, heard)
+        for heard in ("la porta", "il treno", "una mela", "scrivania", "cloudflare"):
+            self.assertIsNone(kc.parse("apri " + heard, apps, [], []), heard)
+
+
 if __name__ == "__main__":
     unittest.main()

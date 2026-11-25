@@ -122,6 +122,12 @@ export async function handleApi(db, env, deps, request) {
       })) : [];
       // Frase a voce dal dispositivo che tiene il microfono: la conversazione resta sua.
       if (b.source === 'voice' && b.deviceId) devices.touchVoice(db, String(b.deviceId).slice(0, 60), ms);
+      // "Quando dico cloud intendo Claude": una parola insegnata a mano, senza modello.
+      const teach = !image && !files.length ? vocabolario.parseTeach(b.text) : null;
+      if (teach) {
+        vocabolario.addPairs(db, [teach], ms);
+        return json({ reply: `Ok, Capo: quando dici "${teach.wrong}" capisco "${teach.right}".`, expectReply: false, card: '', actions: [], device: [], model: 'jarvis-core', touched: [], touchedLeaves: [] });
+      }
       // Errori di ascolto imparati ("abre croma" → "apri chrome"), per il PC e per il telefono.
       const heardText = b.source === 'voice' ? vocabolario.fixText(b.text, vocabolario.getVocab(db)) : b.text;
       const out = await handleChat(db, env, chatDeps, {

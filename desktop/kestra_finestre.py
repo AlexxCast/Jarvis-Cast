@@ -127,6 +127,24 @@ def click(x: int, y: int, double: bool = False) -> None:
         user32.mouse_event(0x4, 0, 0, 0, 0)  # sinistro su
 
 
+def scroll(notches: float) -> None:
+    """Rotellina del mouse dove è il cursore: positivo = su (come girarla in avanti). Frazioni di scatto = scorrimento
+    morbido (le app moderne lo seguono; quelle vecchie sommano finché arrivano a uno scatto)."""
+    d = int(round(float(notches or 0) * 120))
+    if IS_WIN and d:
+        user32.mouse_event(0x0800, 0, 0, ctypes.c_ulong(d & 0xFFFFFFFF), 0)  # MOUSEEVENTF_WHEEL
+
+
+def mouse_down() -> None:
+    if IS_WIN:
+        user32.mouse_event(0x2, 0, 0, 0, 0)
+
+
+def mouse_up() -> None:
+    if IS_WIN:
+        user32.mouse_event(0x4, 0, 0, 0, 0)
+
+
 def snap_window(x: int, y: int, exclude=()) -> tuple:
     """Aggancio sulle finestre di Windows: sulla barra del titolo il puntatore resta a metà altezza della barra (presa
     ferma per spostarla) e sui tre pulsanti in alto a destra (riduci, ingrandisci, chiudi) va al loro centro."""
