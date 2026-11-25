@@ -53,6 +53,23 @@ export function learnPairs(wrong, right) {
   return ok(a, b) ? [{ wrong: a, right: b }] : [];
 }
 
+// Insegnare a mano, anche dal telefono (Alessio 25/11 sera): "quando dico cloud intendo Claude",
+// "impara che breve vuol dire Brave". Solo queste forme esplicite: "X vuol dire Y" da solo è una frase normale.
+const TEACH_RE = /^(?:kestra )?(?:quando dico|se dico|quando senti|se senti)\s+(.{2,40}?)\s+(?:intendo|vuol dire|significa|cioe|voglio dire)\s+(.{2,40})$/;
+const TEACH2_RE = /^(?:kestra )?(?:impara che)\s+(.{2,40}?)\s+(?:vuol dire|significa|sta per|si dice|si scrive)\s+(.{2,40})$/;
+const NOT_WRONG = /^(?:che|cosa|come|cos|chi|quale|perche|dove|questo|quello|non)\b/;
+
+/** { wrong, right } se la frase insegna una parola, altrimenti null. strict = solo le forme esplicite. */
+export function parseTeach(text, strict = false) {
+  const t = norm(text);
+  const m = TEACH_RE.exec(t) || TEACH2_RE.exec(t) || null;
+  if (!m) return null;
+  const wrong = m[1].trim().replace(/^(?:apri |la parola |il nome )/, '');
+  const right = m[2].trim().replace(/^(?:apri |l app |l applicazione |il programma |la parola )/, '');
+  if (NOT_WRONG.test(wrong) || wrong === right || wrong.split(' ').length > 3 || right.split(' ').length > 4 || KEEP.has(wrong)) return null;
+  return { wrong, right };
+}
+
 function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
 /** Corregge una frase col vocabolario imparato. vocab = { sbagliato: {to} } */

@@ -203,7 +203,29 @@ function toast(msg) {
 function renderSettings() {
   for (const c of $('settings').querySelectorAll('input[data-k]')) c.checked = !!store.cfg[c.dataset.k];
 }
-$('gear').onclick = () => { renderSettings(); $('settings').hidden = false; };
+$('gear').onclick = () => { renderSettings(); renderVocab(); $('settings').hidden = false; };
+// Parole che Kestra sbaglia (kestra_vocabolario.py): si aggiungono e si tolgono a mano
+async function renderVocab(items) {
+  items = items || await api('vocab_list') || [];
+  const box = $('vlist');
+  if (!box) return;
+  box.textContent = '';
+  if (!items.length) { const p = document.createElement('p'); p.className = 'note'; p.textContent = 'Ancora nessuna.'; box.appendChild(p); return; }
+  for (const it of items) {
+    const row = document.createElement('div'); row.className = 'srow';
+    const t = document.createElement('span'); t.className = 'note'; t.textContent = `«${it.wrong}» → ${it.right}`;
+    const del = document.createElement('button'); del.className = 'btn'; del.textContent = 'Togli';
+    del.onclick = async () => renderVocab(await api('vocab_del', it.wrong));
+    row.append(t, del); box.appendChild(row);
+  }
+}
+if ($('vadd')) $('vadd').onclick = async () => {
+  const w = $('vwrong').value.trim(), r = $('vright').value.trim();
+  if (!w || !r) { toast('Scrivi cosa sente e cosa intendi'); return; }
+  const res = await api('vocab_add', w, r);
+  if (res && res.ok) { $('vwrong').value = ''; $('vright').value = ''; toast(`Ok: «${w}» = ${r}`); }
+  renderVocab(res && res.items);
+};
 $('sclose').onclick = () => { $('settings').hidden = true; };
 $('fclose').onclick = () => { $('folder').hidden = true; };
 $('desk').onclick = () => api('show_desktop');

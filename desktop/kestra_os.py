@@ -21,6 +21,7 @@ le icone del desktop e la barra tornano sempre come prima.
 """
 
 import json
+import re
 import mimetypes
 import os
 import socket
@@ -414,6 +415,39 @@ class Shell:
         except Exception as e:
             return {"reply": f"Non riesco a raggiungere Kestra: {e}"}
 
+    # ── parole che Kestra sbaglia (Impostazioni › Parole) ──
+    def _vocab(self):
+        if getattr(self, "_voc", None) is None:
+            import kestra_vocabolario
+            self._voc = kestra_vocabolario.Vocab(push=lambda pairs: self._server("POST", "/api/vocab/learn", {"pairs": pairs}))
+        return self._voc
+
+    def _server(self, method, path, body=None):
+        cfg = self._cfg
+        base, token = server_base(cfg), str(cfg.get("server_token", "")).strip()
+        if not base or not token:
+            return None
+        req = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": BROWSER_UA})
+        try:
+            with urllib.request.urlopen(req, timeout=8, context=ssl_ctx()) as r:
+                return json.loads(r.read().decode("utf-8") or "{}")
+        except Exception as e:
+            log(f"Server non raggiunto ({path}): {e}")
+            return None
+
+    def vocab_list(self):
+        return self._vocab().items()
+
+    def vocab_add(self, wrong, right):
+        added = self._vocab().add([(str(wrong or ""), str(right or ""))])
+        return {"ok": bool(added), "items": self._vocab().items()}
+
+    def vocab_del(self, wrong):
+        self._vocab().remove(str(wrong or ""))
+        threading.Thread(target=self._server, args=("POST", "/api/vocab/forget", {"wrong": str(wrong or "")}), daemon=True).start()
+        return self._vocab().items()
+
     def set_cfg(self, patch):
         self._cfg = {**self._cfg, **save_cfg(patch or {})}
         fin.taskbar(bool(self._cfg.get("os_taskbar", True)))
@@ -447,7 +481,14 @@ class Shell:
         folders = [f["name"] for f in (self._apps_cache or [])]
         wins = self.windows()
         c = comandi.parse(text, apps, folders, wins)
-        if not c or (not woke and c.get("do") == "see"):
+        if not c:
+            m = re.match(r"^(?:apri|avvia|lancia)\s+(.{2,30})$", comandi.norm(comandi.clauses(text)[0] if comandi.clauses(text) else text))
+            if m and not comandi.KESTRA_OWN_RE.search(m.group(1)):
+                # non so cos'è: si può insegnare a voce o dalle impostazioni
+                self._js("KOS.toast", f"Non trovo «{m.group(1)}». Dimmi «quando dico {m.group(1)} intendo …» "
+                                      "oppure aggiungilo in Impostazioni › Parole.")
+            return None
+        if not woke and c.get("do") == "see":
             return None
         if c["do"] == "close_bare" and not getattr(self, "_calib_on", False):
             return None  # "chiudi" da solo chiude solo la calibrazione aperta, mai una finestra a caso
