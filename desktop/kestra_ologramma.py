@@ -29,6 +29,8 @@ class Hologram:
         self._t = 0
         self._ring = None
         self._crumple = []
+        self._visible = False
+        self._dirty = True
         threading.Thread(target=self._run, daemon=True, name="ologramma").start()
 
     # ── da qualsiasi thread ──
@@ -64,6 +66,8 @@ class Hologram:
             self.c.pack()
             root.update_idletasks()
             self._click_through(root)
+            root.withdraw()  # nascosta a riposo: 0% DWM/GPU quando non ci sono contorni o anelli da disegnare
+            self._visible = False
             self.root, self.ok = root, True
         except Exception:
             self.ready.set()
@@ -86,21 +90,42 @@ class Hologram:
             pass
 
     def _tick(self):
+        changed = False
         try:
             while True:
                 kind, a, b = self.q.get_nowait()
                 if kind == "frame":
-                    self._shown = (a, b) if a else None
+                    nxt = (a, b) if a else None
+                    if nxt != self._shown:
+                        self._shown = nxt
+                        changed = True
                 elif kind == "ring":
-                    self._ring = a
+                    if a != self._ring:
+                        self._ring = a
+                        changed = True
                 elif kind == "crumple":
                     self._crumple = a
                     self._shown = None
+                    changed = True
         except queue.Empty:
             pass
-        self._t += 1
-        self._draw()
-        self.root.after(16, self._tick)
+        active = bool(self._crumple or self._shown or self._ring)
+        if not active:
+            if self._visible:
+                self.c.delete("all")
+                self.root.withdraw()
+                self._visible = False
+            self.root.after(120, self._tick)
+            return
+        if not self._visible:
+            self.root.deiconify()
+            self._visible = True
+            changed = True
+        animating = bool(self._crumple or (self._shown and self._shown[1] == "grab"))
+        if changed or animating:
+            self._t += 1
+            self._draw()
+        self.root.after(25 if (animating or self._ring) else 60, self._tick)
 
     def _draw(self):
         c = self.c
