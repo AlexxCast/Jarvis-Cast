@@ -59,6 +59,23 @@ class Voce(unittest.TestCase):
         sig = np.concatenate([noise(3), tone(0.15, 6000), noise(2)])
         self.assertFalse(any(seg.push(f) is not None for f in frames(sig)))
 
+    def test_ignora_la_tastiera(self):
+        """Tasti battuti: colpi di pochi ms a banda larga, anche forti e fitti (Alessio 25/11)."""
+        rng = np.random.default_rng(3)
+        sig = noise(9)
+        for start in range(int(0.5 * ka.SR), int(5.5 * ka.SR), int(0.06 * ka.SR)):
+            n = 1000
+            sig[start:start + n] += (rng.normal(0, 9000, n) * np.exp(-np.arange(n) / 250)).astype(np.int16)
+        seg = ka.Segmenter()
+        self.assertFalse(any(seg.push(f) is not None for f in frames(sig)))
+
+    def test_voce_con_armoniche(self):
+        t = np.arange(int(1.4 * ka.SR)) / ka.SR
+        v = sum(np.sin(2 * np.pi * 140 * k * t) / k for k in range(1, 8)) * 2500
+        sig = np.concatenate([noise(2), v.astype(np.int16), noise(1.5)])
+        seg = ka.Segmenter()
+        self.assertEqual(len([a for a in (seg.push(f) for f in frames(sig)) if a is not None]), 1)
+
     def test_si_adatta_al_rumore_della_stanza(self):
         seg = ka.Segmenter()
         sig = np.concatenate([noise(4, amp=250), tone(1.2, 4000), noise(1.5, amp=250)])
@@ -347,7 +364,7 @@ class Interruzione(unittest.TestCase):
             spoken.append(msg)
             if len(spoken) > 1:
                 return
-            loud = (np.ones(ka.FRAME) * 4000).astype(np.int16)
+            loud = tone(0.03, 4000)[:ka.FRAME]  # voce (un tono), non un valore fisso
             quiet = np.zeros(ka.FRAME, dtype=np.int16)
             for f in [loud] * 30 + [quiet] * 40:  # il Capo parla sopra la voce di Kestra
                 lst._on_audio(f)

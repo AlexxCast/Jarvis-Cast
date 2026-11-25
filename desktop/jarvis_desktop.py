@@ -1548,10 +1548,16 @@ def manage_listener(listener, cfg: dict):
             def cloud_stt(wav_b64, prompt_text):
                 return api_call(load_config(), "POST", "/transcribe", {"audioBase64": wav_b64, "mimeType": "audio/wav", "language": "it", "prompt": prompt_text}, timeout=10)
 
+            # Soglia della voce (config "soglia_voce", 2.0-5.0, di base 3.0): più alta = serve parlare più forte.
+            try:
+                kestra_ascolto.THR_MULT = min(5.0, max(2.0, float(cfg.get("soglia_voce", kestra_ascolto.THR_MULT))))
+            except (TypeError, ValueError):
+                pass
+            vocab_start()
             transcriber = kestra_ascolto.CloudTranscriber(cloud_stt, fallback_size=cfg.get("listen_model", "small"), log=bg_log)
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
-                claim=claim, release=release, local=local_command, stop_speak=stop_tts,
+                claim=claim, release=release, local=local_command, stop_speak=stop_tts, fix=vocab_fix,
                 in_call=kestra_ascolto.detect_pc_call,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
                 transcriber=transcriber,
@@ -1570,10 +1576,55 @@ def manage_listener(listener, cfg: dict):
     return listener
 
 
+_VOCAB = {"v": None}
+
+
+def vocab_start():
+    """Vocabolario imparato (kestra_vocabolario.py): si carica, e ogni 10 minuti prende quello imparato dal telefono."""
+    try:
+        import kestra_vocabolario
+    except Exception:
+        return None
+    if _VOCAB["v"] is None:
+        _VOCAB["v"] = kestra_vocabolario.Vocab(
+            push=lambda pairs: api_call(load_config(), "POST", "/vocab/learn", {"pairs": pairs}, timeout=8), log=bg_log)
+
+        def sync():
+            while True:
+                try:
+                    res = api_call(load_config(), "GET", "/vocab", timeout=8)
+                    _VOCAB["v"].merge((res or {}).get("vocab"))
+                except Exception:
+                    pass
+                time.sleep(600)
+        threading.Thread(target=sync, daemon=True).start()
+    return _VOCAB["v"]
+
+
+def vocab_fix(text: str) -> str:
+    v = _VOCAB["v"]
+    return v.fix(text) if v else text
+
+
 def local_command(text: str, woke: bool = True):
     """'Apri Steam', 'passa a WhatsApp': lo fa il PC all'istante, senza server né modello (Alessio, 24/11:
     "se dico apri ... app lo deve fare all'istante"). Con Kestra OS acceso decide lui (cartelle, "mi vedi?");
     senza, si aprono le app installate e si passa alle finestre aperte. None = la frase va a Kestra."""
+    out = _local_command(text, woke)
+    v = _VOCAB["v"]
+    if v:
+        try:
+            import kestra_ascolto
+            # il comando è l'ultima frase di quello che ha sentito ("Non lo apre. Abre croma.")
+            parts = [kestra_ascolto.normalize(p) for p in re.split(r"[.!?;:]+", text or "") if p.strip()]
+            last = parts[-1] if parts else ""
+            v.note_local(last, out is not None, any(kestra_ascolto.COMMAND_LIKE.match(p) for p in parts))
+        except Exception:
+            pass
+    return out
+
+
+def _local_command(text: str, woke: bool = True):
     dbg = debug_voice(text, woke)
     if dbg:
         return dbg

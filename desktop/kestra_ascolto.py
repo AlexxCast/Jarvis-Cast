@@ -459,8 +459,38 @@ class Hotkey:
 
 # ------------------------------------------------------------------ rilevatore di voce
 
+# Quanto deve superare il rumore della stanza la voce per contare (config "soglia_voce", 2.0-5.0).
+THR_MULT = 3.0
+THR_MIN = 180.0
+
+
+def voice_like(frame) -> bool:
+    """Il frame sembra voce e non un tasto della tastiera, un clic, un colpo (Alessio 25/11: "mette come risposta
+    anche il digitare sulla tastiera"). La voce ha l'energia tra 100 e 3800 Hz, con armoniche (spettro non piatto)
+    e distribuita nei 30 ms; un tasto è un colpo di pochi millisecondi a banda larga, spostato sugli acuti."""
+    import numpy as np
+    x = frame.astype(np.float32)
+    if not len(x):
+        return False
+    # colpo: quasi tutta l'energia in un pezzetto di 5 ms
+    sub = x[: len(x) // 80 * 80].reshape(-1, 80)
+    e = (sub ** 2).mean(axis=1)
+    if e.mean() <= 0 or e.max() / e.mean() > 4.0:
+        return False
+    p = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    f = np.fft.rfftfreq(len(x), 1.0 / SR)
+    band = (f >= 100) & (f <= 3800)
+    tot = p.sum()
+    if tot <= 0 or p[band].sum() / tot < 0.6:
+        return False
+    pb = p[band] + 1e-9
+    flat = float(np.exp(np.mean(np.log(pb))) / np.mean(pb))
+    return flat < 0.35
+
+
 class Segmenter:
-    """Taglia il flusso del microfono in frasi: soglia di energia che segue il rumore di fondo della stanza."""
+    """Taglia il flusso del microfono in frasi: soglia di energia che segue il rumore di fondo della stanza.
+    Contano solo i frame che sembrano voce (voice_like): la tastiera e i colpi non aprono né allungano una frase."""
 
     def __init__(self, start_frames=4, end_frames=25, max_s=15.0, preroll=10):
         self.noise = 120.0
@@ -480,19 +510,19 @@ class Segmenter:
         """frame: array int16 di FRAME campioni. Ritorna l'audio di una frase finita (float32) o None."""
         import numpy as np
         rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2))) if len(frame) else 0.0
-        thr = max(150.0, self.noise * 2.6)
+        thr = max(THR_MIN, self.noise * THR_MULT)
         loud = rms > thr
         if self.buf is None:
             self.noise = self.noise * 0.97 + min(rms, self.noise * 3) * 0.03 if not loud else self.noise
             self.recent = (self.recent + [frame])[-self.preroll:]
-            self.loud = (self.loud + [1 if loud else 0])[-6:]
+            self.loud = (self.loud + [1 if loud and voice_like(frame) else 0])[-6:]
             if sum(self.loud) >= self.start_frames:
                 self.buf = list(self.recent)
                 self.quiet = 0
                 self.voiced = sum(self.loud)
             return None
         self.buf.append(frame)
-        if rms > thr * 0.8:
+        if rms > thr * 0.8 and voice_like(frame):
             self.quiet = 0
             self.voiced += 1
         else:
@@ -667,8 +697,10 @@ class Listener:
     """Thread che ascolta il microfono e parla con Kestra. send(text, followup) → risposta del server."""
 
     def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None,
-                 claim=None, release=None, local=None, stop_speak=None, in_call=None):
+                 claim=None, release=None, local=None, stop_speak=None, in_call=None, fix=None):
         self.send, self.speak, self.log = send, speak, log
+        # fix(testo) → testo corretto col vocabolario imparato ("abre croma" → "apri chrome", kestra_vocabolario.py)
+        self.fix = fix
         # in_call() → nome dell'app/call se sul PC c'è una chiamata attiva (Meet, Teams, Discord, Zoom, ...), altrimenti "".
         self.in_call = in_call
         self._last_call = ""
@@ -777,6 +809,7 @@ class Listener:
                 continue
             if not text or self._barge_stop.is_set():
                 continue
+            text = self._fixed(text)
             cmd = wake_command(text, strict_only=bool(self._last_call))
             in_session_stop = self.session and is_stop_talk(normalize(text))
             if (cmd is None and not in_session_stop) or is_echo(text, speaking_text):
@@ -1034,6 +1067,7 @@ class Listener:
         else:
             info = None
         _debug_note(text, info)
+        text = self._fixed(text)
         if text:
             self._lvl["texts"] += 1
         if not text:
@@ -1162,6 +1196,17 @@ class Listener:
             self.follow_until = time.time() + FOLLOW_S
             self.state("LISTENING")
 
+    def _fixed(self, text):
+        if not text or not self.fix:
+            return text
+        try:
+            out = self.fix(text)
+        except Exception:
+            return text
+        if out != text:
+            _debug_note(f"corretto col vocabolario: {out}")
+        return out
+
     def _handle_session(self, audio, text=None):
         """In sessione ogni frase va a Kestra, senza il nome. Il server scarta quello che non è per lei (TV, altre persone)."""
         self.state("THINKING")
@@ -1172,6 +1217,7 @@ class Listener:
                 self.log(f"Trascrizione non riuscita: {e}")
                 text = ""
         _debug_note(text, getattr(self.transcriber, "last", None))
+        text = self._fixed(text)
         cmd = wake_command(text)
         if cmd is None:
             cmd = normalize(text)
