@@ -52,15 +52,25 @@ class Catalogo(unittest.TestCase):
         self.assertEqual([f["name"] for f in g], ["Giochi", "Altro"])  # ordine fisso, Altro in fondo
 
 
+OLD = {"engage_s": 0, "pinch_click": True, "swipe": True, "grab_hold": 0.15}
+
+
+def G(calib=None, **kw):
+    """Gesti con le regole di prima (mano subito attiva, pizzico = clic, scorrimento): per le prove dei singoli gesti."""
+    s = kg.settings_from(calib or {})
+    s.update(OLD, **kw)
+    return kg.Gestures(s)
+
+
 class Gesti(unittest.TestCase):
     def run_seq(self, frames):
-        g, ev = kg.Gestures(), []
+        g, ev = G(), []
         for t, hands in frames:
             ev += [e for e in g.feed(hands, t) if e["type"] != "cursor"]
         return ev
 
     def test_pizzico_e_solo_clic_e_il_cursore_resta_fermo(self):
-        g, ev = kg.Gestures(), []
+        g, ev = G(), []
         for i in range(5):
             ev += g.feed([hand(0.5, 0.5)], i / 30)
         ev += g.feed([hand(0.53, 0.5, "pinch")], 5 / 30)   # chiudendo le dita la mano scivola
@@ -90,7 +100,7 @@ class Gesti(unittest.TestCase):
         b = dict(hand(0.6, 0.5, "pinch"), side="Right")
         a2 = dict(hand(0.3, 0.5, "pinch"), side="Left")
         b2 = dict(hand(0.7, 0.5, "pinch"), side="Right")
-        g = kg.Gestures()
+        g = G()
         g.feed([a, b], 0)
         ev = g.feed([a2, b2], 0.05)
         z = [e for e in ev if e["type"] == "zoom"]
@@ -112,7 +122,7 @@ class Gesti(unittest.TestCase):
     def test_puntatore_fermo_e_pronto(self):
         import random
         random.seed(1)
-        g, xs = kg.Gestures(), []
+        g, xs = G(), []
         for i in range(60):  # mano ferma con il tremolio della webcam
             ev = g.feed([hand(0.5 + random.uniform(-0.004, 0.004), 0.5)], i / 30)
             xs.append([e for e in ev if e["type"] == "cursor"][0]["x"])
@@ -130,7 +140,7 @@ class Gesti(unittest.TestCase):
 
 class ManoDominante(unittest.TestCase):
     def test_solo_la_dominante_muove_e_clicca(self):
-        g = kg.Gestures(kg.settings_from({"mano": "destra"}))
+        g = G({"mano": "destra"})
         sinistra = dict(hand(0.3, 0.5), side="Left")
         ev = g.feed([sinistra], 0) + g.feed([dict(hand(0.3, 0.5, "pinch"), side="Left")], 0.05)
         self.assertFalse([e for e in ev if e["type"] in ("cursor", "pinch_start")], ev)
@@ -139,14 +149,14 @@ class ManoDominante(unittest.TestCase):
         self.assertEqual(cur[0]["hand"], "Right")
 
     def test_mancino(self):
-        g = kg.Gestures(kg.settings_from({"mano": "sinistra"}))
+        g = G({"mano": "sinistra"})
         ev = g.feed([dict(hand(0.3, 0.5), side="Left")], 0)
         self.assertEqual([e["hand"] for e in ev if e["type"] == "cursor"], ["Left"])
         ev = g.feed([dict(hand(0.3, 0.5), side="Right")], 0.05)
         self.assertFalse([e for e in ev if e["type"] == "cursor"])
 
     def test_zoom_con_tutte_e_due(self):
-        g = kg.Gestures(kg.settings_from({"mano": "sinistra"}))
+        g = G({"mano": "sinistra"})
         g.feed([dict(hand(0.4, 0.5, "pinch"), side="Left"), dict(hand(0.6, 0.5, "pinch"), side="Right")], 0)
         ev = g.feed([dict(hand(0.3, 0.5, "pinch"), side="Left"), dict(hand(0.7, 0.5, "pinch"), side="Right")], 0.05)
         self.assertTrue([e for e in ev if e["type"] == "zoom"])
@@ -158,6 +168,61 @@ class ManoDominante(unittest.TestCase):
         self.assertEqual(s["min_cutoff"], kg.EURO_MIN_CUTOFF)
         self.assertEqual(kg.settings_from({"area": [0.5, 0.5, 0.55, 0.6]})["area"], kg.DEFAULT_AREA)
         self.assertEqual(kg.to_screen((0.2, 0.8), (0.2, 0.1, 0.9, 0.8)), (0.0, 1.0))
+
+
+class GestiVoluti(unittest.TestCase):
+    """Dal debug del portatile (25/11): niente pizzico per selezionare, il pugno non fa scattare il puntatore,
+    il gesticolare mentre parli non comanda nulla."""
+
+    def test_gesticolare_non_comanda(self):
+        import random
+        random.seed(3)
+        g, ev = kg.Gestures(), []
+        for i in range(60):  # mani che si muovono parlando, forme diverse
+            shape = random.choice(["palm", "point", "pinch", "fist", "palm"])
+            ev += g.feed([hand(0.3 + random.uniform(0, 0.4), 0.4 + random.uniform(0, 0.2), shape)], i / 30)
+        self.assertFalse([e for e in ev if e["type"] != "cursor"], ev)
+        self.assertFalse([e for e in ev if e["type"] == "cursor"])
+
+    def test_mano_alzata_e_ferma_comanda(self):
+        g = kg.Gestures()
+        cur = []
+        for i in range(30):
+            cur += [e for e in g.feed([hand(0.5, 0.5)], i / 30) if e["type"] == "cursor"]
+        self.assertTrue(cur)
+
+    def test_pizzico_non_clicca_piu(self):
+        g, ev = kg.Gestures(), []
+        for i in range(20):
+            ev += g.feed([hand(0.5, 0.5)], i / 30)
+        ev += g.feed([hand(0.5, 0.5, "pinch")], 21 / 30) + g.feed([hand(0.5, 0.5)], 22 / 30)
+        self.assertFalse([e for e in ev if e["type"] == "click"])
+
+    def test_pugno_non_fa_scattare_il_puntatore(self):
+        g, xs = kg.Gestures(), []
+        for i in range(20):
+            xs.append([e for e in g.feed([hand(0.5, 0.5)], i / 30) if e["type"] == "cursor"])
+        before = [c for c in xs if c][-1][0]["y"]
+        lm = hand(0.5, 0.5, "fist")
+        lm["lm"] = list(lm["lm"])
+        lm["lm"][5] = (lm["lm"][5][0], lm["lm"][5][1] - 0.06)  # chiudendo il pugno la nocca sale
+        lm["lm"] = tuple(lm["lm"])
+        kinds = []
+        for i in range(20, 35):
+            ev = g.feed([lm], i / 30)
+            kinds += [e["type"] for e in ev]
+        cur = [e for e in ev if e["type"] == "cursor"][0]
+        self.assertAlmostEqual(cur["y"], before, delta=0.01)
+        self.assertIn("grab_start", kinds)  # pugno tenuto: prende la finestra
+
+    def test_due_pugni_allargano(self):
+        g = kg.Gestures(kg.settings_from({"mano": "destra"}))
+        for i in range(20):
+            g.feed([dict(hand(0.4, 0.5), side="Left"), dict(hand(0.6, 0.5), side="Right")], i / 30)
+        g.feed([dict(hand(0.4, 0.5, "fist"), side="Left"), dict(hand(0.6, 0.5, "fist"), side="Right")], 21 / 30)
+        ev = g.feed([dict(hand(0.3, 0.5, "fist"), side="Left"), dict(hand(0.7, 0.5, "fist"), side="Right")], 22 / 30)
+        z = [e for e in ev if e["type"] == "zoom"]
+        self.assertTrue(z and z[0]["scale"] > 1.2, ev)
 
 
 class Aggancio(unittest.TestCase):

@@ -715,8 +715,15 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     && !/\b(?:telefono|cellulare|joytify|spotify)\b/i.test(userText)
     && (deviceKind === 'pc' || (jarvisCore.isPcTarget(db, userText) && !!hud.pcFeed(db, ms)));
   if (pcMusic) {
-    const q = hud.musicQuery(userText);
-    const vid = await web.searchYoutubeVideo(deps.fetchFn, q, env);
+    const q = hud.musicQuery(userText, ms);
+    const found = await web.searchYoutubeVideo(deps.fetchFn, q, env);
+    // Non sempre la stessa canzone: si salta quello passato da poco e, senza un titolo, si sceglie fra i primi.
+    const recentMusic = kvGet(db, 'recentMusic', []);
+    const fresh = (found.results || []).filter(r => r.videoId && !recentMusic.includes(r.videoId));
+    const generic = hud.isGenericMusic(userText);
+    const pickM = fresh.length ? fresh[generic ? Math.floor(ms / 1000) % Math.min(fresh.length, 6) : 0] : null;
+    const vid = pickM ? { ...found, ...pickM } : found;
+    if (vid.videoId) kvSet(db, 'recentMusic', [vid.videoId, ...recentMusic.filter(id => id !== vid.videoId)].slice(0, 15));
     const music = { ...vid, query: q, background: true, clientId, updatedAt: ms };
     // Dal programma del PC la manda all'HUD api.js; da un'altra finestra la si manda all'HUD se è acceso.
     const fromDesktop = String(clientId).startsWith('desktop');
@@ -809,7 +816,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
+    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -1330,13 +1337,23 @@ export async function isAddressed(db, env, deps, text) {
  * Frase sentita a conversazione aperta (senza dire "Kestra"): verdetto locale veloce.
  * 'yes' = chiaramente rivolta all'assistente, 'ask' = decide il modello (TV, altre persone, frasi fuori contesto).
  */
+// Debug del 25/11 ("risponde troppo", "Hai ragione, mi sono dilungata"): a voce si risponde corto.
+const VOICE_SHORT_RULE = 'RISPOSTA A VOCE: il Capo ti sta parlando, non leggendo. Rispondi in una o due frasi brevi (massimo 25 parole), senza elencare dettagli (durate, visualizzazioni, bitrate, opzioni). Se ti ha chiesto di fare una cosa, dì solo cosa fai. Più lungo solo se ti chiede di spiegare.';
+
 export function followupVerdict(text, lastAssistant = '', { afterWake = false } = {}) {
   const t = String(text || '').toLowerCase().replace(/[^a-z0-9àèéìòóù' ]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t) return 'no';
   const words = t.split(' ');
   // Dopo un nome forse sentito dalla TV le frasi corte ("ma dai", "andiamo via") e la domanda di Kestra di prima
   // non bastano: decide il modello, a meno che sia chiaramente una richiesta (sotto).
-  if (!afterWake && words.length <= 3) return 'yes';
+  // Frasi corte a conversazione aperta: "sì", "no", "grazie", o la risposta a una sua domanda vanno a Kestra; un
+  // pezzo di frase ("su questa finestra", "e succede questo", "aprirare") decide il modello. Debug del 25/11:
+  // "Kestra risponde troppo".
+  if (!afterWake && words.length <= 3) {
+    if (/\?\s*$/.test(String(lastAssistant || '').trim())) return 'yes';
+    if (/^(?:s[iì]|no|ok|okay|va\s+bene|certo|esatto|perfetto|grazie|fallo|vai|procedi|stop|basta|giusto|ancora|altro|avanti|indietro|ripeti)(?=\s|$)/.test(t)) return 'yes';
+    return 'ask';
+  }
   if (!afterWake && /\?\s*$/.test(String(lastAssistant || '').trim()) && words.length <= 8) return 'yes';
   if (afterWake && words.length <= 6 && /^(?:che\s+(?:ore|ora|tempo|giorno)|ciao|buongiorno|buonasera|buonanotte|grazie|sei\s+l[iì]|ci\s+sei|mi\s+senti)\b/.test(t)) return 'yes';
   if (words.length <= 12 && /^(?:e\s+|poi\s+|ora\s+|adesso\s+|allora\s+|no\s+|s[iì]\s+)?(?:apri|aprimi|metti|mettimi|aggiungi|segna|registra|togli|cancella|chiama|cerca|cercami|ricordami|ricorda|dimmi|mostrami|mostra|fai|fammi|leggi|leggimi|scrivi|manda|invia|imposta|spegni|accendi|quanto|quanti|quante|qual|quale|cosa|come|perch[eé]|dove|quando|puoi|sai|mi\s+(?:dici|serve|servono)|ho\s+(?:mangiato|bevuto|fatto))\b/.test(t)) return 'yes';
@@ -1367,7 +1384,7 @@ export async function isFollowupAddressed(db, env, deps, text, sessionId = 'main
     const res = await router.chat(db, env, {
       tier: 'fast', maxTokens: 5, fetchFn: deps.fetchFn, now: deps.now, tz: deps.tz,
       build: () => [
-        { role: 'system', content: 'Kestra è un assistente vocale. Dopo una sua risposta il microfono resta aperto qualche secondo e trascrive ciò che sente, senza che l\'utente ripeta il nome. Ricevi gli ultimi scambi e la nuova frase trascritta. Rispondi SI se la frase è rivolta a Kestra (continua il discorso, risponde a una sua domanda, è una richiesta o un comando). Rispondi NO se sembra audio di TV, radio, video o serie, una persona che parla con altri, una frase che non c\'entra nulla con il discorso, o la voce di Kestra stessa. Rispondi solo SI oppure NO.' },
+        { role: 'system', content: 'Kestra è un assistente vocale. Dopo una sua risposta il microfono resta aperto qualche secondo e trascrive ciò che sente, senza che l\'utente ripeta il nome. Ricevi gli ultimi scambi e la nuova frase trascritta. Rispondi SI se la frase è rivolta a Kestra (continua il discorso, risponde a una sua domanda, è una richiesta o un comando). Rispondi NO se sembra audio di TV, radio, video o serie, una persona che parla con altri o al telefono, un commento o un pensiero ad alta voce ("e questo è un problema", "su questa finestra"), una frase monca, una frase che non c\'entra nulla con il discorso, o la voce di Kestra stessa. Nel dubbio NO: è meglio tacere che rispondere a vuoto. Rispondi solo SI oppure NO.' },
         { role: 'user', content: `ULTIMI SCAMBI:\n${last.map(m => `${m.role === 'user' ? 'Utente' : 'Kestra'}: ${String(m.text).slice(0, 200)}`).join('\n')}\n\nNUOVA FRASE: ${String(text).slice(0, 400)}` },
       ],
     });

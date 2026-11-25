@@ -9,7 +9,10 @@ import { makeDb, fakeFetch, deps, reply } from './helpers.js';
 const ENV = { GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q' };
 
 test('dopo il nome: le frasi corte non passano da sole, i comandi chiari sì', () => {
-  assert.equal(followupVerdict('ma dai davvero'), 'yes', 'a conversazione aperta resta come prima');
+  assert.equal(followupVerdict('ma dai davvero'), 'ask', 'pezzo di frase: decide il modello (25/11: risponde troppo)');
+  assert.equal(followupVerdict('sì grazie'), 'yes');
+  assert.equal(followupVerdict('su questa finestra'), 'ask');
+  assert.equal(followupVerdict('lo spinaci', 'Cosa hai mangiato?'), 'yes', 'risposta a una sua domanda');
   assert.equal(followupVerdict('ma dai davvero', '', { afterWake: true }), 'ask');
   assert.equal(followupVerdict('sì', 'Vuoi che lo segni?', { afterWake: true }), 'ask');
   assert.equal(followupVerdict('che ore sono', '', { afterWake: true }), 'yes');

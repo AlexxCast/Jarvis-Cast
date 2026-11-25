@@ -60,8 +60,28 @@ export function pcFeed(db, nowMs = Date.now(), preferred = '') {
 
 export const MUSIC_RE = /\b(?:metti(?:mi)?|fai\s+partire|fammi\s+sentire|riproduci|suona|avvia|voglio\s+(?:sentire|ascoltare)|ascoltiamo)\b[^.?!]*\b(?:musica|canzon\w*|playlist|brano|brani|album|dubstep|rock|jazz|lo-?fi|rap|techno|pop|colonna\s+sonora)\b/i;
 
+// "Metti la musica" senza dire cosa (debug del 25/11: "ha la mania di aprire sempre questa canzone"): si gira fra
+// generi diversi e si salta quello che è già passato da poco (brain.js, kv recentMusic).
+export const GENERIC_MUSIC = ['musica rilassante mix', 'lofi hip hop mix', 'chill music playlist', 'musica per concentrarsi',
+  'indie pop mix', 'synthwave mix', 'jazz rilassante', 'acoustic chill mix', 'deep house mix', 'colonne sonore epiche'];
+
+/** La richiesta non dice cosa mettere ("metti la musica", "un po' di musica"). */
+export function isGenericMusic(text) {
+  return /^(?:musica|canzoni?|brani|playlist|qualcosa|musica in sottofondo)$/i.test(musicQueryRaw(text));
+}
+
+function musicQueryRaw(text) {
+  return String(text || '')
+    .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
+    .replace(/\b(?:metti(?:mi)?|fai\s+partire|fammi\s+sentire|riproduci|suona|avvia|voglio\s+(?:sentire|ascoltare)|ascoltiamo|in\s+sottofondo|sottofondo|sul\s+pc|sul\s+computer|per\s+favore|un\s+po['’]?\s+di|un\s+po['’]?|della|delle|dei|degli|del|di|una|un|la|le|il|lo|qualche|altra|un['’]altra|nuova|diversa)\b/gi, ' ')
+    .replace(/[.!?,]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /** Testo di una richiesta di musica → cosa cercare. */
-export function musicQuery(text) {
+export function musicQuery(text, nowMs = null) {
+  if (nowMs !== null && (isGenericMusic(text) || !musicQueryRaw(text))) {
+    return GENERIC_MUSIC[Math.floor(nowMs / 1000) % GENERIC_MUSIC.length];
+  }
   const q = String(text || '')
     .replace(/^\W*(?:ehi|ciao|ok)?\W*(?:kestra|chestra|jarvis)\W*/i, '')
     .replace(/\b(?:metti(?:mi)?|fai\s+partire|fammi\s+sentire|riproduci|suona|avvia|voglio\s+(?:sentire|ascoltare)|ascoltiamo|in\s+sottofondo|sottofondo|sul\s+pc|sul\s+computer|per\s+favore|un\s+po['’]?\s+di|un\s+po['’]?|della|delle|dei|degli|del|di|una|un|la|le|il|lo|qualche)\b/gi, ' ')

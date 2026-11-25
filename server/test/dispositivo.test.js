@@ -72,3 +72,13 @@ test('dal telefono "apri chrome" non finisce sul PC', async () => {
   assert.equal(devices.listCommandHistory(db).length, 0);
   assert.ok((out.device || []).some(d => d.type === 'open_app' && /chrome/i.test(d.name)));
 });
+
+test('"metti la musica" senza titolo: non sempre la stessa (debug del 25/11)', async () => {
+  const hud = await import('../src/hud.js');
+  assert.equal(hud.isGenericMusic('Kestra, metti la musica'), true);
+  assert.equal(hud.isGenericMusic("metti un po' di musica"), true);
+  assert.equal(hud.isGenericMusic('metti musica dei Coldplay'), false);
+  const qs = new Set([0, 1, 2, 3].map(i => hud.musicQuery('metti la musica', i * 1000)));
+  assert.ok(qs.size >= 3);
+  assert.equal(hud.musicQuery('metti un po di musica dubstep'), 'musica dubstep');
+});
