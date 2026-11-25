@@ -468,11 +468,13 @@ class Hotkey:
 SLEEP_RE = re.compile(r"^(?:(?:ora|adesso|ok|dai|puoi) )?(?:vai a dormire|vai a nanna|vai in pausa|mettiti a dormire|"
                       r"metti(?:ti)? in (?:modalit[aà] )?(?:sonno|pausa|riposo)|modalit[aà] (?:sonno|riposo)|dormi|buonanotte|"
                       r"buona notte|riposati|addormentati|vai a riposare|stacca)(?: un po| per ora| adesso| capo| grazie)*$")
-WAKEUP_RE = re.compile(r"\b(?:svegliati|sveglia|si sveglia|risvegliati|al lavoro|a lavoro|si torna al lavoro|torniamo al lavoro|"
+WAKEUP_RE = re.compile(r"\b(?:svegliati|svegliate|sveglia ti|sveglia|si sveglia|risvegliati|al lavoro|a lavoro|si torna al lavoro|torniamo al lavoro|"
                        r"(?:[eè]|ed [eè]) (?:il momento|ora|l ora) di (?:svegliarsi|svegliarti|lavorare|tornare al lavoro)|"
                        r"torna (?:attiva|operativa|al lavoro|sveglia)|riprendi(?:amo)?|rimettiti al lavoro|buongiorno|"
                        r"si riparte|operativa|in piedi|attivati)\b")
-CLAP_WINDOW_S = 6.0
+WAKEUP_ALONE_RE = re.compile(r"^(?:ehi |dai |ok |su )?(?:svegliati|svegliate|sveglia ti|risvegliati|sveglia sveglia|"
+                             r"(?:[eè] )?(?:il momento|ora) di svegliarsi|torna al lavoro|si torna al lavoro|torniamo al lavoro)\b")
+CLAP_WINDOW_S = 8.0
 
 
 def is_sleep(cmd: str) -> bool:
@@ -482,18 +484,33 @@ def is_sleep(cmd: str) -> bool:
 def is_wakeup(text: str) -> bool:
     """Frase di risveglio: il nome di Kestra E una frase da sveglia. "Kestra" da solo non basta."""
     cmd = wake_command(text or "")
-    return cmd is not None and bool(WAKEUP_RE.search(normalize(cmd)))
+    if cmd is not None:
+        return bool(WAKEUP_RE.search(normalize(cmd)))
+    # il nome capito male ("Questra, svegliati"): una parola che somiglia a Kestra + una frase di risveglio chiara
+    t = normalize(text or "").split()
+    return len(t) >= 2 and _like_kestra(t[0]) and bool(WAKEUP_ALONE_RE.match(" ".join(t[1:])))
+
+
+def _like_kestra(w: str) -> bool:
+    import difflib
+    return len(w) >= 4 and difflib.SequenceMatcher(None, w, "kestra").ratio() >= 0.6
 
 
 class ClapDetector:
-    """Battito di mani: un colpo forte e improvviso (molto sopra il rumore della stanza), a banda larga (non voce),
-    che si spegne in meno di un decimo di secondo. Un tasto della tastiera è molto più debole; la voce dura di più."""
+    """Battito di mani: un colpo improvviso (il frame salta ad almeno 2,5 volte il precedente e ben sopra il rumore
+    della stanza) che si spegne entro 150 ms. La voce dura di più. Il battito apre solo la finestra di ascolto:
+    serve comunque la frase di risveglio, quindi meglio sentirne uno in più che perderne uno.
+    Prima versione (#111) troppo severa sul portatile: chiedeva un picco enorme e lo spegnimento già nel frame dopo,
+    ma un battito vero cade spesso a cavallo di due frame e la stanza fa un po' d'eco (Alessio: "non esce dalla sleep mode")."""
 
-    def __init__(self, ratio=9.0, min_peak=3500.0):
-        self.noise = 200.0
-        self.ratio, self.min_peak = ratio, min_peak
-        self.cand = None   # (picco, fotogrammi dopo il picco, energie dopo)
+    def __init__(self, ratio=5.0, min_rms=500.0, min_peak=1800.0):
+        self.noise = 150.0
+        self.ratio, self.min_rms, self.min_peak = ratio, min_rms, min_peak
+        self.prev = 0.0
+        self.cand = None   # energie dei frame dal colpo in poi
         self.last = 0.0
+        self.seen = None   # (rms, picco) dell'ultimo colpo: va nel debug per regolare le soglie
+        self.rejected = None  # energie di un colpo scartato (troppo lungo): idem
 
     def push(self, frame, t=None) -> bool:
         import numpy as np
@@ -502,20 +519,26 @@ class ClapDetector:
         rms = float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0
         peak = float(np.max(np.abs(x))) if len(x) else 0.0
         if self.cand is not None:
-            p, n, after = self.cand
-            after.append(rms)
-            if len(after) >= 3:  # 90 ms dopo il colpo
+            self.cand.append(rms)
+            top = max(self.cand[:2])  # il colpo può cadere a cavallo di due frame
+            self.prev = rms
+            if len(self.cand) >= 2 and rms < top * 0.4:
                 self.cand = None
-                if max(after[1:]) < p * 0.35 and t - self.last > 0.3:
+                if t - self.last > 0.25:
                     self.last = t
                     return True
-            else:
-                self.cand = (p, n, after)
+                return False
+            if len(self.cand) > 5:  # dopo 150 ms ancora forte: è voce, musica, un rumore lungo
+                self.rejected = [int(v) for v in self.cand]
+                self.cand = None
             return False
-        if rms > max(self.min_peak / 4, self.noise * self.ratio) and peak > self.min_peak and not voice_like(frame):
-            self.cand = (rms, 0, [rms])
+        if rms > max(self.min_rms, self.noise * self.ratio) and peak > self.min_peak and rms > self.prev * 2.5:
+            self.cand = [rms]
+            self.seen = (int(rms), int(peak))
+            self.prev = rms
             return False
         self.noise = self.noise * 0.98 + min(rms, self.noise * 2) * 0.02
+        self.prev = rms
         return False
 
 
@@ -1083,7 +1106,7 @@ class Listener:
                     while not self.stop_event.is_set():
                         if self._toggle.is_set():
                             self._toggle.clear()
-                            self.set_session(not self.session)
+                            self._on_toggle()
                             seg.reset()
                         if self.session and time.time() - self.session_last > SESSION_IDLE_S and not self.speaking:
                             self.set_session(False, "Chiudo la sessione di lavoro, Capo: non ti sento da un po'.")
@@ -1099,8 +1122,11 @@ class Listener:
                         if self.asleep and self._clap.push(frame):
                             self.clap_until = time.time() + CLAP_WINDOW_S
                             self.log("Battito di mani: ti ascolto per la frase di risveglio.")
-                            _debug_note("Battito di mani sentito: aspetto la frase di risveglio.")
+                            _debug_note(f"Battito di mani sentito {self._clap.seen}: aspetto la frase di risveglio.")
                             self.state("LISTENING")
+                        if self.asleep and self._clap.rejected:
+                            _debug_note(f"Colpo forte ma non battito (energie {self._clap.rejected}).")
+                            self._clap.rejected = None
                         audio = seg.push(frame)
                         if audio is not None:
                             self._lvl["phrases"] += 1
@@ -1120,6 +1146,13 @@ class Listener:
                 self.frames.get_nowait()
             except queue.Empty:
                 return
+
+    def _on_toggle(self):
+        """Ctrl+Alt+K. Mentre dorme la sveglia a mano (se il battito non lo sente), se no sessione di lavoro."""
+        if self.asleep:
+            self.set_sleep(False, "Eccomi, Capo. Si torna al lavoro.")
+        else:
+            self.set_session(not self.session)
 
     def set_sleep(self, on: bool, why: str = ""):
         """Dorme / si sveglia. Dormendo i gesti di Kestra OS si fermano (file kestra_dorme.flag)."""

@@ -401,6 +401,42 @@ class Sonno(unittest.TestCase):
         self.assertTrue(lst.asleep)
         self.assertEqual((sent, done), ([], []))  # dormendo nemmeno i comandi del PC
 
+    def test_battito_vero_del_portatile(self):
+        """Battito più debole, a cavallo di due frame e con l'eco della stanza (25/11: "non esce dalla sleep mode")."""
+        rng = np.random.default_rng(7)
+        quiet = lambda: rng.normal(0, 80, ka.FRAME).astype(np.int16)
+        for shift, amp, tau in ((400, 5000, 600), (100, 3000, 900), (0, 8000, 400)):
+            c = ka.ClapDetector()
+            for i in range(60):
+                c.push(quiet(), i * 0.03)
+            n = ka.FRAME * 8
+            env = np.zeros(n)
+            env[shift:] = np.exp(-np.arange(n - shift) / tau)
+            sig = (rng.normal(0, amp, n) * env + rng.normal(0, 80, n)).clip(-32000, 32000).astype(np.int16)
+            hits = [c.push(sig[k:k + ka.FRAME], 2 + k / ka.SR) for k in range(0, n, ka.FRAME)]
+            self.assertTrue(any(hits), (shift, amp, tau))
+        # la tastiera piano (colpetti deboli) non apre l'ascolto
+        c = ka.ClapDetector()
+        for i in range(60):
+            c.push(quiet(), i * 0.03)
+        key = np.zeros(ka.FRAME)
+        key[:40] = rng.normal(0, 900, 40)
+        self.assertFalse(c.push((key + rng.normal(0, 80, ka.FRAME)).astype(np.int16), 3.0))
+
+    def test_hotkey_sveglia(self):
+        lst = self.make([])[0]
+        lst.set_sleep(True)
+        lst._on_toggle()  # Ctrl+Alt+K
+        self.assertFalse(lst.asleep)
+        self.assertFalse(lst.session)
+
+    def test_nome_capito_male_ma_frase_chiara(self):
+        self.assertTrue(ka.is_wakeup("Questra, svegliati!"))
+        self.assertFalse(ka.is_wakeup("Svegliati."))  # il nome serve (regola di Alessio)
+        self.assertTrue(ka.is_wakeup("Kestra svegliate"))
+        self.assertFalse(ka.is_wakeup("Kestra."))
+        self.assertFalse(ka.is_wakeup("ho sentito la sveglia stamattina"))
+
     def test_battito_di_mani(self):
         rng = np.random.default_rng(5)
         c = ka.ClapDetector()
