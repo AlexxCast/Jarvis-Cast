@@ -60,7 +60,8 @@
           <div class="hud-item"><b>☝➜👇</b><span>punta col dito, poi piega l'indice e tieni<em>l'anello si riempie: mezzo secondo = seleziona, ancora un po' = apri. Se ti muovi o riapri prima, niente</em></span></div>
           <div class="hud-item"><b>🗣</b><span>"seleziona quello", "apri quello"<em>anche a voce, dove indichi</em></span></div>
           <div class="hud-item"><b>✋➜✊</b><span>dalla mano aperta chiudi il pugno<em>prendi la finestra (contorno verde) e muovila; apri la mano per lasciarla</em></span></div>
-          <div class="hud-item"><b>✊💨</b><span>lasciala mentre muovi<em>scivola e rallenta; lancio forte = buttata via (si riduce); al bordo = mezzo schermo, in alto = tutto schermo</em></span></div>
+          <div class="hud-item"><b>✊💨</b><span>lasciala mentre muovi<em>scivola e rallenta; lancio forte fuori dallo schermo = chiusa; al bordo = mezzo schermo, in alto = tutto schermo</em></span></div>
+          <div class="hud-item"><b>✌↕</b><span>due dita alzate (indice e medio) e muovi su o giù<em>come la rotellina del mouse: il puntatore resta fermo, mano su = su, giù = giù</em></span></div>
           <div class="hud-item"><b>✊↔✊</b><span>due mani chiuse<em>allarga = ingrandisci (i video tengono le proporzioni), stringi fino a toccarle = accartocciata</em></span></div>
           <div class="hud-item"><b>🗣</b><span>a voce, anche senza "Kestra"<em>"apri Steam", "cartella giochi", "passa a WhatsApp", "chiudi la finestra", "finestra successiva", "calibra visione"</em></span></div>
         </div>
@@ -98,6 +99,11 @@
           <button class="btn" id="refresh">Rileggi le app</button>
           <button class="btn danger" id="quit">Esci da Kestra OS</button>
         </div>
+        <h4 class="note">Parole che Kestra sbaglia</h4>
+        <p class="note">Se capisce male un nome, scrivi cosa sente e cosa intendi (o dillo: «quando dico cloud intendo Claude»). Impara anche da sola quando ripeti giusto.</p>
+        <div class="srow"><input id="vwrong" placeholder="sente (es. cloud)" maxlength="40"> → <input id="vright" placeholder="intendo (es. Claude)" maxlength="40">
+          <button class="btn" id="vadd">Aggiungi</button></div>
+        <div id="vlist" class="vlist"></div>
         <p class="note">Il volto resta solo su questo PC. Uscita di sicurezza: Ctrl+Alt+Fine.</p>
       </div>
     </div>

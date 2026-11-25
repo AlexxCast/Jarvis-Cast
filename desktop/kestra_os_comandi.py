@@ -25,7 +25,48 @@ def norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def _best(name: str, options: list, key=lambda o: o, min_ratio: float = 0.84):
+# Come "suona" un nome (Alessio 25/11 sera: "devi calcolare tutte le possibili storpiature delle applicazioni"):
+# invece di una lista infinita di errori, si confronta il SUONO. Nomi inglesi detti in italiano e scritti da Whisper
+# ("Cloud" per Claude, "croma" per Chrome, "breve" per Brave, "uotsap" per WhatsApp, "kitab" per GitHub) hanno
+# lo stesso scheletro di consonanti: si uniscono i suoni simili (c/k/q/g, b/p, d/t, v/f, z/s), si tolgono h e
+# doppie, si semplificano le vocali inglesi (ea→i, oo→u, au/ou→o) e la e finale muta.
+_PHON = ((r"ph", "f"), (r"th", "t"), (r"sh", "s"), (r"sch", "sk"), (r"ck", "k"), (r"ch", "k"), (r"qu", "k"),
+         (r"wh", "u"), (r"w", "u"), (r"y", "i"), (r"x", "ks"), (r"j", "g"), (r"ee", "i"), (r"ea", "i"), (r"ie", "i"),
+         (r"oo", "u"), (r"au", "o"), (r"ou", "o"), (r"ow", "o"), (r"ai", "e"), (r"ay", "e"), (r"h", ""),
+         (r"[cqg]", "k"), (r"b", "p"), (r"d", "t"), (r"v", "f"), (r"z", "s"))
+
+
+def phonetic(s: str) -> str:
+    t = re.sub(r"[^a-z]", "", norm(s))
+    for a, b in _PHON:
+        t = re.sub(a, b, t)
+    t = re.sub(r"(.)\1+", r"\1", t)
+    if len(t) > 3 and t.endswith("e"):
+        t = t[:-1]
+    return t
+
+
+def skeleton(s: str) -> str:
+    return re.sub(r"[aeiou]", "", phonetic(s))
+
+
+def sounds_like(heard: str, name: str) -> float:
+    """0..1: quanto il nome detto suona come il nome dell'app (o la sua ultima parola: "Blender 4.3" → blender)."""
+    best = 0.0
+    words = [w for w in norm(name).split() if not w.isdigit()]
+    for cand in {" ".join(words), words[-1] if words else "", words[0] if words else ""}:
+        a, b = phonetic(heard), phonetic(cand)
+        if len(a) < 3 or len(b) < 3:
+            continue
+        r = difflib.SequenceMatcher(None, a, b).ratio()
+        sa, sb = skeleton(heard), skeleton(cand)
+        if len(sa) >= 3 and sa == sb and abs(len(a) - len(b)) <= 2:
+            r = max(r, 0.86)
+        best = max(best, r)
+    return best
+
+
+def _best(name: str, options: list, key=lambda o: o, min_ratio: float = 0.84, sound: bool = False):
     """L'opzione che corrisponde a TUTTO il nome detto (non a un pezzo): uguale, o quasi uguale (errori di ascolto)."""
     name = norm(name)
     if not name:
@@ -43,6 +84,12 @@ def _best(name: str, options: list, key=lambda o: o, min_ratio: float = 0.84):
             r = max(r, 0.9 if len(name) >= 4 else 0.86)
         if r > score:
             best, score = o, r
+    if score < min_ratio and sound:
+        # nessun nome scritto simile: si prova col suono (solo per i nomi delle app)
+        for o in options:
+            r = sounds_like(name, key(o))
+            if r >= 0.84 and r > score:
+                best, score = o, max(r, min_ratio)
     return best if score >= min_ratio else None
 
 
@@ -90,8 +137,8 @@ KESTRA_OWN_RE = re.compile(r"\b(?:youtube|video|player|musica|canzone|playlist|p
 
 # Il microfono del portatile (25/11) scriveva i verbi "alla spagnola" o attaccati al nome: "Abre croma",
 # "Abrekroma", "Apricromo", "A prestimo". Qui si rimettono a posto prima di capire il comando.
-HEARD_VERB_RE = re.compile(r"^(?:abre|abri|abra|abrir|apre|apr|a pri|a pre|ah pri|hai pri)\b ?")
-GLUED_RE = re.compile(r"^(?:apri|abre|abri|apre|a pre|a pri)([a-z]{3,})$")
+HEARD_VERB_RE = re.compile(r"^(?:abre|abri|abra|abrir|apre|apr|apply|aply|a pri|a pre|ah pri|hai pri)\b ?")
+GLUED_RE = re.compile(r"^(?:apri|abre|abri|apre|apply|a pre|a pri)([a-z]{3,})$")
 REAL_WORDS = {"le", "lo", "la", "li", "mi", "re", "rla", "rlo", "ti", "te", "ci", "rmi", "rti", "remo", "rete"}
 # Nomi di app storpiati dal microfono → come si chiamano davvero (si prova il primo installato).
 APP_ALIASES = {
@@ -99,6 +146,10 @@ APP_ALIASES = {
     "steam": ("stim", "stimo", "stiim", "stem", "stima", "stin", "sti m", "estim", "estimo", "steem"),
     "whatsapp": ("uotsap", "wotsap", "watsap", "wasap", "whatsup", "whats app", "uatsap"),
     "discord": ("discorde", "discordo", "disc ord"),
+    # debug del portatile 25/11 sera: "Apri Cloud" (Claude), "Apri breve" (Brave), "Apri i tab" / "Kitab" (GitHub)
+    "claude": ("cloud", "clod", "clode", "claud", "klaud", "kloud", "cloude", "clot"),
+    "brave": ("breve", "brev", "breive", "breiv", "bravo"),
+    "github": ("kitab", "gitab", "ghitab", "git hub", "ghit hub", "i tab", "tab", "kit hub", "gi tab", "gitub", "github desktop"),
 }
 BROWSER_WORDS = ("internet", "il browser", "browser", "navigatore", "web", "internet explorer")
 BROWSERS = ("google chrome", "chrome", "microsoft edge", "edge", "firefox", "opera", "brave")
@@ -194,7 +245,10 @@ def _parse_one(text: str, apps: list = (), folders: list = (), windows: list = (
         f = _best(re.sub(r"^(?:cartella )", "", what), list(folders), min_ratio=0.8)
         if f:
             return {"do": "folder", "name": f}
-        a = _browser(what, apps)
+        a = _best(what, list(apps), key=lambda a: a.get("name", ""), sound=True) or _browser(what, apps)
+        if a:
+            return {"do": "launch", "app": a}
+        a = None
         if a:
             return {"do": "launch", "app": a}
         w = _best(what, list(windows), key=lambda w: w.get("title", ""), min_ratio=0.8)
