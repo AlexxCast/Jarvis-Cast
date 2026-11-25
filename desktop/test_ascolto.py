@@ -355,6 +355,16 @@ class DiagnosiMicrofono(unittest.TestCase):
         lst._report_mic(now=lst._lvl["since"] + 50)
         self.assertIn("Quasi silenzio", logs[0])
 
+    def test_salta_il_cavo_virtuale(self):
+        devs = [{"name": "Mappatore suoni Microsoft - Input", "max_input_channels": 2, "hostapi": 0},
+                {"name": "CABLE Output (VB-Audio Virtual ", "max_input_channels": 8, "hostapi": 0},
+                {"name": "Microfono (Realtek(R) Audio)", "max_input_channels": 2, "hostapi": 0},
+                {"name": "Altoparlanti (Realtek(R) Audio)", "max_input_channels": 0, "hostapi": 0},
+                {"name": "Microfono (Realtek(R) Audio)", "max_input_channels": 2, "hostapi": 2}]
+        self.assertEqual(ka.pick_input_device(devs, 1), 2)
+        self.assertIsNone(ka.pick_input_device(devs, 2))  # già un microfono vero: si lascia
+        self.assertIsNone(ka.pick_input_device([devs[1]], 0))  # solo il cavo: niente da scegliere
+
 
 if __name__ == "__main__":
     unittest.main()

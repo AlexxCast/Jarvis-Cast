@@ -323,6 +323,31 @@ class WhisperTranscriber:
         return "" if normalize(text) in (normalize(PROMPT), "kestra ehi kestra") else text
 
 
+VIRTUAL_IN = re.compile(r"mappatore suoni|sound mapper|driver di acquisizione suoni primario|primary sound|cable|vb-audio|voicemeeter|virtual|stereo mix|missaggio stereo|what u hear|loopback|wave link|nvidia broadcast", re.I)
+REAL_MIC = re.compile(r"micro|mic\b|mic |headset|cuffi|auricolar|array|webcam|camera|usb audio|realtek", re.I)
+
+
+def pick_input_device(devices, default_idx, default_hostapi=None):
+    """Microfono vero da usare. Il 25/11 Windows dava come microfono predefinito "CABLE Output (VB-Audio)",
+    un cavo virtuale che porta l'audio del PC e non la voce: Kestra sentiva suoni ma nessuna parola.
+    devices = sd.query_devices() (lista di dict). Ritorna l'indice, o None per lasciare quello di Windows."""
+    devs = list(devices or [])
+    try:
+        cur = devs[default_idx] if default_idx is not None and default_idx >= 0 else None
+    except (IndexError, TypeError):
+        cur = None
+    if cur and not VIRTUAL_IN.search(str(cur.get("name", ""))):
+        return None  # il predefinito è già un microfono vero
+    host = default_hostapi if default_hostapi is not None else (cur.get("hostapi") if cur else None)
+    cands = [(i, d) for i, d in enumerate(devs)
+             if d.get("max_input_channels", 0) > 0 and not VIRTUAL_IN.search(str(d.get("name", "")))]
+    if not cands:
+        return None
+    cands.sort(key=lambda c: (0 if REAL_MIC.search(str(c[1].get("name", ""))) else 1,
+                              0 if host is None or c[1].get("hostapi") == host else 1, c[0]))
+    return cands[0][0]
+
+
 def _debug_note(text):
     """Col debug acceso ogni frase sentita (anche senza "Kestra") va nella trascrizione."""
     import sys
@@ -561,6 +586,16 @@ class Listener:
         if self.stream_factory:
             return self.stream_factory(self._on_audio)
         import sounddevice as sd
+        try:
+            # Elenco dei microfoni nel registro: per sceglierne uno basta listen_device in config.json (numero o nome).
+            names = [f"{i}: {d.get('name', '?')}" for i, d in enumerate(sd.query_devices()) if d.get("max_input_channels", 0) > 0]
+            self.log("Microfoni del PC: " + " | ".join(names)[:900])
+            default_in = sd.default.device[0]
+            if self.device is None and pick_input_device(sd.query_devices(), default_in) is not None:
+                self.log(f"Attenzione: il microfono di Windows è \"{sd.query_devices(default_in).get('name', '?')}\", "
+                         "un cavo virtuale: se la tua voce non passa di lì, scegli il microfono vero (listen_device).")
+        except Exception:
+            pass
         try:
             dev = sd.query_devices(self.device if self.device is not None else sd.default.device[0])
             self.log(f"Microfono in uso: {dev.get('name', '?')}")
