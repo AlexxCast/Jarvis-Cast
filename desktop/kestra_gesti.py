@@ -48,6 +48,8 @@ GRAB_HOLD_S_VOLUTO = 0.35
 SELECT_HOLD_S = 0.5
 OPEN_HOLD_S = 1.2
 PRESS_MOVE = 0.035     # quanto può muoversi la mano mentre premi (frazione di schermo), oltre si annulla
+PRESS_GRACE_S = 0.15  # mentre premi, la mano può "sfarfallare" fuori dal pugno per così tanto senza annullare
+SCROLL_NOTCHES = 14    # scatti della rotellina per un'altezza di schermo di movimento con due dita
 STABLE_S = 0.12        # una forma conta come "di prima" se è stata tenuta almeno così
 RELEASE_GRACE_S = 0.12 # la presa si lascia solo se la mano resta aperta un attimo (il pugno che "tremola" non la fa cadere)
 MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo schermo (si arriva ai bordi senza sforzo)
@@ -55,6 +57,15 @@ MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo sche
 
 def _d(a, b) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def _d3(a, b) -> float:
+    """Distanza anche in profondità (z di MediaPipe) quando c'è. Debug del portatile 25/11 sera: puntando il dito
+    verso lo schermo l'indice "si accorcia" nell'immagine e sembrava piegato, così stare fermi a puntare selezionava.
+    Con la profondità un dito puntato verso la webcam resta lungo."""
+    if len(a) > 2 and len(b) > 2:
+        return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+    return _d(a, b)
 
 
 def hand_size(lm) -> float:
@@ -68,14 +79,21 @@ def pinch_ratio(lm) -> float:
 def is_fist(lm) -> bool:
     """Pugno: medio, anulare e mignolo piegati e anche l'indice chiuso verso il palmo (nel pizzico l'indice resta fuori)."""
     w = lm[WRIST]
-    curled = all(_d(lm[tip], w) < _d(lm[pip], w) for tip, pip in FINGERS[1:])
-    return curled and _d(lm[INDEX_TIP], w) < _d(lm[INDEX_MCP], w) * 1.05
+    curled = all(_d3(lm[tip], w) < _d3(lm[pip], w) for tip, pip in FINGERS[1:])
+    return curled and _d3(lm[INDEX_TIP], w) < _d3(lm[INDEX_MCP], w) * 1.05
 
 
 def fingers_up(lm) -> int:
     """Quante dita (escluso il pollice) sono distese: la punta è più lontana dal polso della sua falange."""
     w = lm[WRIST]
-    return sum(1 for tip, pip in FINGERS if _d(lm[tip], w) > _d(lm[pip], w) * 1.12)
+    return sum(1 for tip, pip in FINGERS if _d3(lm[tip], w) > _d3(lm[pip], w) * 1.12)
+
+
+def two_up(lm) -> bool:
+    """Indice e medio distesi, anulare e mignolo piegati (la "V"): scorre dentro la finestra."""
+    w = lm[WRIST]
+    up = [_d3(lm[tip], w) > _d3(lm[pip], w) * 1.12 for tip, pip in FINGERS]
+    return up[0] and up[1] and not up[2] and not up[3]
 
 
 DEFAULT_AREA = (MARGIN, MARGIN, 1 - MARGIN, 1 - MARGIN)
@@ -199,8 +217,10 @@ class Gestures:
             return "palm"
         if n == 0:
             return "fist"
-        if n == 1 and _d(lm[INDEX_TIP], lm[WRIST]) > _d(lm[INDEX_PIP], lm[WRIST]) * 1.12:
+        if n == 1 and _d3(lm[INDEX_TIP], lm[WRIST]) > _d3(lm[INDEX_PIP], lm[WRIST]) * 1.12:
             return "point"
+        if n == 2 and two_up(lm):
+            return "two"
         return "other"
 
     def feed(self, hands: list, t: float = None) -> list:
@@ -306,6 +326,19 @@ class Gestures:
             if self.zooming:
                 continue
             grabbing = getattr(st, "grabbing", False)
+            # due dita (indice e medio) alzate e mano che sale o scende: scorre dentro la finestra, come sul telefono
+            if st.shape == "two" and not grabbing and st.press is None:
+                if t - st.shape_since >= STABLE_S:
+                    last = getattr(st, "scroll_y", None)
+                    if last is not None:
+                        st.scroll_acc = getattr(st, "scroll_acc", 0.0) + (st.pos[1] - last) * SCROLL_NOTCHES
+                        n = int(st.scroll_acc)
+                        if n:
+                            st.scroll_acc -= n
+                            ev.append({"type": "scroll", "notches": n, "x": st.pos[0], "y": st.pos[1], "hand": key})
+                    st.scroll_y = st.pos[1]
+                continue
+            st.scroll_y, st.scroll_acc = None, 0.0
             # indice piegato dopo aver puntato: premi e tieni per selezionare (mai una presa)
             if self.press_select and not grabbing and self._press(st, key, t, ev):
                 continue
@@ -340,6 +373,9 @@ class Gestures:
             return False
         p = st.press
         if st.shape != "fist":
+            # un fotogramma in cui il pugno "sfarfalla" non annulla la pressione (debug 25/11 sera: "non sempre va")
+            if t - st.shape_since < PRESS_GRACE_S and p["stage"] >= 0:
+                return True
             st.press = None
             st.origin = st.stable
             ev.append({"type": "press_end" if p["stage"] else "press_cancel", "hand": key})

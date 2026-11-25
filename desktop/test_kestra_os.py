@@ -292,6 +292,49 @@ class SelezioneVoluta(unittest.TestCase):
         self.assertGreater(end["vx"], 0.3)
 
 
+class DebugSera(unittest.TestCase):
+    """Debug del portatile 25/11 sera: puntare fermo selezionava, il clic "non sempre va", non scorreva."""
+
+    def test_dito_puntato_verso_la_webcam_non_e_piegato(self):
+        h = hand(0.5, 0.5, "fist")  # nell'immagine l'indice sembra corto (piegato)...
+        lm = [tuple(p) + (0.0,) for p in h["lm"]]
+        lm[8] = lm[8][:2] + (-0.25,)  # ...ma in profondità la punta è molto più vicina alla webcam: è disteso
+        lm[7] = lm[7][:2] + (-0.15,)
+        self.assertFalse(kg.is_fist(lm))
+        self.assertTrue(kg.is_fist([tuple(p) + (0.0,) for p in h["lm"]]))
+
+    def test_pugno_che_sfarfalla_non_annulla_il_clic(self):
+        g, ev, t = kg.Gestures(), [], 0.0
+        for shape, n in (("point", 24), ("fist", 6), ("point", 2), ("fist", 14), ("point", 6)):
+            for _ in range(n):
+                ev += [e["type"] for e in g.feed([hand(0.5, 0.5, shape)], t)]
+                t += 1 / 30
+        self.assertEqual(ev.count("click"), 1)
+
+    def test_due_dita_scorrono(self):
+        def two(cx, cy, s=0.1):
+            h = hand(cx, cy, "point", s)
+            lm = [list(p) for p in h["lm"]]
+            x = cx - s * 0.6 + s * 0.4
+            lm[12] = [x, cy - s * 0.6]  # anche il medio disteso
+            return {"lm": [tuple(p) for p in lm], "side": "Right"}
+        g, ev, t = kg.Gestures(), [], 0.0
+        for i in range(25):
+            g.feed([two(0.5, 0.5)], t)
+            t += 1 / 30
+        for i in range(15):
+            ev += [e for e in g.feed([two(0.5, 0.5 + i * 0.02)], t) if e["type"] == "scroll"]
+            t += 1 / 30
+        self.assertTrue(ev)
+        self.assertGreater(sum(e["notches"] for e in ev), 2)  # mano giù = rotellina su (come trascinare col dito)
+
+    def test_app_storpiate(self):
+        import kestra_os_comandi as kc
+        apps = [{"name": "Claude", "id": "c"}, {"name": "Brave", "id": "b"}, {"name": "GitHub Desktop", "id": "g"}]
+        for t, want in (("Apri Cloud.", "c"), ("ApriCloud.", "c"), ("Apply Cloud.", "c"), ("Apri breve.", "b"), ("Apri i tab.", "g")):
+            self.assertEqual((kc.parse(t, apps, [], []) or {}).get("app", {}).get("id"), want, t)
+
+
 class Fisica(unittest.TestCase):
     """Finestre lanciate, buttate via, agganciate ai bordi, accartocciate (idea di Iron Man 2, 25/11)."""
 

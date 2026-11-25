@@ -90,8 +90,8 @@ KESTRA_OWN_RE = re.compile(r"\b(?:youtube|video|player|musica|canzone|playlist|p
 
 # Il microfono del portatile (25/11) scriveva i verbi "alla spagnola" o attaccati al nome: "Abre croma",
 # "Abrekroma", "Apricromo", "A prestimo". Qui si rimettono a posto prima di capire il comando.
-HEARD_VERB_RE = re.compile(r"^(?:abre|abri|abra|abrir|apre|apr|a pri|a pre|ah pri|hai pri)\b ?")
-GLUED_RE = re.compile(r"^(?:apri|abre|abri|apre|a pre|a pri)([a-z]{3,})$")
+HEARD_VERB_RE = re.compile(r"^(?:abre|abri|abra|abrir|apre|apr|apply|aply|a pri|a pre|ah pri|hai pri)\b ?")
+GLUED_RE = re.compile(r"^(?:apri|abre|abri|apre|apply|a pre|a pri)([a-z]{3,})$")
 REAL_WORDS = {"le", "lo", "la", "li", "mi", "re", "rla", "rlo", "ti", "te", "ci", "rmi", "rti", "remo", "rete"}
 # Nomi di app storpiati dal microfono → come si chiamano davvero (si prova il primo installato).
 APP_ALIASES = {
@@ -99,6 +99,10 @@ APP_ALIASES = {
     "steam": ("stim", "stimo", "stiim", "stem", "stima", "stin", "sti m", "estim", "estimo", "steem"),
     "whatsapp": ("uotsap", "wotsap", "watsap", "wasap", "whatsup", "whats app", "uatsap"),
     "discord": ("discorde", "discordo", "disc ord"),
+    # debug del portatile 25/11 sera: "Apri Cloud" (Claude), "Apri breve" (Brave), "Apri i tab" / "Kitab" (GitHub)
+    "claude": ("cloud", "clod", "clode", "claud", "klaud", "kloud", "cloude", "clot"),
+    "brave": ("breve", "brev", "breive", "breiv", "bravo"),
+    "github": ("kitab", "gitab", "ghitab", "git hub", "ghit hub", "i tab", "tab", "kit hub", "gi tab", "gitub", "github desktop"),
 }
 BROWSER_WORDS = ("internet", "il browser", "browser", "navigatore", "web", "internet explorer")
 BROWSERS = ("google chrome", "chrome", "microsoft edge", "edge", "firefox", "opera", "brave")

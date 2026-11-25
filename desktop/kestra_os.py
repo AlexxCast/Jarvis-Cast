@@ -60,7 +60,8 @@ DEFAULTS = {
     "os_ascolto": True,        # Kestra ascolta sempre dal microfono del PC (accende l'ascolto di Kestra Desktop)
     "os_calib": {},            # "calibra visione": mano dominante, area della webcam, pizzico, fluidità
     "os_ologramma": True,      # contorno olografico sopra la finestra puntata/presa e anello della selezione
-    "os_lancio": True,         # finestre lasciate in corsa scivolano; lancio forte = ridotta; bordi = mezzo/tutto schermo
+    "os_lancio": True,         # finestre lasciate in corsa scivolano; lancio forte = via; bordi = mezzo/tutto schermo
+    "os_lancio_fuori": "chiudi",  # finestra lanciata fuori dallo schermo: "chiudi" (come la X) o "riduci"
     "os_accartoccia": "riduci",  # due mani strette sulla finestra: "riduci", "chiudi" o "no"
 }
 SHELL = None  # la Shell accesa (per i comandi a voce che arrivano da Kestra Desktop su /os/comando)
@@ -599,6 +600,21 @@ class Shell:
             mine.add(self._holo.hwnd)
         return mine
 
+    def _over_mine(self, x, y) -> bool:
+        """Il punto è sopra la finestra di Kestra OS (non sopra un'altra app)."""
+        if not self._hwnd:
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            u.WindowFromPoint.argtypes = [wintypes.POINT]
+            u.WindowFromPoint.restype = wintypes.HWND
+            h = u.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+            return bool(h) and int(u.GetAncestor(h, 2) or 0) == int(self._hwnd)
+        except Exception:
+            return False
+
     # ── ologramma e fisica delle finestre ──
     def _hologram(self):
         if self._holo is None and self._cfg.get("os_ologramma", True):
@@ -652,8 +668,13 @@ class Shell:
                 if done:
                     break
             if f.out and self._fling is f:
-                # buttata via: si riduce a icona e, quando la riapri, torna dov'era
-                fin.minimize_to(hwnd, rect0)
+                # buttata via (Alessio 25/11: "quando la prendo e la trascino via velocemente in un lato la voglio
+                # chiudere"): si chiude come con la X (l'app può chiedere di salvare) e torna dov'era se resta aperta
+                fin.move(hwnd, *rect0)
+                if self._cfg.get("os_lancio_fuori", "chiudi") == "riduci":
+                    fin.minimize(hwnd)
+                else:
+                    fin.close(hwnd)
             if self._fling is f:
                 self._fling = None
             self._holo_frame(None, None)
@@ -874,11 +895,19 @@ class Shell:
             elif t == "click":
                 # premi e tieni = clic (1,2 s = doppio clic, apre), dove era il puntatore quando hai piegato il dito
                 fin.click(*(getattr(self, "_last_cursor", None) or (px, py)), double=bool(e.get("double")))
+            elif t == "scroll":
+                fin.scroll(e["notches"])
             elif t == "grab_start":
                 # pugno da mano aperta = prendi la finestra sotto il puntatore (non clicca, non apre niente)
                 self._fling = None
                 gx, gy = getattr(self, "_last_cursor", None) or (px, py)
                 h = fin.window_at(gx, gy, self._mine())
+                if not h and self._over_mine(gx, gy):
+                    # dentro Kestra OS (le schede dell'app, le icone): si trascinano davvero, come col mouse
+                    # (debug 25/11 sera: "non posso muovere i singoli componenti")
+                    fin.mouse_down()
+                    self._grab = {"hwnd": 0, "drag": True, "rect": None, "p0": (gx, gy)}
+                    continue
                 if h and fin.is_max(h):  # a tutto schermo: torna normale sotto la mano, come trascinando il titolo
                     fin.toggle_max(h)
                     time.sleep(0.05)
@@ -887,6 +916,8 @@ class Shell:
                 self._grab = {"hwnd": h, "rect": fin.rect(h) if h else None, "p0": (px, py)}
                 if h:
                     self._holo_frame(self._grab["rect"], "grab")
+            elif t == "grab_move" and self._grab and self._grab.get("drag"):
+                pass  # il tasto del mouse è giù e il cursore segue la mano: Kestra OS vede un trascinamento vero
             elif t == "grab_move" and self._grab:
                 g = self._grab
                 if g["hwnd"]:
@@ -896,7 +927,9 @@ class Shell:
                     self._holo_frame((nx, ny, w, h), "grab")
             elif t == "grab_end":
                 g, self._grab = self._grab, None
-                if g:
+                if g and g.get("drag"):
+                    fin.mouse_up()
+                elif g:
                     self._release(g, e, sw, sh)
             elif t == "zoom_start":
                 self._grab = None
