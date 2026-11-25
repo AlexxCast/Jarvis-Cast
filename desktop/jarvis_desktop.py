@@ -1501,10 +1501,15 @@ def manage_listener(listener, cfg: dict):
             def release():
                 api_call(load_config(), "POST", "/voice/release", {"deviceId": pc_id()}, timeout=3)
 
+            def cloud_stt(wav_b64, prompt_text):
+                return api_call(load_config(), "POST", "/transcribe", {"audioBase64": wav_b64, "mimeType": "audio/wav", "language": "it", "prompt": prompt_text}, timeout=10)
+
+            transcriber = kestra_ascolto.CloudTranscriber(cloud_stt, fallback_size=cfg.get("listen_model", "small"), log=bg_log)
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
                 claim=claim, release=release, local=local_command, stop_speak=stop_tts,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
+                transcriber=transcriber,
             )
             listener.start()
             local_apps()  # l'elenco delle app si prepara subito, così il primo "apri ..." è già istantaneo
