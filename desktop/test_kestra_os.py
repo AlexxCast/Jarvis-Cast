@@ -282,6 +282,39 @@ class Comandi(unittest.TestCase):
         self.assertEqual(self.p("calibra visione"), {"do": "calib"})
 
 
+class ComandiStorpiati(unittest.TestCase):
+    """Come li ha scritti il microfono del portatile il 25/11."""
+    apps = [{"name": "Google Chrome", "id": "c"}, {"name": "Steam", "id": "s"}, {"name": "WhatsApp", "id": "wa"}]
+    folders = ["Giochi", "Internet"]
+
+    def p(self, t, folders=None):
+        import kestra_os_comandi as kc
+        return kc.parse(t, self.apps, self.folders if folders is None else folders, [])
+
+    def test_verbi_alla_spagnola_e_attaccati(self):
+        for t in ("Abre croma.", "Abrekroma.", "Apricromo.", "apri cromo"):
+            self.assertEqual((self.p(t) or {}).get("app", {}).get("id"), "c", t)
+        self.assertEqual(self.p("Abre WhatsApp.")["app"]["id"], "wa")
+        self.assertEqual(self.p("A prestimo.")["app"]["id"], "s")
+
+    def test_internet_cartella_o_browser(self):
+        self.assertEqual(self.p("Abre internet."), {"do": "folder", "name": "Internet"})
+        self.assertEqual(self.p("apri internet", folders=[])["app"]["id"], "c")
+
+    def test_cartella_senza_verbo(self):
+        self.assertEqual(self.p("Cartella giochi."), {"do": "folder", "name": "Giochi"})
+
+    def test_calibrazione(self):
+        self.assertEqual(self.p("Calibra Vision.")["do"], "calib")
+        for t in ("Chiudi Calibra Visione?", "Chiudi, calibra, visiona.", "chiudi la calibrazione"):
+            self.assertEqual(self.p(t)["do"], "calib_close", t)
+        self.assertEqual(self.p("Chiudi.")["do"], "close_bare")
+
+    def test_frasi_normali_niente(self):
+        for t in ("Grazie.", "aprile è bello", "Allora, come vedi qui, il pallino è lì", "Apre..."):
+            self.assertIsNone(self.p(t), t)
+
+
 class Volto(unittest.TestCase):
     def test_somiglianza(self):
         try:

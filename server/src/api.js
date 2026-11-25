@@ -33,6 +33,7 @@ import * as router from './router.js';
 import * as videoSiti from './video_siti.js';
 import * as web from './web.js';
 import * as transcribe from './transcribe.js';
+import * as vocabolario from './vocabolario.js';
 import { sanitizeModels, DEFAULT_MODELS, PROVIDERS } from './models.js';
 import { today as todayOf, nowIso as nowIsoOf, localToMs } from './clock.js';
 
@@ -121,8 +122,10 @@ export async function handleApi(db, env, deps, request) {
       })) : [];
       // Frase a voce dal dispositivo che tiene il microfono: la conversazione resta sua.
       if (b.source === 'voice' && b.deviceId) devices.touchVoice(db, String(b.deviceId).slice(0, 60), ms);
+      // Errori di ascolto imparati ("abre croma" → "apri chrome"), per il PC e per il telefono.
+      const heardText = b.source === 'voice' ? vocabolario.fixText(b.text, vocabolario.getVocab(db)) : b.text;
       const out = await handleChat(db, env, chatDeps, {
-        text: b.text, image, files,
+        text: heardText, image, files,
         sessionId: String(b.session || 'main').slice(0, 40),
         source: b.source === 'voice' ? 'voice' : 'app',
         followup: b.followup === true, afterWake: b.afterWake === true, media: b.media === true,
@@ -139,6 +142,11 @@ export async function handleApi(db, env, deps, request) {
         const c = hud.cardFromChat(b.text, out);
         if (c) hud.push(db, feedId, c, ms);
       }
+      // Il telefono impara da solo: comando a voce che non ha fatto niente, poi quello giusto entro 30 s.
+      if (b.source === 'voice' && String(b.deviceKind || '') !== 'pc' && !String(b.clientId || '').startsWith('desktop') && !out.ignored) {
+        const didAct = (Array.isArray(out.device) && out.device.length > 0) || (Array.isArray(out.actions) && out.actions.length > 0) || !!out.video;
+        try { vocabolario.noteOutcome(db, heardText, didAct, ms); } catch { /* mai bloccare la risposta */ }
+      }
       // Come deve ascoltare il telefono la prossima frase (in inglese durante la lezione di inglese).
       out.listen = projects.listenMode(db);
       const nextDue = agenda.fireDue(db, deps.now(), tz);
@@ -149,6 +157,22 @@ export async function handleApi(db, env, deps, request) {
         if (out.reply) out.reply += pending.length ? OFFLINE_NOTE_SAVED : OFFLINE_NOTE_CHAT;
       }
       return json(out);
+    }
+    if (path === '/api/vocab' && method === 'GET') {
+      return json({ vocab: vocabolario.getVocab(db) });
+    }
+    if (path === '/api/vocab/learn' && method === 'POST') {
+      // Il PC manda gli errori che ha imparato dai suoi comandi locali (o la frase sbagliata e quella giusta).
+      const b = await body(request);
+      const pairs = Array.isArray(b.pairs) ? b.pairs : vocabolario.learnPairs(b.wrong, b.right);
+      return json({ learned: vocabolario.addPairs(db, pairs, ms), vocab: vocabolario.getVocab(db) });
+    }
+    if (path === '/api/vocab/forget' && method === 'POST') {
+      const b = await body(request);
+      const v = { ...vocabolario.getVocab(db) };
+      delete v[vocabolario.norm(b.wrong)];
+      kvSet(db, 'vocab', v);
+      return json({ vocab: v });
     }
     if (path === '/api/voice/claim' && method === 'POST') {
       const b = await body(request);

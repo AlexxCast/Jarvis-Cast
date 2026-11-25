@@ -48,10 +48,12 @@ def _best(name: str, options: list, key=lambda o: o, min_ratio: float = 0.84):
 
 SEE_RE = re.compile(r"^(?:mi vedi|mi stai vedendo|mi riesci a vedere|riesci a vedermi|mi riconosci|chi sono|come sono|"
                     r"come mi vedi|descrivimi|com e il mio aspetto|che aspetto ho|come sto)(?: adesso| ora| oggi)?$")
-CALIB_RE = re.compile(r"^(?:calibra|calibrare|regola|sistema)(?: la| le| il)? (?:visione|vista|webcam|telecamera|mani|gesti)$")
+CALIB_RE = re.compile(r"^(?:calibra|calibrare|regola|sistema)(?: la| le| il)? (?:visione|visiona|visioni|vision|visone|vista|webcam|telecamera|mani|gesti)$|^calibrazione$")
+# "Chiudi calibra visione" (debug del portatile 25/11, detto 3 volte e mai capito): chiude la calibrazione.
+CALIB_CLOSE_RE = re.compile(r"^(?:chiudi|esci da|ferma|basta)(?: la| il)? (?:calibra(?:zione)?|calibrare)(?: (?:la |le |il )?(?:visione|visiona|visioni|vision|visone|vista|webcam|mani|gesti))?$")
 # "aprei", "aprimi", "aprire": come lo scrive il microfono (debug del portatile, 25/11: "Aprei Clip Studio Paint")
 OPEN_RE = re.compile(r"^(?:apri|aprei|aprii|aprimi|aprire|apra|avvia|avviami|lancia|fai partire|metti|accendi)(?: l| la| il| lo| le| i| gli)? (.+)$")
-FOLDER_RE = re.compile(r"^(?:apri|mostra|fammi vedere|vai)(?: la| nella| alla| in)? cartella(?: delle| dei| degli| del| della| di)? (.+)$")
+FOLDER_RE = re.compile(r"^(?:(?:apri|mostra|fammi vedere|vai)(?: la| nella| alla| in)? )?cartella(?: delle| dei| degli| del| della| di)? (.+)$")
 GOTO_RE = re.compile(r"^(?:passa a|vai su|vai a|torna a|torna su|mostrami|mostra|porta su|metti davanti)(?: l| la| il| lo)? (.+)$")
 CLOSE_WIN_RE = re.compile(r"^chiudi(?: questa| la)? finestra$|^chiudila$|^chiudi questo$")
 CLOSE_RE = re.compile(r"^chiudi(?: l| la| il| lo)? (.+)$")
@@ -86,6 +88,48 @@ def debug_command(text: str, woke: bool = True):
 KESTRA_OWN_RE = re.compile(r"\b(?:youtube|video|player|musica|canzone|playlist|progett\w*|lista|spesa|note|chat|impostazioni|calendario|agenda|timer|sveglia|promemoria|lezion\w*|ricett\w*)\b")
 
 
+# Il microfono del portatile (25/11) scriveva i verbi "alla spagnola" o attaccati al nome: "Abre croma",
+# "Abrekroma", "Apricromo", "A prestimo". Qui si rimettono a posto prima di capire il comando.
+HEARD_VERB_RE = re.compile(r"^(?:abre|abri|abra|abrir|apre|apr|a pri|a pre|ah pri|hai pri)\b ?")
+GLUED_RE = re.compile(r"^(?:apri|abre|abri|apre|a pre|a pri)([a-z]{3,})$")
+REAL_WORDS = {"le", "lo", "la", "li", "mi", "re", "rla", "rlo", "ti", "te", "ci", "rmi", "rti", "remo", "rete"}
+# Nomi di app storpiati dal microfono → come si chiamano davvero (si prova il primo installato).
+APP_ALIASES = {
+    "chrome": ("croma", "cromo", "crome", "crom", "kroma", "kromo", "krome", "krom", "chroma", "cromi", "grome"),
+    "steam": ("stim", "stimo", "stiim", "stem", "stima", "stin", "sti m", "estim", "estimo", "steem"),
+    "whatsapp": ("uotsap", "wotsap", "watsap", "wasap", "whatsup", "whats app", "uatsap"),
+    "discord": ("discorde", "discordo", "disc ord"),
+}
+BROWSER_WORDS = ("internet", "il browser", "browser", "navigatore", "web", "internet explorer")
+BROWSERS = ("google chrome", "chrome", "microsoft edge", "edge", "firefox", "opera", "brave")
+
+
+def fix_heard(t: str) -> str:
+    """Verbi e nomi storpiati dal microfono → italiano ("abre croma" → "apri chrome"). t è già normalizzato."""
+    m = GLUED_RE.match(t)
+    if m and m.group(1) not in REAL_WORDS and not t.startswith("aprile"):
+        t = "apri " + m.group(1)
+    elif HEARD_VERB_RE.match(t):
+        t = HEARD_VERB_RE.sub("apri ", t, count=1).strip()
+    head, _, rest = t.partition(" ")
+    if head in ("apri", "chiudi", "avvia", "lancia") and rest:
+        for real, bad in APP_ALIASES.items():
+            if rest in bad:
+                return f"{head} {real}"
+    return t
+
+
+def _browser(what: str, apps: list):
+    """"Apri internet" = il browser installato."""
+    if what not in BROWSER_WORDS:
+        return None
+    for b in BROWSERS:
+        a = _best(b, list(apps), key=lambda a: a.get("name", ""), min_ratio=0.9)
+        if a:
+            return a
+    return None
+
+
 def clauses(text: str) -> list:
     """Frasi di un pezzo sentito, dall'ultima alla prima. Il microfono taglia insieme quello che dici prima e il
     comando ("Non lo apre. Apri Antigravity."): il comando si cerca anche nella singola frase."""
@@ -106,13 +150,17 @@ def parse(text: str, apps: list = (), folders: list = (), windows: list = ()):
 
 
 def _parse_one(text: str, apps: list = (), folders: list = (), windows: list = ()):
-    t = norm(text)
+    t = fix_heard(norm(text))
     if not t or len(t.split()) > 8:
         return None
     if SEE_RE.match(t):
         return {"do": "see"}
     if CALIB_RE.match(t):
         return {"do": "calib"}
+    if CALIB_CLOSE_RE.match(t):
+        return {"do": "calib_close"}
+    if t == "chiudi":
+        return {"do": "close_bare"}  # solo se c'è la calibrazione aperta (kestra_os.py), mai una finestra a caso
     if DESK_RE.match(t):
         return {"do": "desktop"}
     if NEXT_RE.match(t):
@@ -146,6 +194,9 @@ def _parse_one(text: str, apps: list = (), folders: list = (), windows: list = (
         f = _best(re.sub(r"^(?:cartella )", "", what), list(folders), min_ratio=0.8)
         if f:
             return {"do": "folder", "name": f}
+        a = _browser(what, apps)
+        if a:
+            return {"do": "launch", "app": a}
         w = _best(what, list(windows), key=lambda w: w.get("title", ""), min_ratio=0.8)
         return {"do": "focus", "win": w} if w else None
     m = GOTO_RE.match(t)

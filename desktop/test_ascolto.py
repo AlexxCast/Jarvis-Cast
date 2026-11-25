@@ -59,6 +59,23 @@ class Voce(unittest.TestCase):
         sig = np.concatenate([noise(3), tone(0.15, 6000), noise(2)])
         self.assertFalse(any(seg.push(f) is not None for f in frames(sig)))
 
+    def test_ignora_la_tastiera(self):
+        """Tasti battuti: colpi di pochi ms a banda larga, anche forti e fitti (Alessio 25/11)."""
+        rng = np.random.default_rng(3)
+        sig = noise(9)
+        for start in range(int(0.5 * ka.SR), int(5.5 * ka.SR), int(0.06 * ka.SR)):
+            n = 1000
+            sig[start:start + n] += (rng.normal(0, 9000, n) * np.exp(-np.arange(n) / 250)).astype(np.int16)
+        seg = ka.Segmenter()
+        self.assertFalse(any(seg.push(f) is not None for f in frames(sig)))
+
+    def test_voce_con_armoniche(self):
+        t = np.arange(int(1.4 * ka.SR)) / ka.SR
+        v = sum(np.sin(2 * np.pi * 140 * k * t) / k for k in range(1, 8)) * 2500
+        sig = np.concatenate([noise(2), v.astype(np.int16), noise(1.5)])
+        seg = ka.Segmenter()
+        self.assertEqual(len([a for a in (seg.push(f) for f in frames(sig)) if a is not None]), 1)
+
     def test_si_adatta_al_rumore_della_stanza(self):
         seg = ka.Segmenter()
         sig = np.concatenate([noise(4, amp=250), tone(1.2, 4000), noise(1.5, amp=250)])
@@ -298,6 +315,42 @@ class ComandiVeloci(unittest.TestCase):
         self.assertEqual(spoken, ["Apro Steam."])
 
 
+class CapitoMale(unittest.TestCase):
+    """Debug del portatile 25/11: "Grazie." inventati sul silenzio e cose a caso. Frase capita male = niente azioni."""
+
+    class T:
+        def __init__(self, text, conf):
+            self.text, self.last = text, {"engine": "test", "conf": conf, "nospeech": 0.1}
+
+        def __call__(self, audio):
+            return self.text
+
+    def make(self, text, conf):
+        done = []
+        lst = ka.Listener(send=lambda t, f: {"reply": ""}, speak=lambda t: None, log=lambda m: None,
+                          transcriber=self.T(text, conf), stream_factory=lambda cb: None,
+                          claim=lambda: True, release=lambda: None, local=lambda t, woke=True: done.append(t) or {"reply": ""})
+        lst._beep = lambda: None
+        lst.handle(np.zeros(16000, dtype=np.float32))
+        return done
+
+    def test_sicura_fa_il_comando(self):
+        self.assertEqual(self.make("apri steam", -0.3), ["apri steam"])
+
+    def test_capita_male_non_fa_niente(self):
+        self.assertEqual(self.make("apri steam", -1.4), [])
+
+    def test_fantasmi_del_silenzio(self):
+        for t in ("Grazie.", "Sottotitoli a cura di QTSS", "Parliamo in italiano: Chrome, WhatsApp"):
+            self.assertTrue(ka.is_ghost(t), t)
+        for t in ("Apri Chrome", "Ciao Kestra.", "Kestra, metti la musica"):
+            self.assertFalse(ka.is_ghost(t), t)
+
+    def test_il_suggerimento_non_contiene_comandi(self):
+        self.assertNotIn("metti", ka.normalize(ka.PROMPT))
+        self.assertNotIn("apri", ka.normalize(ka.PROMPT))
+
+
 class Interruzione(unittest.TestCase):
     """Mentre Kestra parla, "Kestra, …" la zittisce e il nuovo comando parte subito (Alessio, 25/11)."""
 
@@ -311,7 +364,7 @@ class Interruzione(unittest.TestCase):
             spoken.append(msg)
             if len(spoken) > 1:
                 return
-            loud = (np.ones(ka.FRAME) * 4000).astype(np.int16)
+            loud = tone(0.03, 4000)[:ka.FRAME]  # voce (un tono), non un valore fisso
             quiet = np.zeros(ka.FRAME, dtype=np.int16)
             for f in [loud] * 30 + [quiet] * 40:  # il Capo parla sopra la voce di Kestra
                 lst._on_audio(f)

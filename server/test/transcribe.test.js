@@ -16,7 +16,7 @@ test('cleanTranscript e extForMime: pulisce allucinazioni da silenzio e riconosc
   assert.equal(extForMime('audio/ogg'), 'ogg');
 });
 
-test('POST /api/transcribe (JSON base64): chiama Groq whisper-large-v3-turbo e ritorna il testo pulito', async () => {
+test('POST /api/transcribe (JSON base64): chiama Groq whisper-large-v3 e ritorna il testo pulito', async () => {
   const db = makeDb();
   const seen = [];
   const fetchFn = async (url, init) => {
@@ -37,12 +37,12 @@ test('POST /api/transcribe (JSON base64): chiama Groq whisper-large-v3-turbo e r
   const data = await res.json();
   assert.equal(data.ok, true);
   assert.equal(data.text, 'Kestra, costruiamo un robot da scrivania');
-  assert.equal(data.model, 'groq:whisper-large-v3-turbo');
+  assert.equal(data.model, 'groq:whisper-large-v3');
   assert.equal(seen.length, 1);
   assert.match(seen[0].url, /api\.groq\.com\/openai\/v1\/audio\/transcriptions/);
   assert.equal(seen[0].headers.authorization, 'Bearer g-key');
   assert.ok(seen[0].body instanceof FormData);
-  assert.equal(seen[0].body.get('model'), 'whisper-large-v3-turbo');
+  assert.equal(seen[0].body.get('model'), 'whisper-large-v3');
   assert.equal(seen[0].body.get('language'), 'it');
 });
 
@@ -92,4 +92,22 @@ test('POST /api/transcribe: filtra segmenti di solo rumore e gestisce chiave man
   });
   const rEmpty = await handleApi(db, { GROQ_API_KEY: 'g-key' }, deps(noiseFetch, { ms: T0 }), reqEmpty);
   assert.equal(rEmpty.status, 400);
+});
+
+test('trascrizione: "Grazie." col punto è un fantasma del silenzio; confidenza e ripiego sul turbo', async () => {
+  const { cleanTranscript, transcribeAudio } = await import('../src/transcribe.js');
+  assert.equal(cleanTranscript('Grazie.'), '');
+  assert.equal(cleanTranscript('Sottotitoli a cura di QTSS.'), '');
+  assert.equal(cleanTranscript('Grazie, apri Chrome.'), 'Grazie, apri Chrome.');
+  const models = [];
+  const fetchFn = async (_u, init) => {
+    models.push(init.body.get('model'));
+    if (models.length === 1) return new Response('{"error":{"message":"busy"}}', { status: 503 });
+    return new Response(JSON.stringify({ text: ' Apri Chrome.', segments: [{ text: ' Apri Chrome.', avg_logprob: -0.31, no_speech_prob: 0.02 }] }), { status: 200 });
+  };
+  const out = await transcribeAudio({ GROQ_API_KEY: 'k' }, fetchFn, { bytes: new Uint8Array(200) });
+  assert.deepEqual(models, ['whisper-large-v3', 'whisper-large-v3-turbo']);
+  assert.equal(out.text, 'Apri Chrome.');
+  assert.equal(out.model, 'groq:whisper-large-v3-turbo');
+  assert.deepEqual(out.confidence, { avgLogprob: -0.31, noSpeech: 0.02 });
 });

@@ -23,7 +23,9 @@ import wave
 
 SR = 16000
 FRAME = 480  # 30 ms
-PROMPT = "Kestra. Ehi Kestra, che ore sono? Kestra, metti la musica."
+# Suggerimento per Whisper: italiano, i nomi che dice il Capo, e nessun comando dentro. Prima c'era "Kestra, metti la
+# musica": quando Whisper ripete il suggerimento sul rumore (lo fa) partiva la musica da sola (portatile, 25/11).
+PROMPT = "Ciao Kestra. Parliamo in italiano: Chrome, WhatsApp, Steam, Discord, la cartella dei giochi, la visione."
 FOLLOW_S = 60.0  # minimo 1 minuto di ascolto garantito dopo ogni chiamata/risposta (fuori call, poi si spegne da sola)
 CALL_FOLLOW_S = 15.0  # durante una call sul PC: finestra breve solo dopo "Kestra" da solo o una domanda esplicita di Kestra
 WAKE_REPLIES = ("Dimmi, Capo.", "Eccomi, Capo.", "Ti ascolto, Capo.", "Sì, Capo?")
@@ -335,7 +337,7 @@ def detect_pc_call(force: bool = False) -> str:
 STOP_TALK = re.compile(r"(?:ok |okay |dai )?(?:basta|zitta|stop|fermati|silenzio|smettila|aspetta|taci|ferma)(?: un attimo| cosi| capo| grazie)*")
 
 
-COMMAND_LIKE = re.compile(r"^(?:apri|aprei|avvia|lancia|chiudi|passa|vai|mostra|riduci|ingrandisci|calibra|ferma|cambia|torna|metti)\b")
+COMMAND_LIKE = re.compile(r"^(?:apri|aprei|abre|apre|cartella|avvia|lancia|chiudi|passa|vai|mostra|riduci|ingrandisci|calibra|ferma|cambia|torna|metti)\b")
 
 
 # "Sono in chiamata, non rispondere più" (debug del portatile, 25/11: l'ha dovuto dire due volte): Kestra tace
@@ -457,8 +459,38 @@ class Hotkey:
 
 # ------------------------------------------------------------------ rilevatore di voce
 
+# Quanto deve superare il rumore della stanza la voce per contare (config "soglia_voce", 2.0-5.0).
+THR_MULT = 3.0
+THR_MIN = 180.0
+
+
+def voice_like(frame) -> bool:
+    """Il frame sembra voce e non un tasto della tastiera, un clic, un colpo (Alessio 25/11: "mette come risposta
+    anche il digitare sulla tastiera"). La voce ha l'energia tra 100 e 3800 Hz, con armoniche (spettro non piatto)
+    e distribuita nei 30 ms; un tasto è un colpo di pochi millisecondi a banda larga, spostato sugli acuti."""
+    import numpy as np
+    x = frame.astype(np.float32)
+    if not len(x):
+        return False
+    # colpo: quasi tutta l'energia in un pezzetto di 5 ms
+    sub = x[: len(x) // 80 * 80].reshape(-1, 80)
+    e = (sub ** 2).mean(axis=1)
+    if e.mean() <= 0 or e.max() / e.mean() > 4.0:
+        return False
+    p = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    f = np.fft.rfftfreq(len(x), 1.0 / SR)
+    band = (f >= 100) & (f <= 3800)
+    tot = p.sum()
+    if tot <= 0 or p[band].sum() / tot < 0.6:
+        return False
+    pb = p[band] + 1e-9
+    flat = float(np.exp(np.mean(np.log(pb))) / np.mean(pb))
+    return flat < 0.35
+
+
 class Segmenter:
-    """Taglia il flusso del microfono in frasi: soglia di energia che segue il rumore di fondo della stanza."""
+    """Taglia il flusso del microfono in frasi: soglia di energia che segue il rumore di fondo della stanza.
+    Contano solo i frame che sembrano voce (voice_like): la tastiera e i colpi non aprono né allungano una frase."""
 
     def __init__(self, start_frames=4, end_frames=25, max_s=15.0, preroll=10):
         self.noise = 120.0
@@ -478,19 +510,19 @@ class Segmenter:
         """frame: array int16 di FRAME campioni. Ritorna l'audio di una frase finita (float32) o None."""
         import numpy as np
         rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2))) if len(frame) else 0.0
-        thr = max(150.0, self.noise * 2.6)
+        thr = max(THR_MIN, self.noise * THR_MULT)
         loud = rms > thr
         if self.buf is None:
             self.noise = self.noise * 0.97 + min(rms, self.noise * 3) * 0.03 if not loud else self.noise
             self.recent = (self.recent + [frame])[-self.preroll:]
-            self.loud = (self.loud + [1 if loud else 0])[-6:]
+            self.loud = (self.loud + [1 if loud and voice_like(frame) else 0])[-6:]
             if sum(self.loud) >= self.start_frames:
                 self.buf = list(self.recent)
                 self.quiet = 0
                 self.voiced = sum(self.loud)
             return None
         self.buf.append(frame)
-        if rms > thr * 0.8:
+        if rms > thr * 0.8 and voice_like(frame):
             self.quiet = 0
             self.voiced += 1
         else:
@@ -517,24 +549,55 @@ def missing_dependencies() -> str:
     return " ".join(missing)
 
 
+# Frasi che Whisper inventa sul silenzio o sul rumore (debug del portatile 25/11: 13 "Grazie." in 6 minuti).
+GHOSTS = {"grazie", "grazie a tutti", "grazie per la visione", "grazie per l attenzione", "grazie per aver guardato",
+          "sottotitoli", "sottotitoli creati dalla comunita amara org", "iscriviti al canale", "alla prossima",
+          "musica", "music", "applausi", "ehm", "mmh", "uh"}
+# Sotto questa sicurezza (media di avg_logprob) la frase è capita male: niente azioni senza il nome.
+LOW_CONF = -1.0
+
+
+def is_ghost(text: str) -> bool:
+    n = normalize(text)
+    if not n or n in GHOSTS or n.startswith("sottotitoli a cura") or n == "kestra ehi kestra":
+        return True
+    # Pezzo del suggerimento ripetuto da Whisper sul rumore ("parliamo in italiano chrome whatsapp")
+    return len(n.split()) >= 3 and f" {n} " in f" {normalize(PROMPT)} "
+
+
+def low_confidence(info) -> bool:
+    """info = transcriber.last: {"engine", "conf", "nospeech"}. True se Whisper era poco sicuro."""
+    if not isinstance(info, dict):
+        return False
+    c, ns = info.get("conf"), info.get("nospeech")
+    return (c is not None and c < LOW_CONF) or (ns is not None and ns > 0.6 and (c is None or c < -0.6))
+
+
 class WhisperTranscriber:
     def __init__(self, size="small"):
         from faster_whisper import WhisperModel
         self.model = WhisperModel(size, device="cpu", compute_type="int8")
+        self.last = {}
 
     def __call__(self, audio) -> str:
+        # Frasi corte (i comandi): beam più largo, costa poco e sbaglia meno ("Abre croma" col beam 1).
+        short = len(audio) < 16000 * 4
         segs, _ = self.model.transcribe(
-            audio, language="it", initial_prompt=PROMPT, beam_size=1, vad_filter=False,
+            audio, language="it", initial_prompt=PROMPT, beam_size=5 if short else 1, vad_filter=False,
             condition_on_previous_text=False, without_timestamps=True,
         )
-        out = []
+        out, lps, ns = [], [], []
         for s in segs:
             # Rumore scambiato per voce: Whisper a volte "inventa" il testo del suggerimento.
             if s.no_speech_prob > 0.6 or s.avg_logprob < -1.1:
                 continue
             out.append(s.text)
+            lps.append(s.avg_logprob)
+            ns.append(s.no_speech_prob)
         text = " ".join(out).strip()
-        return "" if normalize(text) in (normalize(PROMPT), "kestra ehi kestra") else text
+        self.last = {"engine": "locale", "conf": round(sum(lps) / len(lps), 2) if lps else None,
+                     "nospeech": round(max(ns), 2) if ns else None}
+        return "" if is_ghost(text) else text
 
 
 VIRTUAL_IN = re.compile(r"mappatore suoni|sound mapper|driver di acquisizione suoni primario|primary sound|cable|vb-audio|voicemeeter|virtual|stereo mix|missaggio stereo|what u hear|loopback|wave link|nvidia broadcast", re.I)
@@ -588,6 +651,7 @@ class CloudTranscriber:
         self.log = log or (lambda m: None)
         self._local = None
         self._logged_cloud = False
+        self.last = {}
 
     def _get_local(self):
         if self._local is None:
@@ -604,26 +668,39 @@ class CloudTranscriber:
                     self._logged_cloud = True
                     self.log(f"Ascolto HD attivo ({res.get('model') or 'groq:whisper-large-v3-turbo'}).")
                 text = str(res.get("text") or "").strip()
-                return "" if normalize(text) in (normalize(PROMPT), "kestra ehi kestra") else text
+                conf = res.get("confidence") if isinstance(res.get("confidence"), dict) else {}
+                self.last = {"engine": res.get("model") or "cloud", "conf": conf.get("avgLogprob"), "nospeech": conf.get("noSpeech")}
+                return "" if is_ghost(text) else text
+            if not self._logged_cloud:
+                self.log(f"Ascolto cloud non disponibile ({(res or {}).get('error') if isinstance(res, dict) else 'nessuna risposta'}), uso il modello locale.")
         except Exception as e:
             self.log(f"Ascolto cloud non disponibile ({e}), uso il modello locale.")
-        return self._get_local()(audio)
+        local = self._get_local()
+        text = local(audio)
+        self.last = dict(getattr(local, "last", {}) or {}, engine="locale")
+        return text
 
 
-def _debug_note(text):
-    """Col debug acceso ogni frase sentita (anche senza "Kestra") va nella trascrizione."""
+def _debug_note(text, info=None):
+    """Col debug acceso ogni frase sentita (anche senza "Kestra") va nella trascrizione, con chi l'ha trascritta
+    (cloud o modello locale) e quanto era sicuro: così si vede se è il microfono o la trascrizione."""
     import sys
     dbg = sys.modules.get("kestra_debug")
     if dbg:
-        dbg.note(f"Microfono ha sentito: {text!r}" if text else "Microfono: suono senza parole capite")
+        how = ""
+        if isinstance(info, dict) and info:
+            how = f" [{info.get('engine') or '?'}, sicurezza {info.get('conf')}, silenzio {info.get('nospeech')}]"
+        dbg.note((f"Microfono ha sentito: {text!r}" if text else "Microfono: suono senza parole capite") + how)
 
 
 class Listener:
     """Thread che ascolta il microfono e parla con Kestra. send(text, followup) → risposta del server."""
 
     def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None,
-                 claim=None, release=None, local=None, stop_speak=None, in_call=None):
+                 claim=None, release=None, local=None, stop_speak=None, in_call=None, fix=None):
         self.send, self.speak, self.log = send, speak, log
+        # fix(testo) → testo corretto col vocabolario imparato ("abre croma" → "apri chrome", kestra_vocabolario.py)
+        self.fix = fix
         # in_call() → nome dell'app/call se sul PC c'è una chiamata attiva (Meet, Teams, Discord, Zoom, ...), altrimenti "".
         self.in_call = in_call
         self._last_call = ""
@@ -732,6 +809,7 @@ class Listener:
                 continue
             if not text or self._barge_stop.is_set():
                 continue
+            text = self._fixed(text)
             cmd = wake_command(text, strict_only=bool(self._last_call))
             in_session_stop = self.session and is_stop_talk(normalize(text))
             if (cmd is None and not in_session_stop) or is_echo(text, speaking_text):
@@ -985,7 +1063,11 @@ class Listener:
             except Exception as e:
                 self.log(f"Trascrizione non riuscita: {e}")
                 text = ""
-        _debug_note(text)
+            info = getattr(self.transcriber, "last", None)
+        else:
+            info = None
+        _debug_note(text, info)
+        text = self._fixed(text)
         if text:
             self._lvl["texts"] += 1
         if not text:
@@ -997,6 +1079,10 @@ class Listener:
         if cmd is None and not in_follow:
             # In chiamata sul PC niente comandi locali senza il nome: evita di aprire/chiudere finestre parlando in call.
             if call_app:
+                return
+            # Frase capita male (microfono debole, rumore): meglio non fare niente che aprire cose a caso.
+            if low_confidence(info):
+                self.log(f"Capito male, non faccio niente (senza nome): {normalize(text)[:80]}")
                 return
             # Senza "Kestra": i comandi chiari del PC (apri app, cartelle, finestre, calibra visione, debug) partono
             # lo stesso, subito. Kestra serve per le domande (Alessio, 25/11).
@@ -1110,6 +1196,17 @@ class Listener:
             self.follow_until = time.time() + FOLLOW_S
             self.state("LISTENING")
 
+    def _fixed(self, text):
+        if not text or not self.fix:
+            return text
+        try:
+            out = self.fix(text)
+        except Exception:
+            return text
+        if out != text:
+            _debug_note(f"corretto col vocabolario: {out}")
+        return out
+
     def _handle_session(self, audio, text=None):
         """In sessione ogni frase va a Kestra, senza il nome. Il server scarta quello che non è per lei (TV, altre persone)."""
         self.state("THINKING")
@@ -1119,7 +1216,8 @@ class Listener:
             except Exception as e:
                 self.log(f"Trascrizione non riuscita: {e}")
                 text = ""
-        _debug_note(text)
+        _debug_note(text, getattr(self.transcriber, "last", None))
+        text = self._fixed(text)
         cmd = wake_command(text)
         if cmd is None:
             cmd = normalize(text)
