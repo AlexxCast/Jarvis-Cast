@@ -304,7 +304,26 @@ class Shell:
 
     def info(self):
         return {"pc": socket.gethostname(), "server": bool(server_base(self._cfg)), "cfg": {k: self._cfg.get(k) for k in DEFAULTS},
-                "vision": self._vision.status if self._vision else "spenta", "face": self._face}
+                "vision": self._vision.status if self._vision else "spenta", "face": self._face, "debug": self.debug_status()}
+
+    def debug_status(self):
+        try:
+            import kestra_debug
+            return kestra_debug.daemon_call("status", timeout=0.6) or kestra_debug.status()
+        except Exception:
+            return {"active": False, "elapsed": 0}
+
+    def debug_toggle(self):
+        try:
+            import kestra_debug
+            res = kestra_debug.daemon_call("toggle", timeout=8.0)
+            if res:
+                return res
+            msg = kestra_debug.toggle(log)
+            return {**kestra_debug.status(), "msg": msg}
+        except Exception as e:
+            log(f"Debug non riuscito: {e}")
+            return {"active": False, "elapsed": 0, "msg": f"Debug non disponibile: {e}"}
 
     def apps(self, refresh=False):
         with self._apps_lock:  # la pagina e l'avvio possono chiederle insieme: PowerShell una volta sola
