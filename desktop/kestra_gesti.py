@@ -33,6 +33,13 @@ SWIPE_SPEED = 1.6      # larghezze di schermo al secondo
 # molto morbido quando la mano è quasi ferma (niente tremolio), pronto quando si muove veloce (niente ritardo).
 EURO_MIN_CUTOFF, EURO_BETA, EURO_D_CUTOFF = 1.2, 6.0, 1.0
 CLICK_BACK_S = 0.15    # il clic va dove era il puntatore poco prima di chiudere le dita (chiudendole la mano si sposta)
+# Dal debug del portatile (Alessio, 25/11/2026): "chiudendo il pugno la nocca va sopra e il pallino scatta";
+# "la selezione deve essere a voce, le mani per prendere, trascinare e allargare"; "deve riconoscere quando sono
+# gesti voluti e non il gesticolare". Quindi:
+ENGAGE_S = 0.45        # la mano comanda solo dopo essere stata alzata e tenuta quasi ferma un attimo
+ENGAGE_STILL = 0.05    # quanto si può muovere in quell'attimo (frazione di schermo)
+DISENGAGE_S = 0.6      # sparita (o giù) per così tanto: torna libera di gesticolare
+GRAB_HOLD_S_VOLUTO = 0.35
 MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo schermo (si arriva ai bordi senza sforzo)
 
 
@@ -85,7 +92,9 @@ def settings_from(calib: dict) -> dict:
         area = DEFAULT_AREA
     clamp = lambda v, lo, hi, d: max(lo, min(hi, float(v))) if isinstance(v, (int, float)) else d
     return {"dominant": hand, "area": area, "pinch_on": clamp(c.get("pizzico"), 0.2, 0.5, PINCH_ON),
-            "min_cutoff": clamp(c.get("fluidita"), 0.4, 4.0, EURO_MIN_CUTOFF)}
+            "min_cutoff": clamp(c.get("fluidita"), 0.4, 4.0, EURO_MIN_CUTOFF),
+            # il pizzico che clicca e lo scorrimento a mano aperta si possono riaccendere, di base sono spenti
+            "pinch_click": bool(c.get("clic_pizzico", False)), "swipe": bool(c.get("scorrimento", False))}
 
 
 class Euro:
@@ -127,6 +136,10 @@ class Hand:
         self.frozen_until = 0.0
         self.no_click = False    # pizzico usato per lo zoom
         self.grabbing = False    # pugno: finestra presa
+        self.offset = None       # nocca - polso a mano aperta: il puntatore non salta quando la mano si chiude
+        self.engaged = False     # mano alzata apposta per comandare (non gesticolare)
+        self.calm = []           # (t, pos) per capire se è ferma
+        self.last_seen = 0.0
 
 
 class Gestures:
@@ -150,6 +163,10 @@ class Gestures:
         self.pinch_on = settings.get("pinch_on", PINCH_ON)
         self.pinch_off = max(self.pinch_on + 0.1, PINCH_OFF)
         self.min_cutoff = settings.get("min_cutoff", EURO_MIN_CUTOFF)
+        self.pinch_click = settings.get("pinch_click", False)
+        self.swipe_on = settings.get("swipe", False)
+        self.engage_s = settings.get("engage_s", ENGAGE_S)
+        self.grab_hold = settings.get("grab_hold", GRAB_HOLD_S_VOLUTO)
         for st in getattr(self, "hands", {}).values():
             st.fx.min_cutoff = st.fy.min_cutoff = self.min_cutoff
 
@@ -187,11 +204,27 @@ class Gestures:
                 key = f"{key}{i}"
             seen.add(key)
             st = self.hands.setdefault(key, Hand(self.min_cutoff))
-            # puntatore: la nocca dell'indice, filtrata (One Euro)
-            raw = to_screen(lm[INDEX_MCP], self.area)
+            if t - st.last_seen > DISENGAGE_S:
+                st.engaged, st.calm = False, []
+            st.last_seen = t
+            fist = is_fist(lm)
+            # puntatore: la nocca dell'indice, filtrata (One Euro). Chiudendo la mano (pugno, pizzico) la nocca sale:
+            # allora si usa il polso, che resta fermo, più la distanza nocca-polso misurata a mano aperta.
+            w, k = lm[WRIST], lm[INDEX_MCP]
+            closing = fist or pinch_ratio(lm) < self.pinch_off
+            if not closing:
+                st.offset = (k[0] - w[0], k[1] - w[1])
+            anchor = (w[0] + st.offset[0], w[1] + st.offset[1]) if (closing and st.offset) else k
+            raw = to_screen(anchor, self.area)
             st.pos = (st.fx(raw[0], t), st.fy(raw[1], t))
             st.trail = [(ht, hp) for ht, hp in st.trail if t - ht < 0.4] + [(t, st.pos)]
-            fist = is_fist(lm)
+            # mano voluta: alzata e quasi ferma per un attimo (chi gesticola parlando non la tiene ferma)
+            st.calm = [(ht, hp) for ht, hp in st.calm if t - ht <= self.engage_s] + [(t, st.pos)]
+            if not st.engaged:
+                span = st.calm[-1][0] - st.calm[0][0]
+                xs, ys = [p[0] for _, p in st.calm], [p[1] for _, p in st.calm]
+                if span >= self.engage_s * 0.9 and max(xs) - min(xs) < ENGAGE_STILL and max(ys) - min(ys) < ENGAGE_STILL:
+                    st.engaged = True
             r = pinch_ratio(lm)
             was = st.pinch
             st.pinch = not fist and (r < self.pinch_on if not was else r < self.pinch_off)
@@ -204,11 +237,12 @@ class Gestures:
             if was and not st.pinch:
                 st.frozen_until = t + RELEASE_HOLD_S  # aprendo le dita la mano si sposta: il puntatore aspetta
         for key in list(self.hands):
-            if key not in seen:
+            if key not in seen and t - self.hands[key].last_seen > DISENGAGE_S:
                 st = self.hands.pop(key)
                 if self.is_dominant(key) and getattr(st, "grabbing", False):
                     ev.append({"type": "grab_end", "hand": key})
-        pinching = [k for k, s in self.hands.items() if s.pinch]
+        # zoom: tutte e due le mani chiuse (pizzico o pugno) e alzate apposta; allargale o avvicinale
+        pinching = [k for k, s in self.hands.items() if k in seen and (s.pinch or s.shape == "fist") and s.engaged]
         # due mani che pizzicano: zoom della finestra (la distanza fra le mani fa la scala)
         if len(pinching) == 2:
             a, b = (self.hands[k].pos for k in pinching)
@@ -224,7 +258,7 @@ class Gestures:
         elif self.zooming:
             self.zooming = False
             ev.append({"type": "zoom_end"})
-        primary = next((k for k in self.hands if self.is_dominant(k)), None)
+        primary = next((k for k in self.hands if self.is_dominant(k) and k in seen and self.hands[k].engaged), None)
         if primary is not None:
             st = self.hands[primary]
             frozen = getattr(st, "frozen", None)
@@ -233,13 +267,15 @@ class Gestures:
             ev.insert(0, {"type": "cursor", "x": x, "y": y, "pinch": st.pinch, "shape": st.shape, "hand": primary,
                           "held": bool(hold)})
         for key, st in self.hands.items():
+            if key not in seen or not st.engaged:
+                continue
             if not self.is_dominant(key):
-                if not self.zooming:
+                if not self.zooming and self.swipe_on:
                     self._swipe(st, key, t, ev)  # l'altra mano: solo lo scorrimento fra le finestre
                 continue
-            # clic: quando le dita si riaprono, nel punto fermato alla chiusura
+            # clic col pizzico (spento di base: si seleziona a voce, "seleziona quello")
             if not st.pinch and st.shape_since == t and st.prev_shape == "pinch":
-                if not getattr(st, "no_click", False) and not self.zooming:
+                if self.pinch_click and not getattr(st, "no_click", False) and not self.zooming:
                     x, y = getattr(st, "frozen", None) or st.pos
                     ev.append({"type": "click", "x": x, "y": y, "hand": key})
                 st.no_click = False
@@ -247,7 +283,7 @@ class Gestures:
                 continue
             # pugno: prendi e sposta
             grabbing = getattr(st, "grabbing", False)
-            if st.shape == "fist" and not grabbing and t - st.shape_since >= GRAB_HOLD_S:
+            if st.shape == "fist" and not grabbing and t - st.shape_since >= self.grab_hold:
                 st.grabbing = True
                 ev.append({"type": "grab_start", "x": st.pos[0], "y": st.pos[1], "hand": key})
             elif st.shape == "fist" and grabbing:
@@ -255,7 +291,8 @@ class Gestures:
             elif grabbing and st.shape != "fist":
                 st.grabbing = False
                 ev.append({"type": "grab_end", "hand": key})
-            self._swipe(st, key, t, ev)
+            if self.swipe_on:
+                self._swipe(st, key, t, ev)
         return ev
 
     def _swipe(self, st, key, t, ev) -> None:

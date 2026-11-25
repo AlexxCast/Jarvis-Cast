@@ -49,7 +49,8 @@ def _best(name: str, options: list, key=lambda o: o, min_ratio: float = 0.84):
 SEE_RE = re.compile(r"^(?:mi vedi|mi stai vedendo|mi riesci a vedere|riesci a vedermi|mi riconosci|chi sono|come sono|"
                     r"come mi vedi|descrivimi|com e il mio aspetto|che aspetto ho|come sto)(?: adesso| ora| oggi)?$")
 CALIB_RE = re.compile(r"^(?:calibra|calibrare|regola|sistema)(?: la| le| il)? (?:visione|vista|webcam|telecamera|mani|gesti)$")
-OPEN_RE = re.compile(r"^(?:apri|avvia|lancia|fai partire|metti|accendi)(?: l| la| il| lo| le| i| gli)? (.+)$")
+# "aprei", "aprimi", "aprire": come lo scrive il microfono (debug del portatile, 25/11: "Aprei Clip Studio Paint")
+OPEN_RE = re.compile(r"^(?:apri|aprei|aprii|aprimi|aprire|apra|avvia|avviami|lancia|fai partire|metti|accendi)(?: l| la| il| lo| le| i| gli)? (.+)$")
 FOLDER_RE = re.compile(r"^(?:apri|mostra|fammi vedere|vai)(?: la| nella| alla| in)? cartella(?: delle| dei| degli| del| della| di)? (.+)$")
 GOTO_RE = re.compile(r"^(?:passa a|vai su|vai a|torna a|torna su|mostrami|mostra|porta su|metti davanti)(?: l| la| il| lo)? (.+)$")
 CLOSE_WIN_RE = re.compile(r"^chiudi(?: questa| la)? finestra$|^chiudila$|^chiudi questo$")
@@ -59,6 +60,10 @@ MAX_RE = re.compile(r"^(?:ingrandisci|massimizza|tutto schermo|schermo intero|a 
 DESK_RE = re.compile(r"^(?:mostra(?: il)? desktop|riduci tutto|minimizza tutto|torna al desktop|vai al desktop|desktop)$")
 NEXT_RE = re.compile(r"^(?:finestra successiva|prossima finestra|cambia finestra|altra finestra)$")
 PREV_RE = re.compile(r"^(?:finestra precedente|torna alla finestra di prima|finestra di prima)$")
+# Selezione a voce (Alessio, 25/11: "la selezione deve essere a voce: gli dico seleziona quello e lo deve fare
+# subito"): la mano indica, la voce clicca dove è il cursore. "apri quello" = doppio clic (apre l'icona).
+SELECT_RE = re.compile(r"^(?:seleziona|selezionalo|selezionala|clicca|cliccalo|cliccala|clic|click|premi|premilo|scegli|prendi)(?: su| sopra)?(?: quello| questo| quella| questa| qui| qua| li| la| lì| là| questo qui| quello li)?$")
+OPEN_THIS_RE = re.compile(r"^(?:apri|aprilo|aprila|doppio clic|doppio click)(?: quello| questo| quella| questa| qui| qua| li| la)?$")
 CLOSE_FOLDER_RE = re.compile(r"^chiudi(?: la)? cartella$")
 DEBUG_ON_RE = re.compile(r"^(?:avvia|attiva|accendi|inizia|fai partire|metti|apri|parti con)(?: il| la)? (?:modalita )?(?:debug|di bug|debag|debugging)$|^(?:modalita )?debug$")
 DEBUG_OFF_RE = re.compile(r"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|fine|disattiva|salva)(?: il| la| col)? (?:modalita )?(?:debug|di bug|debag|debugging)$")
@@ -66,13 +71,14 @@ DEBUG_OFF_RE = re.compile(r"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|f
 
 def debug_command(text: str, woke: bool = True):
     """'avvia debug' → 'on', 'ferma debug' → 'off', altrimenti None. Senza "Kestra" non basta la parola "debug" da sola."""
-    t = norm(text)
-    if not woke and t == "debug":
-        return None
-    if DEBUG_ON_RE.match(t):
-        return "on"
-    if DEBUG_OFF_RE.match(t):
-        return "off"
+    for part in [text] + clauses(text):
+        t = norm(part)
+        if not woke and t == "debug":
+            continue
+        if DEBUG_ON_RE.match(t):
+            return "on"
+        if DEBUG_OFF_RE.match(t):
+            return "off"
     return None
 
 
@@ -80,8 +86,26 @@ def debug_command(text: str, woke: bool = True):
 KESTRA_OWN_RE = re.compile(r"\b(?:youtube|video|player|musica|canzone|playlist|progett\w*|lista|spesa|note|chat|impostazioni|calendario|agenda|timer|sveglia|promemoria|lezion\w*|ricett\w*)\b")
 
 
+def clauses(text: str) -> list:
+    """Frasi di un pezzo sentito, dall'ultima alla prima. Il microfono taglia insieme quello che dici prima e il
+    comando ("Non lo apre. Apri Antigravity."): il comando si cerca anche nella singola frase."""
+    parts = [p.strip() for p in re.split(r"[.!?;:…]+", str(text or "")) if p.strip()]
+    return list(reversed(parts)) if len(parts) > 1 else []
+
+
 def parse(text: str, apps: list = (), folders: list = (), windows: list = ()):
     """apps = [{'name','id'}], folders = ['Giochi', ...], windows = [{'id','title'}]."""
+    c = _parse_one(text, apps, folders, windows)
+    if c:
+        return c
+    for part in clauses(text):
+        c = _parse_one(part, apps, folders, windows)
+        if c:
+            return c
+    return None
+
+
+def _parse_one(text: str, apps: list = (), folders: list = (), windows: list = ()):
     t = norm(text)
     if not t or len(t.split()) > 8:
         return None
@@ -99,6 +123,10 @@ def parse(text: str, apps: list = (), folders: list = (), windows: list = ()):
         return {"do": "minimize"}
     if MAX_RE.match(t):
         return {"do": "maximize"}
+    if SELECT_RE.match(t):
+        return {"do": "click"}
+    if OPEN_THIS_RE.match(t) and (t in ("aprilo", "aprila") or t.split()[0] == "doppio" or len(t.split()) > 1):
+        return {"do": "click", "double": True}
     if CLOSE_FOLDER_RE.match(t):
         return {"do": "close_folder"}
     if CLOSE_WIN_RE.match(t):

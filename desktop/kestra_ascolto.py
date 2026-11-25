@@ -335,6 +335,18 @@ def detect_pc_call(force: bool = False) -> str:
 STOP_TALK = re.compile(r"(?:ok |okay |dai )?(?:basta|zitta|stop|fermati|silenzio|smettila|aspetta|taci|ferma)(?: un attimo| cosi| capo| grazie)*")
 
 
+COMMAND_LIKE = re.compile(r"^(?:apri|aprei|avvia|lancia|chiudi|passa|vai|mostra|riduci|ingrandisci|calibra|ferma|cambia|torna|metti)\b")
+
+
+# "Sono in chiamata, non rispondere più" (debug del portatile, 25/11: l'ha dovuto dire due volte): Kestra tace
+# e chiude l'ascolto senza nome finché non la richiami.
+QUIET = re.compile(r"\b(?:sono (?:in|al) (?:chiamata|telefono)|non (?:rispondere|parlare) pi[uù]|stai zitta|resta zitta|fai silenzio|silenzio per favore)\b")
+
+
+def is_quiet(text: str) -> bool:
+    return bool(QUIET.search(normalize(text or "")))
+
+
 def is_stop_talk(cmd: str) -> bool:
     return bool(STOP_TALK.fullmatch(normalize(cmd or "")))
 
@@ -525,6 +537,31 @@ class WhisperTranscriber:
         return "" if normalize(text) in (normalize(PROMPT), "kestra ehi kestra") else text
 
 
+VIRTUAL_IN = re.compile(r"mappatore suoni|sound mapper|driver di acquisizione suoni primario|primary sound|cable|vb-audio|voicemeeter|virtual|stereo mix|missaggio stereo|what u hear|loopback|wave link|nvidia broadcast", re.I)
+REAL_MIC = re.compile(r"micro|mic\b|mic |headset|cuffi|auricolar|array|webcam|camera|usb audio|realtek", re.I)
+
+
+def pick_input_device(devices, default_idx, default_hostapi=None):
+    """Microfono vero da usare. Il 25/11 Windows dava come microfono predefinito "CABLE Output (VB-Audio)",
+    un cavo virtuale che porta l'audio del PC e non la voce: Kestra sentiva suoni ma nessuna parola.
+    devices = sd.query_devices() (lista di dict). Ritorna l'indice, o None per lasciare quello di Windows."""
+    devs = list(devices or [])
+    try:
+        cur = devs[default_idx] if default_idx is not None and default_idx >= 0 else None
+    except (IndexError, TypeError):
+        cur = None
+    if cur and not VIRTUAL_IN.search(str(cur.get("name", ""))):
+        return None  # il predefinito è già un microfono vero
+    host = default_hostapi if default_hostapi is not None else (cur.get("hostapi") if cur else None)
+    cands = [(i, d) for i, d in enumerate(devs)
+             if d.get("max_input_channels", 0) > 0 and not VIRTUAL_IN.search(str(d.get("name", "")))]
+    if not cands:
+        return None
+    cands.sort(key=lambda c: (0 if REAL_MIC.search(str(c[1].get("name", ""))) else 1,
+                              0 if host is None or c[1].get("hostapi") == host else 1, c[0]))
+    return cands[0][0]
+
+
 def audio_to_wav_bytes(audio, sr: int = SR) -> bytes:
     """Converte un array numpy (float32 [-1,1] o int16) in un file WAV PCM 16-bit mono."""
     import numpy as np
@@ -593,6 +630,9 @@ class Listener:
         # stop_speak() zittisce subito la voce: con questo si può interrompere Kestra mentre parla ("Kestra, …").
         self.stop_speak = stop_speak
         self.barge_frames = queue.Queue(maxsize=2000)
+        # Diagnosi del microfono (Alessio 25/11: "non funziona" e nel registro non c'era nessuna frase sentita):
+        # livello massimo e frasi tagliate, scritti ogni tanto nel registro.
+        self._lvl = {"max": 0.0, "since": time.time(), "phrases": 0, "texts": 0, "reported": 0.0, "first": True}
         self._barged = None
         self._barge_stop = threading.Event()
         # local(text) → {"reply": ...} se il PC fa la cosa da solo ("apri Steam", "passa a WhatsApp"): subito,
@@ -816,14 +856,53 @@ class Listener:
     def alive(self):
         return bool(self.thread and self.thread.is_alive())
 
+    def _report_mic(self, now=None):
+        """Ogni tanto scrive nel registro se il microfono sente qualcosa: senza, "non funziona" non si capisce."""
+        now = time.time() if now is None else now
+        lv = self._lvl
+        wait = 45 if lv["first"] else 600
+        if now - lv["since"] < wait:
+            return
+        mx = lv["max"]
+        msg = (f"Microfono: livello massimo {int(mx)} negli ultimi {int(now - lv['since'])} s, "
+               f"{lv['phrases']} frasi sentite, {lv['texts']} con parole capite.")
+        if mx < 300:
+            msg += " Quasi silenzio: forse Windows usa il microfono sbagliato (Impostazioni › Audio › Input) o è muto."
+        elif lv["phrases"] and not lv["texts"]:
+            msg += " Sente la voce ma non capisce le parole: microfono lontano o troppo basso."
+        self.log(msg)
+        lv.update({"max": 0.0, "since": now, "phrases": 0, "texts": 0, "first": False})
+
     def _open_stream(self):
         if self.stream_factory:
             return self.stream_factory(self._on_audio)
         import sounddevice as sd
+        try:
+            # Elenco dei microfoni nel registro: per sceglierne uno basta listen_device in config.json (numero o nome).
+            names = [f"{i}: {d.get('name', '?')}" for i, d in enumerate(sd.query_devices()) if d.get("max_input_channels", 0) > 0]
+            self.log("Microfoni del PC: " + " | ".join(names)[:900])
+            default_in = sd.default.device[0]
+            if self.device is None and pick_input_device(sd.query_devices(), default_in) is not None:
+                self.log(f"Attenzione: il microfono di Windows è \"{sd.query_devices(default_in).get('name', '?')}\", "
+                         "un cavo virtuale: se la tua voce non passa di lì, scegli il microfono vero (listen_device).")
+        except Exception:
+            pass
+        try:
+            dev = sd.query_devices(self.device if self.device is not None else sd.default.device[0])
+            self.log(f"Microfono in uso: {dev.get('name', '?')}")
+        except Exception:
+            pass
         return sd.InputStream(samplerate=SR, channels=1, dtype="int16", blocksize=FRAME, device=self.device,
                               callback=lambda data, n, t, status: self._on_audio(data[:, 0].copy()))
 
     def _on_audio(self, frame):
+        try:
+            import numpy as np
+            rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2))) if len(frame) else 0.0
+            if rms > self._lvl["max"]:
+                self._lvl["max"] = rms
+        except Exception:
+            pass
         if self.speaking:
             # La sua voce non va nell'ascolto normale; con l'interruzione attiva la si ascolta a parte, solo per "Kestra …".
             if self.stop_speak:
@@ -867,12 +946,14 @@ class Listener:
                             self._check_call()
                         if not self.session and seg.buf is None:
                             self._check_follow_timeout()
+                        self._report_mic()
                         try:
                             frame = self.frames.get(timeout=0.5)
                         except queue.Empty:
                             continue
                         audio = seg.push(frame)
                         if audio is not None:
+                            self._lvl["phrases"] += 1
                             # quando è iniziata la frase: vale la finestra di ascolto di quel momento, anche se
                             # la trascrizione finisce dopo (Whisper sul processore può metterci qualche secondo)
                             self.handle(audio, started=time.time() - len(audio) / SR)
@@ -905,6 +986,8 @@ class Listener:
                 self.log(f"Trascrizione non riuscita: {e}")
                 text = ""
         _debug_note(text)
+        if text:
+            self._lvl["texts"] += 1
         if not text:
             if in_follow:
                 self.log("Ascolto: non ho capito la frase, ripeti pure.")
@@ -917,13 +1000,22 @@ class Listener:
                 return
             # Senza "Kestra": i comandi chiari del PC (apri app, cartelle, finestre, calibra visione, debug) partono
             # lo stesso, subito. Kestra serve per le domande (Alessio, 25/11).
-            self._do_local(normalize(text), claim=False, woke=False)
+            # Il testo con la punteggiatura: il comando può essere l'ultima frase ("Non lo apre. Apri Chrome.").
+            if not self._do_local(text, claim=False, woke=False) and any(COMMAND_LIKE.match(normalize(p)) for p in re.split(r"[.!?;:]+", text)):
+                # Sembrava un comando del PC ma non si è trovato cosa aprire: lo si scrive, per capire perché.
+                self.log(f"Comando non riconosciuto (senza nome): {normalize(text)[:80]}")
             return
         if cmd and is_session_on(cmd):
             self.set_session(True)
             return
         quick = cmd if cmd else (normalize(text) if in_follow and cmd is None else "")
         if quick and not is_cancel(quick) and self._do_local(quick, claim=not in_follow, in_call=bool(call_app)):
+            return
+        if (cmd or in_follow) and is_quiet(cmd if cmd else text):
+            self.log("Kestra: resto in silenzio finché non mi chiami.")
+            self.awaiting = False
+            self.follow_until = 0.0
+            self._idle()
             return
         if not in_follow and not self._claim():
             # Il telefono (o un altro dispositivo) sta già rispondendo, oppure il Capo è al telefono: qui si tace.

@@ -283,6 +283,12 @@ class ComandiVeloci(unittest.TestCase):
         _, sent, spoken, _ = self.make(["che ore sono"])
         self.assertEqual((sent, spoken), ([], []))
 
+    def test_sono_in_chiamata_tace_subito(self):
+        lst, sent, spoken, _ = self.make(["Kestra", "Sono in chiamata, non rispondere più."])
+        self.assertEqual(sent, [])
+        self.assertEqual(lst.follow_until, 0.0)
+        self.assertEqual(len(spoken), 1)  # solo il saluto al nome
+
     def test_anche_dopo_il_nome_e_in_sessione(self):
         _, sent, spoken, _ = self.make(["Kestra", "apri steam"])
         self.assertEqual(sent, [])
@@ -342,6 +348,28 @@ class Interruzione(unittest.TestCase):
     def test_eco_col_nome(self):
         self.assertTrue(ka.is_echo("sono kestra la tua assistente", "Sono Kestra, la tua assistente, Capo."))
         self.assertFalse(ka.is_echo("kestra apri steam", "Sono Kestra, la tua assistente, Capo."))
+
+
+class DiagnosiMicrofono(unittest.TestCase):
+    def test_scrive_se_il_microfono_non_sente(self):
+        logs = []
+        lst = ka.Listener(send=lambda t, f: {}, speak=lambda m: None, log=logs.append, transcriber=lambda a: "",
+                          stream_factory=lambda cb: None)
+        lst._on_audio(np.zeros(ka.FRAME, dtype=np.int16))
+        lst._report_mic(now=lst._lvl["since"] + 10)
+        self.assertEqual(logs, [])  # troppo presto
+        lst._report_mic(now=lst._lvl["since"] + 50)
+        self.assertIn("Quasi silenzio", logs[0])
+
+    def test_salta_il_cavo_virtuale(self):
+        devs = [{"name": "Mappatore suoni Microsoft - Input", "max_input_channels": 2, "hostapi": 0},
+                {"name": "CABLE Output (VB-Audio Virtual ", "max_input_channels": 8, "hostapi": 0},
+                {"name": "Microfono (Realtek(R) Audio)", "max_input_channels": 2, "hostapi": 0},
+                {"name": "Altoparlanti (Realtek(R) Audio)", "max_input_channels": 0, "hostapi": 0},
+                {"name": "Microfono (Realtek(R) Audio)", "max_input_channels": 2, "hostapi": 2}]
+        self.assertEqual(ka.pick_input_device(devs, 1), 2)
+        self.assertIsNone(ka.pick_input_device(devs, 2))  # già un microfono vero: si lascia
+        self.assertIsNone(ka.pick_input_device([devs[1]], 0))  # solo il cavo: niente da scegliere
 
 
 if __name__ == "__main__":

@@ -1660,6 +1660,9 @@ def desktop_app_command(text: str):
     if c["do"] == "focus" and fin and c.get("win"):
         fin.focus(int(c["win"]["id"]))
         return {"reply": "Eccola."}
+    if c["do"] == "click" and fin and fin.cursor_pos():
+        fin.click(*fin.cursor_pos(), double=bool(c.get("double")))
+        return {"reply": ""}
     if c["do"] == "close" and fin and c.get("win"):
         fin.close(int(c["win"]["id"]))
         return {"reply": "Chiusa."}
