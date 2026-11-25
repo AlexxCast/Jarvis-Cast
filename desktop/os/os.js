@@ -160,7 +160,7 @@ function renderFace() {
 }
 
 // ── mani: puntatore, pizzico come clic, zoom della sfera ──
-let hover = null;
+let hover = null, lastHitAt = 0, lastHitX = -99, lastHitY = -99;
 function under(x, y) {
   const hand = $('hand'); hand.style.display = 'none';
   const el = document.elementFromPoint(x, y); hand.style.display = '';
@@ -169,16 +169,27 @@ function under(x, y) {
 const KOS = {
   hand({ x, y, pinch, shape, grab, snap }) {
     const h = $('hand'), px = x * innerWidth, py = y * innerHeight;
-    h.hidden = false; h.style.left = px + 'px'; h.style.top = py + 'px';
+    h.hidden = false;
+    h.style.transform = `translate3d(${px}px, ${py}px, 0)`;
     h.className = (pinch ? 'pinch ' : '') + (grab ? 'grab ' : '') + (shape === 'palm' ? 'palm ' : '') + (snap ? 'snap' : '');
-    KOS._handAt = Date.now();
-    const el = under(px, py);
-    if (el !== hover) { hover?.classList.remove('hover'); el?.classList.add('hover'); hover = el; }
+    const now = Date.now();
+    KOS._handAt = now;
+    // Evita reflow sincroni (elementFromPoint) a 25Hz: massimo ogni 80ms e solo se il puntatore si è mosso
+    if (now - lastHitAt >= 80 && (Math.abs(px - lastHitX) > 4 || Math.abs(py - lastHitY) > 4)) {
+      lastHitAt = now; lastHitX = px; lastHitY = py;
+      const el = under(px, py);
+      if (el !== hover) { hover?.classList.remove('hover'); el?.classList.add('hover'); hover = el; }
+    }
     clearTimeout(KOS._hide); KOS._hide = setTimeout(() => { h.hidden = true; hover?.classList.remove('hover'); hover = null; }, 700);
   },
   pinch() {},  // il pizzico ora è un clic vero del mouse (kestra_os.py), vale anche dentro l'app
   // comandi a voce del desktop (kestra_os_comandi.py)
   openFolderByName(name) { const i = store.folders.findIndex(f => f.name === name); if (i >= 0) openFolder(i); },
+  openSettings() { renderSettings(); $('settings').hidden = false; },
+  folders(list) { if (Array.isArray(list)) { store.folders = list; renderFolders(); } },
+  visible(v) {
+    try { $('kapp').contentWindow?.postMessage({ kestraOS: 'visible', visible: !!v }, '*'); } catch (e) {}
+  },
   closeLayers() { for (const id of ['folder', 'settings']) $(id).hidden = true; closeCalib(); },
   calibOpen({ calib }) { openCalib(calib || {}); },
   calib(data) { calibFrame(data); },
@@ -384,9 +395,9 @@ async function boot() {
   initApp();
   store.folders = await api('apps') || []; renderFolders();
   store.wins = await api('windows') || []; renderWins();
-  stats(); setInterval(stats, 3000);
+  stats(); setInterval(stats, 5000);
   setInterval(() => { if (store.debug.active) { store.debug.elapsed += 1; renderDebug(); } }, 1000);
-  setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 4000);
+  setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 10000);
 }
 // pywebview prepara window.pywebview.api poco dopo il caricamento della pagina
 if (window.pywebview?.api) boot();

@@ -55,7 +55,7 @@ DEFAULTS = {
     "os_gesti": True,          # mani dalla webcam
     "os_volto": True,          # riconoscimento del volto
     "os_solo_capo": True,      # i gesti valgono solo se la webcam vede il Capo (dopo la registrazione del volto)
-    "os_taskbar": True,        # False = modalità totale: niente barra delle applicazioni di Windows
+    "os_taskbar": False,       # False (predefinito) = barra di Windows nascosta + Barra Start di Kestra sempre sopra
     "os_blocca_assente": False,  # blocca il PC se il Capo va via e davanti c'è un altro volto
     "os_camera": 0,
     "os_ascolto": True,        # Kestra ascolta sempre dal microfono del PC (accende l'ascolto di Kestra Desktop)
@@ -65,7 +65,10 @@ DEFAULTS = {
     "os_lancio_fuori": "chiudi",  # finestra lanciata fuori dallo schermo: "chiudi" (come la X) o "riduci"
     "os_accartoccia": "riduci",  # due mani strette sulla finestra: "riduci", "chiudi" o "no"
 }
+APPS_CACHE_FILE = DIR / "os_apps_cache.json"
 SHELL = None  # la Shell accesa (per i comandi a voce che arrivano da Kestra Desktop su /os/comando)
+_CFG_CACHE = (None, 0.0, None)  # (path, mtime, dict)
+_SSL_CTX = None
 
 
 def log(msg: str) -> None:
@@ -80,17 +83,24 @@ def log(msg: str) -> None:
 
 
 def load_cfg() -> dict:
+    global _CFG_CACHE
     for p in (LOCAL_CFG, DIR / "config.json"):
         try:
+            mt = p.stat().st_mtime
+            if _CFG_CACHE[0] == p and _CFG_CACHE[1] == mt and _CFG_CACHE[2] is not None:
+                return _CFG_CACHE[2]
             d = json.loads(p.read_text(encoding="utf-8"))
             if d:
-                return {**DEFAULTS, **d}
+                merged = {**DEFAULTS, **d}
+                _CFG_CACHE = (p, mt, merged)
+                return merged
         except Exception:
             pass
     return dict(DEFAULTS)
 
 
 def save_cfg(patch: dict) -> dict:
+    global _CFG_CACHE
     data = {}
     try:
         data = json.loads(LOCAL_CFG.read_text(encoding="utf-8"))
@@ -98,7 +108,12 @@ def save_cfg(patch: dict) -> dict:
         pass
     data.update({k: v for k, v in patch.items() if k in DEFAULTS})
     LOCAL_CFG.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    return {**DEFAULTS, **data}
+    merged = {**DEFAULTS, **data}
+    try:
+        _CFG_CACHE = (LOCAL_CFG, LOCAL_CFG.stat().st_mtime, merged)
+    except Exception:
+        _CFG_CACHE = (None, 0.0, None)
+    return merged
 
 
 def server_base(cfg: dict) -> str:
@@ -109,10 +124,14 @@ def server_base(cfg: dict) -> str:
 
 
 def ssl_ctx():
+    global _SSL_CTX
+    if _SSL_CTX is not None:
+        return _SSL_CTX
     try:
         import certifi
         import ssl
-        return ssl.create_default_context(cafile=certifi.where())
+        _SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+        return _SSL_CTX
     except Exception:
         return None
 
@@ -139,22 +158,22 @@ class Handler(BaseHTTPRequestHandler):
         if code[:1] in ("4", "5") or path in ("/", "/index.html", "/os/os.html"):
             log(f"pagina {self.server.server_port}: {self.command} {path} -> {code}")
 
-    def _send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8") -> None:
+    def _send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8", cache: str = "no-store") -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def _file(self, root: Path, rel: str) -> bool:
+    def _file(self, root: Path, rel: str, cache: str = "no-store") -> bool:
         p = (root / rel).resolve()
         if root.resolve() not in p.parents or not p.is_file():
             return False
         ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         if p.suffix == ".js":
             ctype = "text/javascript; charset=utf-8"
-        self._send(200, p.read_bytes(), ctype)
+        self._send(200, p.read_bytes(), ctype, cache=cache)
         return True
 
     def _proxy(self, method: str) -> None:
@@ -184,9 +203,13 @@ class Handler(BaseHTTPRequestHandler):
             path = "/os/os.html"
         if path.startswith("/api/"):
             return self._proxy("GET")
+        if path == "/os/barra/stato" and SHELL is not None and type(self) is Handler:
+            return self._send(200, json.dumps(SHELL.bar_state()).encode(), "application/json")
+        if path == "/os/barra/apps" and SHELL is not None and type(self) is Handler:
+            return self._send(200, json.dumps(SHELL.bar_apps()).encode(), "application/json")
         if path.startswith("/os/") and self._file(OS_DIR, path[4:]):
             return
-        if path.startswith("/icons/") and self._file(ICON_DIR, path[7:]):
+        if path.startswith("/icons/") and self._file(ICON_DIR, path[7:], cache="public, max-age=86400"):
             return
         if path.startswith("/web/"):
             if WEB_DIR.exists() and self._file(WEB_DIR, path[5:]):
@@ -203,6 +226,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/api/"):
             return self._proxy("POST")
+        if self.path == "/os/barra/register" and SHELL is not None and type(self) is Handler:
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+                SHELL.bar_register(body.get("hwnds") or [], body.get("height"))
+            except Exception:
+                pass
+            return self._send(200, b'{"ok":true}', "application/json")
+        if self.path == "/os/barra/azione" and SHELL is not None and type(self) is Handler:
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+                out = SHELL.bar_action(body)
+            except Exception as e:
+                log(f"Azione Barra Start non riuscita: {e}")
+                out = {"ok": False}
+            return self._send(200, json.dumps(out).encode(), "application/json")
         if self.path == "/os/comando" and SHELL is not None and type(self) is Handler:
             # comando a voce sentito da Kestra Desktop: se è un comando del desktop lo fa subito qui
             n = int(self.headers.get("Content-Length") or 0)
@@ -221,9 +261,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 APP_INJECT = (b'<link rel="stylesheet" href="/os/calma.css">'
-              b"<script>window.KESTRA_CALM=true;document.documentElement.classList.add('kx-calm');"
-              b"addEventListener('message',function(e){var d=e.data;if(e.source!==parent||!d||d.kestraOS!=='status')return;"
-              b"if(window.jarvisStatus)window.jarvisStatus(String(d.status||'WAITING'))});"
+              b"<script>window.KESTRA_CALM=true;window.KESTRA_VISIBLE=true;document.documentElement.classList.add('kx-calm');"
+              b"addEventListener('message',function(e){var d=e.data;if(e.source!==parent||!d)return;"
+              b"if(d.kestraOS==='status'&&window.jarvisStatus)window.jarvisStatus(String(d.status||'WAITING'));"
+              b"if(d.kestraOS==='visible'){window.KESTRA_VISIBLE=!!d.visible;window.dispatchEvent(new CustomEvent('kestra-visible',{detail:!!d.visible}));}});"
               # aggancio del puntatore della mano: dove sono pulsanti e campi dell'app (Kestra OS li chiede ogni secondo)
               b"addEventListener('message',function(e){if(e.source!==parent||!e.data||e.data.kestraOS!=='targets?')return;"
               b"var r=[],q=document.querySelectorAll('button,a[href],[role=button],input,textarea,select,summary');"
@@ -304,6 +345,13 @@ class Shell:
         self._last_push = 0.0
         self._closing = False
         self._apps_lock = threading.Lock()
+        self._apps_refreshing = False
+        self._bar_proc = None
+        self._bar_hwnds = set()
+        self._bar_height = 44
+        self._hud_state_cache = (0.0, 0.0, "WAITING")  # (mtime, at, state)
+        self._stats_cache = (0.0, {})
+        self._debug_cache = (0.0, {"active": False, "elapsed": 0})
 
     # ── chiamate dalla pagina ──
     def log(self, msg):
@@ -314,21 +362,29 @@ class Shell:
         return {"pc": socket.gethostname(), "server": bool(server_base(self._cfg)), "cfg": {k: self._cfg.get(k) for k in DEFAULTS},
                 "vision": self._vision.status if self._vision else "spenta", "face": self._face, "debug": self.debug_status()}
 
-    def debug_status(self):
+    def debug_status(self, force=False):
+        now = time.time()
+        if not force and now - self._debug_cache[0] < 2.0:
+            return self._debug_cache[1]
         try:
             import kestra_debug
-            return kestra_debug.daemon_call("status", timeout=0.6) or kestra_debug.status()
+            res = kestra_debug.daemon_call("status", timeout=0.15) or kestra_debug.status()
         except Exception:
-            return {"active": False, "elapsed": 0}
+            res = {"active": False, "elapsed": 0}
+        self._debug_cache = (now, res)
+        return res
 
     def debug_toggle(self):
         try:
             import kestra_debug
             res = kestra_debug.daemon_call("toggle", timeout=8.0)
             if res:
+                self._debug_cache = (time.time(), res)
                 return res
             msg = kestra_debug.toggle(log)
-            return {**kestra_debug.status(), "msg": msg}
+            out = {**kestra_debug.status(), "msg": msg}
+            self._debug_cache = (time.time(), out)
+            return out
         except Exception as e:
             log(f"Debug non riuscito: {e}")
             return {"active": False, "elapsed": 0, "msg": f"Debug non disponibile: {e}"}
@@ -338,6 +394,21 @@ class Shell:
             return self._apps_locked(refresh)
 
     def _apps_locked(self, refresh):
+        if self._apps_cache is None and not refresh:
+            # Avvio istantaneo dalla cache su disco (evita 3-5 s di PowerShell all'avvio)
+            try:
+                if APPS_CACHE_FILE.exists():
+                    cached = json.loads(APPS_CACHE_FILE.read_text(encoding="utf-8"))
+                    folders = cached.get("folders")
+                    if isinstance(folders, list) and folders:
+                        self._apps_cache = folders
+                        age = time.time() - float(cached.get("at", 0))
+                        if age > 3600 and not self._apps_refreshing:
+                            self._apps_refreshing = True
+                            threading.Thread(target=self._refresh_apps_bg, daemon=True, name="apps-refresh").start()
+                        return self._apps_cache
+            except Exception:
+                pass
         if self._apps_cache is None or refresh:
             try:
                 raw = catalogo.installed_apps()
@@ -345,10 +416,28 @@ class Shell:
                     raw.append({"name": "Kestra app", "id": "kestra:web"})  # la web app di Kestra nel browser
                 self._icons(raw)
                 self._apps_cache = catalogo.group(raw, catalogo.load_overrides())
+                try:
+                    APPS_CACHE_FILE.write_text(
+                        json.dumps({"at": time.time(), "folders": self._apps_cache}, ensure_ascii=False),
+                        encoding="utf-8"
+                    )
+                except Exception:
+                    pass
             except Exception as e:
                 log(f"Elenco app non riuscito: {e}")
-                self._apps_cache = []
+                if self._apps_cache is None:
+                    self._apps_cache = []
         return self._apps_cache
+
+    def _refresh_apps_bg(self):
+        try:
+            self.apps(refresh=True)
+            if self._apps_cache:
+                self._js("KOS.folders", self._apps_cache)
+        except Exception:
+            pass
+        finally:
+            self._apps_refreshing = False
 
     def launch(self, app_id):
         try:
@@ -378,14 +467,23 @@ class Shell:
 
     def state(self):
         try:
-            d = json.loads(HUD_STATE.read_text(encoding="utf-8"))
-            if time.time() - float(d.get("at", 0)) < 90:
-                return str(d.get("s", "WAITING")).upper()
+            mt = HUD_STATE.stat().st_mtime
+            c_mt, c_at, c_st = self._hud_state_cache
+            if mt != c_mt:
+                d = json.loads(HUD_STATE.read_text(encoding="utf-8"))
+                c_at = float(d.get("at", 0))
+                c_st = str(d.get("s", "WAITING")).upper()
+                self._hud_state_cache = (mt, c_at, c_st)
+            if time.time() - c_at < 90:
+                return c_st
         except Exception:
             pass
         return "WAITING"
 
     def stats(self):
+        now = time.time()
+        if now - self._stats_cache[0] < 3.0 and self._stats_cache[1]:
+            return self._stats_cache[1]
         out = {}
         try:
             import psutil
@@ -396,7 +494,105 @@ class Shell:
                 out["bat"], out["plug"] = round(b.percent), bool(b.power_plugged)
         except Exception:
             pass
+        self._stats_cache = (now, out)
         return out
+
+    # ── Barra Start nativa di Kestra (copre la barra di Windows) ──
+    def bar_state(self):
+        mine = self._mine()
+        return {
+            "windows": self.windows(),
+            "active": fin.active_window(mine),
+            "state": self.state(),
+            "stats": self.stats(),
+            "hide": bool(self._closing or self._cfg.get("os_taskbar", False)),
+        }
+
+    def bar_apps(self):
+        return self._apps_cache if self._apps_cache is not None else []
+
+    def bar_register(self, hwnds, height=None):
+        self._bar_hwnds = {int(h) for h in (hwnds or []) if h}
+        if height and int(height) >= 32:
+            self._bar_height = int(height)
+            if not self._cfg.get("os_taskbar", False):
+                fin.reserve_bottom_bar(self._bar_height)
+                self._layout()
+
+    def bar_action(self, body: dict):
+        act = str((body or {}).get("action") or "")
+        if act == "launch":
+            return {"ok": self.launch(body.get("id"))}
+        if act == "desktop":
+            self.show_desktop()
+            return {"ok": True}
+        if act == "settings":
+            self.show_desktop()
+            self._js("KOS.openSettings", None)
+            return {"ok": True}
+        if act == "toggle_window":
+            fin.toggle_window(int(body.get("id") or 0))
+            return {"ok": True}
+        if act == "close_window":
+            fin.close(int(body.get("id") or 0))
+            return {"ok": True}
+        if act == "lock":
+            fin.lock_pc()
+            return {"ok": True}
+        if act == "restart":
+            import subprocess
+            self.restore()
+            if os.name == "nt":
+                subprocess.Popen(["shutdown", "/r", "/t", "1"], creationflags=0x08000000)
+            return {"ok": True}
+        if act == "shutdown":
+            import subprocess
+            self.restore()
+            if os.name == "nt":
+                subprocess.Popen(["shutdown", "/s", "/t", "1"], creationflags=0x08000000)
+            return {"ok": True}
+        if act == "quit":
+            threading.Thread(target=self.quit_os, daemon=True).start()
+            return {"ok": True}
+        return {"ok": False}
+
+    def _start_bar(self):
+        if os.name != "nt" or self._closing:
+            return
+        if self._bar_proc and self._bar_proc.poll() is None:
+            return
+        import subprocess
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        exe = str(pyw) if pyw.exists() else sys.executable
+        try:
+            self._bar_proc = subprocess.Popen(
+                [exe, str(DIR / "kestra_barra.py")], cwd=str(DIR),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+            log("Barra Start di Kestra avviata.")
+        except Exception as e:
+            log(f"Barra Start non avviata: {e}")
+
+    def _stop_bar(self):
+        self._bar_hwnds = set()
+        p, self._bar_proc = self._bar_proc, None
+        if p and p.poll() is None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+
+    def _sync_taskbar_mode(self):
+        show_win_bar = bool(self._cfg.get("os_taskbar", False))
+        if show_win_bar:
+            self._stop_bar()
+            fin.taskbar(True)
+            fin.restore_work_area()
+        else:
+            fin.taskbar(False)
+            fin.reserve_bottom_bar(self._bar_height)
+            self._start_bar()
+        self._layout()
 
     def ask(self, text):
         """Domanda scritta dalla barra del desktop: va a Kestra come dal PC (risposta anche nell'HUD)."""
@@ -450,11 +646,15 @@ class Shell:
 
     def set_cfg(self, patch):
         self._cfg = {**self._cfg, **save_cfg(patch or {})}
-        fin.taskbar(bool(self._cfg.get("os_taskbar", True)))
-        self._layout()
-        want = self._cfg.get("os_gesti") or self._cfg.get("os_volto")
+        self._sync_taskbar_mode()
+        want_hands = bool(self._cfg.get("os_gesti", True))
+        want_face = bool(self._cfg.get("os_volto", True))
+        want = want_hands or want_face
         if want and not (self._vision and self._vision.is_alive()):
             self._start_vision()
+        elif want and self._vision:
+            self._vision.want_hands = want_hands
+            self._vision.want_face = want_face
         elif not want and self._vision:
             self._vision.stop()
             self._vision = None
@@ -639,6 +839,7 @@ class Shell:
         mine = {self._hwnd} if self._hwnd else set()
         if self._holo and self._holo.hwnd:
             mine.add(self._holo.hwnd)
+        mine.update(self._bar_hwnds)
         return mine
 
     def _over_mine(self, x, y) -> bool:
@@ -770,37 +971,51 @@ class Shell:
                 a.pop("icon")
 
     def _layout(self):
-        """Tutto lo schermo; se la barra delle applicazioni c'è, Kestra si ferma sopra di lei."""
+        """Tutto lo schermo sopra la Barra Start di Kestra (o sopra la barra di Windows se riattivata)."""
         if not self._hwnd or os.name != "nt":
             return
         import ctypes
-        from ctypes import wintypes
         sw, sh = fin.screen()
-        x, y, w, h = 0, 0, sw, sh
-        if self._cfg.get("os_taskbar", True):
-            r = wintypes.RECT()
-            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):
-                x, y, w, h = r.left, r.top, r.right - r.left, r.bottom - r.top
+        if self._cfg.get("os_taskbar", False):
+            x, y, r, b = fin.get_work_area()
+            w, h = r - x, b - y
+        else:
+            x, y, w, h = 0, 0, sw, max(200, sh - self._bar_height)
         ctypes.windll.user32.SetWindowPos(self._hwnd, 0, x, y, w, h, 0x4 | 0x10)
 
     def _keeper(self):
         last_win, last_state = 0.0, None
+        last_wins_sig, last_visible = None, True
         while not self._closing:
             try:
                 fin.keep_bottom(self._hwnd)
-                # stato della voce (ascolta, pensa, parla) subito, non ogni 3 s: la sfera si accende appena parli
+                if not self._cfg.get("os_taskbar", False):
+                    fin.ensure_taskbar_hidden()
+                    # Riavvia la Barra Start se fosse uscita inaspettatamente
+                    if self._bar_proc and self._bar_proc.poll() is not None:
+                        self._start_bar()
+                # stato della voce (ascolta, pensa, parla) solo quando cambia
                 st = self.state()
                 if st != last_state:
                     last_state = st
                     self._js("KOS.state", st)
-                if time.time() - last_win > 3:  # finestre aperte per la colonna di destra
-                    last_win = time.time()
-                    self._js("KOS.windows", self.windows())
-                    self._js("KOS.state", st)  # anche dopo un ricaricamento della pagina
+                now = time.time()
+                if now - last_win > 2.0:  # finestre aperte: invia alla pagina SOLO se cambiano
+                    last_win = now
+                    wins = self.windows()
+                    sig = tuple((w["id"], w["title"]) for w in wins)
+                    if sig != last_wins_sig:
+                        last_wins_sig = sig
+                        self._js("KOS.windows", wins)
+                    # Pausa 0% GPU/CPU della sfera 3D quando una finestra massimizzata copre il desktop
+                    visible = not fin.has_maximized_window(self._mine())
+                    if visible != last_visible:
+                        last_visible = visible
+                        self._js("KOS.visible", visible)
                 self._face_rules()
             except Exception:
                 pass
-            time.sleep(0.25)
+            time.sleep(0.4)
 
     def _js(self, fn: str, data) -> None:
         if self._win is None:
@@ -821,7 +1036,10 @@ class Shell:
             log(f"Webcam spenta: mancano {miss} (avvia Installa_Kestra_OS.bat).")
             self._js("KOS.toast", f"Per mani e volto manca {', '.join(miss)}: avvia Installa_Kestra_OS.bat")
             return
-        self._vision = kestra_visione.Vision(self._on_hands, self._on_face, log=log, camera=int(self._cfg.get("os_camera") or 0))
+        self._vision = kestra_visione.Vision(
+            self._on_hands, self._on_face, log=log, camera=int(self._cfg.get("os_camera") or 0),
+            want_hands=bool(self._cfg.get("os_gesti", True)), want_face=bool(self._cfg.get("os_volto", True))
+        )
         self._vision.start()
 
     # ── ascolto: Kestra sente tutto dal PC ──
@@ -1007,8 +1225,10 @@ class Shell:
 
     # ── avvio e uscita ──
     def restore(self):
+        self._stop_bar()
         fin.desktop_icons(True)
         fin.taskbar(True)
+        fin.restore_work_area()
         if self._vision:
             self._vision.stop()
 
@@ -1029,10 +1249,15 @@ class Shell:
             import ctypes
             self._hwnd = ctypes.windll.user32.FindWindowW(None, TITLE) if os.name == "nt" else 0
         fin.as_desktop_window(self._hwnd)
+        fin.strip_win11_border(self._hwnd)
         threading.Thread(target=self._ensure_listening, daemon=True).start()
         fin.desktop_icons(False)
-        fin.taskbar(bool(self._cfg.get("os_taskbar", True)))
-        self._layout()
+        try:
+            import kestra_barra
+            self._bar_height = kestra_barra.bar_height_px()
+        except Exception:
+            pass
+        self._sync_taskbar_mode()
         threading.Thread(target=self._keeper, daemon=True).start()
         threading.Thread(target=self.apps, daemon=True).start()
         if self._cfg.get("os_gesti") or self._cfg.get("os_volto"):
@@ -1045,9 +1270,10 @@ class Shell:
 
 
 def main() -> None:
-    if "--ripristina" in sys.argv:  # Disinstalla_Kestra_OS.bat: rimette icone e barra di Windows
+    if "--ripristina" in sys.argv:  # Disinstalla_Kestra_OS.bat: rimette icone, barra e area utile di Windows
         fin.desktop_icons(True)
         fin.taskbar(True)
+        fin.restore_work_area()
         return
     lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:

@@ -10,5 +10,6 @@ body::before, .bar > i, .dot.on, .btn.primary, .composer > .btn.primary.icon, he
 :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::after { opacity: 0 !important; }
 :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before { opacity: .35; }
 /* GPU (Alessio, 24/11/2026: "utilizza troppa GPU"): la sfocatura dietro le finestre si ricalcola a ogni immagine della
-   sfera che si muove sotto. Su Kestra OS le finestre restano scure ma senza sfocatura. */
+   sfera che si muove sotto. Su Kestra OS le finestre restano scure ma senza sfocatura né scanline a tutto schermo. */
 *, *::before, *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+body::after { display: none !important; }

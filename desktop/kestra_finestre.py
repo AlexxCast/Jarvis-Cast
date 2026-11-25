@@ -300,13 +300,146 @@ def desktop_icons(show: bool) -> None:
             user32.ShowWindow(lv, SW_SHOW if show else SW_HIDE)
 
 
+def strip_win11_border(hwnd) -> None:
+    """Rimuove angoli arrotondati e bordo grigio DWM di Windows 11 sulle finestre senza cornice."""
+    if not (IS_WIN and hwnd):
+        return
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        corner_pref = ctypes.c_int(1)  # DWMWCP_DONOTROUND
+        dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(hwnd)), 33, ctypes.byref(corner_pref), ctypes.sizeof(corner_pref))
+        no_border = ctypes.c_uint(0xFFFFFFFE)  # DWMWA_COLOR_NONE
+        dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(hwnd)), 34, ctypes.byref(no_border), ctypes.sizeof(no_border))
+    except Exception:
+        pass
+
+
+_ORIG_WORK_AREA = None
+SPI_SETWORKAREA = 0x002F
+SPI_GETWORKAREA = 0x0030
+SPIF_SENDCHANGE = 0x0002
+
+
+def get_work_area() -> tuple:
+    """(left, top, right, bottom) dell'area utile dello schermo principale."""
+    if not IS_WIN:
+        return 0, 0, 1920, 1034
+    r = wintypes.RECT()
+    if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(r), 0):
+        return r.left, r.top, r.right, r.bottom
+    sw, sh = screen()
+    return 0, 0, sw, sh
+
+
+def set_work_area(left: int, top: int, right: int, bottom: int) -> bool:
+    if not IS_WIN:
+        return False
+    r = wintypes.RECT(int(left), int(top), int(right), int(bottom))
+    return bool(user32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(r), SPIF_SENDCHANGE))
+
+
+def reserve_bottom_bar(height: int) -> None:
+    """Riserva in basso lo spazio esatto della Barra Start di Kestra così le finestre massimizzate non la coprono."""
+    global _ORIG_WORK_AREA
+    if not IS_WIN:
+        return
+    if _ORIG_WORK_AREA is None:
+        _ORIG_WORK_AREA = get_work_area()
+    sw, sh = screen()
+    target = (0, 0, sw, max(200, sh - int(height)))
+    if get_work_area() != target:
+        set_work_area(*target)
+
+
+def restore_work_area() -> None:
+    """Ripristina l'area utile di Windows (prima di Kestra OS, oppure calcolata dalla barra di Windows)."""
+    global _ORIG_WORK_AREA
+    if not IS_WIN:
+        return
+    if _ORIG_WORK_AREA is not None:
+        set_work_area(*_ORIG_WORK_AREA)
+        _ORIG_WORK_AREA = None
+        return
+    sw, sh = screen()
+    tb = user32.FindWindowW("Shell_TrayWnd", None)
+    bar_h = 0
+    if tb and user32.IsWindowVisible(tb):
+        _, ty, _, th = rect(tb)
+        if ty > sh // 2 and 0 < th < sh // 3:
+            bar_h = th
+    set_work_area(0, 0, sw, sh - bar_h)
+
+
+def _taskbar_windows() -> list:
+    if not IS_WIN:
+        return []
+    out = []
+    for cls in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        h = 0
+        while True:
+            h = user32.FindWindowExW(0, h, cls, None)
+            if not h:
+                break
+            out.append(h)
+    start_btn = user32.FindWindowW("Button", "Start")
+    if start_btn:
+        out.append(start_btn)
+    return out
+
+
 def taskbar(show: bool) -> None:
     if not IS_WIN:
         return
-    for cls in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
-        h = user32.FindWindowW(cls, None)
-        if h:
-            user32.ShowWindow(h, SW_SHOW if show else SW_HIDE)
+    cmd = SW_SHOW if show else SW_HIDE
+    for h in _taskbar_windows():
+        user32.ShowWindow(h, cmd)
+
+
+def ensure_taskbar_hidden() -> None:
+    """Ri-nasconde la barra di Windows solo se Explorer l'ha fatta ricomparire (costo quasi zero)."""
+    if not IS_WIN:
+        return
+    for h in _taskbar_windows():
+        if user32.IsWindowVisible(h):
+            user32.ShowWindow(h, SW_HIDE)
+
+
+def active_window(exclude=()) -> int:
+    """Finestra attiva in primo piano (0 se è il desktop o Kestra OS)."""
+    if not IS_WIN:
+        return 0
+    h = user32.GetForegroundWindow()
+    if not h or h in exclude or class_name(h) in SKIP_CLASSES:
+        return 0
+    return int(h)
+
+
+def toggle_window(hwnd) -> None:
+    """Comportamento classico della barra: se è già attiva la riduce, altrimenti la porta in primo piano."""
+    if not (IS_WIN and hwnd):
+        return
+    hwnd = int(hwnd)
+    if user32.GetForegroundWindow() == hwnd and not user32.IsIconic(hwnd):
+        minimize(hwnd)
+    else:
+        focus(hwnd)
+
+
+def has_maximized_window(exclude=()) -> bool:
+    """True se una finestra vera è massimizzata o copre quasi tutto lo schermo (utile per mettere in pausa la GPU del desktop)."""
+    if not IS_WIN:
+        return False
+    sw, sh = screen()
+    area_min = sw * sh * 0.78
+    for h, _ in app_windows(exclude):
+        if user32.IsIconic(h):
+            continue
+        if user32.IsZoomed(h):
+            return True
+        _, _, w, hh = rect(h)
+        if w * hh >= area_min:
+            return True
+    return False
 
 
 def lock_pc() -> None:

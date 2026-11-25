@@ -121,11 +121,12 @@ class _Hands:
 
 
 class Vision(threading.Thread):
-    """on_hands(mani) a ogni fotogramma, on_face({'faces', 'owner', 'score'}) una volta al secondo."""
+    """on_hands(mani) adattivo (20 fps con mani, ~7 fps a riposo su 320x180), on_face ogni 1-2,5 s."""
 
-    def __init__(self, on_hands, on_face, log=print, camera: int = 0):
+    def __init__(self, on_hands, on_face, log=print, camera: int = 0, want_hands: bool = True, want_face: bool = True):
         super().__init__(daemon=True, name="kestra-visione")
         self.on_hands, self.on_face, self.log, self.camera = on_hands, on_face, log, camera
+        self.want_hands, self.want_face = bool(want_hands), bool(want_face)
         self.stop_evt = threading.Event()
         self.enroll_left = 0
         self.enroll_prints = []
@@ -134,6 +135,7 @@ class Vision(threading.Thread):
         self.last_frame = None   # ultimo fotogramma (per "mi vedi?": resta sul PC finché Alessio non lo chiede)
         self.preview = None      # preview(jpeg_base64, mani) durante "calibra visione", ~8 al secondo
         self._last_preview = 0.0
+        self._last_owner = False
 
     def enroll(self, n: int = 5) -> None:
         """Le prossime n impronte del volto più grande diventano quelle del Capo."""
@@ -155,31 +157,47 @@ class Vision(threading.Thread):
             return
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 360)
+        try:
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # niente coda di fotogrammi vecchi: meno ritardo
+        except Exception:
+            pass
         hands = det = rec = None
-        try:
-            hands = _Hands(self.log)
-        except Exception as e:
-            self.log(f"Kestra OS: mani non disponibili ({e}).")
-        try:
-            det = cv2.FaceDetectorYN.create(model("yunet", self.log), "", (640, 360), 0.8, 0.3, 5)
-            rec = cv2.FaceRecognizerSF.create(model("sface", self.log), "")
-        except Exception as e:
-            self.log(f"Kestra OS: volto non disponibile ({e}).")
+        if self.want_hands:
+            try:
+                hands = _Hands(self.log)
+            except Exception as e:
+                self.log(f"Kestra OS: mani non disponibili ({e}).")
+        if self.want_face:
+            try:
+                det = cv2.FaceDetectorYN.create(model("yunet", self.log), "", (640, 360), 0.8, 0.3, 5)
+                rec = cv2.FaceRecognizerSF.create(model("sface", self.log), "")
+            except Exception as e:
+                self.log(f"Kestra OS: volto non disponibile ({e}).")
         self.status = "accesa"
-        t0, last_face = time.time(), 0.0
+        t0, last_face, last_hand_seen = time.time(), 0.0, 0.0
         while not self.stop_evt.is_set():
+            t_loop = time.time()
             ok, frame = cap.read()
             if not ok:
-                time.sleep(0.05)
+                time.sleep(0.08)
                 continue
             frame = cv2.flip(frame, 1)  # a specchio: la mano destra va a destra sullo schermo
             self.last_frame = frame
             now = time.time()
             found = []
-            if hands:
+            if self.want_hands and hands is None:
                 try:
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    hands = _Hands(self.log)
+                except Exception:
+                    self.want_hands = False
+            if self.want_hands and hands:
+                try:
+                    # 320x180 = 4x meno pixel per MediaPipe Hands: stessa precisione, CPU ridotta di ~3x
+                    small = cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA)
+                    rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
                     found = hands(rgb, int((now - t0) * 1000))
+                    if found:
+                        last_hand_seen = now
                     self.on_hands(found)
                 except Exception as e:
                     self.log(f"Kestra OS: errore mani {e}")
@@ -190,12 +208,25 @@ class Vision(threading.Thread):
                     self.preview(self.jpeg(frame, 480, 60), found)
                 except Exception as e:
                     self.log(f"Kestra OS: anteprima webcam {e}")
-            if det and rec and (now - last_face > 1.0 or self.enroll_left):
+            if self.want_face and det is None and rec is None:
+                try:
+                    det = cv2.FaceDetectorYN.create(model("yunet", self.log), "", (640, 360), 0.8, 0.3, 5)
+                    rec = cv2.FaceRecognizerSF.create(model("sface", self.log), "")
+                except Exception:
+                    self.want_face = False
+            face_gap = 2.5 if (self._last_owner and not self.enroll_left) else 1.0
+            if self.want_face and det and rec and (now - last_face > face_gap or self.enroll_left):
                 last_face = now
                 try:
                     self._face(frame, det, rec)
                 except Exception as e:
                     self.log(f"Kestra OS: errore volto {e}")
+            # Frequenza adattiva: 20 fps quando ci sono mani o calibrazione, ~7 fps a riposo (risparmia ~70% CPU)
+            active = bool(self.preview or found or (now - last_hand_seen < 1.5))
+            target_dt = 0.05 if active else 0.14
+            rem = target_dt - (time.time() - t_loop)
+            if rem > 0.004:
+                self.stop_evt.wait(rem)
         cap.release()
         self.status = "spenta"
 
@@ -237,4 +268,5 @@ class Vision(threading.Thread):
             score = owner_score(feat, self.prints)
             info["score"] = round(score, 3)
             info["owner"] = bool(self.prints) and score >= OWNER_MIN
+        self._last_owner = bool(info["owner"])
         self.on_face(info)

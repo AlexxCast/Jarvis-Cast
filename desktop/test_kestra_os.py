@@ -493,6 +493,33 @@ class Pagina(unittest.TestCase):
         import kestra_os as ko
         self.assertTrue((ko.OS_DIR / "os.html").exists())
         self.assertTrue((ko.OS_DIR / "os.js").exists())
+        self.assertFalse(ko.DEFAULTS["os_taskbar"])  # di base barra Windows nascosta + Barra Start Kestra
+
+
+class BarraStart(unittest.TestCase):
+    def test_filtro_app_menu_start(self):
+        import kestra_barra as kb
+        folders = [
+            {"name": "Internet", "icon": "🌐", "apps": [{"name": "Google Chrome", "id": "c"}, {"name": "Firefox", "id": "f"}]},
+            {"name": "Giochi", "icon": "🎮", "apps": [{"name": "Steam", "id": "s"}, {"name": "Chromium Game", "id": "cg"}]},
+        ]
+        # Senza query, filtrato per cartella
+        giochi = kb.filter_apps(folders, "", "Giochi")
+        self.assertEqual([a["id"] for a in giochi], ["s", "cg"])
+        # Con query "chr": inizia con "chr" viene prima di "Google Chrome"
+        q = kb.filter_apps(folders, "chr")
+        self.assertEqual([a["id"] for a in q], ["cg", "c"])
+        # Query per nome cartella trova le app dentro
+        net = kb.filter_apps(folders, "internet")
+        self.assertEqual(len(net), 2)
+
+    def test_registrazione_barra_esclude_hwnd(self):
+        import kestra_os as ko
+        s = ko.Shell()
+        s.bar_register([12345, 67890], height=48)
+        self.assertIn(12345, s._mine())
+        self.assertIn(67890, s._mine())
+        self.assertEqual(s._bar_height, 48)
 
 
 if __name__ == "__main__":
