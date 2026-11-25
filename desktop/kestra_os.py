@@ -59,6 +59,9 @@ DEFAULTS = {
     "os_camera": 0,
     "os_ascolto": True,        # Kestra ascolta sempre dal microfono del PC (accende l'ascolto di Kestra Desktop)
     "os_calib": {},            # "calibra visione": mano dominante, area della webcam, pizzico, fluidità
+    "os_ologramma": True,      # contorno olografico sopra la finestra puntata/presa e anello della selezione
+    "os_lancio": True,         # finestre lasciate in corsa scivolano; lancio forte = ridotta; bordi = mezzo/tutto schermo
+    "os_accartoccia": "riduci",  # due mani strette sulla finestra: "riduci", "chiudi" o "no"
 }
 SHELL = None  # la Shell accesa (per i comandi a voce che arrivano da Kestra Desktop su /os/comando)
 
@@ -291,6 +294,9 @@ class Shell:
         self._magnet = Magnet()
         self._grab = None          # {"hwnd", "rect", "p0"} finestra presa con il pizzico
         self._zoom = None          # {"hwnd", "rect"}
+        self._holo = None          # contorno olografico (kestra_ologramma.py), acceso alla prima mano vista
+        self._hover = (0, 0.0)     # (finestra puntata, quando l'ho cercata)
+        self._fling = None         # finestra lanciata che sta scivolando
         self._face = {"faces": 0, "owner": False, "score": 0, "enrolled": False}
         self._owner_seen = 0.0
         self._last_push = 0.0
@@ -588,7 +594,85 @@ class Shell:
 
     # ── interno ──
     def _mine(self):
-        return {self._hwnd} if self._hwnd else set()
+        mine = {self._hwnd} if self._hwnd else set()
+        if self._holo and self._holo.hwnd:
+            mine.add(self._holo.hwnd)
+        return mine
+
+    # ── ologramma e fisica delle finestre ──
+    def _hologram(self):
+        if self._holo is None and self._cfg.get("os_ologramma", True):
+            try:
+                from kestra_ologramma import Hologram
+                self._holo = Hologram()
+            except Exception as e:
+                log(f"Ologramma non disponibile: {e}")
+                self._holo = False
+        return self._holo or None
+
+    def _holo_frame(self, rect, mode):
+        h = self._hologram()
+        if h:
+            h.frame(rect, mode)
+
+    def _release(self, g, e, sw, sh):
+        """Finestra lasciata: si posa, scivola, vola fuori (si riduce) o si aggancia a metà/tutto schermo."""
+        import kestra_fisica as fis
+        hwnd = g.get("hwnd")
+        if not hwnd:
+            self._holo_frame(None, None)
+            return
+        hand = getattr(self, "_last_cursor", None) or (sw / 2, sh / 2)
+        act = fis.release_action(e.get("vx", 0.0), e.get("vy", 0.0), (hand[0] / sw, hand[1] / sh)) \
+            if self._cfg.get("os_lancio", True) else "drop"
+        if act == "drop":
+            self._holo_frame(None, None)
+            return
+        if act == "max":
+            fin.toggle_max(hwnd) if not fin.is_max(hwnd) else None
+            self._holo_frame(None, None)
+            return
+        if act in ("snap_left", "snap_right"):
+            fin.move(hwnd, *fis.snap_rect(act, (sw, sh)))
+            self._holo_frame(None, None)
+            return
+        rect0 = fin.rect(hwnd)
+        f = fis.Fling(rect0, e["vx"], e["vy"], (sw, sh), out=(act == "out"))
+        self._fling = f
+
+        def run():
+            last = time.time()
+            while self._fling is f:
+                time.sleep(1 / 60)
+                now = time.time()
+                x, y, done = f.step(now - last)
+                last = now
+                fin.move(hwnd, x, y, f.w, f.h)
+                self._holo_frame((x, y, f.w, f.h), "fling")
+                if done:
+                    break
+            if f.out and self._fling is f:
+                # buttata via: si riduce a icona e, quando la riapri, torna dov'era
+                fin.minimize_to(hwnd, rect0)
+            if self._fling is f:
+                self._fling = None
+            self._holo_frame(None, None)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _crumple(self, z):
+        """Due mani strette sulla finestra: si accartoccia (contorno che si chiude) e si riduce, o si chiude."""
+        import kestra_fisica as fis
+        hwnd = z.get("hwnd")
+        if not hwnd:
+            return
+        h = self._hologram()
+        if h:
+            h.crumple(fis.crumple_frames(fin.rect(hwnd)))
+        if self._cfg.get("os_accartoccia") == "chiudi":
+            fin.close(hwnd)
+        else:
+            fin.minimize_to(hwnd, z["rect"])
+        self._js("KOS.toast", "Accartocciata")
 
     def _icons(self, raw):
         """Icone vere dei programmi classici (dai collegamenti del menu Start), una volta sola, in os_icone/."""
@@ -754,50 +838,90 @@ class Shell:
             hands = []
         events = self._gestures.feed(hands)
         sw, sh = fin.screen()
+        if not any(e["type"] == "cursor" for e in events) and not self._grab and not self._fling:
+            if self._hover[0]:
+                self._hover = (0, 0.0)
+                self._holo_frame(None, None)
         for e in events:
             t = e["type"]
             px, py = int(e.get("x", 0) * sw), int(e.get("y", 0) * sh)
             if t == "cursor":
+                if e.get("held") and getattr(self, "_last_cursor", None):
+                    continue  # mentre premi il puntatore resta dov'era (anche agganciato a un'icona)
                 if not self._grab:
                     px, py = self._snap(px, py, sw, sh)  # aggancio a icone, pulsanti e barre del titolo
                 self._last_cursor = (px, py)
-                # la freccia del mouse va dove è la mano; mentre pizzichi resta ferma (gesti separati, 24/11/2026)
+                # la freccia del mouse va dove è la mano; mentre premi resta ferma
                 fin.set_cursor(px, py)
                 if time.time() - self._last_push > 0.04:
                     self._last_push = time.time()
                     self._js("KOS.hand", {"x": px / sw, "y": py / sh, "pinch": e["pinch"], "shape": e["shape"],
                                           "grab": bool(self._grab or self._zoom), "snap": bool(self._magnet.cur)})
+                # puntare = solo il contorno olografico sulla finestra, mai un clic
+                if not self._grab and not self._zoom and time.time() - self._hover[1] > 0.1:
+                    h = fin.window_at(px, py, self._mine())
+                    self._hover = (h, time.time())
+                    self._holo_frame(fin.rect(h) if h else None, "hover")
+            elif t == "press":
+                hl = self._hologram()
+                if hl:
+                    rx, ry = getattr(self, "_last_cursor", None) or (px, py)
+                    hl.ring(rx, ry, e.get("progress", 0.0), e.get("stage", 0))
+            elif t in ("press_end", "press_cancel"):
+                hl = self._hologram()
+                if hl:
+                    hl.ring_off()
             elif t == "click":
-                # pizzica e lascia = clic, esattamente dove si vede il puntatore (fermo durante il pizzico)
-                fin.click(*(getattr(self, "_last_cursor", None) or (px, py)))
+                # premi e tieni = clic (1,2 s = doppio clic, apre), dove era il puntatore quando hai piegato il dito
+                fin.click(*(getattr(self, "_last_cursor", None) or (px, py)), double=bool(e.get("double")))
             elif t == "grab_start":
-                # pugno = prendi la finestra sotto il puntatore e spostala
+                # pugno da mano aperta = prendi la finestra sotto il puntatore (non clicca, non apre niente)
+                self._fling = None
                 gx, gy = getattr(self, "_last_cursor", None) or (px, py)
                 h = fin.window_at(gx, gy, self._mine())
+                if h and fin.is_max(h):  # a tutto schermo: torna normale sotto la mano, come trascinando il titolo
+                    fin.toggle_max(h)
+                    time.sleep(0.05)
+                    x, y, w, hh = fin.rect(h)
+                    fin.move(h, gx - w / 2, gy - 20, w, hh)
                 self._grab = {"hwnd": h, "rect": fin.rect(h) if h else None, "p0": (px, py)}
                 if h:
-                    self._js("KOS.toast", "Finestra presa: muovi il pugno, apri la mano per lasciarla")
+                    self._holo_frame(self._grab["rect"], "grab")
             elif t == "grab_move" and self._grab:
                 g = self._grab
                 if g["hwnd"]:
                     x, y, w, h = g["rect"]
-                    fin.move(g["hwnd"], x + px - g["p0"][0], y + py - g["p0"][1], w, h)
+                    nx, ny = x + px - g["p0"][0], y + py - g["p0"][1]
+                    fin.move(g["hwnd"], nx, ny, w, h)
+                    self._holo_frame((nx, ny, w, h), "grab")
             elif t == "grab_end":
-                self._grab = None
+                g, self._grab = self._grab, None
+                if g:
+                    self._release(g, e, sw, sh)
             elif t == "zoom_start":
                 self._grab = None
                 h = fin.window_at(px, py, self._mine())
-                self._zoom = {"hwnd": h, "rect": fin.rect(h)} if h else {"hwnd": 0}
+                self._zoom = {"hwnd": h, "rect": fin.rect(h), "scale": 1.0,
+                              "video": __import__("kestra_fisica").is_video(fin.title(h))} if h else {"hwnd": 0}
             elif t == "zoom" and self._zoom:
                 s = max(0.3, min(3.5, e["scale"]))
+                self._zoom["scale"] = s
                 if self._zoom["hwnd"]:
                     x, y, w, h = self._zoom["rect"]
                     cx, cy = x + w / 2, y + h / 2
-                    nw, nh = min(sw, w * s), min(sh, h * s)
+                    # un video tiene sempre le proporzioni; le altre finestre pure (come prima)
+                    k = min(s, sw / w, sh / h) if self._zoom.get("video") else s
+                    nw, nh = min(sw, w * k), min(sh, h * k)
                     fin.move(self._zoom["hwnd"], cx - nw / 2, cy - nh / 2, nw, nh)
-
+                    self._holo_frame((cx - nw / 2, cy - nh / 2, nw, nh), "grab")
             elif t == "zoom_end":
-                self._zoom = None
+                z, self._zoom = self._zoom, None
+                import kestra_fisica as fis
+                if z and z.get("hwnd") and z.get("scale", 1.0) < fis.CRUMPLE_SCALE and self._cfg.get("os_accartoccia") != "no":
+                    self._crumple(z)
+                elif z and z.get("hwnd") and z.get("video") and z.get("scale", 1.0) > 1.8:
+                    fin.toggle_max(z["hwnd"]) if not fin.is_max(z["hwnd"]) else None  # video allargato tanto: tutto schermo
+                self._holo_frame(None, None)
             elif t == "palm":
                 # Non accende più la sessione di lavoro (Alessio, 24/11/2026: "parte random, non deve più succedere"):
                 # una mano aperta davanti alla webcam capita di continuo. La sessione si apre solo col tasto o a voce.

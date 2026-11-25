@@ -167,6 +167,24 @@ def minimize(hwnd) -> None:
         user32.ShowWindow(hwnd, SW_MINIMIZE)
 
 
+def minimize_to(hwnd, rect) -> None:
+    """Riduce a icona e, quando la riapri, la finestra torna in rect (x, y, w, h): dopo un lancio fuori schermo."""
+    if not (IS_WIN and hwnd):
+        return
+    class WP(ctypes.Structure):
+        _fields_ = [("length", wintypes.UINT), ("flags", wintypes.UINT), ("showCmd", wintypes.UINT),
+                    ("ptMin", wintypes.POINT), ("ptMax", wintypes.POINT), ("rc", wintypes.RECT)]
+    wp = WP()
+    wp.length = ctypes.sizeof(WP)
+    if user32.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+        x, y, w, h = (int(v) for v in rect)
+        wp.rc = wintypes.RECT(x, y, x + w, y + h)
+        wp.showCmd = SW_MINIMIZE
+        user32.SetWindowPlacement(hwnd, ctypes.byref(wp))
+    else:
+        minimize(hwnd)
+
+
 def focus(hwnd) -> None:
     if not hwnd:
         return

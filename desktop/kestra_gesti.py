@@ -40,6 +40,16 @@ ENGAGE_S = 0.45        # la mano comanda solo dopo essere stata alzata e tenuta 
 ENGAGE_STILL = 0.05    # quanto si può muovere in quell'attimo (frazione di schermo)
 DISENGAGE_S = 0.6      # sparita (o giù) per così tanto: torna libera di gesticolare
 GRAB_HOLD_S_VOLUTO = 0.35
+# Selezione voluta (Alessio, 25/11/2026: "il pizzico si confonde; deve esserci gesto E stare fermo, tipo cliccare e
+# tenere premuto, non solo stare fermo perché uno magari sta pensando"): punti col dito indice (si accende solo il
+# contorno), poi pieghi l'indice come per premere un pulsante e tieni: l'anello si riempie e a 0,5 s seleziona
+# (clic), se tieni fino a 1,2 s apre (doppio clic). Se ti muovi o apri la mano prima, non succede niente.
+# Il pugno che parte dalla mano APERTA invece prende la finestra: la forma di prima dice cosa vuoi.
+SELECT_HOLD_S = 0.5
+OPEN_HOLD_S = 1.2
+PRESS_MOVE = 0.035     # quanto può muoversi la mano mentre premi (frazione di schermo), oltre si annulla
+STABLE_S = 0.12        # una forma conta come "di prima" se è stata tenuta almeno così
+RELEASE_GRACE_S = 0.12 # la presa si lascia solo se la mano resta aperta un attimo (il pugno che "tremola" non la fa cadere)
 MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo schermo (si arriva ai bordi senza sforzo)
 
 
@@ -140,6 +150,10 @@ class Hand:
         self.engaged = False     # mano alzata apposta per comandare (non gesticolare)
         self.calm = []           # (t, pos) per capire se è ferma
         self.last_seen = 0.0
+        self.stable = None       # ultima forma tenuta almeno STABLE_S (palm, point, ...)
+        self.origin = None       # forma stabile prima del pugno: 'point' = premi (selezione), altrimenti presa
+        self.press = None        # {"t0", "pos", "stage"} indice piegato per selezionare
+        self.open_since = None   # da quando la mano è aperta durante una presa
 
 
 class Gestures:
@@ -167,6 +181,10 @@ class Gestures:
         self.swipe_on = settings.get("swipe", False)
         self.engage_s = settings.get("engage_s", ENGAGE_S)
         self.grab_hold = settings.get("grab_hold", GRAB_HOLD_S_VOLUTO)
+        self.press_select = settings.get("press_select", True)
+        self.select_hold = settings.get("select_hold", SELECT_HOLD_S)
+        self.open_hold = max(self.select_hold + 0.3, settings.get("open_hold", OPEN_HOLD_S))
+        self.release_grace = settings.get("release_grace", RELEASE_GRACE_S)
         for st in getattr(self, "hands", {}).values():
             st.fx.min_cutoff = st.fy.min_cutoff = self.min_cutoff
 
@@ -230,6 +248,10 @@ class Gestures:
             st.pinch = not fist and (r < self.pinch_on if not was else r < self.pinch_off)
             shape = "pinch" if st.pinch else "fist" if fist else self._shape(lm)
             if shape != st.shape:
+                if st.shape and st.shape != "fist" and t - st.shape_since >= STABLE_S:
+                    st.stable = st.shape  # la forma appena lasciata era tenuta: conta come "di prima"
+                if shape == "fist":
+                    st.origin = st.stable
                 st.prev_shape, st.shape, st.shape_since, st.fired = st.shape, shape, t, False
             st.hist = [(ht, hx) for ht, hx in st.hist if t - ht < 0.35] + [(t, st.pos[0])]
             if st.pinch and not was:  # dita chiuse: il punto del clic è dove era il puntatore poco prima
@@ -264,6 +286,8 @@ class Gestures:
             frozen = getattr(st, "frozen", None)
             hold = frozen and (st.pinch or t < getattr(st, "frozen_until", 0))
             x, y = frozen if hold else st.pos
+            if st.press and st.press.get("stage", 0) >= 0:
+                x, y, hold = st.press["pos"][0], st.press["pos"][1], True  # mentre premi il puntatore resta fermo
             ev.insert(0, {"type": "cursor", "x": x, "y": y, "pinch": st.pinch, "shape": st.shape, "hand": primary,
                           "held": bool(hold)})
         for key, st in self.hands.items():
@@ -281,19 +305,73 @@ class Gestures:
                 st.no_click = False
             if self.zooming:
                 continue
-            # pugno: prendi e sposta
             grabbing = getattr(st, "grabbing", False)
-            if st.shape == "fist" and not grabbing and t - st.shape_since >= self.grab_hold:
-                st.grabbing = True
+            # indice piegato dopo aver puntato: premi e tieni per selezionare (mai una presa)
+            if self.press_select and not grabbing and self._press(st, key, t, ev):
+                continue
+            # pugno partito dalla mano aperta: prendi e sposta
+            if st.shape == "fist" and not grabbing and st.origin != "point" and t - st.shape_since >= self.grab_hold:
+                st.grabbing, st.open_since = True, None
                 ev.append({"type": "grab_start", "x": st.pos[0], "y": st.pos[1], "hand": key})
-            elif st.shape == "fist" and grabbing:
+            elif grabbing and st.shape == "fist":
+                st.open_since = None
                 ev.append({"type": "grab_move", "x": st.pos[0], "y": st.pos[1], "hand": key})
-            elif grabbing and st.shape != "fist":
-                st.grabbing = False
-                ev.append({"type": "grab_end", "hand": key})
+            elif grabbing:
+                # si lascia solo con la mano aperta per un attimo: un fotogramma storto non fa cadere la finestra
+                st.open_since = st.open_since if st.open_since is not None else t
+                if t - st.open_since >= self.release_grace or st.shape == "palm" and t - st.open_since >= self.release_grace / 2:
+                    st.grabbing = False
+                    vx, vy = self._velocity(st, t)
+                    ev.append({"type": "grab_end", "hand": key, "vx": vx, "vy": vy})
+                else:
+                    ev.append({"type": "grab_move", "x": st.pos[0], "y": st.pos[1], "hand": key})
             if self.swipe_on:
                 self._swipe(st, key, t, ev)
         return ev
+
+    def _press(self, st, key, t, ev) -> bool:
+        """Selezione: indice piegato partendo dal dito puntato, tenuto fermo. True = la mano è occupata a premere."""
+        if st.press is None:
+            if st.shape == "fist" and st.origin == "point":
+                pos = next((hp for ht, hp in st.trail if ht >= st.shape_since - CLICK_BACK_S), st.pos)
+                st.press = {"t0": st.shape_since, "pos": pos, "stage": 0}
+                ev.append({"type": "press", "x": pos[0], "y": pos[1], "progress": 0.0, "hand": key})
+                return True
+            return False
+        p = st.press
+        if st.shape != "fist":
+            st.press = None
+            st.origin = st.stable
+            ev.append({"type": "press_end" if p["stage"] else "press_cancel", "hand": key})
+            return True
+        if _d(st.pos, p["pos"]) > PRESS_MOVE and p["stage"] == 0:
+            # ti sei mosso: non era un clic. Resta così finché non riapri la mano
+            p["stage"] = -1
+            ev.append({"type": "press_cancel", "hand": key})
+            return True
+        if p["stage"] < 0:
+            return True
+        held = t - p["t0"]
+        x, y = p["pos"]
+        ev.append({"type": "press", "x": x, "y": y, "hand": key,
+                   "progress": min(1.0, held / self.open_hold) if p["stage"] else min(1.0, held / self.select_hold),
+                   "stage": p["stage"]})
+        if p["stage"] == 0 and held >= self.select_hold:
+            p["stage"] = 1
+            ev.append({"type": "click", "x": x, "y": y, "hand": key, "how": "premi"})
+        elif p["stage"] == 1 and held >= self.open_hold:
+            p["stage"] = 2
+            ev.append({"type": "click", "x": x, "y": y, "hand": key, "how": "apri", "double": True})
+        return True
+
+    @staticmethod
+    def _velocity(st, t) -> tuple:
+        """Velocità della mano negli ultimi 0,12 s (schermi al secondo): serve per lanciare la finestra."""
+        pts = [(ht, hp) for ht, hp in st.trail if t - ht <= 0.12]
+        if len(pts) < 2 or pts[-1][0] - pts[0][0] < 0.03:
+            return 0.0, 0.0
+        (t0, a), (t1, b) = pts[0], pts[-1]
+        return (b[0] - a[0]) / (t1 - t0), (b[1] - a[1]) / (t1 - t0)
 
     def _swipe(self, st, key, t, ev) -> None:
         """Scorrimento veloce a mano aperta: finestra dopo / prima."""
