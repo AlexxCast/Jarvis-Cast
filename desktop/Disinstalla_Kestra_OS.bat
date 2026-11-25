@@ -3,6 +3,7 @@ title Kestra OS - Torna al desktop di Windows
 cd /d "%~dp0"
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "KestraOS" /f >nul 2>&1
 taskkill /FI "WINDOWTITLE eq Kestra OS" /F >nul 2>&1
+taskkill /FI "WINDOWTITLE eq Kestra Barra Start" /F >nul 2>&1
 
 set "PY="
 if exist "%LOCALAPPDATA%\Python\bin\python.exe" set "PY=%LOCALAPPDATA%\Python\bin\python.exe"

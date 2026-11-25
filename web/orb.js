@@ -635,11 +635,12 @@ export function createOrb() {
     }
   }
 
-  function start() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+  function start() { if (!raf && window.KESTRA_VISIBLE !== false) { last = performance.now(); raf = requestAnimationFrame(frame); } }
   function stop() { cancelAnimationFrame(raf); raf = 0; }
 
   new ResizeObserver(() => resize()).observe(canvas);
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : el.isConnected && start()));
+  window.addEventListener('kestra-visible', (e) => (e.detail === false ? stop() : (!document.hidden && el.isConnected && start())));
 
   // Tocco: un ramo vicino al dito si apre; toccando altrove si richiude.
   canvas.addEventListener('click', (e) => {
