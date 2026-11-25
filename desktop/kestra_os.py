@@ -442,6 +442,8 @@ class Shell:
         c = comandi.parse(text, apps, folders, wins)
         if not c or (not woke and c.get("do") == "see"):
             return None
+        if c["do"] == "close_bare" and not getattr(self, "_calib_on", False):
+            return None  # "chiudi" da solo chiude solo la calibrazione aperta, mai una finestra a caso
         log(f"Comando a voce: {text!r} -> {c.get('do')}")
         do, mine = c["do"], self._mine()
         if do == "launch":
@@ -450,6 +452,10 @@ class Shell:
         if do == "folder":
             self._js("KOS.openFolderByName", c["name"])
             return {"handled": True, "reply": f"Ecco la cartella {c['name']}."}
+        if do in ("calib_close", "close_bare"):
+            self._js("KOS.closeLayers", None)
+            self.calib_close()
+            return {"handled": True, "reply": "Calibrazione chiusa."}
         if do == "close_folder":
             self._js("KOS.closeLayers", None)
             return {"handled": True, "reply": "Chiusa."}
@@ -539,10 +545,12 @@ class Shell:
             return {"ok": False, "why": "su questo PC non c'è una webcam" if v and v.status == "nessuna webcam"
                     else (v.status if v else "mancano i pacchetti della visione")}
         v.preview = self._on_preview
+        self._calib_on = True
         self._js("KOS.calibOpen", {"calib": self._cfg.get("os_calib") or {}})
         return {"ok": True}
 
     def calib_close(self):
+        self._calib_on = False
         if self._vision:
             self._vision.preview = None
 

@@ -298,6 +298,42 @@ class ComandiVeloci(unittest.TestCase):
         self.assertEqual(spoken, ["Apro Steam."])
 
 
+class CapitoMale(unittest.TestCase):
+    """Debug del portatile 25/11: "Grazie." inventati sul silenzio e cose a caso. Frase capita male = niente azioni."""
+
+    class T:
+        def __init__(self, text, conf):
+            self.text, self.last = text, {"engine": "test", "conf": conf, "nospeech": 0.1}
+
+        def __call__(self, audio):
+            return self.text
+
+    def make(self, text, conf):
+        done = []
+        lst = ka.Listener(send=lambda t, f: {"reply": ""}, speak=lambda t: None, log=lambda m: None,
+                          transcriber=self.T(text, conf), stream_factory=lambda cb: None,
+                          claim=lambda: True, release=lambda: None, local=lambda t, woke=True: done.append(t) or {"reply": ""})
+        lst._beep = lambda: None
+        lst.handle(np.zeros(16000, dtype=np.float32))
+        return done
+
+    def test_sicura_fa_il_comando(self):
+        self.assertEqual(self.make("apri steam", -0.3), ["apri steam"])
+
+    def test_capita_male_non_fa_niente(self):
+        self.assertEqual(self.make("apri steam", -1.4), [])
+
+    def test_fantasmi_del_silenzio(self):
+        for t in ("Grazie.", "Sottotitoli a cura di QTSS", "Parliamo in italiano: Chrome, WhatsApp"):
+            self.assertTrue(ka.is_ghost(t), t)
+        for t in ("Apri Chrome", "Ciao Kestra.", "Kestra, metti la musica"):
+            self.assertFalse(ka.is_ghost(t), t)
+
+    def test_il_suggerimento_non_contiene_comandi(self):
+        self.assertNotIn("metti", ka.normalize(ka.PROMPT))
+        self.assertNotIn("apri", ka.normalize(ka.PROMPT))
+
+
 class Interruzione(unittest.TestCase):
     """Mentre Kestra parla, "Kestra, …" la zittisce e il nuovo comando parte subito (Alessio, 25/11)."""
 

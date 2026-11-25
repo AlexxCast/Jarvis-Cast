@@ -3,7 +3,10 @@
 // Zero scritture sul database: non consuma la quota SQLite di Cloudflare.
 
 const GROQ_STT_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
-const DEFAULT_MODEL = 'whisper-large-v3-turbo';
+// whisper-large-v3 (non turbo): sui comandi corti in italiano sbaglia molto meno (debug del portatile 25/11:
+// "Abre croma", "Apricromo" col turbo). Se non va, si riprova col turbo.
+const DEFAULT_MODEL = 'whisper-large-v3';
+const FALLBACK_MODEL = 'whisper-large-v3-turbo';
 export const DEFAULT_PROMPT = 'Kestra, Capo, Alessio, Joytify, WhatsApp, YouTube, Prime Video, Klagenfurt, ESP32.';
 const MAX_AUDIO_BYTES = 12 * 1024 * 1024; // limite sicuro per clip vocali (Groq accetta fino a 25 MB)
 
@@ -39,7 +42,7 @@ export function cleanTranscript(raw, prompt = DEFAULT_PROMPT) {
   const nt = norm(text);
   if (!nt) return '';
   if (nt === norm(prompt) || nt === norm(DEFAULT_PROMPT)) return '';
-  if (HALLUCINATION_RE.test(text)) return '';
+  if (HALLUCINATION_RE.test(text.replace(/[\s.,!?…]+$/g, '').replace(/^[\s.,!?…]+/g, ''))) return '';
   return text;
 }
 
@@ -63,20 +66,28 @@ export async function transcribeAudio(env, fetchFn, { bytes, mimeType = 'audio/w
   const fullPrompt = String(prompt || DEFAULT_PROMPT).trim().slice(0, 400);
   const lang = String(language || 'it').trim().slice(0, 8) || 'it';
 
-  const form = new FormData();
-  form.append('file', new Blob([buf], { type: mimeType || 'audio/wav' }), `audio.${ext}`);
-  form.append('model', DEFAULT_MODEL);
-  form.append('language', lang);
-  form.append('temperature', '0');
-  form.append('response_format', 'verbose_json');
-  if (fullPrompt) form.append('prompt', fullPrompt);
-
-  try {
-    const res = await fetchFn(GROQ_STT_URL, {
+  const send = (model) => {
+    const form = new FormData();
+    form.append('file', new Blob([buf], { type: mimeType || 'audio/wav' }), `audio.${ext}`);
+    form.append('model', model);
+    form.append('language', lang);
+    form.append('temperature', '0');
+    form.append('response_format', 'verbose_json');
+    if (fullPrompt) form.append('prompt', fullPrompt);
+    return fetchFn(GROQ_STT_URL, {
       method: 'POST',
       headers: { authorization: `Bearer ${env.GROQ_API_KEY}` },
       body: form,
     });
+  };
+
+  try {
+    let model = DEFAULT_MODEL;
+    let res = await send(model);
+    if (!res.ok) {
+      model = FALLBACK_MODEL;
+      res = await send(model);
+    }
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       const msg = (/"message"\s*:\s*"([^"]{1,180})/.exec(errText) || [])[1] || `HTTP ${res.status}`;
@@ -85,7 +96,16 @@ export async function transcribeAudio(env, fetchFn, { bytes, mimeType = 'audio/w
     const data = await res.json();
     // Se Groq restituisce i segmenti, filtra quelli che sono puro rumore (no_speech_prob alto).
     let rawText = typeof data?.text === 'string' ? data.text : '';
+    // Quanto è sicuro Whisper (media di avg_logprob, il no_speech_prob più alto): il PC non fa azioni senza
+    // il nome quando la frase è capita male (Alessio 25/11: "mette musica o cose a caso").
+    let confidence = null;
     if (Array.isArray(data?.segments) && data.segments.length) {
+      const lp = data.segments.map(s => Number(s?.avg_logprob)).filter(Number.isFinite);
+      const ns = data.segments.map(s => Number(s?.no_speech_prob)).filter(Number.isFinite);
+      confidence = {
+        avgLogprob: lp.length ? Math.round(lp.reduce((a, b) => a + b, 0) / lp.length * 100) / 100 : null,
+        noSpeech: ns.length ? Math.round(Math.max(...ns) * 100) / 100 : null,
+      };
       const kept = data.segments
         .filter(s => !(Number(s?.no_speech_prob) > 0.72 && Number(s?.avg_logprob ?? 0) < -0.9))
         .map(s => String(s?.text || '').trim())
@@ -96,7 +116,8 @@ export async function transcribeAudio(env, fetchFn, { bytes, mimeType = 'audio/w
     return {
       ok: true,
       text,
-      model: `groq:${DEFAULT_MODEL}`,
+      confidence,
+      model: `groq:${model}`,
       provider: 'groq',
       duration: Number(data?.duration) || 0,
     };
