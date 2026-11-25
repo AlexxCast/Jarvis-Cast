@@ -88,7 +88,7 @@ class Gesti(unittest.TestCase):
         self.assertEqual([e["type"] for e in ev].count("click"), 2)
 
     def test_pugno_prende_e_sposta(self):
-        frames = [(i / 30, [hand(0.5 + (0.01 * i if i > 8 else 0), 0.5, "fist")]) for i in range(15)] + [(0.6, [hand(0.6, 0.5, "palm")])]
+        frames = [(i / 30, [hand(0.5 + (0.01 * i if i > 8 else 0), 0.5, "fist")]) for i in range(15)] + [(t, [hand(0.6, 0.5, "palm")]) for t in (0.6, 0.65, 0.7)]
         kinds = [e["type"] for e in self.run_seq(frames)]
         self.assertIn("grab_start", kinds)
         self.assertIn("grab_move", kinds)
@@ -200,8 +200,8 @@ class GestiVoluti(unittest.TestCase):
 
     def test_pugno_non_fa_scattare_il_puntatore(self):
         g, xs = kg.Gestures(), []
-        for i in range(20):
-            xs.append([e for e in g.feed([hand(0.5, 0.5)], i / 30) if e["type"] == "cursor"])
+        for i in range(20):  # mano aperta, poi pugno: è una presa (dal dito puntato sarebbe una selezione)
+            xs.append([e for e in g.feed([hand(0.5, 0.5, "palm")], i / 30) if e["type"] == "cursor"])
         before = [c for c in xs if c][-1][0]["y"]
         lm = hand(0.5, 0.5, "fist")
         lm["lm"] = list(lm["lm"])
@@ -223,6 +223,116 @@ class GestiVoluti(unittest.TestCase):
         ev = g.feed([dict(hand(0.3, 0.5, "fist"), side="Left"), dict(hand(0.7, 0.5, "fist"), side="Right")], 22 / 30)
         z = [e for e in ev if e["type"] == "zoom"]
         self.assertTrue(z and z[0]["scale"] > 1.2, ev)
+
+
+class SelezioneVoluta(unittest.TestCase):
+    """Alessio 25/11: selezionare con la mano = gesto E tenere (punta, piega l'indice, tieni), mai solo stare fermi."""
+
+    def seq(self, shapes, g=None, x=0.5):
+        g = g or kg.Gestures()
+        ev, t = [], 0.0
+        for shape, secs in shapes:
+            for _ in range(int(secs * 30)):
+                ev += [e for e in g.feed([hand(x, 0.5, shape)], t) if e["type"] != "cursor"]
+                t += 1 / 30
+        return [e["type"] if e["type"] != "click" else ("apri" if e.get("double") else "click") for e in ev]
+
+    def test_punta_piega_e_tieni_seleziona(self):
+        k = self.seq([("point", 0.8), ("fist", 0.7), ("point", 0.2)])
+        self.assertEqual(k.count("click"), 1)
+        self.assertNotIn("grab_start", k)
+        self.assertEqual(k[-1], "press_end")
+
+    def test_tenendo_di_piu_apre(self):
+        k = self.seq([("point", 0.8), ("fist", 1.4), ("point", 0.2)])
+        self.assertEqual((k.count("click"), k.count("apri")), (1, 1))
+
+    def test_piegato_poco_non_fa_niente(self):
+        k = self.seq([("point", 0.8), ("fist", 0.3), ("point", 0.3)])
+        self.assertNotIn("click", k)
+        self.assertIn("press_cancel", k)
+
+    def test_fermi_a_pensare_non_seleziona(self):
+        k = self.seq([("point", 3.0)])
+        self.assertEqual(k, [])
+
+    def test_muoversi_mentre_premi_annulla(self):
+        g = kg.Gestures()
+        self.seq([("point", 0.8), ("fist", 0.1)], g=g)
+        ev = []
+        for i in range(25):
+            ev += [e["type"] for e in g.feed([hand(0.5 + i * 0.01, 0.5, "fist")], 0.9 + i / 30)]
+        self.assertIn("press_cancel", ev)
+        self.assertNotIn("click", ev)
+        self.assertNotIn("grab_start", ev)
+
+    def test_da_mano_aperta_il_pugno_prende(self):
+        k = self.seq([("palm", 0.8), ("fist", 0.7), ("palm", 0.3)])
+        self.assertIn("grab_start", k)
+        self.assertNotIn("click", k)
+        self.assertIn("grab_end", k)
+
+    def test_la_presa_non_cade_per_un_fotogramma(self):
+        k = self.seq([("palm", 0.8), ("fist", 0.6), ("point", 2 / 30), ("fist", 0.3)])
+        self.assertEqual(k.count("grab_start"), 1)
+        self.assertNotIn("grab_end", k)
+
+    def test_lascia_in_corsa_da_la_velocita(self):
+        g = kg.Gestures()
+        self.seq([("palm", 0.8), ("fist", 0.5)], g=g)
+        t, end = 1.3, None
+        for i in range(12):
+            x = 0.5 + i * 0.03
+            shape = "fist" if i < 8 else "palm"
+            for e in g.feed([hand(x, 0.5, shape)], t):
+                if e["type"] == "grab_end":
+                    end = e
+            t += 1 / 30
+        self.assertIsNotNone(end)
+        self.assertGreater(end["vx"], 0.3)
+
+
+class Fisica(unittest.TestCase):
+    """Finestre lanciate, buttate via, agganciate ai bordi, accartocciate (idea di Iron Man 2, 25/11)."""
+
+    def test_cosa_fa_quando_lasci(self):
+        import kestra_fisica as f
+        self.assertEqual(f.release_action(0.1, 0.0, (0.5, 0.5)), "drop")
+        self.assertEqual(f.release_action(1.0, 0.2, (0.5, 0.5)), "fling")
+        self.assertEqual(f.release_action(3.0, 0.0, (0.7, 0.5)), "out")
+        self.assertEqual(f.release_action(0.0, 0.0, (0.01, 0.5)), "snap_left")
+        self.assertEqual(f.release_action(0.0, 0.0, (0.99, 0.5)), "snap_right")
+        self.assertEqual(f.release_action(0.0, 0.0, (0.5, 0.01)), "max")
+        self.assertEqual(f.snap_rect("snap_right", (1920, 1080)), (960, 0, 960, 1080))
+
+    def test_scivola_rallenta_e_resta_nello_schermo(self):
+        import kestra_fisica as f
+        fl = f.Fling((800, 300, 600, 400), 1.5, 0.0, (1920, 1080))
+        xs, done = [], False
+        for _ in range(120):
+            x, y, done = fl.step(1 / 60)
+            xs.append(x)
+            if done:
+                break
+        self.assertTrue(done)
+        self.assertGreater(max(xs), 800)
+        self.assertLessEqual(max(xs), 1920 - 600)  # rimbalza sul bordo, non esce
+
+    def test_buttata_via_esce(self):
+        import kestra_fisica as f
+        fl = f.Fling((800, 300, 600, 400), 3.0, 0.0, (1920, 1080), out=True)
+        for _ in range(120):
+            *_, done = fl.step(1 / 60)
+            if done:
+                break
+        self.assertTrue(fl.offscreen())
+
+    def test_accartoccia_e_video(self):
+        import kestra_fisica as f
+        fr = f.crumple_frames((0, 0, 800, 600))
+        self.assertLess(fr[-1][2], 10)
+        self.assertTrue(f.is_video("Helluva Boss - YouTube - Google Chrome"))
+        self.assertFalse(f.is_video("Documento - Word"))
 
 
 class Aggancio(unittest.TestCase):
