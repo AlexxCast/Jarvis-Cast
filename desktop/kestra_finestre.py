@@ -127,10 +127,12 @@ def click(x: int, y: int, double: bool = False) -> None:
         user32.mouse_event(0x4, 0, 0, 0, 0)  # sinistro su
 
 
-def scroll(notches: int) -> None:
-    """Rotellina del mouse dove è il cursore: positivo = su (il contenuto scende, come trascinarlo col dito)."""
-    if IS_WIN and notches:
-        user32.mouse_event(0x0800, 0, 0, int(notches) * 120, 0)  # MOUSEEVENTF_WHEEL
+def scroll(notches: float) -> None:
+    """Rotellina del mouse dove è il cursore: positivo = su (come girarla in avanti). Frazioni di scatto = scorrimento
+    morbido (le app moderne lo seguono; quelle vecchie sommano finché arrivano a uno scatto)."""
+    d = int(round(float(notches or 0) * 120))
+    if IS_WIN and d:
+        user32.mouse_event(0x0800, 0, 0, ctypes.c_ulong(d & 0xFFFFFFFF), 0)  # MOUSEEVENTF_WHEEL
 
 
 def mouse_down() -> None:

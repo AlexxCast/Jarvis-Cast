@@ -49,7 +49,8 @@ SELECT_HOLD_S = 0.5
 OPEN_HOLD_S = 1.2
 PRESS_MOVE = 0.035     # quanto può muoversi la mano mentre premi (frazione di schermo), oltre si annulla
 PRESS_GRACE_S = 0.15  # mentre premi, la mano può "sfarfallare" fuori dal pugno per così tanto senza annullare
-SCROLL_NOTCHES = 14    # scatti della rotellina per un'altezza di schermo di movimento con due dita
+SCROLL_NOTCHES = 16    # scatti della rotellina per un'altezza di schermo di movimento con due dita
+SCROLL_DEAD = 0.002    # movimenti più piccoli (per fotogramma) sono tremolio: non scorrono
 STABLE_S = 0.12        # una forma conta come "di prima" se è stata tenuta almeno così
 RELEASE_GRACE_S = 0.12 # la presa si lascia solo se la mano resta aperta un attimo (il pugno che "tremola" non la fa cadere)
 MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo schermo (si arriva ai bordi senza sforzo)
@@ -308,6 +309,8 @@ class Gestures:
             x, y = frozen if hold else st.pos
             if st.press and st.press.get("stage", 0) >= 0:
                 x, y, hold = st.press["pos"][0], st.press["pos"][1], True  # mentre premi il puntatore resta fermo
+            elif getattr(st, "scroll_at", None) is not None:
+                x, y, hold = st.scroll_at[0], st.scroll_at[1], True  # rotellina: il puntatore non si muove
             ev.insert(0, {"type": "cursor", "x": x, "y": y, "pinch": st.pinch, "shape": st.shape, "hand": primary,
                           "held": bool(hold)})
         for key, st in self.hands.items():
@@ -326,18 +329,27 @@ class Gestures:
             if self.zooming:
                 continue
             grabbing = getattr(st, "grabbing", False)
-            # due dita (indice e medio) alzate e mano che sale o scende: scorre dentro la finestra, come sul telefono
+            # Due dita (indice e medio) alzate = rotellina del mouse (Alessio 25/11 sera: "lo scorrimento deve
+            # funzionare come la rotellina"): il puntatore resta fermo dove hai alzato le due dita, la mano su = su,
+            # giù = giù, a piccoli scatti morbidi (un quarto di scatto della rotellina alla volta). Una zona morta
+            # ferma il tremolio: tenendo la mano ferma non scorre.
             if st.shape == "two" and not grabbing and st.press is None:
                 if t - st.shape_since >= STABLE_S:
+                    if getattr(st, "scroll_at", None) is None:
+                        st.scroll_at = st.trail[0][1] if st.trail else st.pos
                     last = getattr(st, "scroll_y", None)
                     if last is not None:
-                        st.scroll_acc = getattr(st, "scroll_acc", 0.0) + (st.pos[1] - last) * SCROLL_NOTCHES
-                        n = int(st.scroll_acc)
+                        dy = last - st.pos[1]  # mano che sale = positivo = rotellina in avanti (su)
+                        if abs(dy) > SCROLL_DEAD:
+                            st.scroll_acc = getattr(st, "scroll_acc", 0.0) + dy * SCROLL_NOTCHES * 4
+                        n = int(getattr(st, "scroll_acc", 0.0))
                         if n:
                             st.scroll_acc -= n
-                            ev.append({"type": "scroll", "notches": n, "x": st.pos[0], "y": st.pos[1], "hand": key})
+                            x, y = st.scroll_at
+                            ev.append({"type": "scroll", "notches": n / 4, "x": x, "y": y, "hand": key})
                     st.scroll_y = st.pos[1]
                 continue
+            st.scroll_at = None
             st.scroll_y, st.scroll_acc = None, 0.0
             # indice piegato dopo aver puntato: premi e tieni per selezionare (mai una presa)
             if self.press_select and not grabbing and self._press(st, key, t, ev):

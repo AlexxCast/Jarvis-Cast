@@ -326,7 +326,14 @@ class DebugSera(unittest.TestCase):
             ev += [e for e in g.feed([two(0.5, 0.5 + i * 0.02)], t) if e["type"] == "scroll"]
             t += 1 / 30
         self.assertTrue(ev)
-        self.assertGreater(sum(e["notches"] for e in ev), 2)  # mano giù = rotellina su (come trascinare col dito)
+        self.assertLess(sum(e["notches"] for e in ev), -2)  # mano giù = rotellina giù, come la rotellina del mouse
+        self.assertEqual(len({(e["x"], e["y"]) for e in ev}), 1)  # il puntatore resta fermo mentre scorri
+        # mano ferma (solo tremolio): non scorre
+        g2, ev2, t = kg.Gestures(), [], 0.0
+        for i in range(60):
+            ev2 += [e for e in g2.feed([two(0.5, 0.5 + (0.001 if i % 2 else 0))], t) if e["type"] == "scroll"]
+            t += 1 / 30
+        self.assertEqual(ev2, [])
 
     def test_app_storpiate(self):
         import kestra_os_comandi as kc
