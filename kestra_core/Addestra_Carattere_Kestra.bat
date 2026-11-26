@@ -5,7 +5,6 @@ setlocal
 echo === Addestramento del carattere di Kestra (LoRA sulla RTX 5070) ===
 set "REPO_DIR=E:\Jarvis-Cast"
 set "PY=E:\kestra_venv\Scripts\python.exe"
-set "VBS=%REPO_DIR%\kestra_core\avvia_cervello_silenzioso.vbs"
 
 if not exist "%PY%" (
     echo [ERRORE] Non trovato %PY%. Verifica che E:\kestra_venv sia installato.
@@ -30,11 +29,9 @@ cd /d "%REPO_DIR%"
 set "ESITO=%ERRORLEVEL%"
 
 echo [3/3] Riaccendo il Cervello Unico...
-if exist "%VBS%" (
-    wscript.exe "%VBS%"
-) else (
-    start "" /min "%PY%" -m kestra_core.brain_server --mode vision
-)
+rem Solo il Cervello: il tunnel resta quello gia acceso (il .vbs ne avvierebbe un secondo).
+cd /d "%REPO_DIR%"
+start "" "E:\kestra_venv\Scripts\pythonw.exe" -m kestra_core.brain_server --mode vision
 
 if "%ESITO%"=="0" (
     echo [OK] Fatto. Al riavvio Kestra usa il nuovo carattere. Per tornare al modello base: KESTRA_NO_LORA=1.

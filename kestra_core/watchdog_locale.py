@@ -7,7 +7,10 @@ Controlla, a ogni battito:
   Se il Worker non ha ancora quella rotta (PR non pubblicata) il controllo viene saltato, non segnato come guasto.
 
 Riparazioni che `AdaptiveMemory` può scegliere da sola:
-- `riavvia_tunnel`: se il programma del tunnel (`kestra_core.tunnel_kestra`) non gira, lo riavvia in silenzio;
+- `riavvia_tunnel`: se il programma del tunnel non gira lo avvia; se gira ma il Worker non raggiunge il PC
+  (indirizzo trycloudflare morto, succede: il 26/11 il primo indirizzo non esisteva) lo spegne insieme a
+  cloudflared e lo riavvia, così prende un indirizzo nuovo e lo comunica da solo al Worker.
+  Al massimo un riavvio ogni 10 minuti;
 - `aspetta_rete`: non fa niente e riprova al prossimo battito (internet giù, Worker lento).
 Il modello locale spento non si ripara da solo (ricaricarlo occupa la GPU per minuti): Kestra lo segnala al Capo.
 """
@@ -18,6 +21,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 from typing import Callable, List, Optional
 import urllib.error
 import urllib.request
@@ -68,6 +72,27 @@ def tunnel_process_running() -> bool:
         return True  # nel dubbio non avviarne un secondo
 
 
+def stop_tunnel_processes() -> bool:
+    """Spegne `tunnel_kestra` e il suo cloudflared (solo quelli verso il Cervello, porta 47850)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        subprocess.run(
+            [
+                "powershell", "-NoProfile", "-Command",
+                "Get-CimInstance Win32_Process | Where-Object { "
+                "$_.CommandLine -like '*kestra_core.tunnel_kestra*' -or "
+                "($_.Name -like 'cloudflared*' -and $_.CommandLine -like '*127.0.0.1:47850*') } | "
+                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
+            ],
+            capture_output=True, text=True, timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return True
+    except Exception:
+        return False
+
+
 def start_tunnel_process(python_exe: str = "") -> bool:
     exe = python_exe or sys.executable
     # pythonw al posto di python: nessuna finestra nera.
@@ -96,6 +121,9 @@ class LocalWatchdog:
         bridge_check: Callable[[str, str], Optional[bool]] = cloud_bridge_status,
         tunnel_running: Callable[[], bool] = tunnel_process_running,
         tunnel_start: Callable[[], bool] = start_tunnel_process,
+        tunnel_stop: Callable[[], bool] = stop_tunnel_processes,
+        clock: Callable[[], float] = time.monotonic,
+        restart_gap_s: float = 600.0,
     ) -> None:
         self.model_ready = model_ready
         self.needs_model = needs_model
@@ -104,6 +132,11 @@ class LocalWatchdog:
         self._bridge_check = bridge_check
         self._tunnel_running = tunnel_running
         self._tunnel_start = tunnel_start
+        self._tunnel_stop = tunnel_stop
+        self._clock = clock
+        self.restart_gap_s = restart_gap_s
+        self._last_restart: Optional[float] = None
+        self.tunnel_restarts = 0
         self.last_report: List[ProcessHealthStatus] = []
 
     def probe(self) -> List[ProcessHealthStatus]:
@@ -133,9 +166,19 @@ class LocalWatchdog:
 
     def recover(self, name: str, method: str) -> bool:
         if name == "ponte_cloud" and method == "riavvia_tunnel":
+            now = self._clock()
+            if self._last_restart is not None and now - self._last_restart < self.restart_gap_s:
+                # Appena riavviato: il nuovo indirizzo ha bisogno di qualche minuto. Non è un fallimento,
+                # così AdaptiveMemory non smette mai di usare questo metodo.
+                return True
             if self._tunnel_running():
-                return False  # gira già: il problema è altrove, AdaptiveMemory proverà il metodo successivo
-            return self._tunnel_start()
+                self._tunnel_stop()  # gira ma il suo indirizzo è morto: si ricomincia da capo
+                time.sleep(2)
+            self._last_restart = now
+            ok = self._tunnel_start()
+            if ok:
+                self.tunnel_restarts += 1
+            return ok
         if method == "aspetta_rete":
             return bool(self._bridge_check(self.cloud_url, self.cloud_token))
         return False
