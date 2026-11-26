@@ -21,6 +21,24 @@ class ComandoDebug(unittest.TestCase):
         for t in ["apri steam", "che cos'è il debug di un programma"]:
             self.assertIsNone(kc.debug_command(t), t)
 
+    def test_parole_in_piu_davanti(self):
+        # debug del portatile 26/11: "Ci hanno detto chiudi modalità debug" andava al modello ("Chiusa, Capo") e il
+        # debug restava acceso
+        self.assertEqual(kc.debug_command("Ci hanno detto chiudi modalità debug."), "off")
+        self.assertEqual(kc.debug_command("Ci hanno detto chiudi modalità debug.", woke=False), "off")
+        self.assertEqual(kc.debug_command("allora attiva il debug"), "on")
+        self.assertEqual(kc.debug_command("Un po' di modalità debug."), "ask")  # verbo storpiato: mai al modello
+        self.assertIsNone(kc.debug_command("Un po' di modalità debug.", woke=False))
+        self.assertIsNone(kc.debug_command("ieri ho fatto il debug per tre ore e poi sono andato a cena con mio fratello"))
+
+    def test_debug_del_pomeriggio(self):
+        # debug del portatile 26/11 ore 17
+        self.assertEqual(kc.debug_command("Il debug è attivo, giusto?"), "status")
+        self.assertEqual(kc.debug_command("Il debug è attivo, giusto?", woke=False), "status")
+        self.assertEqual(kc.debug_command("Apri il debug allora.", woke=False), "on")
+        self.assertEqual(kc.debug_command("Chiudi debbato.", woke=False), "off")
+        self.assertEqual(kc.debug_command("Chiudi modalità debug."), "off")
+
 
 class Registrazione(unittest.TestCase):
     def test_schermo_e_trascrizione_in_uno_zip(self):

@@ -87,6 +87,18 @@ def load_prints() -> list:
         return []
 
 
+HAND_RETRY_S = 10.0   # se MediaPipe non parte si riprova ogni 10 s (prima: mani spente per sempre, in silenzio)
+
+
+def hands_size(calibrating: bool, misses: int) -> tuple:
+    """Grandezza del fotogramma per MediaPipe. 320x180 basta quando la mano è vicina e già agganciata, ma una mano
+    lontana o in controluce diventa una macchia di 30 pixel e il modello dei punti non la conferma (debug del
+    portatile 26/11: "non mi vede"). In calibrazione, o dopo un secondo senza mani, si usa il fotogramma intero."""
+    if calibrating or misses >= 20:
+        return (640, 360)
+    return (480, 270) if misses >= 7 else (320, 180)
+
+
 class _Hands:
     """MediaPipe: prima l'API classica (mp.solutions, nessun download), se manca l'API Tasks col modello."""
 
@@ -95,14 +107,17 @@ class _Hands:
         self.mp = mp
         self.kind = None
         try:
+            # 0,5 (era 0,6): debug del portatile 26/11, mano in controluce davanti a un muro chiaro mai vista
             self.h = mp.solutions.hands.Hands(max_num_hands=2, model_complexity=0,
-                                              min_detection_confidence=0.6, min_tracking_confidence=0.5)
+                                              min_detection_confidence=0.5, min_tracking_confidence=0.5)
             self.kind = "solutions"
         except Exception:
             from mediapipe.tasks.python import vision
             from mediapipe.tasks.python.core.base_options import BaseOptions
             opts = vision.HandLandmarkerOptions(base_options=BaseOptions(model_asset_path=model("hand", log)),
-                                                running_mode=vision.RunningMode.VIDEO, num_hands=2)
+                                                running_mode=vision.RunningMode.VIDEO, num_hands=2,
+                                                min_hand_detection_confidence=0.5, min_hand_presence_confidence=0.5,
+                                                min_tracking_confidence=0.5)
             self.h = vision.HandLandmarker.create_from_options(opts)
             self.kind = "tasks"
 
@@ -136,6 +151,9 @@ class Vision(threading.Thread):
         self.preview = None      # preview(jpeg_base64, mani) durante "calibra visione", ~8 al secondo
         self._last_preview = 0.0
         self._last_owner = False
+        self._misses = 0          # fotogrammi di fila senza mani (decide la grandezza per MediaPipe)
+        self.hands_status = "spente" if not self.want_hands else "in avvio"
+        self.light = None         # luminosità media del fotogramma 0-255 (calibrazione: "poca luce")
 
     def enroll(self, n: int = 5) -> None:
         """Le prossime n impronte del volto più grande diventano quelle del Capo."""
@@ -162,10 +180,14 @@ class Vision(threading.Thread):
         except Exception:
             pass
         hands = det = rec = None
+        hands_try = 0.0
         if self.want_hands:
+            hands_try = time.time()
             try:
                 hands = _Hands(self.log)
+                self.hands_status = "ok"
             except Exception as e:
+                self.hands_status = f"MediaPipe non parte: {e}"
                 self.log(f"Kestra OS: mani non disponibili ({e}).")
         if self.want_face:
             try:
@@ -185,26 +207,36 @@ class Vision(threading.Thread):
             self.last_frame = frame
             now = time.time()
             found = []
-            if self.want_hands and hands is None:
+            if self.want_hands and hands is None and now - hands_try > HAND_RETRY_S:
+                hands_try = now
                 try:
                     hands = _Hands(self.log)
-                except Exception:
-                    self.want_hands = False
+                    self.hands_status = "ok"
+                except Exception as e:
+                    if self.hands_status == "ok" or not self.hands_status.startswith("MediaPipe"):
+                        self.log(f"Kestra OS: mani non disponibili ({e}), riprovo fra {HAND_RETRY_S:.0f} s.")
+                    self.hands_status = f"MediaPipe non parte: {e}"
+            if not self.want_hands:
+                self.hands_status = "spente nelle impostazioni"
             if self.want_hands and hands:
                 try:
-                    # 320x180 = 4x meno pixel per MediaPipe Hands: stessa precisione, CPU ridotta di ~3x
-                    small = cv2.resize(frame, (320, 180), interpolation=cv2.INTER_AREA)
+                    size = hands_size(bool(self.preview), self._misses)
+                    small = frame if size == frame.shape[1::-1] else cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
                     rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
                     found = hands(rgb, int((now - t0) * 1000))
+                    self._misses = 0 if found else min(self._misses + 1, 1000)
                     if found:
                         last_hand_seen = now
                     self.on_hands(found)
                 except Exception as e:
+                    self.hands_status = f"errore: {e}"
                     self.log(f"Kestra OS: errore mani {e}")
                     hands = None
+                    hands_try = now
             if self.preview and now - self._last_preview > 0.12:
                 self._last_preview = now
                 try:
+                    self.light = round(float(frame.mean()), 1)
                     self.preview(self.jpeg(frame, 480, 60), found)
                 except Exception as e:
                     self.log(f"Kestra OS: anteprima webcam {e}")

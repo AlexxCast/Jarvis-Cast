@@ -15,6 +15,8 @@ import difflib
 import re
 import unicodedata
 
+import kestra_file
+
 POLITE = r"(?:per favore|per piacere|grazie|capo|subito|kestra|ehi|ok|okay|dai)"
 
 
@@ -114,20 +116,57 @@ PREV_RE = re.compile(r"^(?:finestra precedente|torna alla finestra di prima|fine
 SELECT_RE = re.compile(r"^(?:seleziona|selezionalo|selezionala|clicca|cliccalo|cliccala|clic|click|premi|premilo|scegli|prendi)(?: su| sopra)?(?: quello| questo| quella| questa| qui| qua| li| la| lì| là| questo qui| quello li)?$")
 OPEN_THIS_RE = re.compile(r"^(?:apri|aprilo|aprila|doppio clic|doppio click)(?: quello| questo| quella| questa| qui| qua| li| la)?$")
 CLOSE_FOLDER_RE = re.compile(r"^chiudi(?: la)? cartella$")
-DEBUG_ON_RE = re.compile(r"^(?:avvia|attiva|accendi|inizia|fai partire|metti|apri|parti con)(?: il| la)? (?:modalita )?(?:debug|di bug|debag|debugging)$|^(?:modalita )?debug$")
-DEBUG_OFF_RE = re.compile(r"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|fine|disattiva|salva)(?: il| la| col)? (?:modalita )?(?:debug|di bug|debag|debugging)$")
+# "debug" come lo scrive il microfono: "di bug", "debag", "debbato", "debbug" (debug del portatile 26/11)
+_DBG = r"(?:debug\w*|di bug|de bug|debag|dibag|debb\w*)"
+DEBUG_ON_RE = re.compile(rf"^(?:avvia|attiva|accendi|inizia|fai partire|metti|apri|parti con)(?: il| la)? (?:modalita )?{_DBG}$|^(?:modalita )?debug$")
+DEBUG_OFF_RE = re.compile(rf"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|fine|disattiva|salva)(?: il| la| col)? (?:modalita )?{_DBG}$")
+
+
+# Debug del portatile 26/11: "Ci hanno detto chiudi modalità debug" (parole in più davanti) non era capito, il
+# modello ha risposto "Chiusa, Capo" senza chiudere niente e il debug è andato avanti 15 minuti. Il comando si cerca
+# anche in fondo alla frase, purché corta.
+_DBG_WORD = rf"(?:modalita )?{_DBG}"
+DEBUG_ON_TAIL = re.compile(rf"\b(?:avvia|attiva|accendi|inizia|fai partire|apri|parti con)(?: il| la)? {_DBG_WORD}$")
+DEBUG_OFF_TAIL = re.compile(rf"\b(?:ferma|fermare|stop|spegni|chiudi|chiudere|finisci|termina|basta|disattiva|esci da|esci dalla|togli)(?: il| la| col| dalla)? {_DBG_WORD}$")
+DEBUG_ANY_TAIL = re.compile(rf"\b{_DBG_WORD}$")
+
+
+# "Il debug è attivo, giusto?" (26/11): andava al modello, che rispondeva di non avere un debug.
+DEBUG_STATUS_RE = re.compile(rf"\b{_DBG}\b.*\b(?:e|e gia|sta|ce l hai|hai)?\s*(?:attivo|attiva|acceso|accesa|partito|partita|in corso|registrando|va|funziona|spento|spenta)\b|"
+                             rf"^(?:e|sei|stai)?\s*(?:attivo|acceso|registrando|in corso)?\s*(?:il |la )?(?:modalita )?{_DBG}$")
+FILLER_TAIL = re.compile(r"(?: (?:allora|pure|adesso|ora|dai|su|ok|subito|per favore|grazie))+$")
 
 
 def debug_command(text: str, woke: bool = True):
-    """'avvia debug' → 'on', 'ferma debug' → 'off', altrimenti None. Senza "Kestra" non basta la parola "debug" da sola."""
-    for part in [text] + clauses(text):
-        t = norm(part)
+    """'avvia debug' → 'on', 'ferma debug' → 'off', 'boh modalità debug' (verbo non capito) → 'ask', altrimenti None.
+    Senza "Kestra" non basta la parola "debug" da sola."""
+    parts = [text] + clauses(text)
+    for part in parts:
+        t = FILLER_TAIL.sub("", norm(part))
+        if t and len(t.split()) <= 8 and re.search(rf"\b{_DBG}\b", t) and DEBUG_STATUS_RE.search(t) and not DEBUG_ON_RE.match(t) \
+                and not DEBUG_OFF_TAIL.search(t) and not DEBUG_ON_TAIL.search(t) and (woke or "giusto" in t or t.startswith(("e ", "il "))):
+            return "status"
+    for part in parts:
+        t = FILLER_TAIL.sub("", norm(part))
         if not woke and t == "debug":
             continue
         if DEBUG_ON_RE.match(t):
             return "on"
         if DEBUG_OFF_RE.match(t):
             return "off"
+    for part in parts:
+        t = FILLER_TAIL.sub("", norm(part))
+        if not t or len(t.split()) > 8:
+            continue
+        if DEBUG_OFF_TAIL.search(t):
+            return "off"
+        if DEBUG_ON_TAIL.search(t):
+            return "on"
+    for part in parts:
+        t = FILLER_TAIL.sub("", norm(part))
+        # "Un po' di modalità debug": c'è il debug ma il verbo è storpiato. Solo dopo "Kestra", e frase corta.
+        if woke and t and len(t.split()) <= 5 and t != "debug" and DEBUG_ANY_TAIL.search(t):
+            return "ask"
     return None
 
 
@@ -139,6 +178,9 @@ KESTRA_OWN_RE = re.compile(r"\b(?:youtube|video|player|musica|canzone|playlist|p
 # "Abrekroma", "Apricromo", "A prestimo". Qui si rimettono a posto prima di capire il comando.
 HEARD_VERB_RE = re.compile(r"^(?:abre|abri|abra|abrir|apre|apr|apply|aply|a pri|a pre|ah pri|hai pri)\b ?")
 GLUED_RE = re.compile(r"^(?:apri|abre|abri|apre|apply|a pre|a pri)([a-z]{3,})$")
+# Verbi che il microfono storpia in parole che da sole vogliono dire altro ("Adri Croma", debug 26/11): valgono
+# "apri" solo se dopo c'è un nome di app conosciuto.
+RISKY_VERBS = ("adri", "atri", "a dri", "ah dri", "abbri", "opri", "upri")
 REAL_WORDS = {"le", "lo", "la", "li", "mi", "re", "rla", "rlo", "ti", "te", "ci", "rmi", "rti", "remo", "rete"}
 # Nomi di app storpiati dal microfono → come si chiamano davvero (si prova il primo installato).
 APP_ALIASES = {
@@ -162,6 +204,13 @@ def fix_heard(t: str) -> str:
         t = "apri " + m.group(1)
     elif HEARD_VERB_RE.match(t):
         t = HEARD_VERB_RE.sub("apri ", t, count=1).strip()
+    else:
+        for v in RISKY_VERBS:
+            if t.startswith(v + " "):
+                rest = t[len(v) + 1:]
+                for real, bad in APP_ALIASES.items():
+                    if rest == real or rest in bad:
+                        return f"apri {real}"
     head, _, rest = t.partition(" ")
     if head in ("apri", "chiudi", "avvia", "lancia") and rest:
         for real, bad in APP_ALIASES.items():
@@ -211,7 +260,10 @@ def _parse_one(text: str, apps: list = (), folders: list = (), windows: list = (
     if CALIB_CLOSE_RE.match(t):
         return {"do": "calib_close"}
     if t == "chiudi":
-        return {"do": "close_bare"}  # solo se c'è la calibrazione aperta (kestra_os.py), mai una finestra a caso
+        return {"do": "close_bare"}
+    f = kestra_file.parse(t)  # "apri il file tesi", "cerca il documento preventivo", "trova tesi nei file"
+    if f:
+        return f  # solo se c'è la calibrazione aperta (kestra_os.py), mai una finestra a caso
     if DESK_RE.match(t):
         return {"do": "desktop"}
     if NEXT_RE.match(t):

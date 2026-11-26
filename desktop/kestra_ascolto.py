@@ -338,7 +338,7 @@ def detect_pc_call(force: bool = False) -> str:
 STOP_TALK = re.compile(r"(?:ok |okay |dai )?(?:basta|zitta|stop|fermati|silenzio|smettila|aspetta|taci|ferma)(?: un attimo| cosi| capo| grazie)*")
 
 
-COMMAND_LIKE = re.compile(r"^(?:apri|aprei|abre|apre|cartella|avvia|lancia|chiudi|passa|vai|mostra|riduci|ingrandisci|calibra|ferma|cambia|torna|metti)\b")
+COMMAND_LIKE = re.compile(r"^(?:apri|aprei|abre|apre|cartella|cerca|cercami|trova|trovami|avvia|lancia|chiudi|passa|vai|mostra|riduci|ingrandisci|calibra|ferma|cambia|torna|metti)\b")
 
 
 # "Sono in chiamata, non rispondere più" (debug del portatile, 25/11: l'ha dovuto dire due volte): Kestra tace
@@ -475,6 +475,22 @@ WAKEUP_RE = re.compile(r"\b(?:svegliati|svegliate|sveglia ti|sveglia|si sveglia|
 WAKEUP_ALONE_RE = re.compile(r"^(?:ehi |dai |ok |su )?(?:svegliati|svegliate|sveglia ti|risvegliati|sveglia sveglia|"
                              r"(?:[eè] )?(?:il momento|ora) di svegliarsi|torna al lavoro|si torna al lavoro|torniamo al lavoro)\b")
 CLAP_WINDOW_S = 8.0
+SLEEP_CMD_MAX_S = 6.0  # dormendo si trascrivono solo frasi corte (i comandi): il resto è conversazione
+
+
+def sleep_option(key: str, default: bool = True) -> bool:
+    """Opzioni di Kestra OS per il sonno (config.json, poi config.local.json che vince): os_sonno_comandi, os_sonno_mani."""
+    import json
+    val = default
+    base = Path(__file__).resolve().parent
+    for name in ("config.json", "config.local.json"):
+        try:
+            d = json.loads((base / name).read_text(encoding="utf-8"))
+            if isinstance(d, dict) and key in d:
+                val = bool(d[key])
+        except Exception:
+            pass
+    return val
 
 
 def is_sleep(cmd: str) -> bool:
@@ -643,6 +659,10 @@ LOW_CONF = -1.0
 def is_ghost(text: str) -> bool:
     n = normalize(text)
     if not n or n in GHOSTS or n.startswith("sottotitoli a cura") or n == "kestra ehi kestra":
+        return True
+    # "Sottotitoli e revisione a cura di QTSS" (debug del portatile 26/11, 3 volte sul rumore): firme dei sottotitoli
+    # dei video con cui Whisper è stato addestrato, mai dette da Alessio.
+    if re.match(r"^(?:sottotitoli|sottotitolato|revisione|traduzione|sottotitoli e revisione)\b.*\ba cura di\b", n) or "qtss" in n.split() or "amara org" in n:
         return True
     # Pezzo del suggerimento ripetuto da Whisper sul rumore ("parliamo in italiano chrome whatsapp")
     return len(n.split()) >= 3 and f" {n} " in f" {normalize(PROMPT)} "
@@ -948,7 +968,7 @@ class Listener:
             self._last_call = cur
         return cur
 
-    def _do_local(self, cmd, claim=True, session=False, woke=True, in_call=False) -> bool:
+    def _do_local(self, cmd, claim=True, session=False, woke=True, in_call=False, asleep=False) -> bool:
         """Comando del desktop fatto subito sul PC. Il microfono si prende sul server in sottofondo,
         così il telefono non risponde alla stessa frase, ma l'app si apre senza aspettare."""
         if not self.local:
@@ -964,6 +984,11 @@ class Listener:
             return False
         if claim and self.claim:
             threading.Thread(target=self._claim, daemon=True).start()
+        if asleep:
+            # Kestra dorme: fa il comando del PC ma resta zitta e addormentata
+            self.log(f"Comando mentre dorme: {cmd} ({out.get('reply', '')})")
+            self.state("SLEEP")
+            return True
         self.log(f"Tu (voce): {cmd}" if woke else f"Comando diretto: {cmd}")
         reply = out.get("reply", "")
         if reply:
@@ -1174,17 +1199,29 @@ class Listener:
         self.state("SLEEP" if on else "WAITING")
 
     def _handle_asleep(self, audio, started, text=None):
-        """Dormendo: si trascrive solo la frase subito dopo un battito di mani, e conta solo una frase di risveglio."""
-        if not (started <= self.clap_until or time.time() <= self.clap_until):
+        """Dormendo: dopo un battito di mani conta la frase di risveglio. Se in Kestra OS è acceso "comandi a voce
+        mentre dorme" (os_sonno_comandi, Alessio 26/11: "quando Kestra dorme l'apertura file a voce deve funzionare
+        se attivato"), le frasi corte si trascrivono e i comandi chiari del PC (apri app/file, cartelle, finestre)
+        si fanno lo stesso, in silenzio. Nient'altro: niente domande, niente server, Kestra resta addormentata."""
+        clapped = started <= self.clap_until or time.time() <= self.clap_until
+        commands = sleep_option("os_sonno_comandi") and self.local is not None
+        short = audio is None or len(audio) <= 16000 * SLEEP_CMD_MAX_S
+        if not clapped and not (commands and short):
             return  # niente battito: non si ascolta niente (nemmeno si trascrive)
+        info = None
         if text is None:
             try:
                 text = self.transcriber(audio)
             except Exception as e:
                 self.log(f"Trascrizione non riuscita: {e}")
                 text = ""
-        _debug_note(text, getattr(self.transcriber, "last", None))
+            info = getattr(self.transcriber, "last", None)
+        _debug_note(text, info)
         text = self._fixed(text)
+        if not clapped:
+            if text and not low_confidence(info) and any(COMMAND_LIKE.match(normalize(p)) for p in re.split(r"[.!?;:]+", text)):
+                self._do_local(text, claim=False, woke=False, asleep=True)
+            return
         if text and is_wakeup(text):
             self.set_sleep(False, "Eccomi, Capo. Si torna al lavoro.")
             self.follow_until = time.time() + FOLLOW_S

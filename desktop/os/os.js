@@ -106,19 +106,47 @@ function search(q) {
   list.sort((x, y) => x.name.toLowerCase().indexOf(q) - y.name.toLowerCase().indexOf(q) || x.name.length - y.name.length);
   return list.slice(0, 6);
 }
+// File (Alessio 26/11: "deve esserci la ricerca file, non solo app"): sotto le app, i file trovati dall'indice di
+// Windows. Clic = apri, tasto destro = Esplora file col file selezionato, ultima riga = ricerca in Esplora file.
+let fileTimer = 0, fileSeq = 0;
+function searchFiles(q) {
+  clearTimeout(fileTimer);
+  q = q.trim();
+  if (q.length < 2) return;
+  const seq = ++fileSeq;
+  fileTimer = setTimeout(async () => {
+    const files = (await api('files', q)) || [];
+    if (seq !== fileSeq || $('ask').value.trim() !== q) return;
+    const apps = store.results.filter(r => !r.file && !r.explorer);
+    store.results = [...apps, ...files.map(f => ({ ...f, file: true })), { explorer: true, name: `Cerca «${q}» in Esplora file`, q }];
+    renderResults();
+  }, 250);
+}
+function pick(a, reveal) {
+  if (a.explorer) { api('explorer_search', a.q); toast('Apro Esplora file…'); }
+  else if (a.file) { api('open_file', a.path, !!reveal); toast(reveal ? 'Mostro il file in Esplora file…' : `Apro ${a.name}…`); }
+  else return launch(a);
+  $('ask').value = ''; store.results = []; renderResults();
+}
 function renderResults() {
   const r = store.results;
   $('results').hidden = !r.length;
-  $('results').innerHTML = r.map((a, i) => `<button type="button" class="${i === store.sel ? 'sel' : ''}" data-i="${i}">${icon(a)}<span>${esc(a.name)}</span><small>${esc(a.folder)}</small></button>`).join('')
-    ;
-  for (const b of $('results').querySelectorAll('button')) b.onclick = () => launch(r[Number(b.dataset.i)]);
+  $('results').innerHTML = r.map((a, i) => {
+    const ic = a.explorer ? '<span class="ficon">🔎</span>' : a.file ? '<span class="ficon">📄</span>' : icon(a);
+    const sub = a.explorer ? 'Esplora file' : a.file ? a.folder : a.folder;
+    return `<button type="button" class="${i === store.sel ? 'sel' : ''}${a.file ? ' file' : ''}" data-i="${i}" title="${esc(a.path || '')}">${ic}<span>${esc(a.name)}</span><small>${esc(sub)}</small></button>`;
+  }).join('');
+  for (const b of $('results').querySelectorAll('button')) {
+    b.onclick = () => pick(r[Number(b.dataset.i)]);
+    b.oncontextmenu = (e) => { e.preventDefault(); const a = r[Number(b.dataset.i)]; if (a.file) pick(a, true); };
+  }
 }
-$('ask').oninput = () => { store.results = search($('ask').value); store.sel = 0; renderResults(); };
+$('ask').oninput = () => { store.results = search($('ask').value); store.sel = 0; renderResults(); searchFiles($('ask').value); };
 $('ask').onkeydown = (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     const a = store.results[store.sel];
-    if (a) launch(a);
+    if (a) return pick(a);
     $('ask').value = ''; store.results = []; renderResults();
     return;
   }
@@ -300,7 +328,13 @@ document.addEventListener('keydown', (e) => {
 let appTargets = [];
 window.addEventListener('message', (e) => {
   const d = e.data;
-  if (e.source !== $('kapp').contentWindow || !d || d.kestraOS !== 'targets') return;
+  if (e.source !== $('kapp').contentWindow || !d) return;
+  if (d.kestraOS === 'state' && d.state) {
+    W.data = d.state;
+    renderOggi(); renderAgenda(); renderSpesa();
+    return;
+  }
+  if (d.kestraOS !== 'targets') return;
   const f = $('kapp').getBoundingClientRect(), k = f.width / (d.vw || f.width);
   appTargets = (d.rects || []).map(([x, y, w, h]) => [f.left + x * k, f.top + y * k, w * k, h * k])
     .filter(([x, y, w, h]) => x + w > f.left && y + h > f.top && x < f.right && y < f.bottom);
@@ -364,7 +398,15 @@ function drawCalib() {
     if (h === dom) { g.beginPath(); g.arc(h.lm[5][0] * W, h.lm[5][1] * H, 9, 0, 7); g.strokeStyle = '#fff'; g.stroke(); }
   }
   $('pznow').textContent = dom ? `${dom.pinch.toFixed(2)} ${dom.pinch < cal.pizzico ? '· CHIUSO' : '· aperto'}` : '–';
-  $('calibinfo').textContent = dom ? 'Vedo la tua mano dominante' : (calLast?.hands?.length ? "Vedo solo l'altra mano" : 'Metti la mano davanti alla webcam');
+  $('calibinfo').textContent = dom ? 'Vedo la tua mano dominante' : (calLast?.hands?.length ? "Vedo solo l'altra mano" : calibWhy(calLast));
+}
+// Perché non vede la mano (debug del portatile 26/11: la webcam si vedeva ma nessuno scheletro, senza spiegazione).
+function calibWhy(d) {
+  const st = d?.status || 'ok';
+  if (st !== 'ok' && st !== 'in avvio') return `Mani non attive: ${st}`;
+  if (d?.light != null && d.light < 60) return 'Poca luce: accendi una luce davanti a te';
+  if (d?.light != null && d.light > 200) return 'Troppa luce dietro: girati o abbassa la tapparella';
+  return 'Metti la mano aperta davanti alla webcam, a un braccio di distanza';
 }
 function markCorner(which) {
   let n = 3;
@@ -610,7 +652,7 @@ async function boot() {
   stats(); setInterval(stats, 5000);
   setInterval(() => { if (store.debug.active) { store.debug.elapsed += 1; renderDebug(); } }, 1000);
   setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 10000);
-  refreshData(); setInterval(refreshData, 5 * 60 * 1000);
+  refreshData(); setInterval(refreshData, 20 * 1000);
   setTimeout(askProposal, 20 * 1000); setInterval(askProposal, 10 * 60 * 1000);
 }
 // pywebview prepara window.pywebview.api poco dopo il caricamento della pagina

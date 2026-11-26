@@ -29,26 +29,26 @@ import kestra_finestre as fin  # noqa: E402
 PORT = 47840
 BAR_HEIGHT = 44  # altezza fisica (scalata con DPI su schermi HiDPI)
 
-# Palette "Viola Lab Soft HUD": ossidiana viola, vetro morbido, verde smeraldo per ciò che è attivo
-BG = "#080612"
-BG_PANEL = "#120c26"
-BG_BTN = "#1b1236"
-BG_BTN_HOVER = "#2a1d52"
-BG_ACTIVE = "#0f2a1d"
-BORDER = "#3f2c6e"
-NEON = "#4ADE80"
-VIOLA = "#8B5CF6"
-LILLA = "#D8B4FE"
-TEXT = "#F2EEFF"
-MUTED = "#9D93C4"
-DANGER = "#F472B6"
+# Palette personaggio Kestra: prugna-ossidiana, mantello prugna/magenta, petrolio/smeraldo per gli stati attivi
+BG = "#09050D"
+BG_PANEL = "#150A1E"
+BG_BTN = "#22102E"
+BG_BTN_HOVER = "#341846"
+BG_ACTIVE = "#0E2B2A"
+BORDER = "#5A2464"
+NEON = "#2DD4BF"
+VIOLA = "#932B96"
+LILLA = "#E9B8EE"
+TEXT = "#F6EEF8"
+MUTED = "#B098BA"
+DANGER = "#FB7185"
 
 VOICE_STYLE = {
-    "LISTENING": ("● ASCOLTA", NEON, "#0c2614"),
-    "THINKING": ("◈ PENSA", LILLA, "#221242"),
-    "SPEAKING": ("◉ PARLA", "#22C55E", "#0b2416"),
+    "LISTENING": ("● ASCOLTA", "#34D399", "#0D2B27"),
+    "THINKING": ("◈ PENSA", LILLA, "#2B1136"),
+    "SPEAKING": ("◉ PARLA", NEON, "#0C292C"),
     "WAITING": ("◆ PRONTO", MUTED, BG_BTN),
-    "OFF": ("○ MUTO", "#666080", BG_BTN),
+    "OFF": ("○ MUTO", "#6E5B78", BG_BTN),
 }
 
 
@@ -108,7 +108,7 @@ class PillButton:
     def __init__(self, parent, text="", command=None, right_command=None, close_command=None,
                  bg=BG_BTN, fg=TEXT, border=BORDER,
                  hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
-                 font=None, height=30, padx=13, radius=13, parent_bg=BG, gloss=0.18):
+                 font=None, height=30, padx=13, radius=13, parent_bg=BG, gloss=0.18, max_width=0):
         import tkinter as tk
         import tkinter.font as tkfont
         self.tk = tk
@@ -129,6 +129,7 @@ class PillButton:
         self._padx = padx
         self._r = min(radius, height // 2)
         self._gloss = gloss
+        self._max_w = int(max_width or 0)
         self._hover = False
         self._hover_x = False
         self.canvas = tk.Canvas(
@@ -145,6 +146,24 @@ class PillButton:
             self.canvas.bind("<Button-3>", lambda _e: self._right_command())
         self._draw()
 
+    def _fit_text(self) -> str:
+        t = self._text or ""
+        if not self._max_w or not t:
+            return t
+        extra = 22 if self._close_command else 0
+        avail = max(16, self._max_w - self._padx * 2 - extra)
+        if self._tfont.measure(t) <= avail:
+            return t
+        ell = "…"
+        lo, hi = 1, len(t)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if self._tfont.measure(t[:mid] + ell) <= avail:
+                lo = mid
+            else:
+                hi = mid - 1
+        return t[:lo].rstrip() + ell
+
     def _close_center_x(self, w: int) -> int:
         return w - max(12, self._r)
 
@@ -155,9 +174,11 @@ class PillButton:
         return x >= w - max(22, self._r + 10)
 
     def _calc_w(self) -> int:
-        tw = self._tfont.measure(self._text) if self._text else 0
-        extra = 20 if self._close_command else 0
-        return max(self._h, tw + self._padx * 2 + extra)
+        disp = self._fit_text()
+        tw = self._tfont.measure(disp) if disp else 0
+        extra = 22 if self._close_command else 0
+        w = max(self._h, tw + self._padx * 2 + extra)
+        return min(w, self._max_w) if self._max_w else w
 
     def _rrect(self, x1, y1, x2, y2, r, **kw):
         r = max(1, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
@@ -244,6 +265,403 @@ class PillButton:
 
     def winfo_width(self):
         return self.canvas.winfo_width()
+
+
+def _capture_window_thumb(hwnd: int, max_w: int = 228, max_h: int = 124):
+    """Cattura una miniatura veloce della finestra (PrintWindow) come PIL.Image, oppure None se minimizzata."""
+    if os.name != "nt" or not hwnd:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        from PIL import Image
+
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        if user32.IsIconic(hwnd):
+            return None
+        r = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return None
+        w, h = r.right - r.left, r.bottom - r.top
+        if w < 40 or h < 40:
+            return None
+
+        hwnd_dc = user32.GetWindowDC(hwnd)
+        mfc_dc = gdi32.CreateCompatibleDC(hwnd_dc)
+        bmp = gdi32.CreateCompatibleBitmap(hwnd_dc, w, h)
+        old = gdi32.SelectObject(mfc_dc, bmp)
+        ok = user32.PrintWindow(hwnd, mfc_dc, 2)  # PW_RENDERFULLCONTENT
+        if not ok:
+            ok = user32.PrintWindow(hwnd, mfc_dc, 0)
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+                ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD),
+            ]
+
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth = w
+        bmi.biHeight = -h  # top-down
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        buf = ctypes.create_string_buffer(w * h * 4)
+        bits = gdi32.GetDIBits(mfc_dc, bmp, 0, h, buf, ctypes.byref(bmi), 0)
+
+        gdi32.SelectObject(mfc_dc, old)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mfc_dc)
+        user32.ReleaseDC(hwnd, hwnd_dc)
+
+        if not ok or not bits:
+            return None
+        img = Image.frombuffer("RGB", (w, h), buf, "raw", "BGRX", 0, 1)
+        img.thumbnail((max_w, max_h), Image.Resampling.BILINEAR)
+        return img
+    except Exception:
+        return None
+
+
+def _fallback_glyph(title: str) -> str:
+    t = (title or "").lower()
+    for keys, glyph in (
+        (("chrome", "edge", "brave", "firefox", "opera", "browser"), "🌐"),
+        (("esplora file", "explorer", "cartella"), "📁"),
+        (("whatsapp", "telegram", "discord", "teams", "slack", "chat"), "💬"),
+        (("film", "video", "vlc", "youtube", "netflix", "prime"), "🎬"),
+        (("spotify", "joytify", "music", "audio", "realtek"), "🎵"),
+        (("impostazioni", "settings", "pannello"), "⚙"),
+        (("github", "code", "studio", "antigravity", "powershell", "terminal", "cmd"), "⌨"),
+        (("word", "excel", "powerpoint", "bloc notes", "notepad", "pdf"), "📄"),
+    ):
+        if any(k in t for k in keys):
+            return glyph
+    words = [w for w in (title or "").replace("-", " ").replace("—", " ").split() if w and w[0].isalnum()]
+    if len(words) >= 2:
+        return (words[0][0] + words[1][0]).upper()
+    return (words[0][:2].upper() if words else "▣")
+
+
+class AppIconButton:
+    """Pulsante compatto solo-logo Liquid Glass per le finestre aperte nella Barra Start."""
+
+    def __init__(self, parent, title="", icon_img=None, active=False,
+                 command=None, right_command=None, on_hover=None, on_leave=None,
+                 height=30, width=38, parent_bg=BG):
+        import tkinter as tk
+        self._title = title
+        self._icon = icon_img
+        self._glyph = _fallback_glyph(title)
+        self._active = active
+        self._command = command
+        self._right_command = right_command
+        self._on_hover = on_hover
+        self._on_leave = on_leave
+        self._h = height
+        self._w = width
+        self._hover = False
+        self.canvas = tk.Canvas(
+            parent, height=height, width=width, bg=parent_bg,
+            bd=0, highlightthickness=0, cursor="hand2"
+        )
+        self.canvas.bind("<Enter>", self._enter)
+        self.canvas.bind("<Leave>", self._leave)
+        self.canvas.bind("<Button-1>", lambda _e: self._command() if self._command else None)
+        if right_command:
+            self.canvas.bind("<Button-3>", lambda _e: self._right_command())
+        self._draw()
+
+    def _rrect(self, x1, y1, x2, y2, r, **kw):
+        pts = [
+            x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+            x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+            x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+        ]
+        return self.canvas.create_polygon(pts, smooth=True, splinesteps=16, **kw)
+
+    def _draw(self):
+        c = self.canvas
+        c.delete("all")
+        w, h = self._w, self._h
+        bg = (BG_ACTIVE if self._active else "#21102e") if not self._hover else ("#143a38" if self._active else "#341948")
+        bd = NEON if (self._active or self._hover) else "#5a2464"
+        self._rrect(1, 1, w - 1, h - 1, 10, fill=bg, outline=bd, width=1)
+        sheen = _blend(bg, "#ffffff", 0.16 if self._hover else 0.12)
+        self._rrect(3, 2, w - 3, max(6, h // 2), 8, fill=sheen, outline="")
+        if self._icon is not None:
+            c.create_image(w // 2, h // 2 - 1, image=self._icon)
+        else:
+            c.create_text(w // 2, h // 2 - 1, text=self._glyph, fill=NEON if self._active else LILLA,
+                          font=(_font_name(), 9, "bold"))
+        # Tacca luminosa in basso: lunga petrolio per attiva, pallino prugna per aperta
+        if self._active:
+            c.create_line(w // 2 - 7, h - 3, w // 2 + 7, h - 3, fill=NEON, width=2, capstyle="round")
+        else:
+            c.create_line(w // 2 - 3, h - 3, w // 2 + 3, h - 3, fill="#c850c0", width=2, capstyle="round")
+
+    def _enter(self, _e):
+        self._hover = True
+        self._draw()
+        if self._on_hover:
+            self._on_hover(self)
+
+    def _leave(self, _e):
+        self._hover = False
+        self._draw()
+        if self._on_leave:
+            self._on_leave()
+
+    def pack(self, **kw):
+        self.canvas.pack(**kw)
+        return self
+
+    def winfo_rootx(self):
+        return self.canvas.winfo_rootx()
+
+    def winfo_width(self):
+        return self.canvas.winfo_width()
+
+
+class WindowPreview:
+    """Anteprima flottante Liquid Glass sopra l'icona di una finestra aperta (miniatura + titolo + chiudi x)."""
+
+    W = 252
+    H = 172
+
+    def __init__(self, bar):
+        import tkinter as tk
+        self.tk = tk
+        self.bar = bar
+        self.win = None
+        self.hwnd = 0
+        self.target_wid = 0
+        self._show_after = None
+        self._hide_after = None
+        self._photo = None
+        self._hovering = False
+
+    @property
+    def is_open(self) -> bool:
+        return self.win is not None and bool(self.win.winfo_exists())
+
+    def schedule_show(self, wid: int, title: str, anchor, icon_img=None):
+        self._cancel_hide()
+        self._cancel_show()
+        if self.is_open and self.target_wid == wid:
+            return
+        self._show_after = self.bar.root.after(160, lambda: self.show(wid, title, anchor, icon_img))
+
+    def schedule_hide(self):
+        self._cancel_show()
+        self._cancel_hide()
+        self._hide_after = self.bar.root.after(240, self._maybe_close)
+
+    def _cancel_show(self):
+        if self._show_after and self.bar.root:
+            try:
+                self.bar.root.after_cancel(self._show_after)
+            except Exception:
+                pass
+        self._show_after = None
+
+    def _cancel_hide(self):
+        if self._hide_after and self.bar.root:
+            try:
+                self.bar.root.after_cancel(self._hide_after)
+            except Exception:
+                pass
+        self._hide_after = None
+
+    def _maybe_close(self):
+        self._hide_after = None
+        if not self._hovering:
+            self.close()
+
+    def close(self):
+        self._cancel_show()
+        self._cancel_hide()
+        self._hovering = False
+        self.target_wid = 0
+        self._photo = None
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except Exception:
+                pass
+            self.win = None
+            self.hwnd = 0
+
+    def show(self, wid: int, title: str, anchor, icon_img=None):
+        self._show_after = None
+        self.close()
+        if not self.bar.root or self.bar._stop:
+            return
+        tk = self.tk
+        mono = _font_name()
+        sw, sh = fin.screen()
+        try:
+            ax = anchor.winfo_rootx() + anchor.winfo_width() // 2
+        except Exception:
+            ax = sw // 2
+        x = max(8, min(sw - self.W - 8, ax - self.W // 2))
+        y = max(8, sh - self.bar.height - self.H - 8)
+
+        win = tk.Toplevel(self.bar.root)
+        win.overrideredirect(True)
+        win.configure(bg=BORDER)
+        win.attributes("-topmost", True)
+        try:
+            win.attributes("-alpha", 0.95)
+        except Exception:
+            pass
+        win.geometry(f"{self.W}x{self.H}+{x}+{y}")
+
+        def _enter(_e):
+            self._hovering = True
+            self._cancel_hide()
+
+        def _leave(_e):
+            self._hovering = False
+            self.schedule_hide()
+
+        win.bind("<Enter>", _enter)
+        win.bind("<Leave>", _leave)
+
+        inner = tk.Frame(win, bg=BG_PANEL, padx=8, pady=7)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        head = tk.Frame(inner, bg=BG_PANEL)
+        head.pack(fill="x", pady=(0, 6))
+        short = (title[:24] + "…") if len(title) > 25 else title
+        tk.Label(head, text=short, bg=BG_PANEL, fg=TEXT, font=(mono, 8, "bold"), anchor="w").pack(side="left", fill="x", expand=True)
+        xbtn = tk.Label(head, text=" × ", bg=BG_BTN, fg=DANGER, font=(mono, 9, "bold"), cursor="hand2")
+        xbtn.pack(side="right")
+        xbtn.bind("<Button-1>", lambda _e: (self.bar.send_action("close_window", {"id": wid}), self.close()))
+        xbtn.bind("<Enter>", lambda _e: xbtn.config(bg="#4a152f", fg="#ffffff"))
+        xbtn.bind("<Leave>", lambda _e: xbtn.config(bg=BG_BTN, fg=DANGER))
+
+        body = tk.Frame(inner, bg=BG, cursor="hand2")
+        body.pack(fill="both", expand=True)
+        body.bind("<Button-1>", lambda _e: (self.bar.send_action("toggle_window", {"id": wid}), self.close()))
+
+        thumb = _capture_window_thumb(wid, max_w=self.W - 22, max_h=self.H - 46)
+        if thumb is not None:
+            try:
+                from PIL import ImageTk
+                self._photo = ImageTk.PhotoImage(thumb)
+                lbl = tk.Label(body, image=self._photo, bg=BG, cursor="hand2")
+                lbl.pack(expand=True)
+                lbl.bind("<Button-1>", lambda _e: (self.bar.send_action("toggle_window", {"id": wid}), self.close()))
+            except Exception:
+                thumb = None
+        if thumb is None:
+            if icon_img is not None:
+                ic = tk.Label(body, image=icon_img, bg=BG, cursor="hand2")
+                ic.pack(pady=(22, 6))
+                ic.bind("<Button-1>", lambda _e: (self.bar.send_action("toggle_window", {"id": wid}), self.close()))
+            else:
+                g = tk.Label(body, text=_fallback_glyph(title), bg=BG, fg=NEON, font=(mono, 18, "bold"), cursor="hand2")
+                g.pack(pady=(18, 4))
+                g.bind("<Button-1>", lambda _e: (self.bar.send_action("toggle_window", {"id": wid}), self.close()))
+            hint = tk.Label(body, text="Clicca per aprire", bg=BG, fg=MUTED, font=(mono, 8), cursor="hand2")
+            hint.pack()
+            hint.bind("<Button-1>", lambda _e: (self.bar.send_action("toggle_window", {"id": wid}), self.close()))
+
+        win.update_idletasks()
+        try:
+            import ctypes
+            self.hwnd = int(ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id())
+        except Exception:
+            self.hwnd = 0
+        _set_bar_styles(self.hwnd, no_activate=True)
+        _round_win11(self.hwnd)
+        self.win = win
+        self.target_wid = wid
+
+
+def _start_win_key_hook(on_tap, stop_flag):
+    """Intercetta la pressione singola del tasto Windows (solo tap) per aprire il Menu Start di Kestra
+    al posto di quello di Windows, lasciando intatte tutte le scorciatoie (Win+D, Win+E, Win+Shift+S…)."""
+    if os.name != "nt":
+        return
+
+    def _run():
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        WH_KEYBOARD_LL = 13
+        WM_KEYDOWN, WM_KEYUP = 0x0100, 0x0101
+        WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0104, 0x0105
+        VK_WIN = (0x5B, 0x5C)
+
+        class KBDLLHOOKSTRUCT(ctypes.Structure):
+            _fields_ = [
+                ("vkCode", wintypes.DWORD),
+                ("scanCode", wintypes.DWORD),
+                ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
+
+        LRESULT = ctypes.c_ssize_t
+        HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, ctypes.c_void_p, wintypes.DWORD]
+        user32.SetWindowsHookExW.restype = ctypes.c_void_p
+        user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallNextHookEx.restype = LRESULT
+        user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+
+        state = {"win": False, "combo": False}
+
+        def _proc(nCode, wParam, lParam):
+            if nCode >= 0:
+                kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                vk = int(kb.vkCode)
+                injected = bool(kb.flags & 0x10)
+                if not injected:
+                    if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                        if vk in VK_WIN:
+                            if not state["win"]:
+                                state["win"] = True
+                                state["combo"] = False
+                        elif state["win"]:
+                            state["combo"] = True
+                    elif wParam in (WM_KEYUP, WM_SYSKEYUP):
+                        if vk in VK_WIN and state["win"]:
+                            solo = not state["combo"]
+                            state["win"] = False
+                            state["combo"] = False
+                            if solo:
+                                # Tasto fittizio 0xE8: annulla il Menu Start di Windows 11 senza bloccare il tasto Win
+                                user32.keybd_event(0xE8, 0, 0, 0)
+                                user32.keybd_event(0xE8, 0, 2, 0)
+                                try:
+                                    on_tap()
+                                except Exception:
+                                    pass
+            return user32.CallNextHookEx(hook, nCode, wParam, lParam)
+
+        cb = HOOKPROC(_proc)
+        hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, cb, 0, 0)
+        if not hook:
+            return
+        msg = wintypes.MSG()
+        try:
+            while not stop_flag():
+                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+                time.sleep(0.005)
+        finally:
+            user32.UnhookWindowsHookEx(hook)
+
+    threading.Thread(target=_run, daemon=True, name="barra-winkey").start()
 
 
 def _set_bar_styles(hwnd: int, no_activate: bool = True) -> None:
@@ -424,12 +842,32 @@ class StartMenu:
         except Exception:
             self.hwnd = 0
         _set_bar_styles(self.hwnd, no_activate=False)
+        _round_win11(self.hwnd)
 
         self.win = win
         self.selected_folder = ""
         self._render_folders()
         self._render_apps()
         self.bar._notify_hwnds()
+        # Animazione morbida di comparsa (slide + fade-in in ~120ms)
+        def _fade(step=0):
+            if not self.is_open:
+                return
+            t = min(1.0, step / 6.0)
+            e = 1.0 - (1.0 - t) ** 3
+            try:
+                win.attributes("-alpha", 0.94 * e)
+                win.geometry(f"{w}x{h}+{x}+{int(round(y + (1.0 - e) * 18))}")
+            except Exception:
+                return
+            if step < 6:
+                win.after(18, lambda: _fade(step + 1))
+        try:
+            win.attributes("-alpha", 0.0)
+            win.geometry(f"{w}x{h}+{x}+{y + 18}")
+        except Exception:
+            pass
+        win.after(10, _fade)
         win.after(20, lambda: (win.focus_force(), ent.focus_set()))
 
     def _on_focus_out(self, _e=None):
@@ -480,6 +918,8 @@ class StartMenu:
         mono = _font_name()
         q = self.search_var.get() if self.search_var else ""
         apps = filter_apps(self.bar.folders, q, self.selected_folder)
+        if len(q.strip()) >= 2:
+            self._search_files(q.strip())
         if not apps:
             self.tk.Label(self.app_frame, text="Nessuna app trovata", bg=BG, fg=MUTED, font=(mono, 9), pady=18).pack()
             return
@@ -491,6 +931,54 @@ class StartMenu:
                 command=lambda aid=a.get("id", ""): self._launch(aid)
             )
             row.pack(fill="x", pady=1)
+
+    # File (Alessio 26/11: "la ricerca file, non solo app; su Esplora file deve essere integrato"): sotto le app
+    # i file dall'indice di Windows, poi "Cerca in Esplora file". Clic = apri, tasto destro = mostra nella cartella.
+    def _search_files(self, q: str):
+        self._file_q = q
+        self._file_seq = getattr(self, "_file_seq", 0) + 1
+        seq = self._file_seq
+
+        def work():
+            try:
+                import kestra_file
+                items = kestra_file.search_items(q, limit=6)
+            except Exception:
+                items = []
+            if self.is_open:
+                try:
+                    self.win.after(0, lambda: self._show_files(seq, q, items))
+                except Exception:
+                    pass
+        self.win.after(250, lambda: seq == self._file_seq and threading.Thread(target=work, daemon=True).start())
+
+    def _show_files(self, seq: int, q: str, items: list):
+        if seq != getattr(self, "_file_seq", 0) or not self.app_frame or not self.is_open:
+            return
+        import kestra_file
+        mono = _font_name()
+        self.tk.Label(self.app_frame, text="FILE", bg=BG, fg=VIOLA, font=(mono, 8, "bold"), anchor="w", padx=10,
+                      pady=4).pack(fill="x")
+        for it in items:
+            row = self.tk.Button(
+                self.app_frame, text=f"📄  {it['name']}", anchor="w", bg=BG, fg=TEXT,
+                activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat", font=(mono, 9),
+                padx=10, pady=5, cursor="hand2", command=lambda p=it["path"]: self._open_file(p))
+            row.bind("<Button-3>", lambda _e, p=it["path"]: self._open_file(p, reveal=True))
+            row.pack(fill="x", pady=1)
+        self.tk.Button(
+            self.app_frame, text=f"🔎  Cerca «{q}» in Esplora file", anchor="w", bg=BG, fg=LILLA,
+            activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat", font=(mono, 9),
+            padx=10, pady=5, cursor="hand2",
+            command=lambda: (self.close(), kestra_file.open_explorer_search(q))).pack(fill="x", pady=1)
+
+    def _open_file(self, path: str, reveal: bool = False):
+        self.close()
+        try:
+            import kestra_file
+            (kestra_file.reveal if reveal else kestra_file.open_file)(path)
+        except Exception:
+            pass
 
     def _launch_first(self, _e=None):
         q = self.search_var.get() if self.search_var else ""
@@ -852,11 +1340,16 @@ class KestraBar:
         self.root = None
         self.menu = None
         self.panel = None
+        self.preview = None
+        self._icon_cache = {}
         self.cfg = {}
         self.tray = {}
         self.tray_info = {"ssid": None, "vol": None, "muted": False}
         self.fullscreen = False
         self._bar_hidden = False
+        self._anim_p = 1.0      # 0.0 = nascosta sotto schermo, 1.0 = visibile
+        self._anim_target = 1.0
+        self._anim_after = None
         self._leave_at = 0.0
         self._screen = (0, 0)
         self._last_win_w = 0
@@ -882,6 +1375,7 @@ class KestraBar:
         self.root = root
         self.menu = StartMenu(self)
         self.panel = TrayPanel(self)
+        self.preview = WindowPreview(self)
 
         # Filo superiore Liquid Glass (bordo viola tenue + leggera scia HUD verde->viola)
         top_edge = tk.Canvas(root, height=2, bg=BG, bd=0, highlightthickness=0)
@@ -896,11 +1390,11 @@ class KestraBar:
 
         pill_h = max(26, self.height - 14)
 
-        # 1. Pulsante START Kestra (pillola Liquid Glass viola luminosa)
+        # 1. Pulsante START Kestra (pillola Liquid Glass prugna del personaggio)
         start_btn = PillButton(
             main, text="◆ KESTRA", command=self.menu.toggle,
-            bg="#7c3aed", fg="#ffffff", border="#c4b5fd",
-            hover_bg="#9333ea", hover_fg="#ffffff", hover_border=NEON,
+            bg="#8E248F", fg="#ffffff", border="#e9b8ee",
+            hover_bg="#a838a8", hover_fg="#ffffff", hover_border=NEON,
             font=(mono, 9, "bold"), height=pill_h, padx=14, radius=pill_h // 2, gloss=0.22
         )
         start_btn.pack(side="left", padx=(8, 6), pady=5)
@@ -992,11 +1486,24 @@ class KestraBar:
             self._notify_hwnds()
             threading.Thread(target=self._poll_loop, daemon=True, name="barra-poll").start()
             threading.Thread(target=self._tray_loop, daemon=True, name="barra-tray").start()
+            _start_win_key_hook(self._on_win_key_async, lambda: self._stop)
 
         self._tick_ui()
         self._tick_autohide()
         root.mainloop()
         self._stop = True
+
+    def _on_win_key_async(self) -> None:
+        if self.root and not self._stop:
+            try:
+                self.root.after(0, self._on_win_key)
+            except Exception:
+                pass
+
+    def _on_win_key(self) -> None:
+        self._set_bar_visible(True)
+        if self.menu:
+            self.menu.toggle()
 
     def _cursor_y(self) -> int:
         if os.name != "nt":
@@ -1012,20 +1519,44 @@ class KestraBar:
         return -1
 
     def _set_bar_visible(self, show: bool) -> None:
-        if self._bar_hidden == (not show) or not self.root:
-            return
+        target = 1.0 if show else 0.0
         self._bar_hidden = not show
+        if target == self._anim_target or not self.root:
+            return
+        self._anim_target = target
+        if self._anim_after is not None:
+            try:
+                self.root.after_cancel(self._anim_after)
+            except Exception:
+                pass
+            self._anim_after = None
+        self._anim_step()
+
+    def _anim_step(self) -> None:
+        """Animazione fluida ease-out (slide dal basso + fade) per la comparsa/scomparsa della Barra Start."""
+        self._anim_after = None
+        if self._stop or not self.root:
+            return
+        step = 0.14 if self._anim_target > self._anim_p else -0.14
+        nxt = self._anim_p + step
+        done = (step > 0 and nxt >= self._anim_target) or (step < 0 and nxt <= self._anim_target)
+        self._anim_p = self._anim_target if done else max(0.0, min(1.0, nxt))
+        # Curva cubic ease-out per un movimento morbido e naturale
+        e = 1.0 - (1.0 - self._anim_p) ** 3
         sw, sh = self._screen if self._screen[0] else fin.screen()
+        y_show = sh - self.height
+        y_hide = sh + 4
+        y = int(round(y_hide + (y_show - y_hide) * e))
+        alpha = round(0.91 * e, 3)
         try:
-            if show:
-                self.root.geometry(f"{sw}x{self.height}+0+{sh - self.height}")
-                self.root.attributes("-alpha", 0.91)
+            self.root.geometry(f"{sw}x{self.height}+0+{y}")
+            self.root.attributes("-alpha", alpha)
+            if self._anim_p > 0.0:
                 self.root.attributes("-topmost", True)
-            else:
-                self.root.attributes("-alpha", 0.0)
-                self.root.geometry(f"{sw}x{self.height}+0+{sh + 8}")
         except Exception:
-            pass
+            return
+        if not done:
+            self._anim_after = self.root.after(14, self._anim_step)
 
     def _tick_autohide(self) -> None:
         """Auto-hide: sparisce quando c'è un'app a tutto schermo/massimizzata e riappare col cursore sul bordo basso."""
@@ -1037,7 +1568,11 @@ class KestraBar:
                 self._screen = (sw, sh)
                 if not self._bar_hidden:
                     self.root.geometry(f"{sw}x{self.height}+0+{sh - self.height}")
-            popup_open = bool((self.menu and self.menu.is_open) or (self.panel and self.panel.is_open))
+            popup_open = bool(
+                (self.menu and self.menu.is_open)
+                or (self.panel and self.panel.is_open)
+                or (self.preview and self.preview.is_open)
+            )
             if self.demo or not self.fullscreen or popup_open:
                 self._leave_at = 0.0
                 self._set_bar_visible(True)
@@ -1194,52 +1729,73 @@ class KestraBar:
             pass
         self.root.after(500, self._tick_ui)
 
+    def _icon_for_title(self, title: str):
+        """Trova il logo PNG vero dell'app da os_icone/ (in cache) confrontando il titolo con le app installate."""
+        key = (title or "").strip().lower()
+        if key in self._icon_cache:
+            return self._icon_cache[key]
+        icon_path = None
+        best_len = 0
+        for f in self.folders or []:
+            for a in f.get("apps") or []:
+                ic = str(a.get("icon") or "")
+                name = str(a.get("name") or "").strip().lower()
+                if not ic.startswith("/icons/") or len(name) < 3:
+                    continue
+                if name in key and len(name) > best_len:
+                    cand = DIR / "os_icone" / ic[len("/icons/"):]
+                    if cand.exists():
+                        icon_path = cand
+                        best_len = len(name)
+        photo = None
+        if icon_path is not None:
+            try:
+                from PIL import Image, ImageTk
+                im = Image.open(icon_path).convert("RGBA").resize((18, 18), Image.Resampling.LANCZOS)
+                photo = ImageTk.PhotoImage(im)
+            except Exception:
+                photo = None
+        self._icon_cache[key] = photo
+        return photo
+
     def _render_wins(self):
         for child in self.win_frame.winfo_children():
             child.destroy()
+        self._win_btns = []
         mono = _font_name()
         pill_h = max(26, self.height - 14)
-        wins = self.wins[:10]
+        wins = self.wins[:14]
         if not wins:
             return
         avail = max(120, int(self.win_frame.winfo_width() or 0) or max(320, self._screen[0] // 2))
-        gap = 5
-        min_pill = 96
-        max_fit = max(1, min(len(wins), avail // (min_pill + gap)))
+        icon_w, gap = 38, 5
+        max_fit = max(1, min(len(wins), avail // (icon_w + gap)))
         overflow = len(wins) - max_fit
         if overflow > 0 and max_fit > 1:
             max_fit -= 1
             overflow = len(wins) - max_fit
-        shown = wins[:max_fit]
-        reserve = 46 if overflow > 0 else 0
-        per = max(min_pill, min(195, (avail - reserve - gap * len(shown)) // max(1, len(shown))))
-        for w in shown:
+        for w in wins[:max_fit]:
             wid = int(w.get("id") or 0)
             title = str(w.get("title") or "")
             active = (wid == self.active_hwnd)
-            btn = PillButton(
-                self.win_frame, text=title,
-                command=lambda h=wid: self.send_action("toggle_window", {"id": h}),
-                right_command=lambda h=wid: self.send_action("close_window", {"id": h}),
-                close_command=lambda h=wid: self.send_action("close_window", {"id": h}),
-                bg=BG_ACTIVE if active else "#171030",
-                fg=NEON if active else TEXT,
-                border=NEON if active else "#442f78",
-                hover_bg="#143624" if active else "#25184c",
-                hover_fg="#ffffff",
-                hover_border=NEON,
-                font=(mono, 8, "bold" if active else "normal"),
-                height=pill_h, padx=11, radius=pill_h // 2, gloss=0.16 if active else 0.13,
-                max_width=per
+            ic = self._icon_for_title(title)
+            btn = AppIconButton(
+                self.win_frame, title=title, icon_img=ic, active=active,
+                command=lambda h=wid: (self.preview.close() if self.preview else None, self.send_action("toggle_window", {"id": h})),
+                right_command=lambda h=wid: (self.preview.close() if self.preview else None, self.send_action("close_window", {"id": h})),
+                on_hover=lambda b, h=wid, t=title, im=ic: self.preview.schedule_show(h, t, b, im) if self.preview else None,
+                on_leave=lambda: self.preview.schedule_hide() if self.preview else None,
+                height=pill_h, width=icon_w
             )
             btn.pack(side="left", padx=(0, gap))
+            self._win_btns.append(btn)
         if overflow > 0:
             more = PillButton(
                 self.win_frame, text=f"+{overflow}",
                 command=self.menu.toggle,
-                bg="#171030", fg=LILLA, border="#49327e",
-                hover_bg="#25184d", hover_fg=NEON, hover_border=NEON,
-                font=(mono, 8, "bold"), height=pill_h, padx=10, radius=pill_h // 2, gloss=0.14
+                bg="#21102e", fg=LILLA, border="#5a2464",
+                hover_bg="#341948", hover_fg=NEON, hover_border=NEON,
+                font=(mono, 8, "bold"), height=pill_h, padx=9, radius=pill_h // 2, gloss=0.14
             )
             more.pack(side="left", padx=(0, gap))
 

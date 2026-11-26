@@ -159,3 +159,6 @@ body.nohands #gestures { opacity: .45; }
 .calib-side .btn { font-size: .78rem; padding: 8px 12px; flex: 1; min-height: 0; line-height: 1.2; }
 .calib-side .srow { align-items: center; flex-wrap: nowrap; }
 .calib-side label.note { display: flex; flex-direction: column; gap: 6px; }
+/* risultati: file trovati (26/11) */
+#results .ficon { width: 30px; text-align: center; font-size: 1.1rem; }
+#results button.file small { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }

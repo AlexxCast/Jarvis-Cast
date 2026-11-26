@@ -662,28 +662,29 @@ body[data-k="listening"] .composer textarea { animation: kx-field 1.6s ease-in-o
    pillole a capsula e superfici olografiche pulite per app e assistente.
    ══════════════════════════════════════════════════════════════════════════════════════════════════════ */
 :root {
-  --neon: #4ADE80;
-  --viola: #A855F7;
-  --lilla: #D8B4FE;
-  --neon-soft: rgba(74, 222, 128, .36);
-  --viola-soft: rgba(168, 85, 247, .38);
-  --bg: #080612;
-  --surface: rgba(20, 13, 40, .78);
-  --surface2: rgba(28, 18, 56, .84);
-  --line: rgba(168, 85, 247, .30);
-  --divider: rgba(168, 85, 247, .14);
-  --text: #F2EEFF;
-  --muted: #9D93C4;
-  --primary: #8B5CF6;
-  --accent: #4ADE80;
-  --error: #F472B6;
-  --warn: #C084FC;
-  --radius: 18px;
+  --neon: #2DD4BF;
+  --viola: #A838A8;
+  --lilla: #E9B8EE;
+  --neon-soft: rgba(45, 212, 191, .38);
+  --viola-soft: rgba(168, 56, 168, .42);
+  --bg: #09050D;
+  --surface: rgba(24, 11, 32, .56);
+  --surface2: rgba(34, 16, 44, .64);
+  --line: rgba(212, 122, 212, .28);
+  --divider: rgba(212, 122, 212, .14);
+  --text: #F6EEF8;
+  --muted: #B098BA;
+  --primary: #932B96;
+  --accent: #34D399;
+  --error: #FB7185;
+  --warn: #D4A373;
+  --radius: 20px;
   --bg-art:
-    radial-gradient(64% 52% at 12% 4%, rgba(139, 92, 246, .26), transparent 62%),
-    radial-gradient(54% 48% at 90% 94%, rgba(34, 197, 94, .16), transparent 64%),
-    radial-gradient(48% 42% at 50% 42%, rgba(168, 85, 247, .14), transparent 66%),
-    radial-gradient(circle, rgba(216, 180, 254, .11) 1px, transparent 1px) 0 0 / 40px 40px;
+    radial-gradient(64% 52% at 12% 4%, rgba(155, 44, 158, .30), transparent 62%),
+    radial-gradient(54% 48% at 90% 94%, rgba(20, 143, 119, .24), transparent 64%),
+    radial-gradient(48% 42% at 50% 42%, rgba(168, 56, 168, .16), transparent 66%),
+    radial-gradient(38% 32% at 78% 18%, rgba(198, 139, 89, .09), transparent 64%),
+    radial-gradient(circle, rgba(233, 184, 238, .10) 1px, transparent 1px) 0 0 / 42px 42px;
 }
 
 /* Niente scanline CRT: sfondo pulito e morbido */
@@ -813,11 +814,11 @@ input:focus, select:focus, textarea:focus {
 .tag, .chip, .live-pill, .attach-chip { border-radius: 999px; clip-path: none; padding: 3px 10px; }
 .thumb { border-radius: 10px; }
 
-/* Assistente: cornice del Core AI morbida + etichetta stato a capsula */
+/* Assistente: la sfera respira direttamente sullo sfondo senza riquadro */
 .fui-core-frame {
-  border-radius: 22px;
-  border: 1px solid rgba(168, 85, 247, .22);
-  background: radial-gradient(58% 58% at 50% 48%, rgba(168, 85, 247, .09), rgba(74, 222, 128, .03) 55%, transparent 78%);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .fui-core-frame::before, .fui-core-frame::after { display: none; }
 .orb-label {
