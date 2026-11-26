@@ -51,6 +51,8 @@ def register_url(server_url: str, token: str, tunnel_url: str, timeout_s: float 
         method="POST",
     )
     req.add_header("Content-Type", "application/json")
+    # Cloudflare risponde 403 alle richieste Python-urllib senza User-Agent (verificato dal PC il 26/11).
+    req.add_header("User-Agent", "KestraCore/1.0")
     req.add_header("Authorization", f"Bearer {token}")
     # Senza User-Agent Cloudflare risponde 403 a Python-urllib e l'indirizzo non arriva mai al Worker.
     req.add_header("User-Agent", "KestraCore/1.0")
