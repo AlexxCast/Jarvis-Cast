@@ -2786,6 +2786,10 @@ function render() {
     return app.append(h('div', { class: 'card login' }, h('p', { class: 'empty' }, store.error ? 'Non riesco a contattare il server: ' + store.error : 'Carico…'),
       store.error ? h('button', { class: 'btn primary', onclick: boot }, 'Riprova') : null));
   }
+  if (window.parent && window.parent !== window && store.state !== render._lastState) {
+    render._lastState = store.state;
+    try { window.parent.postMessage({ kestraOS: 'state', state: store.state }, '*'); } catch (e) {}
+  }
   const listening = !!(nativeJson('getConfig') || {}).listening;
   const title = { chat: 'Kestra', progetti: 'Progetti', oggi: 'Oggi', cucina: 'Cucina', attivita: 'Attività', altro: 'Altro' }[store.tab];
   app.append(h('header', { class: 'top' },

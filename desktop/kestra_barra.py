@@ -611,7 +611,7 @@ def _start_win_key_hook(on_tap, stop_flag):
 
         LRESULT = ctypes.c_ssize_t
         HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
-        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, ctypes.c_void_p, wintypes.DWORD]
         user32.SetWindowsHookExW.restype = ctypes.c_void_p
         user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
         user32.CallNextHookEx.restype = LRESULT
@@ -638,9 +638,9 @@ def _start_win_key_hook(on_tap, stop_flag):
                             state["win"] = False
                             state["combo"] = False
                             if solo:
-                                # Tasto fittizio 0xFF: annulla il Menu Start di Windows senza mai bloccare il tasto Win
-                                user32.keybd_event(0xFF, 0, 0, 0)
-                                user32.keybd_event(0xFF, 0, 2, 0)
+                                # Tasto fittizio 0xE8: annulla il Menu Start di Windows 11 senza bloccare il tasto Win
+                                user32.keybd_event(0xE8, 0, 0, 0)
+                                user32.keybd_event(0xE8, 0, 2, 0)
                                 try:
                                     on_tap()
                                 except Exception:
@@ -648,7 +648,7 @@ def _start_win_key_hook(on_tap, stop_flag):
             return user32.CallNextHookEx(hook, nCode, wParam, lParam)
 
         cb = HOOKPROC(_proc)
-        hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, cb, kernel32.GetModuleHandleW(None), 0)
+        hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, cb, 0, 0)
         if not hook:
             return
         msg = wintypes.MSG()
@@ -657,7 +657,7 @@ def _start_win_key_hook(on_tap, stop_flag):
                 while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
                     user32.TranslateMessage(ctypes.byref(msg))
                     user32.DispatchMessageW(ctypes.byref(msg))
-                time.sleep(0.015)
+                time.sleep(0.005)
         finally:
             user32.UnhookWindowsHookEx(hook)
 

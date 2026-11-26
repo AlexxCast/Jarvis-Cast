@@ -300,7 +300,13 @@ document.addEventListener('keydown', (e) => {
 let appTargets = [];
 window.addEventListener('message', (e) => {
   const d = e.data;
-  if (e.source !== $('kapp').contentWindow || !d || d.kestraOS !== 'targets') return;
+  if (e.source !== $('kapp').contentWindow || !d) return;
+  if (d.kestraOS === 'state' && d.state) {
+    W.data = d.state;
+    renderOggi(); renderAgenda(); renderSpesa();
+    return;
+  }
+  if (d.kestraOS !== 'targets') return;
   const f = $('kapp').getBoundingClientRect(), k = f.width / (d.vw || f.width);
   appTargets = (d.rects || []).map(([x, y, w, h]) => [f.left + x * k, f.top + y * k, w * k, h * k])
     .filter(([x, y, w, h]) => x + w > f.left && y + h > f.top && x < f.right && y < f.bottom);
@@ -610,7 +616,7 @@ async function boot() {
   stats(); setInterval(stats, 5000);
   setInterval(() => { if (store.debug.active) { store.debug.elapsed += 1; renderDebug(); } }, 1000);
   setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 10000);
-  refreshData(); setInterval(refreshData, 5 * 60 * 1000);
+  refreshData(); setInterval(refreshData, 20 * 1000);
   setTimeout(askProposal, 20 * 1000); setInterval(askProposal, 10 * 60 * 1000);
 }
 // pywebview prepara window.pywebview.api poco dopo il caricamento della pagina
