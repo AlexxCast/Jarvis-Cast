@@ -248,7 +248,7 @@ class SelezioneVoluta(unittest.TestCase):
         self.assertEqual((k.count("click"), k.count("apri")), (1, 1))
 
     def test_piegato_poco_non_fa_niente(self):
-        k = self.seq([("point", 0.8), ("fist", 0.3), ("point", 0.3)])
+        k = self.seq([("point", 0.8), ("fist", 2 / 30), ("point", 0.4)])  # un tremolio di 2 fotogrammi
         self.assertNotIn("click", k)
         self.assertIn("press_cancel", k)
 
@@ -258,10 +258,10 @@ class SelezioneVoluta(unittest.TestCase):
 
     def test_muoversi_mentre_premi_annulla(self):
         g = kg.Gestures()
-        self.seq([("point", 0.8), ("fist", 0.1)], g=g)
+        self.seq([("point", 0.8)], g=g)
         ev = []
         for i in range(25):
-            ev += [e["type"] for e in g.feed([hand(0.5 + i * 0.01, 0.5, "fist")], 0.9 + i / 30)]
+            ev += [e["type"] for e in g.feed([hand(0.5 + i * 0.08, 0.5, "fist")], 0.8 + i / 30)]
         self.assertIn("press_cancel", ev)
         self.assertNotIn("click", ev)
         self.assertNotIn("grab_start", ev)
@@ -483,6 +483,38 @@ class ComandiStorpiati(unittest.TestCase):
 def kc_fix(t):
     import kestra_os_comandi as kc
     return kc.fix_heard(kc.norm(t))
+
+
+class ClicIstantaneo(unittest.TestCase):
+    """26/11 sera: "faccio così e si chiude, deve essere istantaneo" = il clic piegando l'indice (tenuta 0,25 s)."""
+
+    def test_clic_subito(self):
+        g, t, clicks = kg.Gestures(), 0.0, []
+        for _ in range(24):
+            g.feed([hand(0.5, 0.5, "point")], t)
+            t += 1 / 30
+        for i in range(12):
+            clicks += [round(t - 0.8, 3) for e in g.feed([hand(0.5, 0.5, "fist")], t) if e["type"] == "click"]
+            t += 1 / 30
+        self.assertEqual(len(clicks), 1)
+        self.assertLessEqual(clicks[0], 0.3)  # entro ~0,25 s dalla piega (prima 0,5)
+
+    def test_basta_piegare_l_indice(self):
+        # medio/anulare/mignolo non chiusi del tutto: forma "other", ma l'indice è piegato → clic lo stesso
+        def bent(cx=0.5, cy=0.5, s=0.1):
+            h = hand(cx, cy, "fist", s)
+            lm = [list(p) for p in h["lm"]]
+            lm[20] = [cx - s * 0.6 + 3 * s * 0.4, cy + s * 0.25]  # mignolo a metà: né disteso né chiuso
+            return {"lm": [tuple(p) for p in lm], "side": "Right"}
+        g, t, ev = kg.Gestures(), 0.0, []
+        for _ in range(24):
+            g.feed([hand(0.5, 0.5, "point")], t)
+            t += 1 / 30
+        for _ in range(12):
+            ev += [e["type"] for e in g.feed([bent()], t)]
+            t += 1 / 30
+        self.assertIn("click", ev)
+        self.assertNotIn("grab_start", ev)
 
 
 class RotellinaJoystick(unittest.TestCase):

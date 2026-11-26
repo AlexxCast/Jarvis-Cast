@@ -45,8 +45,11 @@ GRAB_HOLD_S_VOLUTO = 0.35
 # contorno), poi pieghi l'indice come per premere un pulsante e tieni: l'anello si riempie e a 0,5 s seleziona
 # (clic), se tieni fino a 1,2 s apre (doppio clic). Se ti muovi o apri la mano prima, non succede niente.
 # Il pugno che parte dalla mano APERTA invece prende la finestra: la forma di prima dice cosa vuoi.
-SELECT_HOLD_S = 0.5
-OPEN_HOLD_S = 1.2
+# Alessio 26/11 sera: "faccio così e si chiude, deve essere istantaneo" (era il clic che non andava). Resta "gesto +
+# tenere" come chiesto il 25/11 (niente clic per sbaglio), ma la tenuta scende da 0,5 a 0,25 s e basta piegare
+# l'indice (anche con le altre dita non chiuse del tutto). Tenendolo piegato ~1 s apre (doppio clic).
+SELECT_HOLD_S = 0.25
+OPEN_HOLD_S = 1.0
 # Debug del portatile 26/11: "quando faccio così dovrebbe premere, ogni tanto lo fa ogni tanto no: deve essere
 # proprio in linea la mano". Piegando l'indice la mano si sposta un po': si tollera di più.
 PRESS_MOVE = 0.06      # quanto può muoversi la mano mentre premi (frazione di schermo), oltre si annulla
@@ -285,10 +288,13 @@ class Gestures:
             was = st.pinch
             st.pinch = not fist and (r < self.pinch_on if not was else r < self.pinch_off)
             shape = "pinch" if st.pinch else "fist" if fist else self._shape(lm)
+            # indice piegato (la punta non è più lontana dal polso della falange): basta questo per premere, anche
+            # se medio, anulare e mignolo non sono chiusi del tutto (debug 26/11: "ogni tanto lo fa, ogni tanto no")
+            st.index_down = _d3(lm[INDEX_TIP], lm[WRIST]) < _d3(lm[INDEX_PIP], lm[WRIST]) * 1.05
             if shape != st.shape:
-                if st.shape and st.shape != "fist" and t - st.shape_since >= STABLE_S:
+                if st.shape and st.shape not in ("fist", "other") and t - st.shape_since >= STABLE_S:
                     st.stable = st.shape  # la forma appena lasciata era tenuta: conta come "di prima"
-                if shape == "fist":
+                if shape in ("fist", "other"):
                     st.origin = st.stable
                 st.prev_shape, st.shape, st.shape_since, st.fired = st.shape, shape, t, False
             st.hist = [(ht, hx) for ht, hx in st.hist if t - ht < 0.35] + [(t, st.pos[0])]
@@ -395,15 +401,16 @@ class Gestures:
 
     def _press(self, st, key, t, ev) -> bool:
         """Selezione: indice piegato partendo dal dito puntato, tenuto fermo. True = la mano è occupata a premere."""
+        folded = st.shape in ("fist", "other") and getattr(st, "index_down", st.shape == "fist")
         if st.press is None:
-            if st.shape == "fist" and st.origin == "point":
+            if folded and st.origin == "point":
                 pos = next((hp for ht, hp in st.trail if ht >= st.shape_since - CLICK_BACK_S), st.pos)
                 st.press = {"t0": st.shape_since, "pos": pos, "stage": 0}
                 ev.append({"type": "press", "x": pos[0], "y": pos[1], "progress": 0.0, "hand": key})
                 return True
             return False
         p = st.press
-        if st.shape != "fist":
+        if not folded:
             # un fotogramma in cui il pugno "sfarfalla" non annulla la pressione (debug 25/11 sera: "non sempre va")
             if t - st.shape_since < PRESS_GRACE_S and p["stage"] >= 0:
                 return True
