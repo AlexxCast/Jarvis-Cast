@@ -14,6 +14,8 @@ const CAT_ICONS = {
 };
 const CAT_ORDER = Object.keys(CAT_ICONS);
 const PINS_KEY = 'kestra_os_mobile_pins';
+// Fila della Home quando non ci sono ancora Preferite: le app di tutti i giorni, se installate.
+const DEFAULT_FAVS = [/telefono|phone|dialer/i, /messaggi|messages/i, /whatsapp/i, /chrome|internet|browser/i, /fotocamera|camera/i, /impostazioni|settings/i];
 
 export const OS_MOBILE_CSS = `
 .kos-meta { font-family: var(--mono, monospace); font-size: .72rem; letter-spacing: .08em; color: var(--neon, #39ff14);
@@ -54,6 +56,11 @@ export const OS_MOBILE_CSS = `
 .kos-pin.on { color: var(--neon, #39ff14); opacity: 1; }
 .kos-foot { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(168,85,247,.28); }
 .kos-foot .btn { flex: 1; min-width: 110px; min-height: 38px; font-size: .78rem; padding: 6px 10px; }
+.kos-favs { display: flex; justify-content: safe center; align-items: flex-start; gap: 6px; padding: 6px 4px 2px; flex: none; z-index: 15; overflow-x: auto; scrollbar-width: none; }
+.kos-favs::-webkit-scrollbar { display: none; }
+.kos-favs .kos-tile { flex: 0 0 50px; padding: 5px 1px; gap: 3px; }
+.kos-favs .kos-tile img, .kos-favs .kos-tile .kos-ini { width: 34px; height: 34px; }
+.kos-favs .kos-tile span { font-size: .58rem; -webkit-line-clamp: 1; }
 `;
 
 export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender }) {
@@ -308,6 +315,38 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       bat.level >= 0 ? h('span', { class: 'kos-bat' }, `${bat.charging ? '⚡' : ''}${bat.level}%`) : null);
   }
 
+  // Fila di app fissa nella schermata principale (come il dock di una Home vera):
+  // le ★ Preferite, altrimenti telefono/messaggi/WhatsApp/browser/fotocamera/impostazioni, e "◆" per tutte.
+  let favsScheduled = false;
+  function favStrip(h) {
+    if (!supported) return null;
+    if (!loaded) {
+      // L'elenco con le icone si prepara in sottofondo all'avvio: lo chiediamo appena è pronto, senza bloccare il primo disegno.
+      if (!favsScheduled) { favsScheduled = true; setTimeout(() => { loadApps(false); if (loaded) onRender?.(); }, 1200); }
+      return null;
+    }
+    let list = pins.map(p => apps.find(a => a.pkg === p)).filter(Boolean);
+    if (!list.length) {
+      for (const re of DEFAULT_FAVS) {
+        const a = apps.find(x => re.test(x.name || '') && !list.includes(x));
+        if (a) list.push(a);
+      }
+    }
+    list = list.slice(0, 6);
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'kos-tile';
+    all.title = 'Tutte le app e cartelle';
+    const ini = document.createElement('div');
+    ini.className = 'kos-ini';
+    ini.textContent = '◆';
+    const lbl = document.createElement('span');
+    lbl.textContent = 'App';
+    all.append(ini, lbl);
+    all.onclick = openDrawer;
+    return h('div', { class: 'kos-favs', role: 'toolbar', 'aria-label': 'App preferite' }, ...list.map(tileEl), all);
+  }
+
   function dockButton(h) {
     if (!supported) return null;
     return h('button', {
@@ -331,5 +370,5 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       }, active ? 'Cambia Launcher' : 'Attiva Kestra OS Home'));
   }
 
-  return { supported, isLauncher, openDrawer, closeDrawer, headerMeta, dockButton, settingsBlock };
+  return { supported, isLauncher, openDrawer, closeDrawer, headerMeta, dockButton, favStrip, settingsBlock };
 }

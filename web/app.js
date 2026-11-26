@@ -1721,7 +1721,7 @@ function viewChat() {
   document.getElementById('app')?.classList.toggle('hud-mode', !store.chatOpen);
   return store.chatOpen
     ? [wsPanel, orb.el, list, attachBar, recBar, composer]
-    : [wsPanel, renderHudStage(lastReply, caption), attachBar, recBar, composer];
+    : [wsPanel, renderHudStage(lastReply, caption), mobileOS.favStrip(h), attachBar, recBar, composer];
 }
 
 // ------------------------------------------------------------------ Sintesi bilingue IT/EN & Registrazione bozza vocale manuale
