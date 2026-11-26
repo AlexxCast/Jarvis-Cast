@@ -99,7 +99,8 @@ test('Monomythos: pubblicato dal telefono → segnato in Centro social con la ch
   assert.ok(saved.vecchia, 'le altre decisioni restano');
   assert.equal((await social.check(db, env, d, { force: true })).found, 0, 'fatto: non si ripropone');
   const s = await social.uploadStats(db, env, d, { images: ['A'.repeat(200)] });
-  assert.match(s.files[0], /^instagram_screen\/2026-11-20-17-00_kestra_1\.jpg$/);
+  // Stesso formato dei file di Centro social, ora italiana; PNG se l'immagine è PNG.
+  assert.match(s.files[0], /^instagram_screen\/2026-11-20-18-00_1\.jpg$/);
   assert.match(social.status(db, env).log[0].text, /Statistiche Instagram caricate/);
   assert.ok(kvGet(db, 'socialState').done[social.keyOf(p)].instagram);
 });

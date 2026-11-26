@@ -25,6 +25,8 @@ object PhoneAgent {
     private var job: Job? = null
 
     val running get() = job?.isActive == true
+    /** Un compito automatico alla volta (post, statistiche, compiti ripetuti): non si accavallano sullo schermo. */
+    val taskLock = kotlinx.coroutines.sync.Mutex()
 
     fun openSettings(ctx: Context) {
         runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -63,13 +65,14 @@ object PhoneAgent {
      * Come start, ma aspetta la fine e dice com'è andata. [confirmed] = il Capo ha già confermato con un tocco;
      * [clip] = testo messo negli appunti, usato se l'app non accetta l'incolla.
      */
-    suspend fun runTask(ctx: Context, goal: String, confirmed: Boolean = false, clip: String = "", speakEnd: Boolean = true): Outcome {
+    suspend fun runTask(ctx: Context, goal: String, confirmed: Boolean = false, clip: String = "", speakEnd: Boolean = true,
+                        recipe: String = ""): Outcome {
         val app = ctx.applicationContext
         notReady(app)?.let { return Outcome("errore", it) }
         job?.cancel()
         // Il tasto "Ferma" della notifica ferma anche questo compito.
         job = kotlin.coroutines.coroutineContext[Job]
-        return loop(app, goal, confirmed, clip, speakEnd)
+        return loop(app, goal, confirmed, clip, speakEnd, recipe)
     }
 
     /** Dice e mostra perché non può procedere: mai una promessa a vuoto. */
@@ -85,7 +88,7 @@ object PhoneAgent {
         NotificationManagerCompat.from(ctx).cancel(NOTIF_ID)
     }
 
-    private suspend fun loop(ctx: Context, goal: String, confirmed: Boolean = false, clip: String = "", speakEnd: Boolean = true): Outcome {
+    private suspend fun loop(ctx: Context, goal: String, confirmed: Boolean = false, clip: String = "", speakEnd: Boolean = true, recipe: String = ""): Outcome {
         Speaker.init(ctx)
         val history = mutableListOf<String>()
         var finalSay = ""
@@ -99,7 +102,7 @@ object PhoneAgent {
                 var screen = svc.snapshot()
                 // Schermo ancora vuoto (app che si sta aprendo): aspettiamo un attimo e rileggiamo.
                 repeat(3) { if (screen.items.size < 2) { delay(800); screen = svc.snapshot() } }
-                val move = Cloud.phoneStep(goal, step, history, screen, confirmed)
+                val move = Cloud.phoneStep(goal, step, history, screen, confirmed, recipe, if (recipe.isNotBlank()) clip else "")
                 val doing = move.say.ifBlank { move.kind }
                 notify(ctx, "Passo ${step + 1}: $doing", ongoing = true)
                 val err: String? = when (move.kind) {

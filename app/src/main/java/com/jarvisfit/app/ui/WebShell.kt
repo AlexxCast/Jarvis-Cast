@@ -79,6 +79,12 @@ class JarvisBridge(
     private val onDisconnect: () -> Unit,
     private val onRequestLocation: () -> Unit,
 ) {
+    init {
+        // Kestra OS Mobile: prepara subito l'elenco app con le icone, così "◆ App" si apre all'istante
+        // invece di bloccare la pagina per secondi al primo tocco.
+        Thread { runCatching { AppLauncher.installedAppsJson(activity.applicationContext) } }.start()
+    }
+
     @JavascriptInterface
     fun getConfig(): String = buildJsonObject {
         put("token", Settings.serverToken)
@@ -283,6 +289,14 @@ class JarvisBridge(
     /** Post di Monomythos arrivato all'inbox letto dalla pagina: lo prende il telefono. */
     @JavascriptInterface
     fun socialOffer(key: String, platform: String) = com.jarvisfit.app.device.SocialPoster.offer(activity, key, platform)
+
+    /** Statistiche di Instagram di ogni giorno, richieste dal server. */
+    @JavascriptInterface
+    fun socialStats() = com.jarvisfit.app.device.SocialPoster.onStatsRequest(activity)
+
+    /** Compito ripetuto arrivato all'inbox letto dalla pagina: lo esegue il telefono e dice com'è andata. */
+    @JavascriptInterface
+    fun routineRun(id: String, kind: String) = com.jarvisfit.app.device.RoutineRunner.run(activity, id, kind)
 
     /** Registra la voce del proprietario (tre frasi). L'esito arriva alla pagina con window.jarvisVoiceEnroll. */
     @JavascriptInterface

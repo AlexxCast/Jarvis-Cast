@@ -154,6 +154,7 @@ object AppLauncher {
     }.getOrDefault("")
 
     /** Elenco JSON di tutte le app installate con icona reale PNG base64 e categoria automatica (con cache 5 min). */
+    @Synchronized
     fun installedAppsJson(ctx: Context, forceRefresh: Boolean = false): String {
         val now = System.currentTimeMillis()
         val hit = cachedAppsJson
