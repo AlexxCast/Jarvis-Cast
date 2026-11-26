@@ -56,7 +56,7 @@ class UnifiedBrainClient:
     def is_lan_brain_online(self, timeout_s: float = 1.2) -> bool:
         """Verifica rapida (<1.2s) se il PC fisso con la RTX 5070 è acceso e raggiungibile."""
         try:
-            req = urllib.request.Request(f"{self.lan_base_url}/health", method="GET")
+            req = urllib.request.Request(f"{self.lan_base_url}/health", headers={"User-Agent": "KestraCore/1.0"}, method="GET")
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 return bool(data.get("ok"))
@@ -109,7 +109,7 @@ class UnifiedBrainClient:
         )
 
     def _post_json(self, url: str, body: Dict[str, Any], timeout_s: float) -> Dict[str, Any]:
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "KestraCore/1.0"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         raw = json.dumps(body, ensure_ascii=False).encode("utf-8")

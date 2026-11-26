@@ -16,6 +16,9 @@ Endpoint principali:
 - POST /api/core/learn       -> Apprendimento permanente in AdaptiveMemory
 - GET  /api/core/graph       -> Sintesi / ricerca nel KnowledgeGraphStore
 - POST /api/core/graph/upsert -> Aggiornamento nodo nel grafo
+- GET  /v1/models            -> Modello locale in formato OpenAI
+- POST /v1/chat/completions  -> Chat OpenAI-compatibile: il Worker Cloudflare la usa quando il server
+                                locale è acceso, così risponde SOLO il modello locale (regola 26/11/2026)
 
 Sicurezza:
 - Se presente un token (`JARVIS_TOKEN` o `desktop/config.local.json`), richiede
@@ -51,6 +54,7 @@ from .neural_steering import (
     configure_model_cache_dir,
 )
 from .neurochemistry import NeurochemicalEngine
+from . import openai_compat
 from .orchestrator import KestraOrchestrator, TextUIOutput, ToolRegistry
 from .self_evolution import ContextWatcher
 from .system_tools import (
@@ -61,7 +65,7 @@ from .system_tools import (
     load_cloud_sync_credentials,
 )
 from .vision_engine import LocalVisionSteeredLLM, VisionConfig, VisionInspectTool
-from .wake_pipeline import AcousticFrame, SleepState, WakePipeline
+from .wake_pipeline import AcousticFrame, SleepState, WakePipeline, WakePipelineConfig
 
 
 MINI_HUD_HTML = """<!doctype html>
@@ -167,8 +171,14 @@ class UnifiedBrainRuntime:
         data_dir: Path = Path(r"E:\kestra_data"),
         auth_token: Optional[str] = None,
         auto_wake: bool = True,
+        openai_backend: str = "",
+        openai_model: str = "",
     ) -> None:
         self.mode = mode
+        # Server OpenAI-compatibile sul PC (Ollama, LM Studio...): se c'è, /v1/chat/completions inoltra lì.
+        self.openai_backend = str(openai_backend or "").strip().rstrip("/")
+        self.openai_model = str(openai_model or "").strip()
+        self._backend_check: Tuple[float, bool] = (0.0, False)
         self.model_id = model_id
         self.models_dir = models_dir
         self.data_dir = data_dir
@@ -184,7 +194,21 @@ class UnifiedBrainRuntime:
         self.mental_state = KestraMentalState()
         self.neuro.sync_into_mental_state(self.mental_state)
 
-        self.wake = WakePipeline(mental_state=self.mental_state)
+        # Sul Cervello Unico niente sleep automatico per inattività: va in DEEP_SLEEP solo su comando esplicito ("dormi").
+        wake_cfg = WakePipelineConfig(
+            sleep_commands=(
+                "dormi",
+                "vai a dormire",
+                "kestra dormi",
+                "kestra vai a dormire",
+                "kestra vai in letargo",
+                "kestra deep sleep",
+                "modalita letargo",
+            ),
+            min_awake_timeout_s=86400.0 * 365.0,
+            max_awake_timeout_s=86400.0 * 365.0,
+        )
+        self.wake = WakePipeline(mental_state=self.mental_state, config=wake_cfg)
         self.memory = AdaptiveMemory(db_path=data_dir / "adaptive_memory.db")
         self.graph = KnowledgeGraphStore(
             db_path=data_dir / "knowledge_graph.db",
@@ -267,9 +291,9 @@ class UnifiedBrainRuntime:
         asyncio.set_event_loop(self._loop)
         self._loop.run_forever()
 
-    def _run_coro(self, coro: Any) -> Any:
+    def _run_coro(self, coro: Any, timeout: float = 90.0) -> Any:
         fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return fut.result(timeout=90.0)
+        return fut.result(timeout=timeout)
 
     async def _init_async(self, auto_wake: bool) -> None:
         self._gpu_lock = asyncio.Lock()
@@ -285,11 +309,27 @@ class UnifiedBrainRuntime:
         self.memory.close()
         self.graph.close()
 
+    def llm_ready(self) -> bool:
+        """C'è un modello vero pronto a rispondere su /v1/chat/completions?"""
+        if self.openai_backend:
+            at, ok = self._backend_check
+            if time.time() - at > 15:
+                ok = openai_compat.list_backend_models(self.openai_backend) is not None
+                self._backend_check = (time.time(), ok)
+            return ok
+        return self.mode != "mock" and getattr(self.backend, "_model", None) is not None
+
+    def local_model_name(self) -> str:
+        if self.openai_backend:
+            return self.openai_model or "kestra-local"
+        return self.model_id
+
     def handle_health(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": self.mode,
-            "model_id": self.model_id,
+            "mode": "openai-proxy" if self.openai_backend else self.mode,
+            "llm_ready": self.llm_ready(),
+            "model_id": self.local_model_name(),
             "sleep_state": self.wake.state.value,
             "tts_mute": True,
             "uptime_s": round(time.time() - self.started_at, 1),
@@ -339,6 +379,41 @@ class UnifiedBrainRuntime:
 
         return self._run_coro(_do())
 
+    def handle_openai_chat(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        """POST /v1/chat/completions: stessa richiesta che il Worker manderebbe ai modelli cloud."""
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return 400, {"error": {"message": "Campo 'messages' obbligatorio."}}
+        max_tokens = int(body.get("max_tokens") or 1200)
+        temperature = float(body.get("temperature") if body.get("temperature") is not None else 0.4)
+
+        if self.openai_backend:
+            fwd = dict(body)
+            req_model = str(fwd.get("model") or "")
+            if not req_model or req_model == "kestra-local":
+                fwd["model"] = self.openai_model or (openai_compat.list_backend_models(self.openai_backend) or ["kestra-local"])[0]
+            return openai_compat.proxy_openai(self.openai_backend, fwd)
+
+        if not self.llm_ready():
+            return 503, {"error": {"message": "Nessun modello locale caricato (modalità mock): usa i modelli cloud."}}
+
+        async def _do() -> Tuple[str, int, int]:
+            assert self._gpu_lock is not None
+            async with self._gpu_lock:
+                return await asyncio.to_thread(
+                    openai_compat.generate_with_backend, self.backend, messages, max_tokens, temperature
+                )
+
+        try:
+            text, n_in, n_out = self._run_coro(_do(), timeout=240.0)
+        except openai_compat.LocalModelUnavailable as exc:
+            return 422, {"error": {"message": str(exc)}}
+        except Exception as exc:
+            return 500, {"error": {"message": f"errore del modello locale: {exc}"[:300]}}
+        if not text:
+            return 502, {"error": {"message": "risposta vuota"}}
+        return 200, openai_compat.completion_payload(text, self.local_model_name(), n_in, n_out)
+
     def handle_chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
         message = str(body.get("message") or "").strip()
         device_id = str(body.get("device_id") or "unknown").strip()
@@ -382,22 +457,6 @@ class UnifiedBrainRuntime:
                 else:
                     self.neuro.apply_stimulus("bonding", intensity=0.35)
                 self.neuro.sync_into_mental_state(self.mental_state)
-
-                # Se il server API riceve un messaggio autenticato esplicito (es. da Kestra OS o Android)
-                # mentre era entrato in DEEP_SLEEP per inattività, riattiva la sessione invece di bloccare la chat.
-                if self.wake.state == SleepState.DEEP_SLEEP and body.get("auto_wake", True):
-                    now = time.monotonic()
-                    await self.orchestrator.process_acoustic_frame(
-                        AcousticFrame(
-                            timestamp_s=now,
-                            dominant_frequencies_hz=(1850.0, 2450.0),
-                            energy_ratio=0.5,
-                            rms=350.0,
-                        )
-                    )
-                    await self.orchestrator.process_stt_transcript(
-                        "protocollo ossidiana attiva nucleo", stt_confidence=0.95
-                    )
 
                 out = await self.orchestrator.process_stt_transcript(message, allow_open_session_followup=True)
                 reply_text = (
@@ -514,6 +573,10 @@ def create_brain_http_server(
                 self._send_json(200, runtime.handle_state())
                 return
 
+            if path == "/v1/models":
+                self._send_json(200, {"object": "list", "data": [{"id": runtime.local_model_name(), "object": "model", "owned_by": "kestra"}] if runtime.llm_ready() else []})
+                return
+
             if path == "/api/core/graph":
                 qs = urllib.parse.parse_qs(parsed.query)
                 q = (qs.get("q") or [""])[0].strip()
@@ -535,7 +598,10 @@ def create_brain_http_server(
                 return
             body = self._read_json_body()
 
-            if path == "/api/core/chat":
+            if path == "/v1/chat/completions":
+                code, payload = runtime.handle_openai_chat(body)
+                self._send_json(code, payload)
+            elif path == "/api/core/chat":
                 self._send_json(200, runtime.handle_chat(body))
             elif path == "/api/core/wake":
                 self._send_json(200, runtime.handle_wake(body))
@@ -578,12 +644,20 @@ def main() -> None:
     parser.add_argument("--mode", choices=("vision", "gpu", "mock"), default="vision", help="Modalità cervello")
     parser.add_argument("--model", default="Qwen/Qwen2.5-VL-7B-Instruct", help="Modello HuggingFace")
     parser.add_argument("--no-auth", action="store_true", help="Disabilita token in rete locale privata di test")
+    parser.add_argument(
+        "--openai-backend",
+        default="",
+        help="Server OpenAI-compatibile sul PC a cui inoltrare /v1/chat/completions (es. Ollama http://127.0.0.1:11434/v1)",
+    )
+    parser.add_argument("--openai-model", default="", help="Modello da usare sul backend (es. qwen2.5:14b)")
     args = parser.parse_args()
 
     runtime = UnifiedBrainRuntime(
         mode=args.mode,
         model_id=args.model,
         auth_token="" if args.no_auth else None,
+        openai_backend=args.openai_backend,
+        openai_model=args.openai_model,
     )
     server = create_brain_http_server(runtime, host=args.host, port=args.port)
     lan_ip = _detect_lan_ip()

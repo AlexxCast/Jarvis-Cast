@@ -1340,7 +1340,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, sources: webSources.slice(0, 4), clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
     // Unica Voce: se la RTX 5070 è accesa via tunnel, i modelli cloud restano solo operativi
     // e la risposta finale al Capo passa sempre da Kestra Locale (tranne lezioni B2 strette).
-    if (!lessonEn && String(env?.LOCAL_BRAIN_URL || '').startsWith('https://')) {
+    if (!lessonEn && !res.local && String(env?.LOCAL_BRAIN_URL || '').startsWith('https://')) {
       const voiced = await voiceThroughLocalBrain(env, {
         userText,
         operationalReply: result.reply,

@@ -15,6 +15,7 @@ import * as social from './social.js';
 import * as pensiero from './pensiero.js';
 import * as spesa from './spesa.js';
 import * as claudePonte from './claude_ponte.js';
+import { withLocalUrl } from './local_llm.js';
 
 function sameToken(a, b) {
   const x = new TextEncoder().encode(String(a)), y = new TextEncoder().encode(String(b));
@@ -75,23 +76,24 @@ export class JarvisDO extends DurableObject {
     try { if (kvGet(this.db, 'autotestDb', false)) return; } catch { /* database illeggibile: si prosegue */ }
     setWriteSource('battito');
     const deps = this.deps();
-    const pulse = jarvisCore.selfInterrogate(this.db, this.env, Date.now(), deps.tz);
+    const env = withLocalUrl(this.db, this.env); // anche i compiti in background usano il server locale
+    const pulse = jarvisCore.selfInterrogate(this.db, env, Date.now(), deps.tz);
     const nextDue = agenda.fireDue(this.db, Date.now(), deps.tz);
     // Richiesta passata all'app di Claude senza risposta da 10 minuti: la fa Kestra nel progetto.
     let claudeAt = null;
     try { claudeAt = claudePonte.checkPending(this.db, Date.now(), (j) => jobs.createJob(this.db, j, Date.now(), deps.tz)); } catch { /* riprova al prossimo battito */ }
-    const delay = await jobs.advance(this.db, this.env, deps);
+    const delay = await jobs.advance(this.db, env, deps);
     // Modifiche al server in prova: si guarda l'esito dei test su GitHub ogni minuto finché non è chiaro.
     let codeWait = false;
-    try { codeWait = await coder.checkTests(this.db, this.env, deps); } catch { /* riprova al prossimo battito */ }
+    try { codeWait = await coder.checkTests(this.db, env, deps); } catch { /* riprova al prossimo battito */ }
     // Monomythos: post nuovi da pubblicare su TikTok e Instagram (ogni ora, ogni 15 minuti dopo la notifica di Centro social).
-    try { await social.check(this.db, this.env, deps); } catch { /* riprova al prossimo battito */ }
+    try { await social.check(this.db, env, deps); } catch { /* riprova al prossimo battito */ }
     // Pensiero di fondo: Kestra si guarda attorno e si fa domande (regole + modello piccolo di Cloudflare, zero crediti).
-    try { await pensiero.think(this.db, this.env, Date.now(), deps.tz); } catch (e) { console.error('pensiero:', e?.message || e); }
+    try { await pensiero.think(this.db, env, Date.now(), deps.tz); } catch (e) { console.error('pensiero:', e?.message || e); }
     // Supermercati vicino a casa (OpenStreetMap, ogni 14 giorni).
     try { await spesa.refreshShops(this.db, deps.fetchFn, Date.now()); } catch { /* riprova al prossimo battito */ }
     // Impronte di significato dei ricordi che non ce l'hanno ancora (40 per battito, una scrittura ciascuno).
-    try { await semantic.backfill(this.db, this.env, deps.fetchFn, 40); } catch { /* riprova al prossimo battito */ }
+    try { await semantic.backfill(this.db, env, deps.fetchFn, 40); } catch { /* riprova al prossimo battito */ }
     // Battito: anche senza promemoria o compiti, Kestra si risveglia ogni 15 minuti per il motore di iniziativa.
     const candidates = [nextDue, pulse?.nextTimed, delay != null ? Date.now() + delay : null, codeWait ? Date.now() + 60_000 : null, claudeAt, Date.now() + 15 * 60_000].filter(x => x != null);
     if (candidates.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...candidates), Date.now() + 100));

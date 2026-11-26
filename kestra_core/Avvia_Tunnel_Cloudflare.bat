@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-echo === Avvio Cloudflare Tunnel verso Kestra Cervello Unico (127.0.0.1:47850) ===
+echo === Tunnel Cloudflare verso Kestra Cervello Unico (127.0.0.1:47850) ===
 
 where cloudflared >nul 2>&1
 if errorlevel 1 (
@@ -12,9 +12,12 @@ if errorlevel 1 (
 )
 
 echo.
-echo Avvio tunnel HTTPS gratuito verso http://127.0.0.1:47850 ...
-echo Copia l'indirizzo https://....trycloudflare.com che appare qui sotto
-echo e incollalo nei Secrets del Worker Cloudflare come: LOCAL_BRAIN_URL
+echo L'indirizzo https://....trycloudflare.com cambia a ogni avvio:
+echo questo script lo comunica DA SOLO al Worker (niente copia nei Secrets).
+echo Finche' resta aperto, Kestra risponde SOLO con il modello locale.
 echo.
-cloudflared tunnel --url http://127.0.0.1:47850
+set "PY=E:\kestra_venv\Scripts\python.exe"
+if not exist "%PY%" set "PY=python"
+cd /d "%~dp0.."
+"%PY%" -m kestra_core.tunnel_kestra --port 47850
 pause

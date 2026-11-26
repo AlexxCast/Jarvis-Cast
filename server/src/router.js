@@ -4,6 +4,7 @@
 import { PROVIDERS, DEFAULT_MODELS, modelKey, sanitizeModels } from './models.js';
 import { kvGet, logEvent } from './db.js';
 import { nowIso } from './clock.js';
+import * as local from './local_llm.js';
 
 /** Sopra questa quota di un limite il modello viene messo in fondo alla lista (cambio anticipato). */
 export const SWITCH_AT = 0.8;
@@ -269,6 +270,23 @@ function blockFor(status, error, fails, headers) {
  */
 export async function chat(db, env, { tier = 'fast', needsVision = false, preferKey = '', needsActions = false, best = false, avoid = [], timeoutMs = 0, build, maxTokens = 1200, temperature = 0.4, fetchFn = fetch, now = Date.now, tz }) {
   const tried = [];
+  // Server locale del Capo acceso → risponde SOLO lui (regola del 26/11/2026). I cloud solo se è spento,
+  // se non risponde, o per le foto quando il locale non ha la visione.
+  if (local.localEnabled(env)) {
+    const ms = now();
+    if (await local.isLocalUp(env, fetchFn, ms) && (!needsVision || local.localCanSee(env))) {
+      const m = local.localModel(env);
+      const messages = build(m);
+      const wait = timeoutMs || (best ? 180_000 : (needsVision || tier === 'smart') ? 90_000 : 60_000);
+      const res = await local.callLocal(env, fetchFn, messages, { maxTokens, temperature, timeoutMs: wait });
+      if (res.ok) return { text: res.text, key: local.localKey(env), model: m, switched: false, tried, local: true };
+      // Spento, timeout o errore del server: un minuto ai cloud. Richiesta non adatta (4xx, es. foto a un
+      // modello senza visione): solo questa volta ai cloud, il locale resta il primo per le prossime.
+      if (!res.status || res.status >= 500) local.markLocalDown(ms, `${res.status || 'rete'} ${res.error}`);
+      tried.push(`${local.localKey(env)}: ${res.status || 'rete'} ${res.error}`.slice(0, 160));
+      logEvent(db, nowIso(ms, tz), 'switch', `server locale non ha risposto (${res.status || 'rete'} ${res.error}): rispondono i modelli cloud`);
+    }
+  }
   const attempted = new Set();
   for (let round = 0; round < 8; round++) {
     const ms = now();
