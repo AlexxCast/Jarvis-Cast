@@ -179,6 +179,7 @@ def proxy_openai(base_url: str, body: Dict[str, Any], token: str = "", timeout_s
     data["stream"] = False
     req = urllib.request.Request(url, data=json.dumps(data).encode("utf-8"), method="POST")
     req.add_header("Content-Type", "application/json")
+    req.add_header("User-Agent", "KestraCore/1.0")
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
@@ -195,7 +196,7 @@ def proxy_openai(base_url: str, body: Dict[str, Any], token: str = "", timeout_s
 
 
 def list_backend_models(base_url: str, token: str = "", timeout_s: float = 3.0) -> Optional[List[str]]:
-    req = urllib.request.Request(base_url.rstrip("/") + "/models")
+    req = urllib.request.Request(base_url.rstrip("/") + "/models", headers={"User-Agent": "KestraCore/1.0"})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
