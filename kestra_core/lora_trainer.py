@@ -243,7 +243,13 @@ def collect_dataset(data_dir: Path = DEFAULT_DATA_DIR, use_cloud: bool = True) -
     store.close()
 
     graph = KnowledgeGraphStore(db_path=data_dir / "knowledge_graph.db")
-    graph_mem = [(n.area, f"{n.label}: {n.content}" if n.content else n.label) for n in graph.search_nodes("", limit=500)]
+    # Solo ricordi veri e riassunti: gli argomenti della mappa (`topic:`) sono parole chiave senza frase
+    # e insegnavano risposte senza senso ("assistenza online · 2023-07-25").
+    graph_mem = [
+        (n.area, f"{n.label}: {n.content}" if n.content else n.label)
+        for n in graph.search_nodes("", limit=1000)
+        if not n.node_id.startswith(("topic:", "mem:"))  # i mem: arrivano già dall'export del cloud
+    ]
     graph.close()
 
     memory = AdaptiveMemory(db_path=data_dir / "adaptive_memory.db")

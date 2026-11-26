@@ -334,6 +334,18 @@ class TestTuttoCollegato(unittest.TestCase):
                 rt.close()
 
 
+class TestOnestaLocale(unittest.TestCase):
+    def test_niente_azioni_dichiarate_senza_azione(self) -> None:
+        from kestra_core.brain_server import honest_reply
+
+        # risposte vere della prima LoRA (26/11)
+        for fake in ("Pranzo salvo, Capo.", "Sì, Capo. Il promemoria per la cena è impostato per le 20:30.",
+                     "Certamente, Capo: ho registrato i 300 grammi di riso."):
+            self.assertTrue(honest_reply(fake, executed_tools=0).startswith("Attenzione Capo"))
+        self.assertEqual(honest_reply("Pranzo salvo, Capo.", executed_tools=1), "Pranzo salvo, Capo.")
+        self.assertEqual(honest_reply("Sto bene, Capo!", executed_tools=0), "Sto bene, Capo!")
+
+
 class TestWatchdog(unittest.TestCase):
     def test_controlli_e_riparazioni(self) -> None:
         from kestra_core.watchdog_locale import LocalWatchdog

@@ -48,7 +48,7 @@ from .consciousness_loop import ConsciousnessLoop, ProcessHealthStatus
 from .conversation_store import ConversationStore
 from . import cloud_memory_sync
 from .watchdog_locale import LocalWatchdog
-from .lora_trainer import KESTRA_SYSTEM, clean_reply, clean_user
+from .lora_trainer import _ACTION_CLAIM, KESTRA_SYSTEM, clean_reply, clean_user
 from .kestra_state import KestraMentalState
 from .knowledge_graph import KnowledgeGraphStore
 from .neural_steering import (
@@ -172,6 +172,23 @@ TEACH_RE = re.compile(
     r"non devi mai|devi sempre|la prossima volta)\b.*)",
     re.IGNORECASE,
 )
+
+
+def honest_reply(reply: str, executed_tools: int) -> str:
+    """Controllo di onestà locale (come quello del Worker in brain.js): se dice di aver salvato o
+    registrato qualcosa ma qui non è partita nessuna azione, non lo lascia passare come fatto.
+    Prova del 26/11: il modello locale, anche con la LoRA, a "Hai salvato il pranzo?" rispondeva "Pranzo salvo"."""
+    if executed_tools > 0 or not reply:
+        return reply
+    claims = _ACTION_CLAIM.search(reply) or re.search(
+        r"\b(salvat[oa]|salvo|registrat[oa]|impostat[oa]|aggiunt[oa]|segnat[oa])\b", reply, re.IGNORECASE
+    )
+    if not claims:
+        return reply
+    return (
+        "Attenzione Capo: da qui non ho eseguito nessuna azione, quindi non è salvato niente. "
+        "Dimmelo dall'app di Kestra (lì le azioni partono davvero) oppure dimmi cosa vuoi che faccia."
+    )
 
 
 def split_thought(text: str) -> Tuple[str, str]:
@@ -654,6 +671,7 @@ class UnifiedBrainRuntime:
                     else "[DEEP_SLEEP] Kestra è in letargo (0 LLM). Invia /api/core/wake."
                 )
                 if out.handled and out.ui_output is not None:
+                    reply_text = honest_reply(reply_text, executed_tools=len(out.tool_results))
                     self._remember_exchange(message, reply_text, source="lan", device_id=device_id)
                 return {
                     "ok": out.handled,
