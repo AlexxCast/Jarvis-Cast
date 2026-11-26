@@ -184,16 +184,17 @@ class PillButton:
             self._rrect(3, 2, w - 3, max(6, h // 2), max(2, self._r - 2), fill=sheen, outline="")
             rim = _blend(bd, "#ffffff", 0.45)
             c.create_line(self._r, 2, w - self._r, 2, fill=rim, width=1)
+        disp = self._fit_text()
         if self._close_command:
             cx = self._close_center_x(w)
             cy = h // 2
-            c.create_text(self._padx, cy, text=self._text, fill=fg, font=self._font, anchor="w")
+            c.create_text(self._padx, cy, text=disp, fill=fg, font=self._font, anchor="w")
             if self._hover_x:
                 c.create_oval(cx - 8, cy - 8, cx + 8, cy + 8, fill="#3b122c", outline=DANGER, width=1)
             xcol = DANGER if self._hover_x else (LILLA if self._hover else MUTED)
             c.create_text(cx, cy, text="×", fill=xcol, font=(self._font[0], self._font[1] + 2, "bold"))
         else:
-            c.create_text(w // 2, h // 2, text=self._text, fill=fg, font=self._font)
+            c.create_text(w // 2, h // 2, text=disp, fill=fg, font=self._font)
 
     def _on_enter(self, _e):
         self._hover = True
@@ -854,12 +855,18 @@ class KestraBar:
         self.cfg = {}
         self.tray = {}
         self.tray_info = {"ssid": None, "vol": None, "muted": False}
+        self.fullscreen = False
+        self._bar_hidden = False
+        self._leave_at = 0.0
+        self._screen = (0, 0)
+        self._last_win_w = 0
 
     def run(self):
         import tkinter as tk
         fin.dpi_aware()
         self.height = bar_height_px()
         sw, sh = fin.screen()
+        self._screen = (sw, sh)
         mono = _font_name()
 
         root = tk.Tk()
@@ -954,9 +961,10 @@ class KestraBar:
         )
         self.sys_lbl.pack(side="right", pady=5, padx=(0, 6))
 
-        # 4. Centro: Finestre aperte (pillole arrotondate Liquid Glass)
+        # 4. Centro: Finestre aperte (pillole arrotondate Liquid Glass adattive)
         self.win_frame = tk.Frame(main, bg=BG)
         self.win_frame.pack(side="left", fill="both", expand=True, padx=4, pady=5)
+        self.win_frame.bind("<Configure>", self._on_win_resize)
 
         root.update_idletasks()
         try:
@@ -986,8 +994,77 @@ class KestraBar:
             threading.Thread(target=self._tray_loop, daemon=True, name="barra-tray").start()
 
         self._tick_ui()
+        self._tick_autohide()
         root.mainloop()
         self._stop = True
+
+    def _cursor_y(self) -> int:
+        if os.name != "nt":
+            return -1
+        try:
+            import ctypes
+            from ctypes import wintypes
+            pt = wintypes.POINT()
+            if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+                return int(pt.y)
+        except Exception:
+            pass
+        return -1
+
+    def _set_bar_visible(self, show: bool) -> None:
+        if self._bar_hidden == (not show) or not self.root:
+            return
+        self._bar_hidden = not show
+        sw, sh = self._screen if self._screen[0] else fin.screen()
+        try:
+            if show:
+                self.root.geometry(f"{sw}x{self.height}+0+{sh - self.height}")
+                self.root.attributes("-alpha", 0.91)
+                self.root.attributes("-topmost", True)
+            else:
+                self.root.attributes("-alpha", 0.0)
+                self.root.geometry(f"{sw}x{self.height}+0+{sh + 8}")
+        except Exception:
+            pass
+
+    def _tick_autohide(self) -> None:
+        """Auto-hide: sparisce quando c'è un'app a tutto schermo/massimizzata e riappare col cursore sul bordo basso."""
+        if self._stop or not self.root:
+            return
+        try:
+            sw, sh = fin.screen()
+            if (sw, sh) != self._screen and sw > 0 and sh > 0:
+                self._screen = (sw, sh)
+                if not self._bar_hidden:
+                    self.root.geometry(f"{sw}x{self.height}+0+{sh - self.height}")
+            popup_open = bool((self.menu and self.menu.is_open) or (self.panel and self.panel.is_open))
+            if self.demo or not self.fullscreen or popup_open:
+                self._leave_at = 0.0
+                self._set_bar_visible(True)
+            else:
+                cy = self._cursor_y()
+                if self._bar_hidden:
+                    if cy >= sh - 4:
+                        self._leave_at = 0.0
+                        self._set_bar_visible(True)
+                else:
+                    if cy >= sh - self.height - 16:
+                        self._leave_at = 0.0
+                    else:
+                        now = time.time()
+                        if not self._leave_at:
+                            self._leave_at = now
+                        elif now - self._leave_at >= 0.45:
+                            self._set_bar_visible(False)
+        except Exception:
+            pass
+        self.root.after(100, self._tick_autohide)
+
+    def _on_win_resize(self, e) -> None:
+        w = int(getattr(e, "width", 0) or 0)
+        if abs(w - self._last_win_w) >= 18:
+            self._last_win_w = w
+            self._render_wins()
 
     def _notify_hwnds(self):
         if self.demo:
@@ -1017,6 +1094,7 @@ class KestraBar:
                 self._last_ok = time.time()
                 self.wins = d.get("windows") or []
                 self.active_hwnd = int(d.get("active") or 0)
+                self.fullscreen = bool(d.get("fullscreen", False))
                 self.voice = str(d.get("state") or "WAITING").upper()
                 self.stats = d.get("stats") or {}
                 self.cfg = d.get("cfg") or self.cfg
@@ -1121,13 +1199,26 @@ class KestraBar:
             child.destroy()
         mono = _font_name()
         pill_h = max(26, self.height - 14)
-        for w in self.wins[:10]:
+        wins = self.wins[:10]
+        if not wins:
+            return
+        avail = max(120, int(self.win_frame.winfo_width() or 0) or max(320, self._screen[0] // 2))
+        gap = 5
+        min_pill = 96
+        max_fit = max(1, min(len(wins), avail // (min_pill + gap)))
+        overflow = len(wins) - max_fit
+        if overflow > 0 and max_fit > 1:
+            max_fit -= 1
+            overflow = len(wins) - max_fit
+        shown = wins[:max_fit]
+        reserve = 46 if overflow > 0 else 0
+        per = max(min_pill, min(195, (avail - reserve - gap * len(shown)) // max(1, len(shown))))
+        for w in shown:
             wid = int(w.get("id") or 0)
             title = str(w.get("title") or "")
-            short = (title[:20] + "…") if len(title) > 21 else title
             active = (wid == self.active_hwnd)
             btn = PillButton(
-                self.win_frame, text=short,
+                self.win_frame, text=title,
                 command=lambda h=wid: self.send_action("toggle_window", {"id": h}),
                 right_command=lambda h=wid: self.send_action("close_window", {"id": h}),
                 close_command=lambda h=wid: self.send_action("close_window", {"id": h}),
@@ -1138,9 +1229,19 @@ class KestraBar:
                 hover_fg="#ffffff",
                 hover_border=NEON,
                 font=(mono, 8, "bold" if active else "normal"),
-                height=pill_h, padx=11, radius=pill_h // 2, gloss=0.16 if active else 0.13
+                height=pill_h, padx=11, radius=pill_h // 2, gloss=0.16 if active else 0.13,
+                max_width=per
             )
-            btn.pack(side="left", padx=(0, 5))
+            btn.pack(side="left", padx=(0, gap))
+        if overflow > 0:
+            more = PillButton(
+                self.win_frame, text=f"+{overflow}",
+                command=self.menu.toggle,
+                bg="#171030", fg=LILLA, border="#49327e",
+                hover_bg="#25184d", hover_fg=NEON, hover_border=NEON,
+                font=(mono, 8, "bold"), height=pill_h, padx=10, radius=pill_h // 2, gloss=0.14
+            )
+            more.pack(side="left", padx=(0, gap))
 
 
 def main():

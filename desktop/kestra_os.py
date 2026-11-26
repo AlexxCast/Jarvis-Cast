@@ -633,6 +633,7 @@ class Shell:
             "active": fin.active_window(mine),
             "state": self.state(),
             "stats": self.stats(),
+            "fullscreen": bool(fin.has_maximized_window(mine)),
             "hide": bool(self._closing or self._cfg.get("os_taskbar", False)),
             "cfg": {k: self._cfg.get(k) for k in ("os_ascolto", "os_gesti", "os_tema")},
         }
@@ -645,7 +646,8 @@ class Shell:
         if height and int(height) >= 32:
             self._bar_height = int(height)
             if not self._cfg.get("os_taskbar", False):
-                fin.reserve_bottom_bar(self._bar_height)
+                # La Barra Start va in auto-hide con le app a tutto schermo: le finestre massimizzate usano tutto lo schermo
+                fin.reserve_bottom_bar(0)
                 self._layout()
 
     def bar_action(self, body: dict):
