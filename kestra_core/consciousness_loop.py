@@ -42,6 +42,23 @@ from .self_evolution import ContextObservation, ContextWatcher, FixProposal, Sel
 from .wake_pipeline import SleepState, WakePipeline
 
 
+_POSITIVE = ("seren", "felic", "content", "tranquill", "curios", "grata", "grato", "bene", "carica", "entusias", "fiera", "orgoglio", "calma", "voglia")
+_NEGATIVE = ("preoccup", "ansia", "ansios", "triste", "stanc", "frustr", "paura", " sola", "vuot", "dubbi", "inquiet", "nervos", " male")
+_NOVELTY = ("?", "chissà", "mi chiedo", "idea", "potrei", "proporre", "scoprire", "nuov")
+
+
+def appraise_thought_text(text: str) -> "tuple[float, float, float]":
+    """(valenza, attivazione, novità) di un pensiero in italiano, con un semplice conteggio di parole."""
+    low = str(text or "").lower()
+    pos = sum(low.count(w) for w in _POSITIVE)
+    neg = sum(low.count(w) for w in _NEGATIVE)
+    nov = sum(low.count(w) for w in _NOVELTY)
+    valence = max(-0.3, min(0.3, 0.1 * (pos - neg)))
+    arousal = max(-0.1, min(0.25, 0.05 * (nov + neg) - 0.05))
+    novelty = max(0.05, min(0.6, 0.05 + 0.15 * nov))
+    return valence, arousal, novelty
+
+
 @dataclass(frozen=True)
 class ProcessHealthStatus:
     """Stato di salute di un processo locale o di un modello/servizio monitorato."""
@@ -220,12 +237,19 @@ class ConsciousnessLoop:
             if generated:
                 thought_summary = generated
                 self.last_thought_was_generated = True
+        valence_shift = 0.35 if recovered else (-0.30 if help_requests else 0.05)
+        arousal_shift = 0.25 if (recovered or help_requests) else -0.05
+        novelty = 0.2 if proactive_proposals else 0.05
+        if self.last_thought_was_generated:
+            # Il pensiero scritto dal modello retroagisce sulla chimica: un pensiero sereno alza la valenza,
+            # uno preoccupato la abbassa, una domanda o un'idea alza la curiosità.
+            valence_shift, arousal_shift, novelty = appraise_thought_text(thought_summary)
         appraisal = ThoughtAppraisal(
             summary=thought_summary,
-            valence_shift=0.35 if recovered else (-0.30 if help_requests else 0.05),
-            arousal_shift=0.25 if (recovered or help_requests) else -0.05,
+            valence_shift=valence_shift,
+            arousal_shift=arousal_shift,
             threat_level=threat_score,
-            novelty_level=0.2 if proactive_proposals else 0.05,
+            novelty_level=novelty,
             mastery_level=mastery_score,
         )
         feeling = self.neuro.synthesize_feeling(appraisal)

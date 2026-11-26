@@ -14,9 +14,9 @@ if not exist "%PY%" (
 )
 
 echo.
-echo Kestra sul PC si spegne per circa 10-20 minuti: la scheda video serve tutta all'addestramento.
+echo Kestra sul PC si spegne per circa 30-60 minuti: la scheda video serve tutta all'addestramento.
 echo Telefono e web continuano a rispondere con i modelli cloud. Alla fine si riaccende da sola.
-echo I ricordi e gli adattatori vecchi non vengono cancellati.
+echo I ricordi e gli adattatori vecchi non vengono cancellati. Non cliccare dentro questa finestra: Windows la mette in pausa.
 echo.
 pause
 

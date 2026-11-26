@@ -31,6 +31,15 @@ class StoredExchange:
 
 
 @dataclass(frozen=True)
+class StoredProposal:
+    proposal_id: int
+    at: float
+    kind: str  # "domanda" | "proposta" | "problema"
+    text: str
+    done: bool
+
+
+@dataclass(frozen=True)
 class StoredThought:
     thought_id: int
     at: float
@@ -66,6 +75,15 @@ class ConversationStore:
                 text TEXT NOT NULL,
                 valence REAL NOT NULL DEFAULT 0,
                 arousal REAL NOT NULL DEFAULT 0
+            )"""
+        )
+        self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS proposals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                at REAL NOT NULL,
+                kind TEXT NOT NULL,
+                text TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0
             )"""
         )
         self._conn.commit()
@@ -142,3 +160,35 @@ class ConversationStore:
                 (max(0, int(limit)),),
             ).fetchall()
         return [StoredThought(*r) for r in reversed(rows)]
+
+    # ---- domande e proposte nate dai pensieri (o problemi del watchdog) ----
+    def add_proposal(self, text: str, kind: str = "proposta", at: Optional[float] = None) -> Optional[int]:
+        t = " ".join(str(text or "").split())[:600]
+        if not t:
+            return None
+        with self._lock:
+            dup = self._conn.execute(
+                "SELECT id FROM proposals WHERE done = 0 AND lower(text) = lower(?)", (t,)
+            ).fetchone()
+            if dup:
+                return int(dup[0])  # la stessa cosa non si ripete mentre è ancora aperta
+            cur = self._conn.execute(
+                "INSERT INTO proposals (at, kind, text) VALUES (?, ?, ?)",
+                (float(at if at is not None else time.time()), str(kind)[:20], t),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def open_proposals(self, limit: int = 5) -> List[StoredProposal]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, at, kind, text, done FROM proposals WHERE done = 0 ORDER BY id DESC LIMIT ?",
+                (max(0, int(limit)),),
+            ).fetchall()
+        return [StoredProposal(r[0], r[1], r[2], r[3], bool(r[4])) for r in rows]
+
+    def mark_proposal_done(self, proposal_id: int) -> None:
+        """Segna come fatta (non cancella: resta nello storico)."""
+        with self._lock:
+            self._conn.execute("UPDATE proposals SET done = 1 WHERE id = ?", (int(proposal_id),))
+            self._conn.commit()

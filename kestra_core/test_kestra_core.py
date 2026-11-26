@@ -18,7 +18,11 @@ import asyncio
 from pathlib import Path
 import tempfile
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+import os
 import unittest
+
+# I test non toccano mai il Worker vero (niente sync, niente tunnel riavviati).
+os.environ["KESTRA_NO_CLOUD"] = "1"
 
 from kestra_core.adaptive_memory import AdaptiveMemory
 from kestra_core.brain_client import UnifiedBrainClient

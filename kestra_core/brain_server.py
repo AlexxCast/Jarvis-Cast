@@ -34,7 +34,9 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import os
 from pathlib import Path
+import re
 import socket
 import threading
 import time
@@ -44,6 +46,8 @@ import urllib.parse
 from .adaptive_memory import AdaptiveMemory
 from .consciousness_loop import ConsciousnessLoop, ProcessHealthStatus
 from .conversation_store import ConversationStore
+from . import cloud_memory_sync
+from .watchdog_locale import LocalWatchdog
 from .lora_trainer import KESTRA_SYSTEM, clean_reply, clean_user
 from .kestra_state import KestraMentalState
 from .knowledge_graph import KnowledgeGraphStore
@@ -58,7 +62,7 @@ from .neural_steering import (
 from .neurochemistry import NeurochemicalEngine
 from . import openai_compat
 from .orchestrator import KestraOrchestrator, TextUIOutput, ToolRegistry
-from .self_evolution import ContextWatcher
+from .self_evolution import ContextObservation, ContextWatcher
 from .system_tools import (
     GraphMemoryTool,
     OpenWebOrSearchTool,
@@ -162,6 +166,23 @@ setInterval(refreshState, 8000);
 """
 
 
+# Frasi con cui il Capo insegna una regola: diventano lezioni di AdaptiveMemory (e poi esempi per la LoRA).
+TEACH_RE = re.compile(
+    r"(?:^|[.!?\]]\s*)((?:d'ora in poi|da ora in poi|da adesso in poi|ricordati che|ricorda che|quando dico|"
+    r"non devi mai|devi sempre|la prossima volta)\b.*)",
+    re.IGNORECASE,
+)
+
+
+def split_thought(text: str) -> Tuple[str, str]:
+    """Separa il pensiero dall'eventuale riga 'PROPOSTA: ...'."""
+    raw = str(text or "")
+    m = re.search(r"PROPOSTA\s*:\s*(.+)", raw, re.IGNORECASE | re.DOTALL)
+    proposal = " ".join(m.group(1).split()).strip().strip('"') if m else ""
+    thought = raw[: m.start()] if m else raw
+    return " ".join(thought.split()).strip().strip('"'), proposal[:400]
+
+
 class UnifiedBrainRuntime:
     """Contenitore thread-safe dell'istanza unica di Kestra condivisa tra tutti i client."""
 
@@ -176,6 +197,7 @@ class UnifiedBrainRuntime:
         openai_backend: str = "",
         openai_model: str = "",
         thought_minutes: float = 15.0,
+        cloud_sync_hours: float = 6.0,
     ) -> None:
         self.mode = mode
         # Server OpenAI-compatibile sul PC (Ollama, LM Studio...): se c'è, /v1/chat/completions inoltra lì.
@@ -192,6 +214,9 @@ class UnifiedBrainRuntime:
 
         cloud_url, cloud_token = load_cloud_sync_credentials()
         self.auth_token = auth_token if auth_token is not None else cloud_token
+        if os.environ.get("KESTRA_NO_CLOUD", "").strip() == "1":
+            # Test e prove offline: niente sync ricordi, niente controlli del Worker, niente tunnel riavviati.
+            cloud_url, cloud_token = "", ""
 
         self.neuro = NeurochemicalEngine()
         self.mental_state = KestraMentalState()
@@ -218,11 +243,11 @@ class UnifiedBrainRuntime:
             cloud_base_url=cloud_url,
             cloud_token=cloud_token,
         )
-        if cloud_url and cloud_token:
-            try:
-                self.graph.sync_from_cloud(timeout_s=5.0)
-            except Exception:
-                pass
+        # I ricordi veri del Capo arrivano dal cloud con l'export completo (`cloud_memory_sync`), in background
+        # all'avvio e poi ogni 6 ore: così l'avvio non aspetta la rete.
+        self._cloud_url, self._cloud_token = cloud_url, cloud_token
+        self.cloud_sync_hours = float(cloud_sync_hours)
+        self.last_cloud_sync: Optional[Dict[str, int]] = None
 
         # Ricordi locali persistenti: chat e pensieri restano su disco anche dopo un riavvio del PC.
         self.conversations = ConversationStore(data_dir / "conversations.db")
@@ -235,6 +260,7 @@ class UnifiedBrainRuntime:
                 label="Alessio (Capo)",
                 content="Proprietario di Jarvis-Cast / Kestra su PC RTX 5070, portatile e telefono.",
                 reason="bootstrap_unified_brain",
+                mark_dirty=False,
             )
 
         self.registry = ToolRegistry()
@@ -267,6 +293,12 @@ class UnifiedBrainRuntime:
             reasoning_backend=self.backend,
             tool_registry=self.registry,
         )
+        self.watchdog = LocalWatchdog(
+            model_ready=lambda: getattr(self.backend, "_model", None) is not None,
+            needs_model=mode in ("gpu", "vision") and not self.openai_backend,
+            cloud_url=cloud_url,
+            cloud_token=cloud_token,
+        )
         self.consciousness = ConsciousnessLoop(
             neuro=self.neuro,
             mental_state=self.mental_state,
@@ -275,7 +307,10 @@ class UnifiedBrainRuntime:
             knowledge_graph=self.graph,
             context_watcher=ContextWatcher(repeat_threshold=2),
             sleep_consolidator=SleepLoRAConsolidator(models_dir=models_dir),
-            health_probe=lambda: [ProcessHealthStatus(name="unified_brain_server", healthy=True)],
+            # Controlli veri (modello caricato, Worker che vede il PC) e riparazioni scelte da AdaptiveMemory.
+            health_probe=lambda: asyncio.to_thread(self.watchdog.probe),
+            recovery_executor=lambda name, method: asyncio.to_thread(self.watchdog.recover, name, method),
+            text_sinks=[self._store_notice],
             steering_refresh_hook=refresh_hook,
             # Un battito ogni `thought_minutes`: il pensiero lo scrive il modello locale quando è libero.
             beat_interval_s=max(60.0, float(thought_minutes) * 60.0),
@@ -309,11 +344,59 @@ class UnifiedBrainRuntime:
         thoughts = self.conversations.recent_thoughts(limit=2)
         if thoughts:
             block += "\nTuoi pensieri recenti (in quiete):\n" + "\n".join(f"- {t.text}" for t in thoughts)
+        props = [p for p in self.conversations.open_proposals(limit=3) if p.kind != "problema"]
+        if props:
+            block += (
+                "\nCose che volevi chiedere o proporre al Capo (tirale fuori solo se c'entrano, una alla volta):\n"
+                + "\n".join(f"- {p.text}" for p in props)
+            )
         return block
+
+    def _store_notice(self, out: TextUIOutput) -> None:
+        """I messaggi del watchdog finiscono tra le cose da dire al Capo, invece di perdersi."""
+        text = str(out.text or "")
+        kind = "problema"
+        if text.startswith("[KESTRA AUTOCONSAPEVOLEZZA]"):
+            # Proposta di fix nata dall'osservatore: resta una proposta, il codice non lo tocca da sola.
+            kind, text = "proposta", text.replace("[KESTRA AUTOCONSAPEVOLEZZA]", "").strip()
+        try:
+            self.conversations.add_proposal(text, kind=kind)
+        except Exception:
+            pass
+
+    def handle_observe(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Kestra OS, HUD o app segnalano un problema visto (finestra storta, errore nei log...)."""
+        summary = str(body.get("summary") or "").strip()
+        if not summary:
+            return {"ok": False, "error": "Campo 'summary' obbligatorio."}
+        obs = ContextObservation(
+            category=str(body.get("category") or "segnalazione")[:40],
+            summary=summary[:400],
+            suspected_file=str(body.get("file") or "")[:200],
+            severity=max(0.0, min(1.0, float(body.get("severity") or 0.5))),
+        )
+        proposal = self._run_coro(self.consciousness.observe_context_event(obs))
+        return {"ok": True, "proposta": proposal.user_prompt_text if proposal else None}
+
+    def _learn_if_teaching(self, user_text: str) -> Optional[int]:
+        """'D'ora in poi...', 'ricordati che...', 'quando dico...': diventa una lezione permanente."""
+        tail = str(user_text or "")[-400:]
+        m = TEACH_RE.search(tail)
+        if not m:
+            return None
+        expl = " ".join(tail[m.start(1):].split())[:300]
+        if len(expl) < 12:
+            return None
+        lid = self.memory.learn_from_user_explanation(
+            situation_key=expl[:60].lower(), correct_method="user_rule", user_explanation=expl
+        )
+        self.neuro.apply_stimulus("user_teaching", intensity=1.0)
+        return lid
 
     def _remember_exchange(self, user_text: str, reply: str, source: str, device_id: str) -> None:
         try:
             self.conversations.add_exchange(clean_user(user_text), clean_reply(reply), source=source, device_id=device_id)
+            self._learn_if_teaching(clean_user(user_text))
         except Exception:
             pass  # un ricordo non salvato non deve mai bloccare la risposta
         self._last_chat_at = time.time()
@@ -337,14 +420,17 @@ class UnifiedBrainRuntime:
                 "role": "user",
                 "content": (
                     "Momento di quiete, nessuno ti sta parlando. Scrivi in prima persona un tuo pensiero breve "
-                    "(1-2 frasi) su come ti senti adesso o su cosa ti torna in mente. Non rivolgerti al Capo, "
-                    "non inventare fatti nuovi. Solo il pensiero."
+                    "(1-2 frasi) su come ti senti adesso o su cosa ti torna in mente. Non inventare fatti nuovi. "
+                    "Se ti viene una domanda o un'idea davvero utile per il Capo, aggiungila su una seconda riga "
+                    "che inizia con 'PROPOSTA:'. Altrimenti scrivi solo il pensiero."
                 ),
             },
         ]
         async with self._gpu_lock:
-            text, _, _ = await asyncio.to_thread(openai_compat.generate_with_backend, self.backend, messages, 80, 0.8)
-        clean = " ".join(str(text or "").split()).strip().strip('"')
+            text, _, _ = await asyncio.to_thread(openai_compat.generate_with_backend, self.backend, messages, 120, 0.8)
+        clean, proposal = split_thought(text)
+        if proposal:
+            self.conversations.add_proposal(proposal, kind="domanda" if proposal.endswith("?") else "proposta")
         if clean and not clean.startswith("{"):
             axes = self.neuro.telemetry().get("axes", {})
             self.conversations.add_thought(clean, valence=float(axes.get("valence", 0.0)), arousal=float(axes.get("arousal", 0.0)))
@@ -360,20 +446,36 @@ class UnifiedBrainRuntime:
 
     async def _init_async(self, auto_wake: bool) -> None:
         self._gpu_lock = asyncio.Lock()
-        if self.thought_minutes > 0:
-            self._consciousness_task = asyncio.ensure_future(self.consciousness.run_forever())
         if auto_wake:
             now = time.monotonic()
             await self.orchestrator.process_acoustic_frame(
                 AcousticFrame(timestamp_s=now, dominant_frequencies_hz=(1850.0, 2450.0), energy_ratio=0.5, rms=350.0)
             )
             await self.orchestrator.process_stt_transcript("protocollo ossidiana attiva nucleo", stt_confidence=0.95)
+        # Dopo il risveglio: il primo battito di coscienza trova Kestra già sveglia.
+        if self.thought_minutes > 0:
+            self._consciousness_task = asyncio.ensure_future(self.consciousness.run_forever())
+        if self.cloud_sync_hours > 0 and self._cloud_url and self._cloud_token:
+            self._cloud_sync_task = asyncio.ensure_future(self._cloud_sync_loop())
+
+    async def _cloud_sync_loop(self) -> None:
+        while True:
+            try:
+                res = await asyncio.to_thread(
+                    cloud_memory_sync.sync_all, self.graph, self._cloud_url, self._cloud_token, self.data_dir
+                )
+                if res is not None:
+                    self.last_cloud_sync = res
+            except Exception:
+                pass  # rete giù o server chiuso: riprova al prossimo giro, il grafo resta com'è
+            await asyncio.sleep(self.cloud_sync_hours * 3600.0)
 
     def close(self) -> None:
         self.consciousness.stop()
-        task = getattr(self, "_consciousness_task", None)
-        if task is not None:
-            self._loop.call_soon_threadsafe(task.cancel)
+        for name in ("_consciousness_task", "_cloud_sync_task"):
+            task = getattr(self, name, None)
+            if task is not None:
+                self._loop.call_soon_threadsafe(task.cancel)
         self._loop.call_soon_threadsafe(self._loop.stop)
         self.memory.close()
         self.graph.close()
@@ -402,6 +504,7 @@ class UnifiedBrainRuntime:
             "model_id": self.local_model_name(),
             "lora": getattr(self.backend, "active_lora", None),
             "ricordi_chat": self.conversations.count_exchanges(),
+            "ultimo_sync_ricordi": self.last_cloud_sync,
             "sleep_state": self.wake.state.value,
             "tts_mute": True,
             "uptime_s": round(time.time() - self.started_at, 1),
@@ -414,6 +517,10 @@ class UnifiedBrainRuntime:
             "neuro": self.neuro.telemetry(),
             "mental_state": self.mental_state.snapshot().as_vector(),
             "recent_thoughts": [f.thought_summary for f in self.consciousness.thought_journal[-5:]],
+            "controlli": self.watchdog.as_dict(),
+            "domande_e_proposte": [
+                {"id": p.proposal_id, "tipo": p.kind, "text": p.text} for p in self.conversations.open_proposals(limit=10)
+            ],
             "pensieri_del_modello": [
                 {"at": t.at, "text": t.text} for t in self.conversations.recent_thoughts(limit=5)
             ],
@@ -693,6 +800,11 @@ def create_brain_http_server(
                 self._send_json(200, runtime.handle_sleep())
             elif path == "/api/core/stimulus":
                 self._send_json(200, runtime.handle_stimulus(body))
+            elif path == "/api/core/observe":
+                self._send_json(200, runtime.handle_observe(body))
+            elif path == "/api/core/proposals/done":
+                runtime.conversations.mark_proposal_done(int(body.get("id") or 0))
+                self._send_json(200, {"ok": True})
             elif path == "/api/core/learn":
                 self._send_json(200, runtime.handle_learn(body))
             elif path == "/api/core/graph/upsert":
@@ -740,6 +852,9 @@ def main() -> None:
         default=15.0,
         help="Ogni quanti minuti Kestra pensa da sola col modello locale (0 = mai)",
     )
+    parser.add_argument(
+        "--sync-ore", type=float, default=6.0, help="Ogni quante ore riscaricare tutti i ricordi dal cloud (0 = mai)"
+    )
     args = parser.parse_args()
 
     runtime = UnifiedBrainRuntime(
@@ -749,6 +864,7 @@ def main() -> None:
         openai_backend=args.openai_backend,
         openai_model=args.openai_model,
         thought_minutes=args.pensieri_minuti,
+        cloud_sync_hours=args.sync_ore,
     )
     server = create_brain_http_server(runtime, host=args.host, port=args.port)
     lan_ip = _detect_lan_ip()

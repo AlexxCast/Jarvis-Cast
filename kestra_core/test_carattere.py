@@ -9,7 +9,11 @@ import asyncio
 import json
 from pathlib import Path
 import tempfile
+import os
 import unittest
+
+# I test non toccano mai il Worker vero (niente sync, niente tunnel riavviati).
+os.environ["KESTRA_NO_CLOUD"] = "1"
 
 from kestra_core.adaptive_memory import AdaptiveMemory
 from kestra_core.consciousness_loop import ConsciousnessLoop
@@ -241,6 +245,117 @@ class TestPensieriDelModello(unittest.TestCase):
             self.assertEqual(len(mem.get_unconsolidated_lessons()), 1)
 
         asyncio.run(_run())
+
+
+class TestTuttoCollegato(unittest.TestCase):
+    EXPORT = {
+        "diary": {"profile": {"name": "Alessio", "heightCm": 185, "goal": "dimagrire"}},
+        "memories": [
+            {"module": "generale", "text": "Preferisce la voce continua."},
+            {"module": "p:abc", "text": "ricordo di progetto, resta nel progetto"},
+        ],
+        "topics": [
+            {"module": "programmazione", "name": "giochi", "label": "giochi", "uses": 3, "parent": ""},
+            {"module": "programmazione", "name": "unity", "label": "Unity", "uses": 1, "parent": "giochi"},
+        ],
+        "sessions": [{"id": "main", "summary": "Il Capo lavora a Kestra OS."}, {"id": "vuota", "summary": ""}],
+        "messages": [
+            {"session": "main", "role": "user", "text": "ciao"},
+            {"session": "altra", "role": "user", "text": "come va?"},
+            {"session": "main", "role": "assistant", "text": "Ciao Capo!"},
+            {"session": "altra", "role": "assistant", "text": "Tutto bene."},
+        ],
+    }
+
+    def test_import_dei_ricordi_dal_cloud(self) -> None:
+        from kestra_core import cloud_memory_sync as sync
+
+        g = KnowledgeGraphStore(db_path=":memory:")
+        g.upsert_node(node_id="mem:generale:x", area="generale", label="locale", content="mia modifica")  # dirty
+        counts = sync.import_export_into_graph(g, self.EXPORT)
+        self.assertEqual(counts, {"ricordi": 1, "argomenti": 2, "riassunti": 1, "profilo": 1})
+        self.assertIn("altezza cm: 185", g.get_node("capo:profilo_cloud").content)
+        self.assertEqual(g.get_node("topic:programmazione/unity").parent_id, "topic:programmazione/giochi")
+        self.assertIsNone(g.get_node("mem:p:abc:" + sync._short_id("ricordo di progetto, resta nel progetto")))
+        # una modifica locale non ancora sincronizzata non viene sovrascritta
+        nid = "mem:generale:" + sync._short_id("Preferisce la voce continua.")
+        g.upsert_node(node_id=nid, area="generale", label="cambiato in locale", content="locale")
+        sync.import_export_into_graph(g, self.EXPORT)
+        self.assertEqual(g.get_node(nid).content, "locale")
+
+    def test_lora_impara_da_tutte_le_conversazioni(self) -> None:
+        pairs = lora_trainer.pairs_from_export(self.EXPORT)
+        self.assertEqual(sorted(pairs), [("ciao", "Ciao Capo!"), ("come va?", "Tutto bene.")])
+
+    def test_il_pensiero_cambia_la_chimica(self) -> None:
+        from kestra_core.consciousness_loop import appraise_thought_text
+
+        v_pos, _, _ = appraise_thought_text("Mi sento serena e curiosa.")
+        v_neg, _, _ = appraise_thought_text("Sono preoccupata e un po' stanca.")
+        _, _, nov = appraise_thought_text("Mi chiedo se potrei proporre un'idea nuova?")
+        self.assertGreater(v_pos, 0)
+        self.assertLess(v_neg, 0)
+        self.assertGreater(nov, 0.3)
+
+    def test_pensiero_e_proposta_separati(self) -> None:
+        from kestra_core.brain_server import split_thought
+
+        t, p = split_thought("Mi sento tranquilla.\nPROPOSTA: Vuoi che ripassiamo l'inglese stasera?")
+        self.assertEqual(t, "Mi sento tranquilla.")
+        self.assertEqual(p, "Vuoi che ripassiamo l'inglese stasera?")
+        self.assertEqual(split_thought("Solo un pensiero."), ("Solo un pensiero.", ""))
+
+    def test_lezioni_dalla_chat_proposte_e_risveglio(self) -> None:
+        from kestra_core.brain_server import UnifiedBrainRuntime
+        from kestra_core.orchestrator import TextUIOutput
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = UnifiedBrainRuntime(mode="mock", models_dir=Path(tmp) / "m", data_dir=Path(tmp) / "d", auth_token="")
+            try:
+                # all'avvio Kestra è sveglia (prima un errore la lasciava in letargo)
+                self.assertNotEqual(rt.wake.state, SleepState.DEEP_SLEEP)
+                self.assertIsNotNone(rt._learn_if_teaching("ok. D'ora in poi chiamami Capo anche al mattino"))
+                self.assertIsNone(rt._learn_if_teaching("che tempo fa oggi?"))
+                lessons = rt.memory.get_unconsolidated_lessons()
+                self.assertEqual(lessons[-1].user_explanation, "D'ora in poi chiamami Capo anche al mattino")
+                rt.conversations.add_proposal("Vuoi un riepilogo della dieta?", kind="domanda")
+                rt.conversations.add_proposal("Vuoi un riepilogo della dieta?", kind="domanda")  # niente doppioni
+                self.assertEqual(len(rt.conversations.open_proposals()), 1)
+                self.assertIn("riepilogo della dieta", rt._identity_block())
+                rt._store_notice(TextUIOutput(text="[KESTRA AUTOCONSAPEVOLEZZA] Sistemo la finestra?"))
+                kinds = {p.kind for p in rt.conversations.open_proposals()}
+                self.assertEqual(kinds, {"domanda", "proposta"})
+                res = rt.handle_observe({"summary": "La finestra esce dallo schermo", "severity": 0.9})
+                self.assertTrue(res["ok"])
+            finally:
+                rt.close()
+
+
+class TestWatchdog(unittest.TestCase):
+    def test_controlli_e_riparazioni(self) -> None:
+        from kestra_core.watchdog_locale import LocalWatchdog
+
+        started = []
+        state = {"bridge": False, "running": False}
+        wd = LocalWatchdog(
+            model_ready=lambda: True,
+            needs_model=True,
+            cloud_url="https://x",
+            cloud_token="t",
+            bridge_check=lambda _u, _t: state["bridge"],
+            tunnel_running=lambda: state["running"],
+            tunnel_start=lambda: started.append(1) or True,
+        )
+        names = {s.name: s.healthy for s in wd.probe()}
+        self.assertEqual(names, {"modello_locale": True, "ponte_cloud": False})
+        self.assertTrue(wd.recover("ponte_cloud", "riavvia_tunnel"))
+        self.assertEqual(started, [1])
+        state["running"] = True  # gira già: non ne avvia un secondo
+        self.assertFalse(wd.recover("ponte_cloud", "riavvia_tunnel"))
+        self.assertEqual(started, [1])
+        # Worker senza la rotta del tunnel: il controllo si salta invece di dare un falso guasto
+        state["bridge"] = None
+        self.assertEqual([s.name for s in wd.probe()], ["modello_locale"])
 
 
 if __name__ == "__main__":

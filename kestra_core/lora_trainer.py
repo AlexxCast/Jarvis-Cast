@@ -35,6 +35,11 @@ import urllib.request
 
 from .neural_steering import ACTIVE_LORA_FILE, DEFAULT_MODELS_DIR, configure_model_cache_dir
 
+# SUBITO, prima che qualunque import carichi transformers/huggingface_hub: la cache dei modelli sta su E:.
+# (Il 26/11 era impostata dopo l'import di peft: il modello è stato riscaricato su C: e il disco si è riempito.)
+configure_model_cache_dir(DEFAULT_MODELS_DIR)
+HF_HUB_CACHE = DEFAULT_MODELS_DIR / "hf_cache" / "hub"
+
 KESTRA_SYSTEM = (
     "Sei Kestra, l'assistente personale di Alessio, che chiami sempre \"Capo\". "
     "Parli al femminile, in italiano naturale e breve (1-4 frasi), calda, sveglia, sincera e un po' ironica. "
@@ -101,6 +106,18 @@ def pairs_from_history(messages: Sequence[Dict[str, Any]]) -> List[Tuple[str, st
                 out.append((last_user, reply))
             last_user = ""
     return out
+
+
+def pairs_from_export(export: Dict[str, Any], max_pairs: int = 1200) -> List[Tuple[str, str]]:
+    """Coppie (Capo, Kestra) da tutta la cronologia dell'export, conversazione per conversazione."""
+    by_session: Dict[str, List[Dict[str, Any]]] = {}
+    for m in export.get("messages") or []:
+        if isinstance(m, dict):
+            by_session.setdefault(str(m.get("session") or "main"), []).append(m)
+    out: List[Tuple[str, str]] = []
+    for msgs in by_session.values():
+        out.extend(pairs_from_history(msgs))
+    return out[-max_pairs:]  # le più recenti, se sono troppe
 
 
 def memory_samples(memories: Sequence[Tuple[str, str]], per_sample: int = 4) -> List[Tuple[str, str]]:
@@ -213,8 +230,25 @@ def collect_dataset(data_dir: Path = DEFAULT_DATA_DIR, use_cloud: bool = True) -
 
     cloud_ex: List[Tuple[str, str]] = []
     cloud_mem: List[Tuple[str, str]] = []
+    from . import cloud_memory_sync
+
+    # Prima scelta: l'export completo del cloud (tutta la cronologia, non solo le ultime 80 chat).
+    export = None
     if use_cloud:
         url, token = load_cloud_sync_credentials()
+        export = cloud_memory_sync.fetch_export(url, token)
+        if export is not None:
+            cloud_memory_sync.save_export(export, data_dir)
+    if export is None:
+        export = cloud_memory_sync.load_saved_export(data_dir)  # l'ultima copia scaricata dal Cervello
+    if export is not None:
+        cloud_ex = pairs_from_export(export)
+        cloud_mem = [
+            (str(m.get("module") or ""), str(m.get("text") or ""))
+            for m in (export.get("memories") or [])
+            if isinstance(m, dict) and not str(m.get("module") or "").startswith("p:")
+        ]
+    elif use_cloud:
         cloud_ex, cloud_mem = fetch_cloud(url, token)
 
     seed = load_seed()
@@ -263,6 +297,25 @@ def brain_server_busy(url: str = "http://127.0.0.1:47850/health") -> bool:
         return False
 
 
+def _model_already_on_disk(model_id: str, cache_dir: Path = HF_HUB_CACHE) -> bool:
+    """I pesi del modello ci sono già nella cache su E: (quella usata dal Cervello Unico)?"""
+    snaps = cache_dir / ("models--" + model_id.replace("/", "--")) / "snapshots"
+    if not snaps.exists():
+        return False
+    for snap in snaps.iterdir():
+        index = snap / "model.safetensors.index.json"
+        if index.exists():
+            try:
+                shards = set(json.loads(index.read_text(encoding="utf-8")).get("weight_map", {}).values())
+            except Exception:
+                continue
+            if shards and all((snap / f).exists() for f in shards):
+                return True
+        elif (snap / "model.safetensors").exists():
+            return True
+    return False
+
+
 def _load_for_training(model_id: str) -> Tuple[Any, Any]:
     import torch
     from transformers import AutoTokenizer, BitsAndBytesConfig
@@ -274,8 +327,18 @@ def _load_for_training(model_id: str) -> Tuple[Any, Any]:
         bnb_4bit_use_double_quant=True,
         llm_int8_skip_modules=["visual", "lm_head"],
     )
-    tokenizer = AutoTokenizer.from_pretrained(model_id)
-    kwargs: Dict[str, Any] = {"quantization_config": quant, "device_map": {"": 0}, "torch_dtype": torch.bfloat16}
+    # Sempre la cache su E:, e se il modello c'è già niente rete: mai un secondo download da 16 GB.
+    local_only = _model_already_on_disk(model_id)
+    if not local_only:
+        print(f"[LoRA] {model_id} non è ancora in {HF_HUB_CACHE}: lo scarico lì (circa 16 GB).")
+    common: Dict[str, Any] = {"cache_dir": str(HF_HUB_CACHE), "local_files_only": local_only}
+    tokenizer = AutoTokenizer.from_pretrained(model_id, **common)
+    kwargs: Dict[str, Any] = {
+        "quantization_config": quant,
+        "device_map": {"": 0},
+        "torch_dtype": torch.bfloat16,
+        **common,
+    }
     if "vl" in model_id.lower():
         from transformers import Qwen2_5_VLForConditionalGeneration
 
@@ -407,7 +470,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Addestra il carattere di Kestra nel modello locale (LoRA)")
     ap.add_argument("--modello", default="Qwen/Qwen2.5-VL-7B-Instruct", help="Stesso modello del Cervello Unico")
     ap.add_argument("--dati", default=str(DEFAULT_DATA_DIR), help="Cartella dei ricordi locali")
-    ap.add_argument("--epoche", type=int, default=2)
+    ap.add_argument("--epoche", type=int, default=1)
     ap.add_argument("--max-passi", type=int, default=0, help="Ferma dopo N passi (0 = tutte le epoche)")
     ap.add_argument("--solo-dataset", action="store_true", help="Prepara e salva gli esempi senza usare la GPU")
     ap.add_argument("--senza-cloud", action="store_true", help="Non scaricare chat e ricordi dal server Cloudflare")
@@ -431,16 +494,50 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
               " Addestra_Carattere_Kestra.bat) oppure usa --forza.")
         return 2
 
-    train(
-        samples,
-        model_id=args.modello,
-        epochs=args.epoche,
-        max_steps=args.max_passi,
-        activate=not args.non_attivare,
-        stats=stats,
-    )
+    try:
+        train(
+            samples,
+            model_id=args.modello,
+            epochs=args.epoche,
+            max_steps=args.max_passi,
+            activate=not args.non_attivare,
+            stats=stats,
+        )
+    except Exception:
+        import traceback
+
+        print("[LoRA] ERRORE durante l'addestramento (l'adattatore di prima resta attivo):")
+        traceback.print_exc(file=sys.stdout)
+        return 1
     return 0
 
 
+class _Tee:
+    """Scrive l'output anche in `E:\\kestra_data\\addestramento.log`, così un errore non si perde con la finestra."""
+
+    def __init__(self, stream: Any, path: Path) -> None:
+        self._stream = stream
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._fh = path.open("a", encoding="utf-8")
+        self._fh.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
+
+    def write(self, data: str) -> int:
+        try:
+            self._stream.write(data)
+        except Exception:
+            pass
+        self._fh.write(data)
+        self._fh.flush()
+        return len(data)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+        self._fh.flush()
+
+
 if __name__ == "__main__":
+    sys.stdout = _Tee(sys.stdout, DEFAULT_DATA_DIR / "addestramento.log")  # type: ignore[assignment]
     sys.exit(main())
