@@ -307,6 +307,64 @@ class DynamicLoRABlender:
         return dict(zip(active_names, weights))
 
 
+ACTIVE_LORA_FILE = "attivo.json"
+
+
+def active_lora_path(models_dir: Path = DEFAULT_MODELS_DIR) -> Optional[Path]:
+    """Cartella dell'adattatore LoRA del carattere attivo (scritta da `lora_trainer.py`), se esiste.
+
+    `KESTRA_NO_LORA=1` lo spegne senza cancellare niente (per tornare al modello base).
+    """
+    import json
+
+    if os.environ.get("KESTRA_NO_LORA", "").strip().lower() in ("1", "true", "si", "yes"):
+        return None
+    pointer = models_dir / "lora_adapters" / ACTIVE_LORA_FILE
+    if not pointer.exists():
+        return None
+    try:
+        data = json.loads(pointer.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    path = Path(str(data.get("path") or ""))
+    if not path.is_absolute():
+        path = models_dir / "lora_adapters" / path
+    return path if (path / "adapter_config.json").exists() else None
+
+
+def attach_active_lora(model: Any, models_dir: Path = DEFAULT_MODELS_DIR, base_model_id: str = "") -> Optional[str]:
+    """Inietta nel modello base l'adattatore del carattere di Kestra, se ce n'è uno attivo.
+
+    PEFT sostituisce i layer di attenzione *dentro* lo stesso oggetto `model`, quindi
+    `model.generate`, il processor VL e gli hook di steering continuano a funzionare uguali.
+    Se qualcosa va storto il modello base resta com'è: Kestra risponde comunque.
+    """
+    import json
+
+    path = active_lora_path(models_dir)
+    if path is None:
+        return None
+    try:
+        trained_on = str(json.loads((path / "adapter_config.json").read_text(encoding="utf-8")).get("base_model_name_or_path") or "")
+    except Exception:
+        trained_on = ""
+    if base_model_id and trained_on and trained_on != base_model_id:
+        logger.warning("LoRA %s addestrata su %s, ma è caricato %s: la salto.", path.name, trained_on, base_model_id)
+        return None
+    try:
+        from peft import PeftModel
+
+        wrapper = PeftModel.from_pretrained(model, str(path), is_trainable=False)
+        wrapper.eval()
+        # Teniamo un riferimento al wrapper per non perdere la configurazione dell'adattatore.
+        setattr(model, "_kestra_lora_wrapper", wrapper)
+        logger.info("Adattatore LoRA del carattere caricato: %s", path)
+        return path.name
+    except Exception as exc:  # pragma: no cover - dipende da GPU/peft
+        logger.warning("LoRA del carattere non caricata (%s): uso il modello base.", exc)
+        return None
+
+
 class SleepLoRAConsolidator:
     """
     Consolidamento notturno / in DEEP_SLEEP:
@@ -327,7 +385,8 @@ class SleepLoRAConsolidator:
         import json
         import time
 
-        out_path = self.dataset_dir / f"lessons_{int(time.time())}.jsonl"
+        # Un solo file sempre aggiornato: le lezioni restano pendenti finché `lora_trainer.py` non le addestra.
+        out_path = self.dataset_dir / "lezioni_da_addestrare.jsonl"
         with out_path.open("w", encoding="utf-8") as fh:
             for lesson in lessons:
                 sample = {
@@ -358,6 +417,7 @@ class LocalSteeredLLM:
             lora_root=self.config.models_dir / self.config.lora_dir_name,
         )
         self._model: Any = None
+        self.active_lora: Optional[str] = None
         self._tokenizer: Any = None
         self._chat_history: List[Dict[str, str]] = []
         self._max_history_turns: int = 6
@@ -393,7 +453,9 @@ class LocalSteeredLLM:
             quantization_config=quant_cfg,
             device_map="auto",
         )
+        # I vettori si calibrano sul modello base, poi si inietta il carattere addestrato (LoRA).
         self.steering.calibrate_or_load_vectors(self._model, self._tokenizer)
+        self.active_lora = attach_active_lora(self._model, self.config.models_dir, self.config.model_id)
         self.steering.attach_to_model(self._model)
 
     async def decide(
