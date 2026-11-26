@@ -1,0 +1,591 @@
+"""
+brain_server.py — Server HTTP/LAN del Cervello Unico di Kestra (PC, Portatile, Telefono).
+
+Espone l'unico cervello (`kestra_core`: neurochimica, layer PyTorch, vista VL,
+memoria adattiva, grafo e loop di coscienza) su rete locale/LAN (`0.0.0.0:47850`)
+senza dipendenze esterne (usa `ThreadingHTTPServer` + event loop asyncio dedicato).
+
+Endpoint principali:
+- GET  /                     -> Mini HUD web mobile/desktop (chat + telemetria live, TTS = MUTE)
+- GET  /health               -> Stato rapido (online, gpu, sleep_state)
+- GET  /api/core/state       -> Telemetria completa (7 ormoni, 6 emozioni, Mood, layer, pensieri)
+- POST /api/core/chat        -> Chat unificata (supporta testo + `image_b64` da webcam portatile/telefono)
+- POST /api/core/wake        -> Risveglio 2FA
+- POST /api/core/sleep       -> Ingresso in DEEP_SLEEP
+- POST /api/core/stimulus    -> Perturbazione neurochimica da sensori/dispositivi remoti
+- POST /api/core/learn       -> Apprendimento permanente in AdaptiveMemory
+- GET  /api/core/graph       -> Sintesi / ricerca nel KnowledgeGraphStore
+- POST /api/core/graph/upsert -> Aggiornamento nodo nel grafo
+
+Sicurezza:
+- Se presente un token (`JARVIS_TOKEN` o `desktop/config.local.json`), richiede
+  `Authorization: Bearer <token>` su tutte le rotte `/api/*`.
+- Politica tassativa `TTS = MUTE` sempre applicata (`tts_mute: true`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+from pathlib import Path
+import socket
+import threading
+import time
+from typing import Any, Dict, Optional, Tuple
+import urllib.parse
+
+from .adaptive_memory import AdaptiveMemory
+from .consciousness_loop import ConsciousnessLoop, ProcessHealthStatus
+from .kestra_state import KestraMentalState
+from .knowledge_graph import KnowledgeGraphStore
+from .neural_steering import (
+    DEFAULT_MODELS_DIR,
+    LocalSteeredLLM,
+    MockLocalSteeredBackend,
+    SleepLoRAConsolidator,
+    SteeringConfig,
+    configure_model_cache_dir,
+)
+from .neurochemistry import NeurochemicalEngine
+from .orchestrator import KestraOrchestrator, TextUIOutput, ToolRegistry
+from .self_evolution import ContextWatcher
+from .system_tools import (
+    GraphMemoryTool,
+    OpenWebOrSearchTool,
+    OpenWindowsAppTool,
+    ProcessWatchdogTool,
+    load_cloud_sync_credentials,
+)
+from .vision_engine import LocalVisionSteeredLLM, VisionConfig, VisionInspectTool
+from .wake_pipeline import AcousticFrame, SleepState, WakePipeline
+
+
+MINI_HUD_HTML = """<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Kestra · Cervello Unico LAN</title>
+<style>
+  body { margin:0; background:#05020a; color:#f3e8ff; font-family:system-ui,sans-serif; display:flex; flex-direction:column; height:100vh; }
+  header { padding:12px 16px; border-bottom:1px solid #a855f755; display:flex; justify-content:space-between; align-items:center; }
+  h1 { margin:0; font-size:16px; color:#a855f7; letter-spacing:1px; }
+  .pill { font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid #39ff1488; color:#39ff14; }
+  #telemetry { padding:8px 16px; font-size:12px; background:#0d0618; border-bottom:1px solid #a855f733; color:#c4b5fd; }
+  #chat { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:85%; padding:10px 14px; border-radius:12px; line-height:1.4; white-space:pre-wrap; }
+  .u { align-self:flex-end; background:#2e1065; border:1px solid #a855f766; }
+  .k { align-self:flex-start; background:#0f172a; border:1px solid #39ff1455; }
+  footer { padding:10px; border-top:1px solid #a855f755; display:flex; gap:8px; background:#090412; }
+  input[type=text] { flex:1; background:#140a24; color:#fff; border:1px solid #a855f777; border-radius:8px; padding:10px; font-size:15px; }
+  button { background:#a855f7; color:#05020a; font-weight:700; border:none; border-radius:8px; padding:10px 14px; cursor:pointer; }
+  button.sec { background:#1e1033; color:#39ff14; border:1px solid #39ff1477; }
+</style>
+</head>
+<body>
+<header>
+  <h1>◆ KESTRA · CERVELLO UNICO</h1>
+  <span id="statePill" class="pill">...</span>
+</header>
+<div id="telemetry">Caricamento stato neurochimico...</div>
+<div id="chat"></div>
+<footer>
+  <input id="tok" type="text" placeholder="Token (se richiesto)" style="max-width:140px;display:none" />
+  <input id="msg" type="text" placeholder="Scrivi a Kestra (TTS = MUTE)..." />
+  <button class="sec" onclick="wake()">Wake</button>
+  <button onclick="send()">Invia</button>
+</footer>
+<script>
+const chat = document.getElementById('chat');
+const msgEl = document.getElementById('msg');
+const pill = document.getElementById('statePill');
+const tel = document.getElementById('telemetry');
+let token = localStorage.getItem('kestra_lan_token') || new URLSearchParams(location.hash.slice(1)).get('t') || '';
+if (token) localStorage.setItem('kestra_lan_token', token);
+function hdrs() {
+  const h = {'Content-Type': 'application/json'};
+  if (token) h['Authorization'] = 'Bearer ' + token;
+  return h;
+}
+function addMsg(text, cls) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls;
+  d.textContent = text;
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+}
+async function refreshState() {
+  try {
+    const r = await fetch('/api/core/state', {headers: hdrs()});
+    if (r.status === 401) { document.getElementById('tok').style.display='block'; return; }
+    const d = await r.json();
+    pill.textContent = d.sleep_state;
+    const c = d.neuro.neurotransmitters;
+    const ax = d.neuro.axes;
+    tel.textContent = `Valenza ${ax.valence >= 0 ? '+' : ''}${ax.valence.toFixed(2)} · Arousal ${ax.arousal.toFixed(2)} · DA ${c.dopamine.toFixed(2)} · CORT ${c.cortisol.toFixed(2)} · OXY ${c.oxytocin.toFixed(2)}`;
+  } catch (e) {}
+}
+async function wake() {
+  const r = await fetch('/api/core/wake', {method:'POST', headers: hdrs(), body: JSON.stringify({acoustic_matched:true, passphrase:'protocollo ossidiana attiva nucleo'})});
+  const d = await r.json();
+  addMsg('[WAKE] ' + (d.reply || d.sleep_state), 'k');
+  refreshState();
+}
+async function send() {
+  const tokIn = document.getElementById('tok').value.trim();
+  if (tokIn) { token = tokIn; localStorage.setItem('kestra_lan_token', token); document.getElementById('tok').style.display='none'; }
+  const text = msgEl.value.trim();
+  if (!text) return;
+  msgEl.value = '';
+  addMsg(text, 'u');
+  const r = await fetch('/api/core/chat', {method:'POST', headers: hdrs(), body: JSON.stringify({message:text, device_id:'lan_hud'})});
+  const d = await r.json();
+  addMsg(d.reply || d.error || '(nessuna risposta)', 'k');
+  refreshState();
+}
+msgEl.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+refreshState();
+setInterval(refreshState, 8000);
+</script>
+</body>
+</html>
+"""
+
+
+class UnifiedBrainRuntime:
+    """Contenitore thread-safe dell'istanza unica di Kestra condivisa tra tutti i client."""
+
+    def __init__(
+        self,
+        mode: str = "mock",  # "mock" | "gpu" | "vision"
+        model_id: str = "Qwen/Qwen2.5-VL-7B-Instruct",
+        models_dir: Path = DEFAULT_MODELS_DIR,
+        data_dir: Path = Path(r"E:\kestra_data"),
+        auth_token: Optional[str] = None,
+        auto_wake: bool = True,
+    ) -> None:
+        self.mode = mode
+        self.model_id = model_id
+        self.models_dir = models_dir
+        self.data_dir = data_dir
+        self.started_at = time.time()
+
+        configure_model_cache_dir(models_dir)
+        data_dir.mkdir(parents=True, exist_ok=True)
+
+        cloud_url, cloud_token = load_cloud_sync_credentials()
+        self.auth_token = auth_token if auth_token is not None else cloud_token
+
+        self.neuro = NeurochemicalEngine()
+        self.mental_state = KestraMentalState()
+        self.neuro.sync_into_mental_state(self.mental_state)
+
+        self.wake = WakePipeline(mental_state=self.mental_state)
+        self.memory = AdaptiveMemory(db_path=data_dir / "adaptive_memory.db")
+        self.graph = KnowledgeGraphStore(
+            db_path=data_dir / "knowledge_graph.db",
+            cloud_base_url=cloud_url,
+            cloud_token=cloud_token,
+        )
+        if cloud_url and cloud_token:
+            try:
+                self.graph.sync_from_cloud(timeout_s=5.0)
+            except Exception:
+                pass
+
+        if self.graph.get_node("capo:profilo") is None:
+            self.graph.upsert_node(
+                node_id="capo:profilo",
+                area="identita",
+                label="Alessio (Capo)",
+                content="Proprietario di Jarvis-Cast / Kestra su PC RTX 5070, portatile e telefono.",
+                reason="bootstrap_unified_brain",
+            )
+
+        self.registry = ToolRegistry()
+        live_tools = mode in ("gpu", "vision")
+        self.registry.register(OpenWindowsAppTool(dry_run=not live_tools))
+        self.registry.register(OpenWebOrSearchTool(dry_run=not live_tools))
+        self.registry.register(GraphMemoryTool(graph=self.graph))
+        self.registry.register(ProcessWatchdogTool())
+
+        if mode == "vision":
+            vcfg = VisionConfig(model_id=model_id, models_dir=models_dir, load_in_4bit=True)
+            self.backend: Any = LocalVisionSteeredLLM(neuro=self.neuro, config=vcfg)
+            self.backend.load()
+            self._wire_backend_providers()
+            self.registry.register(VisionInspectTool(analyzer=self.backend.see_and_analyze))
+            refresh_hook = lambda _w: self.backend.steering.refresh_weights_from_neurochemistry()
+        elif mode == "gpu":
+            scfg = SteeringConfig(model_id=model_id, models_dir=models_dir, load_in_4bit=True)
+            self.backend = LocalSteeredLLM(neuro=self.neuro, config=scfg)
+            self.backend.load()
+            self._wire_backend_providers()
+            refresh_hook = lambda _w: self.backend.steering.refresh_weights_from_neurochemistry()
+        else:
+            self.backend = MockLocalSteeredBackend(neuro=self.neuro)
+            refresh_hook = lambda _w: None
+
+        self.orchestrator = KestraOrchestrator(
+            mental_state=self.mental_state,
+            wake_pipeline=self.wake,
+            reasoning_backend=self.backend,
+            tool_registry=self.registry,
+        )
+        self.consciousness = ConsciousnessLoop(
+            neuro=self.neuro,
+            mental_state=self.mental_state,
+            wake_pipeline=self.wake,
+            adaptive_memory=self.memory,
+            knowledge_graph=self.graph,
+            context_watcher=ContextWatcher(repeat_threshold=2),
+            sleep_consolidator=SleepLoRAConsolidator(models_dir=models_dir),
+            health_probe=lambda: [ProcessHealthStatus(name="unified_brain_server", healthy=True)],
+            steering_refresh_hook=refresh_hook,
+        )
+
+        # Event loop asyncio dedicato su thread separato per serializzare l'accesso alla GPU
+        self._loop = asyncio.new_event_loop()
+        self._gpu_lock: Optional[asyncio.Lock] = None
+        self._loop_thread = threading.Thread(target=self._run_loop, daemon=True, name="kestra-brain-loop")
+        self._loop_thread.start()
+        self._run_coro(self._init_async(auto_wake=auto_wake))
+
+    def _wire_backend_providers(self) -> None:
+        self.backend.set_learned_rules_provider(
+            lambda _q: "\n".join(
+                f"- {l.user_explanation}" for l in self.memory.get_unconsolidated_lessons(limit=20)
+            )
+        )
+        self.backend.set_identity_provider(lambda: self.graph.user_identity_summary(max_nodes=12))
+
+    def _run_loop(self) -> None:
+        asyncio.set_event_loop(self._loop)
+        self._loop.run_forever()
+
+    def _run_coro(self, coro: Any) -> Any:
+        fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        return fut.result(timeout=90.0)
+
+    async def _init_async(self, auto_wake: bool) -> None:
+        self._gpu_lock = asyncio.Lock()
+        if auto_wake:
+            now = time.monotonic()
+            await self.orchestrator.process_acoustic_frame(
+                AcousticFrame(timestamp_s=now, dominant_frequencies_hz=(1850.0, 2450.0), energy_ratio=0.5, rms=350.0)
+            )
+            await self.orchestrator.process_stt_transcript("protocollo ossidiana attiva nucleo", stt_confidence=0.95)
+
+    def close(self) -> None:
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        self.memory.close()
+        self.graph.close()
+
+    def handle_health(self) -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "mode": self.mode,
+            "model_id": self.model_id,
+            "sleep_state": self.wake.state.value,
+            "tts_mute": True,
+            "uptime_s": round(time.time() - self.started_at, 1),
+        }
+
+    def handle_state(self) -> Dict[str, Any]:
+        return {
+            "sleep_state": self.wake.state.value,
+            "tts_mute": True,
+            "neuro": self.neuro.telemetry(),
+            "mental_state": self.mental_state.snapshot().as_vector(),
+            "recent_thoughts": [f.thought_summary for f in self.consciousness.thought_journal[-5:]],
+        }
+
+    def handle_wake(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        async def _do() -> Dict[str, Any]:
+            now = time.monotonic()
+            if body.get("acoustic_matched", True):
+                await self.orchestrator.process_acoustic_frame(
+                    AcousticFrame(
+                        timestamp_s=now,
+                        dominant_frequencies_hz=(1850.0, 2450.0),
+                        energy_ratio=0.5,
+                        rms=350.0,
+                    )
+                )
+            passphrase = str(body.get("passphrase") or "protocollo ossidiana attiva nucleo")
+            out = await self.orchestrator.process_stt_transcript(passphrase, stt_confidence=0.95)
+            return {
+                "sleep_state": out.sleep_state.value,
+                "transitioned": out.handled,
+                "reply": out.ui_output.text if out.ui_output else "",
+                "tts_mute": True,
+            }
+
+        return self._run_coro(_do())
+
+    def handle_sleep(self) -> Dict[str, Any]:
+        async def _do() -> Dict[str, Any]:
+            self.wake.force_sleep(reason="api_sleep_request")
+            rep = await self.consciousness.step_once()
+            return {
+                "sleep_state": rep.sleep_state.value,
+                "lora_dataset_exported": rep.lora_dataset_exported,
+                "tts_mute": True,
+            }
+
+        return self._run_coro(_do())
+
+    def handle_chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        message = str(body.get("message") or "").strip()
+        device_id = str(body.get("device_id") or "unknown").strip()
+        image_b64 = body.get("image_b64")
+
+        if not message and not image_b64:
+            return {"ok": False, "error": "Campo 'message' o 'image_b64' richiesto.", "tts_mute": True}
+
+        async def _do() -> Dict[str, Any]:
+            assert self._gpu_lock is not None
+            async with self._gpu_lock:
+                # Se arriva un fotogramma remoto (es. webcam del portatile o camera del telefono)
+                if image_b64 and hasattr(self.backend, "see_and_analyze"):
+                    from PIL import Image
+
+                    raw = base64.b64decode(str(image_b64).split(",")[-1])
+                    img = Image.open(io.BytesIO(raw)).convert("RGB")
+                    img.thumbnail((768, 768))
+                    reply = await self.backend.see_and_analyze(
+                        message or "Descrivi in modo conciso cosa vedi.",
+                        img,
+                        source=f"remote_camera:{device_id}",
+                    )
+                    return {
+                        "ok": True,
+                        "device_id": device_id,
+                        "sleep_state": self.wake.state.value,
+                        "reply": reply,
+                        "channel": "hud_text_stream",
+                        "tts_mute": True,
+                        "neuro": self.neuro.telemetry(),
+                    }
+
+                low = message.lower()
+                if any(w in low for w in ("errore", "non funziona", "rotto", "problema", "bloccato")):
+                    self.neuro.apply_stimulus("user_frustration", intensity=0.8)
+                elif any(w in low for w in ("grazie", "brava", "ottimo", "perfetto")):
+                    self.neuro.apply_stimulus("positive_feedback", intensity=0.8)
+                elif "?" in message:
+                    self.neuro.apply_stimulus("novel_discovery", intensity=0.6)
+                else:
+                    self.neuro.apply_stimulus("bonding", intensity=0.35)
+                self.neuro.sync_into_mental_state(self.mental_state)
+
+                out = await self.orchestrator.process_stt_transcript(message, allow_open_session_followup=True)
+                reply_text = (
+                    out.ui_output.text
+                    if out.ui_output is not None
+                    else "[DEEP_SLEEP] Kestra è in letargo (0 LLM). Invia /api/core/wake."
+                )
+                return {
+                    "ok": out.handled,
+                    "device_id": device_id,
+                    "sleep_state": out.sleep_state.value,
+                    "reply": reply_text,
+                    "channel": out.ui_output.channel if out.ui_output else "hud_text_stream",
+                    "earcon": out.ui_output.earcon.value if (out.ui_output and out.ui_output.earcon) else None,
+                    "tts_mute": True,
+                    "neuro": self.neuro.telemetry(),
+                }
+
+        return self._run_coro(_do())
+
+    def handle_stimulus(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        stim = str(body.get("stimulus") or "bonding").strip()
+        intensity = float(body.get("intensity", 1.0))
+        self.neuro.apply_stimulus(stim, intensity=intensity)
+        self.neuro.sync_into_mental_state(self.mental_state)
+        if hasattr(self.backend, "steering"):
+            self.backend.steering.refresh_weights_from_neurochemistry()
+        return {"ok": True, "stimulus": stim, "neuro": self.neuro.telemetry()}
+
+    def handle_learn(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        expl = str(body.get("explanation") or "").strip()
+        if not expl:
+            return {"ok": False, "error": "Campo 'explanation' obbligatorio."}
+        sit = str(body.get("situation_key") or expl[:60].lower())
+        meth = str(body.get("correct_method") or "user_rule")
+        lid = self.memory.learn_from_user_explanation(
+            situation_key=sit,
+            correct_method=meth,
+            user_explanation=expl,
+        )
+        self.neuro.apply_stimulus("user_teaching", intensity=1.0)
+        return {"ok": True, "lesson_id": lid, "saved": expl}
+
+
+def create_brain_http_server(
+    runtime: UnifiedBrainRuntime,
+    host: str = "0.0.0.0",
+    port: int = 47850,
+) -> ThreadingHTTPServer:
+    """Costruisce il `ThreadingHTTPServer` collegato a `UnifiedBrainRuntime`."""
+
+    class BrainRequestHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return  # log silenzioso
+
+        def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _check_auth(self) -> bool:
+            if not runtime.auth_token:
+                return True
+            hdr = self.headers.get("Authorization", "")
+            if hdr == f"Bearer {runtime.auth_token}":
+                return True
+            self._send_json(401, {"ok": False, "error": "Token non valido o mancante."})
+            return False
+
+        def _read_json_body(self) -> Dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(min(length, 12 * 1024 * 1024))
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                return data if isinstance(data, dict) else {}
+            except Exception:
+                return {}
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+
+            if path == "/" or path == "/index.html":
+                raw = MINI_HUD_HTML.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if path == "/health":
+                self._send_json(200, runtime.handle_health())
+                return
+
+            if not self._check_auth():
+                return
+
+            if path == "/api/core/state":
+                self._send_json(200, runtime.handle_state())
+                return
+
+            if path == "/api/core/graph":
+                qs = urllib.parse.parse_qs(parsed.query)
+                q = (qs.get("q") or [""])[0].strip()
+                if q:
+                    nodes = runtime.graph.search_nodes(q, limit=15)
+                    self._send_json(
+                        200,
+                        {"ok": True, "nodes": [{"id": n.node_id, "area": n.area, "label": n.label, "content": n.content} for n in nodes]},
+                    )
+                else:
+                    self._send_json(200, {"ok": True, "summary": runtime.graph.user_identity_summary(max_nodes=20)})
+                return
+
+            self._send_json(404, {"ok": False, "error": f"Rotta non trovata: {path}"})
+
+        def do_POST(self) -> None:
+            path = urllib.parse.urlparse(self.path).path
+            if not self._check_auth():
+                return
+            body = self._read_json_body()
+
+            if path == "/api/core/chat":
+                self._send_json(200, runtime.handle_chat(body))
+            elif path == "/api/core/wake":
+                self._send_json(200, runtime.handle_wake(body))
+            elif path == "/api/core/sleep":
+                self._send_json(200, runtime.handle_sleep())
+            elif path == "/api/core/stimulus":
+                self._send_json(200, runtime.handle_stimulus(body))
+            elif path == "/api/core/learn":
+                self._send_json(200, runtime.handle_learn(body))
+            elif path == "/api/core/graph/upsert":
+                label = str(body.get("label") or "").strip()
+                if not label:
+                    self._send_json(400, {"ok": False, "error": "Campo 'label' obbligatorio."})
+                    return
+                area = str(body.get("area") or "preferenze")
+                nid = str(body.get("node_id") or f"{area}:{label.lower().replace(' ', '_')[:32]}")
+                node = runtime.graph.upsert_node(
+                    node_id=nid, area=area, label=label, content=str(body.get("content") or ""), reason="lan_api_upsert"
+                )
+                self._send_json(200, {"ok": True, "node_id": node.node_id})
+            else:
+                self._send_json(404, {"ok": False, "error": f"Rotta non trovata: {path}"})
+
+    return ThreadingHTTPServer((host, port), BrainRequestHandler)
+
+
+def _detect_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return str(s.getsockname()[0])
+    except Exception:
+        return "127.0.0.1"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Avvia il Server HTTP/LAN del Cervello Unico di Kestra")
+    parser.add_argument("--host", default="0.0.0.0", help="Indirizzo di bind (default 0.0.0.0 per tutta la LAN)")
+    parser.add_argument("--port", type=int, default=47850, help="Porta HTTP (default 47850)")
+    parser.add_argument("--mode", choices=("vision", "gpu", "mock"), default="vision", help="Modalità cervello")
+    parser.add_argument("--model", default="Qwen/Qwen2.5-VL-7B-Instruct", help="Modello HuggingFace")
+    parser.add_argument("--no-auth", action="store_true", help="Disabilita token in rete locale privata di test")
+    args = parser.parse_args()
+
+    runtime = UnifiedBrainRuntime(
+        mode=args.mode,
+        model_id=args.model,
+        auth_token="" if args.no_auth else None,
+    )
+    server = create_brain_http_server(runtime, host=args.host, port=args.port)
+    lan_ip = _detect_lan_ip()
+    print("\n========================================================")
+    print("  ◆ KESTRA · CERVELLO UNICO LAN ATTIVO (TTS = MUTE)")
+    print(f"  Modalità:   {args.mode} ({args.model})")
+    print(f"  Locale PC:  http://127.0.0.1:{args.port}")
+    print(f"  LAN (WiFi): http://{lan_ip}:{args.port}")
+    print(f"  Auth Token: {'ATTIVO (da config.local.json / env)' if runtime.auth_token else 'DISATTIVATO (--no-auth)'}")
+    print("========================================================\n")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nArresto server Kestra Cervello Unico...")
+    finally:
+        server.server_close()
+        runtime.close()
+
+
+if __name__ == "__main__":
+    main()

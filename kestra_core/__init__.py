@@ -14,6 +14,8 @@ Moduli:
 """
 
 from .adaptive_memory import AdaptiveMemory, PendingLoRALesson, StrategyChoice
+from .brain_client import BrainReply, UnifiedBrainClient
+from .brain_server import UnifiedBrainRuntime, create_brain_http_server
 from .consciousness_loop import ConsciousnessBeatReport, ConsciousnessLoop, ProcessHealthStatus
 from .kestra_state import (
     FormaMentis,

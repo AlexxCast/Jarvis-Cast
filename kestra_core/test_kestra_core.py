@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import unittest
 
 from kestra_core.adaptive_memory import AdaptiveMemory
+from kestra_core.brain_client import UnifiedBrainClient
+from kestra_core.brain_server import UnifiedBrainRuntime, create_brain_http_server
 from kestra_core.consciousness_loop import ConsciousnessLoop, ProcessHealthStatus
 from kestra_core.kestra_state import FormaMentis, KestraMentalState, StateEventType
 from kestra_core.knowledge_graph import KnowledgeGraphStore
@@ -370,6 +372,38 @@ class TestKestraOrchestrator(unittest.TestCase):
             self.assertIn("webcam", rv.output_summary)
 
         asyncio.run(_run())
+
+    def test_unified_brain_http_server_and_client(self) -> None:
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runtime = UnifiedBrainRuntime(
+                mode="mock",
+                models_dir=Path(tmpdir) / "models",
+                data_dir=Path(tmpdir) / "data",
+                auth_token="test-secret",
+                auto_wake=True,
+            )
+            server = create_brain_http_server(runtime, host="127.0.0.1", port=0)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            try:
+                client = UnifiedBrainClient(
+                    lan_base_url=f"http://127.0.0.1:{port}",
+                    cloud_base_url="",
+                    token="test-secret",
+                    device_id="telefono_test",
+                )
+                self.assertTrue(client.is_lan_brain_online())
+                res = client.ask("ciao kestra")
+                self.assertEqual(res.source, "local_lan_brain")
+                self.assertTrue(res.tts_mute)
+                self.assertIn("MOCK-STEERED", res.reply)
+            finally:
+                server.shutdown()
+                server.server_close()
+                runtime.close()
 
 
 if __name__ == "__main__":
