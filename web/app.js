@@ -1414,7 +1414,7 @@ if (!window.__kestraHudKeys) {
 }
 
 /** Palcoscenico HUD dinamico intorno alla sfera 3D di Kestra: finestre flottanti, dock rapido e gesto "Pulisci HUD". */
-function renderHudStage(lastReply, caption) {
+function renderHudStage(lastReply, caption, composer = null) {
   const s = store.state;
   const t = s?.today;
   const now = Date.now();
@@ -1554,13 +1554,13 @@ function renderHudStage(lastReply, caption) {
     mobileOS.dockButton(h),
     h('button', {
       type: 'button',
-      class: 'hud-pill' + (store.hudOpen.diet && !store.hudSwept ? ' active' : ''),
+      class: 'hud-pill kos-dup' + (store.hudOpen.diet && !store.hudSwept ? ' active' : ''),
       title: 'Apri/chiudi finestra Dieta e Pasti di oggi',
       onclick: () => { store.hudSwept = false; store.hudOpen.diet = !store.hudOpen.diet; delete store.hudMin['hud-diet']; render(); },
     }, `🍽️ ${fmt(t.eaten)}/${fmt(t.target)} kcal`),
     h('button', {
       type: 'button',
-      class: 'hud-pill' + (store.hudOpen.sport && !store.hudSwept ? ' active' : ''),
+      class: 'hud-pill kos-dup' + (store.hudOpen.sport && !store.hudSwept ? ' active' : ''),
       title: 'Apri/chiudi finestra Allenamento e Calorie bruciate',
       onclick: () => { store.hudSwept = false; store.hudOpen.sport = !store.hudOpen.sport; delete store.hudMin['hud-sport']; render(); },
     }, `🏋️ ${fmt(t.burned || 0)} kcal · ${fmt(t.steps || 0)} passi`),
@@ -1578,7 +1578,7 @@ function renderHudStage(lastReply, caption) {
     }, '📈 Analisi'),
     h('button', {
       type: 'button',
-      class: 'hud-pill' + (store.hudOpen.topo && !store.hudSwept ? ' active' : ''),
+      class: 'hud-pill kos-dup' + (store.hudOpen.topo && !store.hudSwept ? ' active' : ''),
       title: 'Apri/chiudi Topologia & Rami della Sfera 3D',
       onclick: () => { store.hudSwept = false; store.hudOpen.topo = !store.hudOpen.topo; delete store.hudMin['hud-topo']; render(); },
     }, '🕸️ Rami'),
@@ -1622,6 +1622,27 @@ function renderHudStage(lastReply, caption) {
       },
     }, store.hudSwept ? '✦ Mostra HUD' : '✦ Pulisci HUD') : null,
   ) : null;
+
+  // Kestra OS Mobile come Home di Android (Alessio, 26/11/2026): cervello in alto con le informazioni agli angoli,
+  // riga per scrivere, poi la griglia delle app; le schede chieste ("fammi vedere…") entrano nella griglia e le app si spostano.
+  if (composer && mobileOS.homeMode()) {
+    const toggle = (k, id) => () => { store.hudSwept = false; store.hudOpen[k] = !store.hudOpen[k]; delete store.hudMin[id]; render(); };
+    const corner = (pos, on, onclick, label, value, sub) => h('button', { type: 'button', class: `kos-corner ${pos}` + (on ? ' on' : ''), onclick },
+      h('span', { class: 'kos-corner-lbl' }, label), h('b', {}, value), sub ? h('span', { class: 'kos-corner-sub' }, sub) : null);
+    const kcalPct = t?.target ? Math.max(0, Math.min(100, Math.round((t.eaten / t.target) * 100))) : 0;
+    const chips = [
+      t ? corner('tl', store.hudOpen.diet && !store.hudSwept, toggle('diet', 'hud-diet'), '🍽 CALORIE', `${fmt(t.eaten)}/${fmt(t.target)}`,
+        h('i', { class: 'kos-bar' }, h('i', { style: `width:${kcalPct}%` }))) : null,
+      t ? corner('tr', store.hudOpen.sport && !store.hudSwept, toggle('sport', 'hud-sport'), '🏋 SPORT', `${fmt(t.burned || 0)} kcal`, `${fmt(t.steps || 0)} passi`) : null,
+      nextItem ? corner('bl', false, () => { store.tab = 'oggi'; render(); }, '⏰ ' + nextItem.when, nextItem.title.length > 26 ? nextItem.title.slice(0, 25) + '…' : nextItem.title) : null,
+      corner('br', store.hudOpen.topo && !store.hudSwept, toggle('topo', 'hud-topo'), '🕸 RETE', 'Rami', activeProj ? '◆ ' + (activeProj.title || 'progetto') : null),
+    ];
+    const brain = h('div', { class: 'kos-brain' },
+      h('div', { class: 'hud-core fui-core-frame' }, orb.el),
+      ...chips,
+      caption);
+    return mobileOS.home(h, { brain, dock, composer, widgets: store.hudSwept ? [] : [...leftWins, ...rightWins], banner: codeBanner() });
+  }
 
   return h('div', {
     class: 'hud-stage' + (totalOpenWins > 0 ? ' has-wins' : ''),
@@ -1721,7 +1742,9 @@ function viewChat() {
   document.getElementById('app')?.classList.toggle('hud-mode', !store.chatOpen);
   return store.chatOpen
     ? [wsPanel, orb.el, list, attachBar, recBar, composer]
-    : [wsPanel, renderHudStage(lastReply, caption), mobileOS.favStrip(h), attachBar, recBar, composer];
+    : mobileOS.homeMode()
+      ? [wsPanel, attachBar, recBar, renderHudStage(lastReply, caption, composer)]
+      : [wsPanel, renderHudStage(lastReply, caption), mobileOS.favStrip(h), attachBar, recBar, composer];
 }
 
 // ------------------------------------------------------------------ Sintesi bilingue IT/EN & Registrazione bozza vocale manuale

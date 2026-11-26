@@ -61,6 +61,43 @@ export const OS_MOBILE_CSS = `
 .kos-favs .kos-tile { flex: 0 0 50px; padding: 5px 1px; gap: 3px; }
 .kos-favs .kos-tile img, .kos-favs .kos-tile .kos-ini { width: 34px; height: 34px; }
 .kos-favs .kos-tile span { font-size: .58rem; -webkit-line-clamp: 1; }
+/* ── Home Kestra OS (launcher): cervello in alto, riga per scrivere, griglia app con schede che spostano le app ── */
+main > .kos-home { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
+.kos-home { display: flex; flex-direction: column; gap: 8px; min-height: 0; margin: 0 -4px; }
+.kos-brain { position: relative; flex: none; height: clamp(210px, 34vh, 330px); display: flex; flex-direction: column; }
+.kos-brain .hud-core { flex: 1; min-height: 0; }
+.kos-brain .caption { flex: none; margin: 2px auto 0; width: min(92%, 560px); font-size: .8rem; line-height: 1.3; max-height: 2.7em; overflow: hidden; text-align: center; }
+.kos-corner { position: absolute; z-index: 8; display: flex; flex-direction: column; gap: 2px; min-width: 92px; max-width: 46%;
+  padding: 6px 9px; background: rgba(10, 5, 20, .72); border: 1px solid rgba(168,85,247,.35); color: var(--text, #eef7f1);
+  font-family: var(--mono, monospace); text-align: left; cursor: pointer; backdrop-filter: blur(3px);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); transition: border-color .2s, background .2s; }
+.kos-corner.on { border-color: var(--neon, #39ff14); background: rgba(57,255,20,.12); }
+.kos-corner b { font-size: .92rem; color: var(--neon, #39ff14); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kos-corner-lbl { font-size: .6rem; letter-spacing: .14em; color: var(--lilla, #d8b4fe); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kos-corner-sub { font-size: .66rem; color: var(--muted, #86c9a4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kos-corner.tl { top: 4px; left: 4px; } .kos-corner.tr { top: 4px; right: 4px; text-align: right; align-items: flex-end; }
+.kos-corner.bl { bottom: 3.4em; left: 4px; } .kos-corner.br { bottom: 3.4em; right: 4px; text-align: right; align-items: flex-end; }
+.kos-corner .kos-bar { display: block; height: 3px; width: 100%; background: rgba(168,85,247,.25); margin-top: 2px; }
+.kos-corner .kos-bar i { display: block; height: 100%; background: var(--neon, #39ff14); box-shadow: 0 0 6px var(--neon, #39ff14); }
+.kos-home .composer { flex: none; margin: 0 4px; }
+.kos-home .hud-dock { flex-wrap: nowrap; justify-content: safe center; overflow-x: auto; scrollbar-width: none; padding: 0 4px; }
+.kos-home .hud-dock::-webkit-scrollbar { display: none; }
+.kos-home .hud-dock .kos-dup { display: none; }
+.kos-home .hud-dock .hud-pill { flex: none; font-size: .72rem; padding: 4px 10px; }
+.kos-homegrid { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; padding: 4px 6px 10px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 12px 8px; align-content: start; }
+.kos-homegrid > .kos-widget { grid-column: 1 / -1; min-width: 0; }
+.kos-homegrid > .kos-widget .hud-win { position: relative !important; left: auto !important; top: auto !important; width: auto !important;
+  max-width: none; margin: 0; transform: none; }
+.kos-homegrid .kos-tile { background: transparent; border: 0; clip-path: none; padding: 4px 2px; }
+.kos-homegrid .kos-tile img, .kos-homegrid .kos-tile .kos-ini, .kos-folder-ico { width: 50px; height: 50px; }
+.kos-homegrid .kos-tile span { font-size: .7rem; -webkit-line-clamp: 1; text-shadow: 0 1px 3px #000; }
+.kos-folder-ico { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 5px; border-radius: 13px;
+  background: rgba(168,85,247,.16); border: 1px solid rgba(168,85,247,.45); box-shadow: inset 0 0 10px rgba(168,85,247,.25); }
+.kos-homegrid .kos-tile .kos-folder-ico img, .kos-folder-ico i { min-width: 0; min-height: 0; width: 100%; height: 100%; border-radius: 4px; object-fit: contain; display: block; background: rgba(57,255,20,.08); }
+.kos-homegrid .kos-pin { display: none; }
+.kos-homegrid .kos-sep { grid-column: 1 / -1; font-family: var(--mono, monospace); font-size: .62rem; letter-spacing: .2em;
+  color: var(--lilla, #d8b4fe); border-bottom: 1px solid rgba(168,85,247,.25); padding-bottom: 3px; margin-top: 2px; }
 `;
 
 export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender }) {
@@ -319,7 +356,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   // le ★ Preferite, altrimenti telefono/messaggi/WhatsApp/browser/fotocamera/impostazioni, e "◆" per tutte.
   let favsScheduled = false;
   function favStrip(h) {
-    if (!supported) return null;
+    if (!supported || homeMode()) return null;
     if (!loaded) {
       // L'elenco con le icone si prepara in sottofondo all'avvio: lo chiediamo appena è pronto, senza bloccare il primo disegno.
       if (!favsScheduled) { favsScheduled = true; setTimeout(() => { loadApps(false); if (loaded) onRender?.(); }, 1200); }
@@ -347,8 +384,119 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     return h('div', { class: 'kos-favs', role: 'toolbar', 'aria-label': 'App preferite' }, ...list.map(tileEl), all);
   }
 
+  // ── Home Kestra OS: attiva da sola quando Kestra è l'App Home di Android; si può forzare da Impostazioni. ──
+  const HOME_KEY = 'kestra_os_home';
+  function homePref() { try { return localStorage.getItem(HOME_KEY); } catch { return null; } }
+  function homeMode() {
+    if (!supported) return false;
+    const p = homePref();
+    if (p === '1') return true;
+    if (p === '0') return false;
+    return isLauncher();
+  }
+  function setHomeMode(on) { try { localStorage.setItem(HOME_KEY, on ? '1' : '0'); } catch {} onRender?.(); }
+
+  function favApps() {
+    let list = pins.map(p => apps.find(a => a.pkg === p)).filter(Boolean);
+    if (!list.length) {
+      for (const re of DEFAULT_FAVS) {
+        const a = apps.find(x => re.test(x.name || '') && !list.includes(x));
+        if (a) list.push(a);
+      }
+    }
+    return list;
+  }
+
+  function folderTile(cat, list) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'kos-tile';
+    btn.dataset.kosKey = 'cat:' + cat;
+    const ico = document.createElement('div');
+    ico.className = 'kos-folder-ico';
+    for (const a of list.slice(0, 4)) {
+      if (a.icon) { const im = document.createElement('img'); im.src = a.icon; im.alt = ''; ico.append(im); }
+      else ico.append(document.createElement('i'));
+    }
+    const lbl = document.createElement('span');
+    lbl.textContent = cat;
+    btn.append(ico, lbl);
+    btn.onclick = () => { activeCat = cat; query = ''; openDrawer(); };
+    return btn;
+  }
+
+  // Le app e le schede si spostano scivolando (FLIP): ricordiamo dove stava ogni pezzo nella griglia.
+  let lastPos = new Map();
+  let gridScroll = 0;
+  function animateGrid(grid) {
+    requestAnimationFrame(() => {
+      if (!grid.isConnected) return;
+      grid.scrollTop = gridScroll;
+      const next = new Map();
+      for (const el of grid.querySelectorAll('[data-kos-key]')) {
+        const k = el.dataset.kosKey;
+        const p = { x: el.offsetLeft, y: el.offsetTop };
+        next.set(k, p);
+        const old = lastPos.get(k);
+        if (!el.animate) continue;
+        if (old && (old.x !== p.x || old.y !== p.y)) {
+          el.animate([{ transform: `translate(${old.x - p.x}px, ${old.y - p.y}px)` }, { transform: 'none' }],
+            { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        } else if (!old && lastPos.size) {
+          el.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'ease-out' });
+        }
+      }
+      lastPos = next;
+    });
+  }
+
+  function home(h, { brain, dock, composer, widgets = [], banner = null }) {
+    if (!loaded && !favsScheduled) {
+      // Le icone si preparano in sottofondo all'avvio: le chiediamo un attimo dopo, senza bloccare il primo disegno.
+      favsScheduled = true;
+      setTimeout(() => { loadApps(false); if (loaded) onRender?.(); }, 600);
+    }
+    const grid = document.createElement('div');
+    grid.className = 'kos-homegrid';
+    grid.addEventListener('scroll', () => { gridScroll = grid.scrollTop; }, { passive: true });
+    // 1. Le schede chieste a Kestra (calorie, sport, grafiche, video…) entrano in cima e spingono giù le app.
+    for (const w of widgets) {
+      if (!w) continue;
+      const wrap = document.createElement('div');
+      wrap.className = 'kos-widget';
+      wrap.dataset.kosKey = 'w:' + (w.dataset?.hudId || Math.random());
+      wrap.append(w);
+      grid.append(wrap);
+    }
+    // 2. App preferite, come la prima pagina di un telefono.
+    for (const a of favApps().slice(0, 8)) {
+      const t = tileEl(a);
+      t.dataset.kosKey = 'app:' + a.pkg;
+      grid.append(t);
+    }
+    // 3. Cartelle automatiche con le icone vere dentro.
+    const byCat = new Map();
+    for (const a of apps) { const c = a.cat || 'Altro'; if (!byCat.has(c)) byCat.set(c, []); byCat.get(c).push(a); }
+    for (const c of CAT_ORDER) if (byCat.get(c)?.length) grid.append(folderTile(c, byCat.get(c)));
+    // 4. Tutte le app.
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'kos-tile';
+    all.dataset.kosKey = 'all';
+    const ini = document.createElement('div');
+    ini.className = 'kos-ini';
+    ini.textContent = '◆';
+    const lbl = document.createElement('span');
+    lbl.textContent = 'Tutte';
+    all.append(ini, lbl);
+    all.onclick = () => { activeCat = ''; openDrawer(); };
+    grid.append(all);
+    animateGrid(grid);
+    return h('div', { class: 'kos-home' }, brain, composer, dock, banner, grid);
+  }
+
   function dockButton(h) {
-    if (!supported) return null;
+    if (!supported || homeMode()) return null;
     return h('button', {
       type: 'button',
       class: 'hud-pill' + (isLauncher() ? ' active' : ''),
@@ -367,8 +515,11 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       h('button', {
         class: 'btn' + (active ? '' : ' primary'),
         onclick: () => { nativeCall('openLauncherSettings'); setTimeout(() => onRender?.(), 2500); },
-      }, active ? 'Cambia Launcher' : 'Attiva Kestra OS Home'));
+      }, active ? 'Cambia Launcher' : 'Attiva Kestra OS Home'),
+      h('label', { class: 'row', style: 'gap:8px;width:100%' },
+        h('input', { type: 'checkbox', checked: homeMode(), onchange: (e) => setHomeMode(e.target.checked) }),
+        h('span', { class: 'small' }, 'Schermata Kestra come Home di Android: cervello in alto, griglia di app e cartelle, schede che si fanno spazio')));
   }
 
-  return { supported, isLauncher, openDrawer, closeDrawer, headerMeta, dockButton, favStrip, settingsBlock };
+  return { supported, isLauncher, homeMode, setHomeMode, home, openDrawer, closeDrawer, headerMeta, dockButton, favStrip, settingsBlock };
 }
