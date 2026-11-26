@@ -6,10 +6,10 @@
 // Velocità, impulsi e respiro cambiano con lo stato (in attesa, in ascolto, sta pensando, sta parlando).
 
 const ZOOM = 2;           // ingrandimento quando un ramo è aperto
-const SPREAD = 0.42;      // distanza (in radianti) delle foglie dal loro ramo, sulla superficie
+const SPREAD = 0.56;      // distanza (in radianti) delle foglie dal loro ramo: ampia e ariosa
 const STEPS = 7;          // punti per tratto di pista curva
-const SHELL_MIN = 0.42;   // raggio del guscio più interno (informazioni personali, leggere, frequenti)
-const LEVEL_STEP = 1 - SHELL_MIN; // raggio guadagnato per ogni unità di livello (non c'è un massimo)
+const SHELL_MIN = 0.34;   // raggio del guscio più interno (ben separato dal nucleo)
+const LEVEL_STEP = 0.88;  // ampio respiro tra un layer e l'altro (sfera molto più distribuita)
 
 // wobble = quanto la sfera ondeggia come un organismo, wspd = quanto in fretta, syn = sinapsi al secondo tra nodi vicini.
 const MODES = {
@@ -67,30 +67,37 @@ const clampLat = (v) => Math.max(-1.3, Math.min(1.3, v));
 /** Punto sulla sfera di raggio r da latitudine e longitudine. */
 const onSphere = (lat, lon, r = 1) => ({ x: Math.cos(lat) * Math.cos(lon) * r, y: Math.sin(lat) * r, z: Math.cos(lat) * Math.sin(lon) * r });
 
-/** Pista "a circuito" sulla superficie: prima lungo il parallelo, poi lungo il meridiano. */
-function surfaceTrace(a, b, r = 1) {
+/** Pista 3D curva che collega due nodi anche a raggi diversi (così i nodi che fuoriescono hanno archi fluidi verso l'esterno). */
+function surfaceTrace(a, b, rA = 1, rB = rA) {
   const pts = [];
   const dLon = wrap(b.lon - a.lon);
-  for (let i = 0; i <= STEPS; i++) pts.push(onSphere(a.lat, a.lon + dLon * (i / STEPS), r));
-  for (let i = 1; i <= STEPS; i++) pts.push(onSphere(a.lat + (b.lat - a.lat) * (i / STEPS), b.lon, r));
+  const total = STEPS * 2;
+  for (let i = 0; i <= STEPS; i++) {
+    const t = i / total;
+    pts.push(onSphere(a.lat, a.lon + dLon * (i / STEPS), rA + (rB - rA) * t));
+  }
+  for (let i = 1; i <= STEPS; i++) {
+    const t = (STEPS + i) / total;
+    pts.push(onSphere(a.lat + (b.lat - a.lat) * (i / STEPS), b.lon, rA + (rB - rA) * t));
+  }
   return pts;
 }
 
-/** Raggio del guscio di un ramo: livello 0 = vicino a Jarvis, 1 = superficie esterna. */
+/** Raggio del guscio di un ramo: livello 0 = vicino a Jarvis, livelli superiori ben distanziati verso l'esterno. */
 const shellOf = (b) => SHELL_MIN + (Number.isFinite(b.level) ? Math.max(0, b.level) : 0.6) * LEVEL_STEP;
-/** Centro di ogni guscio da disegnare: 0 interno, 1 medio, 2 esterno, poi uno ogni 0.3 di livello. */
-const ringLevel = (k) => (k === 0 ? 0.2 : k === 1 ? 0.51 : 0.77 + (k - 2) * 0.3);
+/** Centro di ogni guscio da disegnare: layer ben spaziati tra loro. */
+const ringLevel = (k) => (k === 0 ? 0.16 : k === 1 ? 0.56 : 0.96 + (k - 2) * 0.46);
 
-/** Dispone i rami: nodo sulla sfera per ogni argomento, foglie attorno, piste verso il centro e tra i nodi. */
+/** Dispone i rami: nodo sulla sfera per ogni argomento, foglie ariose che fuoriescono verso l'esterno e piste 3D. */
 function layoutBranches(list, old) {
   const golden = Math.PI * (3 - Math.sqrt(5));
   const n = list.length;
   return list.map((b, i) => {
-    const y = n === 1 ? 0.15 : (1 - ((i + 0.5) / n) * 2) * 0.8;
+    const y = n === 1 ? 0.15 : (1 - ((i + 0.5) / n) * 2) * 0.84;
     const lat = Math.asin(y), lon = golden * i + 0.6;
     const prev = old.get(b.id);
-    // Livelli: i rami personali e leggeri stanno su un guscio interno, quelli pesanti e accessori fuori.
-    const r = shellOf(b);
+    // Livelli ben spaziati + leggera variazione radiale per dare profondità ariosa anche sullo stesso layer
+    const r = shellOf(b) * (1 + ((i % 3) - 1) * 0.05);
     const base = branchColor(i);
     const hub = { ...onSphere(lat, lon, r), lat, lon, rad: r, heat: prev ? prev.hub.heat : 0, ph: prev ? prev.hub.ph : Math.random() * 6.3 };
     // Dal centro: linea dritta fino al nodo sulla sfera.
@@ -101,17 +108,17 @@ function layoutBranches(list, old) {
     const kids = all.filter(c => !c.parent || !ids.has(c.parent));
     const subs = all.filter(c => c.parent && ids.has(c.parent));
     const leaves = kids.map((c, k) => {
-      const a = ((k % 10) / Math.min(10, Math.max(1, kids.length))) * Math.PI * 2 + i * 0.7 + Math.floor(k / 10) * 0.31;
-      // Stessa distanza a schermo su ogni guscio: sui gusci piccoli l'angolo è più ampio.
-      // Tante foglie: si dispongono su più giri attorno al ramo, sempre più fitti.
+      const a = ((k % 10) / Math.min(10, Math.max(1, kids.length))) * Math.PI * 2 + i * 0.7 + Math.floor(k / 10) * 0.34;
       const turn = Math.floor(k / 10);
-      const dist = Math.min(0.75, SPREAD / Math.sqrt(r)) * (k % 2 ? 1.25 : 1) * (1 + turn * 0.45);
+      const dist = Math.min(0.88, SPREAD / Math.sqrt(r)) * (k % 2 ? 1.28 : 1.02) * (1 + turn * 0.48);
       const llat = clampLat(lat + Math.sin(a) * dist);
       const llon = lon + (Math.cos(a) * dist) / Math.max(0.35, Math.cos(llat));
       const before = prev?.leaves.find(l => l.id === c.id);
-      const pos = { ...onSphere(llat, llon, r), lat: llat, lon: llon, rad: r };
+      // I nodi figli si distribuiscono anche in profondità e fuoriescono organicamente oltre il proprio guscio
+      const rLeaf = r * (1.06 + (k % 3) * 0.085 + turn * 0.06);
+      const pos = { ...onSphere(llat, llon, rLeaf), lat: llat, lon: llon, rad: rLeaf };
       const isAuto = !!(c.auto || c.kind === 'flow' || b.auto || b.kind === 'flow');
-      return { id: c.id, label: String(c.label || ''), ...pos, path: surfaceTrace(hub, pos, r), heat: before ? before.heat : 0, auto: isAuto, rgb: leafColor(base, k), ph: before ? before.ph : Math.random() * 6.3 };
+      return { id: c.id, label: String(c.label || ''), ...pos, path: surfaceTrace(hub, pos, r, rLeaf), heat: before ? before.heat : 0, auto: isAuto, rgb: leafColor(base, k), ph: before ? before.ph : Math.random() * 6.3 };
     });
     const count = new Map();
     const pendingSubs = [...subs];
@@ -123,16 +130,17 @@ function layoutBranches(list, old) {
         pendingSubs.splice(idx, 1);
         const k = count.get(host.id) || 0;
         count.set(host.id, k + 1);
-        // A ventaglio sul lato esterno dell'argomento, lontano dal ramo.
+        // A ventaglio sul lato esterno dell'argomento, sporgendo ancora più verso l'esterno
         const out = Math.atan2(host.lat - lat, (host.lon - lon) * Math.cos(host.lat));
-        const a = out + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.55;
-        const dist = Math.min(0.4, (SPREAD * 0.55) / Math.sqrt(r)) * (1 + Math.floor(k / 5) * 0.4);
+        const a = out + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.62;
+        const dist = Math.min(0.5, (SPREAD * 0.6) / Math.sqrt(host.rad)) * (1 + Math.floor(k / 5) * 0.42);
         const llat = clampLat(host.lat + Math.sin(a) * dist);
         const llon = host.lon + (Math.cos(a) * dist) / Math.max(0.35, Math.cos(llat));
         const before = prev?.leaves.find(l => l.id === c.id);
-        const pos = { ...onSphere(llat, llon, r), lat: llat, lon: llon, rad: r };
+        const rSub = host.rad * (1.11 + (k % 2) * 0.08);
+        const pos = { ...onSphere(llat, llon, rSub), lat: llat, lon: llon, rad: rSub };
         const isAuto = !!(c.auto || c.kind === 'flow' || host.auto);
-        leaves.push({ id: c.id, label: String(c.label || ''), ...pos, parent: host.id, path: surfaceTrace(host, pos, r), heat: before ? before.heat : 0, sub: true, auto: isAuto, rgb: leafColor(base, kids.length + leaves.length), ph: before ? before.ph : Math.random() * 6.3 });
+        leaves.push({ id: c.id, label: String(c.label || ''), ...pos, parent: host.id, path: surfaceTrace(host, pos, host.rad, rSub), heat: before ? before.heat : 0, sub: true, auto: isAuto, rgb: leafColor(base, kids.length + leaves.length), ph: before ? before.ph : Math.random() * 6.3 });
       }
     }
     return { id: b.id, label: String(b.label || b.id), kind: b.kind || 'module', auto: !!(b.auto || b.kind === 'flow'), ring: b.ring ?? 1, zone: i, dir: hub, hub, spoke, leaves, fade: prev?.fade ?? 0, rgb: base };
@@ -287,9 +295,14 @@ export function createOrb() {
 
     const compact = hgt < 170;
 
-    // Più gusci = sfera più grande: la camera si allontana piano per farla stare tutta.
-    fit += (1 / Math.max(1, ...branches.map(b => b.hub.rad * 1.08), 1) - fit) * camEase;
-    const R = Math.min(w, hgt) * 0.36 * cur.zoom * fit;
+    // Più gusci e nodi sporgenti = camera più ariosa che lascia spazio tra i layer senza tagliare i nodi esterni.
+    const maxNodeRad = branches.reduce((mx, b) => {
+      let m = Math.max(mx, b.hub.rad);
+      for (const l of b.leaves) if (l.rad > m) m = l.rad;
+      return m;
+    }, 1);
+    fit += (1 / Math.max(1.06, maxNodeRad * 0.96) - fit) * camEase;
+    const R = Math.min(w, hgt) * 0.40 * cur.zoom * fit;
     const cx = w / 2, cy = hgt / 2;
     const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(tilt), st = Math.sin(tilt);
     // Forma viva: ogni punto si gonfia e ondeggia con un campo morbido che scorre nel tempo, la rete si torce
@@ -354,18 +367,18 @@ export function createOrb() {
       }
     }
 
-    // Gusci dei livelli: cerchi sottili tratteggiati, interno, medio ed esterno.
+    // Gusci dei livelli: cerchi sottili e ariosi ben spaziati, così si vede chiaramente il respiro tra un layer e l'altro.
     if (!compact) {
-      ctx.setLineDash([2, 6]); ctx.lineWidth = 0.85;
+      ctx.setLineDash([3, 10]); ctx.lineWidth = 0.85;
       for (let k = 0; k < rings; k++) {
         const r = SHELL_MIN + ringLevel(k) * LEVEL_STEP;
-        ctx.strokeStyle = `rgba(${SHELL.join(',')},${0.09 * cur.glow})`;
-        ctx.beginPath(); ctx.arc(center.sx, center.sy, R * r * 0.95, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = k % 2 ? `rgba(74,222,128,${0.12 * cur.glow})` : `rgba(192,132,252,${0.13 * cur.glow})`;
+        ctx.beginPath(); ctx.arc(center.sx, center.sy, R * r * 0.94, 0, Math.PI * 2); ctx.stroke();
       }
       ctx.setLineDash([]);
 
-      // Cornice orbitale HUD morbida e futuristica attorno alla sfera 3D (orbite inclinate, archi arrotondati e nodi luminosi in viola e verde)
-      const fuiR = Math.min(w, hgt) * 0.445;
+      // Cornice orbitale HUD morbida e futuristica attorno alla sfera 3D (leggermente più interna così i nodi esterni sporgono oltre)
+      const fuiR = Math.min(w, hgt) * 0.415;
       if (fuiR > 72) {
         ctx.save();
         ctx.lineCap = 'round';
