@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it" class="kx-calm">
+<html lang="it" class="kx-calm kx-viola">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,8 +9,11 @@
   <link rel="stylesheet" href="/web/style.css">
   <link rel="stylesheet" href="/os/os.css">
   <link rel="stylesheet" href="/os/calma.css">
+  <!-- tema Viola Lab (Impostazioni › Tema): solo colori e forme, sotto .kx-viola -->
+  <link rel="stylesheet" href="/os/viola.css">
 </head>
 <body data-k="idle">
+  <div id="lab" aria-hidden="true"></div>
   <script>
     // errori della pagina nel registro di Kestra OS (kestra_os.log)
     window.onerror = (m, src, line) => { try { window.pywebview?.api?.log(`${m} @ ${src}:${line}`); } catch (e) {} };
@@ -33,27 +36,57 @@
   </header>
 
   <div id="grid">
-    <section id="left" aria-label="Le tue app">
-      <div class="col-title"><span>APP</span><i id="appcount"></i></div>
-      <div id="askwrap">
-        <input id="ask" placeholder="Cerca un'app…" aria-label="Cerca un'app" autocomplete="off">
-        <div id="results" class="hud-win" hidden></div>
-      </div>
-      <div id="folders"></div>
-    </section>
+    <!-- Colonne di widget (Viola Lab, 26/11/2026): li scegli tu con "Personalizza" e Kestra li riorganizza
+         imparando cosa ti serve (kestra_abitudini.py). I widget non usati aspettano nascosti in #wpool. -->
+    <section id="left" class="wcol" data-col="L" aria-label="Widget a sinistra"></section>
 
     <section id="center">
       <!-- La Kestra VERA (stessa web app del telefono e del PC): grafo, chat, dieta, video, progetti, tutto. -->
       <iframe id="kapp" title="Kestra" src="about:blank" allow="autoplay; fullscreen; microphone; camera; clipboard-read; clipboard-write; geolocation"></iframe>
     </section>
 
-    <section id="right" aria-label="Finestre aperte e gesti">
-      <div class="hud-win">
-        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Finestre aperte</span><i class="count" id="wincount"></i></div>
+    <section id="right" class="wcol" data-col="R" aria-label="Widget a destra"></section>
+  </div>
+
+  <div id="wpool" hidden>
+      <div class="hud-win wg" data-w="app">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">App</span><i class="count" id="appcount"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body wg-app">
+          <div id="askwrap">
+            <input id="ask" placeholder="Cerca un'app…" aria-label="Cerca un'app" autocomplete="off">
+            <div id="results" class="hud-win" hidden></div>
+          </div>
+          <div id="folders"></div>
+        </div>
+      </div>
+      <div class="hud-win wg" data-w="oggi">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Oggi</span><i class="count" id="w-oggi-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-oggi"><p class="empty">Leggo il diario…</p></div>
+      </div>
+      <div class="hud-win wg" data-w="agenda">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Agenda</span><i class="count" id="w-agenda-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-agenda"><p class="empty">Leggo gli impegni…</p></div>
+      </div>
+      <div class="hud-win wg" data-w="spesa">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Spesa</span><i class="count" id="w-spesa-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-spesa"><p class="empty">Leggo la lista…</p></div>
+      </div>
+      <div class="hud-win wg" data-w="musica">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Musica</span><i class="count" id="w-musica-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-musica"><div class="wg-media"><button class="hud-pill" data-media="prev" title="Indietro">⏮</button><button class="hud-pill big" data-media="play" title="Play / pausa">⏯</button><button class="hud-pill" data-media="next" title="Avanti">⏭</button></div>
+          <div id="w-musica-mix" class="wg-mix"></div></div>
+      </div>
+      <div class="hud-win wg" data-w="meteo">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Meteo</span><i class="count" id="w-meteo-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-meteo"><p class="empty">Chiedo il meteo…</p></div>
+      </div>
+      <div class="hud-win wg" data-w="finestre">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Finestre aperte</span><i class="count" id="wincount"></i><button class="wx" title="Togli">✕</button></div>
         <div class="hud-win-body" id="wins"></div>
       </div>
-      <div class="hud-win" id="gestures">
-        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Gesti</span><i class="count" id="gstate"></i></div>
+      <div class="hud-win wg" data-w="gesti" id="gestures">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Gesti</span><i class="count" id="gstate"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="wg-eye"><span class="hud-pill" id="eye2">◉ webcam</span></div>
         <div class="hud-win-body">
           <div class="hud-item"><b>✋</b><span>alza la mano e tienila ferma un attimo<em>poi comanda; se gesticoli parlando non succede nulla</em></span></div>
           <div class="hud-item"><b>☝</b><span>mano dominante<em>muove il puntatore, si aggancia alle icone</em></span></div>
@@ -66,7 +99,27 @@
           <div class="hud-item"><b>🗣</b><span>a voce, anche senza "Kestra"<em>"apri Steam", "cartella giochi", "passa a WhatsApp", "chiudi la finestra", "finestra successiva", "calibra visione"</em></span></div>
         </div>
       </div>
-    </section>
+      <div class="hud-win wg" data-w="sistema">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Sistema</span><i class="count" id="w-sistema-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-sistema"><p class="empty">…</p></div>
+      </div>
+  </div>
+
+  <button id="editbtn" class="hud-pill" title="Scegli i widget del desktop">✎ Personalizza</button>
+
+  <div class="os-layer" id="wgal" hidden>
+    <div class="hud-win small">
+      <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Aggiungi un widget</span>
+        <span class="hint">Poi trascinalo dove vuoi</span>
+        <button class="hud-ctl close" id="wgclose" aria-label="Chiudi">×</button></div>
+      <div class="hud-win-body"><div id="wglist" class="wg-gal"></div></div>
+    </div>
+  </div>
+
+  <div id="sugg" hidden>
+    <img src="/web/logo.png" alt="">
+    <div><b>KESTRA PROPONE</b><p id="suggt"></p>
+      <div class="srow"><button class="btn primary" id="sugy">Sì</button><button class="btn" id="sugn">No</button><button class="btn" id="suga">Sempre da sola</button></div></div>
   </div>
 
   <div class="os-layer" id="folder" hidden>
@@ -91,6 +144,8 @@
         <label class="check"><input type="checkbox" data-k="os_volto"> Riconosci il mio volto</label>
         <label class="check"><input type="checkbox" data-k="os_solo_capo"> Gesti solo quando vede me</label>
         <label class="check"><input type="checkbox" data-k="os_blocca_assente"> Blocca il PC se vado via e c'è un altro volto</label>
+        <label class="check"><input type="checkbox" id="tema"> Tema Viola Lab (spento = nero e verde neon di prima)</label>
+        <label class="check"><input type="checkbox" data-k="os_widget_auto"> Kestra riorganizza i widget da sola (senza chiedere)</label>
         <label class="check"><input type="checkbox" data-k="os_taskbar"> Mostra barra di Windows (spento = Barra Start di Kestra sempre sopra)</label>
         <div class="srow">
           <button class="btn primary" id="enroll">Registra il mio volto</button>

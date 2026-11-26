@@ -29,24 +29,24 @@ import kestra_finestre as fin  # noqa: E402
 PORT = 47840
 BAR_HEIGHT = 44  # altezza fisica (scalata con DPI su schermi HiDPI)
 
-# Palette cyberpunk ufficiale di Kestra (nero profondo, verde neon, viola)
-BG = "#05020a"
-BG_PANEL = "#0b0614"
-BG_BTN = "#120a20"
-BG_BTN_HOVER = "#1e1233"
-BG_ACTIVE = "#132919"
-BORDER = "#2a1845"
-NEON = "#39ff14"
-VIOLA = "#a855f7"
-LILLA = "#d8b4fe"
-TEXT = "#eef7f1"
-MUTED = "#86c9a4"
-DANGER = "#ff4fd8"
+# Palette "Viola Lab" (26/11/2026): ossidiana, vetro viola, verde solo per ciò che è attivo
+BG = "#090712"
+BG_PANEL = "#120c24"
+BG_BTN = "#1a1233"
+BG_BTN_HOVER = "#2a1d4d"
+BG_ACTIVE = "#0f2a1a"
+BORDER = "#3b2a66"
+NEON = "#4ADE80"
+VIOLA = "#8B5CF6"
+LILLA = "#C084FC"
+TEXT = "#ECE7FF"
+MUTED = "#8F86B3"
+DANGER = "#f472b6"
 
 VOICE_STYLE = {
     "LISTENING": ("● ASCOLTA", NEON, "#0c2610"),
-    "THINKING": ("◈ PENSA", VIOLA, "#1f1038"),
-    "SPEAKING": ("◉ PARLA", "#00ff9b", "#09261b"),
+    "THINKING": ("◈ PENSA", LILLA, "#1f1038"),
+    "SPEAKING": ("◉ PARLA", "#22C55E", "#0b2416"),
     "WAITING": ("◆ PRONTO", MUTED, BG_BTN),
     "OFF": ("○ MUTO", "#666677", BG_BTN),
 }
@@ -345,6 +345,319 @@ class StartMenu:
                 self.confirm_lbl.config(text=prompt)
 
 
+# ───────────── Viola Lab (26/11/2026): icone di sistema nella barra e finestrelle sopra di esse ─────────────
+# Alessio: "la gestione di sistema nella barra start, non deve prendere così tanto spazio": Wi-Fi, Bluetooth,
+# volume con mixer e impostazioni rapide sono piccole icone a destra; un clic apre una finestrella sopra l'icona.
+
+def signal_bars(pct) -> str:
+    """Tacche del segnale Wi-Fi in testo (funzione pura)."""
+    p = int(pct or 0)
+    return "▂▄▆█"[: 1 + (p >= 40) + (p >= 65) + (p >= 85)]
+
+
+# dati finti per provare la barra fuori da Windows (python kestra_barra.py --demo)
+DEMO_TRAY = {
+    "audio": {"ok": True, "master": 62, "muted": False,
+              "outputs": [{"id": "a", "name": "Altoparlanti (Realtek)", "default": False}, {"id": "b", "name": "Cuffie WH-1000XM4", "default": True}],
+              "apps": [{"name": "Kestra", "key": "Kestra", "vol": 80}, {"name": "Joytify", "key": "Joytify", "vol": 30},
+                       {"name": "Chrome", "key": "Chrome", "vol": 55}, {"name": "Discord", "key": "Discord", "vol": 70, "muted": True}]},
+    "wifi": {"radio": True, "current": {"ssid": "Casa-5G", "connected": True},
+             "networks": [{"ssid": "Casa-5G", "signal": 92, "secure": True, "known": True, "connected": True},
+                          {"ssid": "Casa-2.4", "signal": 70, "secure": True, "known": True},
+                          {"ssid": "Lab-Uni", "signal": 41, "secure": True, "known": False},
+                          {"ssid": "Hotspot di Alessio", "signal": 88, "secure": True, "known": True}]},
+    "bt": {"radio": True, "devices": [{"name": "WH-1000XM4", "connected": True}, {"name": "Kestra Watch", "connected": True},
+                                      {"name": "MX Master 3", "connected": False}]},
+    "quick": {"wifi": True, "bluetooth": True, "airplane": False, "saver": False, "brightness": 70},
+}
+
+
+class TrayPanel:
+    """Una finestrella alla volta (audio, wifi, bluetooth, rapide), aperta sopra la sua icona."""
+
+    W = 380
+
+    def __init__(self, bar):
+        import tkinter as tk
+        self.tk = tk
+        self.bar = bar
+        self.win = None
+        self.kind = ""
+        self.hwnd = 0
+        self.body = None
+        self._busy = False
+
+    @property
+    def is_open(self) -> bool:
+        return self.win is not None and bool(self.win.winfo_exists())
+
+    def toggle(self, kind: str, anchor) -> None:
+        if self.is_open and self.kind == kind:
+            self.close()
+            return
+        self.close()
+        self.open(kind, anchor)
+
+    def close(self) -> None:
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except Exception:
+                pass
+        self.win, self.hwnd, self.kind = None, 0, ""
+        self.bar._notify_hwnds()
+
+    def open(self, kind: str, anchor) -> None:
+        tk = self.tk
+        sw, sh = fin.screen()
+        try:
+            ax = anchor.winfo_rootx() + anchor.winfo_width()
+        except Exception:
+            ax = sw - 10
+        x = max(6, min(sw - self.W - 6, ax - self.W))
+        win = tk.Toplevel(self.bar.root)
+        win.overrideredirect(True)
+        win.configure(bg=NEON)
+        win.attributes("-topmost", True)
+        win.bind("<Escape>", lambda _e: self.close())
+        win.bind("<FocusOut>", lambda _e: win.after(150, self._check_focus))
+        inner = tk.Frame(win, bg=BG_PANEL, padx=14, pady=12)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        title = {"audio": "AUDIO", "wifi": "WI-FI", "bt": "BLUETOOTH", "quick": "IMPOSTAZIONI RAPIDE"}.get(kind, kind.upper())
+        head = tk.Frame(inner, bg=BG_PANEL)
+        head.pack(fill="x")
+        tk.Label(head, text=title, bg=BG_PANEL, fg=LILLA, font=(_font_name(), 9, "bold")).pack(side="left")
+        self.status = tk.Label(head, text="…", bg=BG_PANEL, fg=MUTED, font=(_font_name(), 8))
+        self.status.pack(side="right")
+        self.body = tk.Frame(inner, bg=BG_PANEL)
+        self.body.pack(fill="both", expand=True, pady=(10, 0))
+        tk.Label(self.body, text="Un attimo…", bg=BG_PANEL, fg=MUTED, font=(_font_name(), 9)).pack(pady=20)
+        self.win, self.kind = win, kind
+        self._place(x)
+        win.update_idletasks()
+        try:
+            import ctypes
+            self.hwnd = int(ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id())
+        except Exception:
+            self.hwnd = 0
+        _set_bar_styles(self.hwnd, no_activate=False)
+        self.bar._notify_hwnds()
+        self.bar.send_action("panel", {"which": kind})
+        win.after(20, win.focus_force)
+        self.reload()
+
+    def _place(self, x=None):
+        if not self.is_open:
+            return
+        self.win.update_idletasks()
+        sw, sh = fin.screen()
+        h = max(120, self.win.winfo_reqheight())
+        if x is None:
+            x = self.win.winfo_x()
+        self.win.geometry(f"{self.W}x{h}+{x}+{sh - self.bar.height - h - 8}")
+
+    def _check_focus(self):
+        try:
+            if self.is_open and self.win.focus_displayof() is None:
+                self.close()
+        except Exception:
+            pass
+
+    # dati in sottofondo (PowerShell e netsh possono metterci un secondo): la finestra non si blocca mai
+    def reload(self):
+        kind = self.kind
+
+        if self.bar.demo:
+            self.bar.root.after(150, lambda: self._render(kind, DEMO_TRAY[kind]))
+            return
+
+        def work():
+            try:
+                import kestra_sistema as sis
+                data = {"audio": sis.audio_state, "wifi": sis.wifi_state, "bt": lambda: {"radio": sis.radio_state().get("Bluetooth"), "devices": sis.bt_devices()},
+                        "quick": sis.quick_state}[kind]()
+            except Exception as e:
+                data = {"ok": False, "msg": str(e)}
+            if self.is_open and self.kind == kind:
+                self.bar.root.after(0, lambda: self._render(kind, data))
+        threading.Thread(target=work, daemon=True).start()
+
+    def run(self, fn, *args, then_reload=True, msg=""):
+        """Esegue un comando di sistema in sottofondo, poi rilegge la finestrella."""
+        if msg and self.is_open:
+            self.status.config(text=msg, fg=NEON)
+        if self.bar.demo:
+            return
+
+        def work():
+            try:
+                import kestra_sistema as sis
+                getattr(sis, fn)(*args)
+            except Exception:
+                pass
+            if then_reload and self.is_open:
+                self.bar.root.after(0, self.reload)
+            self.bar.root.after(0, self.bar.refresh_tray)
+        threading.Thread(target=work, daemon=True).start()
+
+    # ── disegno ──
+    def _clear(self):
+        for w in self.body.winfo_children():
+            w.destroy()
+
+    def _btn(self, parent, text, cmd, on=False, fg=None, **kw):
+        return self.tk.Button(parent, text=text, command=cmd, bg=BG_ACTIVE if on else BG_BTN, fg=NEON if on else (fg or TEXT),
+                              activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat",
+                              font=(_font_name(), 8, "bold" if on else "normal"), padx=8, pady=5, cursor="hand2", highlightthickness=0, **kw)
+
+    def _scale(self, parent, value, on_release):
+        s = self.tk.Scale(parent, from_=0, to=100, orient="horizontal", showvalue=False, bg=LILLA, troughcolor=BORDER,
+                          activebackground=NEON, highlightthickness=0, bd=0, sliderrelief="flat", sliderlength=16, width=10)
+        s.set(int(value or 0))
+        s.bind("<ButtonRelease-1>", lambda _e: on_release(int(s.get())))
+        return s
+
+    def _render(self, kind, d):
+        if not self.is_open:
+            return
+        self._clear()
+        getattr(self, "_r_" + kind)(d or {})
+        self._place()
+
+    def _r_audio(self, d):
+        tk, mono = self.tk, _font_name()
+        if not d.get("ok"):
+            self.status.config(text="")
+            tk.Label(self.body, text=d.get("msg") or "Audio non disponibile", bg=BG_PANEL, fg=MUTED, font=(mono, 9), wraplength=340, justify="left").pack(anchor="w")
+            self._btn(self.body, "Impostazioni audio di Windows", lambda: self.run("open_settings", "sound", then_reload=False)).pack(anchor="w", pady=(8, 0))
+            return
+        self.status.config(text="", fg=MUTED)
+        row = tk.Frame(self.body, bg=BG_PANEL)
+        row.pack(fill="x")
+        self._btn(row, "🔇" if d.get("muted") else "🔊", lambda: self.run("set_master", None, not d.get("muted"))).pack(side="left")
+        val = tk.Label(row, text=f"{d.get('master', 0)}%", bg=BG_PANEL, fg=TEXT, font=(mono, 9), width=5)
+        val.pack(side="right")
+        sc = self._scale(row, d.get("master"), lambda v: (val.config(text=f"{v}%"), self.run("set_master", v, then_reload=False)))
+        sc.pack(side="left", fill="x", expand=True, padx=8)
+        outs = d.get("outputs") or []
+        if outs:
+            tk.Label(self.body, text="USCITA", bg=BG_PANEL, fg=MUTED, font=(mono, 7)).pack(anchor="w", pady=(10, 2))
+            of = tk.Frame(self.body, bg=BG_PANEL)
+            of.pack(fill="x")
+            for o in outs[:4]:
+                name = o["name"] if len(o["name"]) < 26 else o["name"][:24] + "…"
+                self._btn(of, name, lambda i=o["id"]: self.run("set_output", i, msg="Cambio uscita…"), on=o.get("default")).pack(fill="x", pady=1)
+        tk.Label(self.body, text="MIXER", bg=BG_PANEL, fg=MUTED, font=(mono, 7)).pack(anchor="w", pady=(10, 2))
+        for a in d.get("apps") or []:
+            r = tk.Frame(self.body, bg=BG_PANEL)
+            r.pack(fill="x", pady=1)
+            self._btn(r, "🔇" if a.get("muted") else "🔉", lambda k=a["key"], m=a.get("muted"): self.run("set_app", k, None, not m)).pack(side="left")
+            tk.Label(r, text=a["name"][:14], bg=BG_PANEL, fg=TEXT if not a.get("muted") else MUTED, font=(mono, 8), width=14, anchor="w").pack(side="left", padx=(6, 0))
+            v = tk.Label(r, text=f"{a['vol']}%", bg=BG_PANEL, fg=MUTED, font=(mono, 8), width=5)
+            v.pack(side="right")
+            self._scale(r, a["vol"], lambda x, k=a["key"], lab=v: (lab.config(text=f"{x}%"), self.run("set_app", k, x, then_reload=False))).pack(side="left", fill="x", expand=True, padx=6)
+        self._btn(self.body, "Altre impostazioni audio", lambda: self.run("open_settings", "sound", then_reload=False), fg=LILLA).pack(anchor="e", pady=(10, 0))
+
+    def _r_wifi(self, d):
+        tk, mono = self.tk, _font_name()
+        cur, radio = d.get("current") or {}, d.get("radio")
+        self.status.config(text=cur.get("ssid") if cur.get("connected") else "non collegato", fg=NEON if cur.get("connected") else MUTED)
+        top = tk.Frame(self.body, bg=BG_PANEL)
+        top.pack(fill="x")
+        if radio is not None:
+            self._btn(top, "Wi-Fi acceso" if radio else "Wi-Fi spento", lambda: self.run("set_radio", "WiFi", not radio, msg="…"), on=radio).pack(side="left")
+        self._btn(top, "↻ Aggiorna", self.reload, fg=LILLA).pack(side="right")
+        pw_box = {"frame": None}
+        for n in d.get("networks") or []:
+            r = tk.Frame(self.body, bg=BG_ACTIVE if n.get("connected") else BG_BTN, padx=8, pady=4)
+            r.pack(fill="x", pady=2)
+            name = ("🔒 " if n.get("secure") and not n.get("known") else "") + n["ssid"]
+            tk.Label(r, text=name[:28], bg=r["bg"], fg=NEON if n.get("connected") else TEXT, font=(mono, 9), anchor="w").pack(side="left")
+            if n.get("connected"):
+                self._btn(r, "Disconnetti", lambda: self.run("wifi_disconnect", msg="Scollego…"), fg=DANGER).pack(side="right")
+            else:
+                def connect(net=n, row=r):
+                    if net.get("secure") and not net.get("known"):
+                        if pw_box["frame"]:
+                            pw_box["frame"].destroy()
+                        f = tk.Frame(self.body, bg=BG_PANEL)
+                        f.pack(fill="x", after=row)
+                        e = tk.Entry(f, show="•", bg=BG, fg=TEXT, insertbackground=NEON, relief="flat", font=(mono, 9),
+                                     highlightthickness=1, highlightbackground=VIOLA, highlightcolor=NEON)
+                        e.pack(side="left", fill="x", expand=True, ipady=4)
+                        go = lambda _e=None: self.run("wifi_connect", net["ssid"], e.get(), msg=f"Mi collego a {net['ssid']}…")
+                        e.bind("<Return>", go)
+                        self._btn(f, "OK", go, on=True).pack(side="left", padx=(6, 0))
+                        pw_box["frame"] = f
+                        e.focus_set()
+                        self._place()
+                    else:
+                        self.run("wifi_connect", net["ssid"], msg=f"Mi collego a {net['ssid']}…")
+                self._btn(r, "Connetti", connect, fg=LILLA).pack(side="right")
+            tk.Label(r, text=signal_bars(n.get("signal")), bg=r["bg"], fg=NEON if n.get("connected") else LILLA, font=(mono, 9)).pack(side="right", padx=8)
+        if not d.get("networks"):
+            tk.Label(self.body, text="Nessuna rete trovata.", bg=BG_PANEL, fg=MUTED, font=(mono, 9)).pack(anchor="w", pady=6)
+        self._btn(self.body, "Impostazioni Wi-Fi", lambda: self.run("open_settings", "wifi", then_reload=False), fg=LILLA).pack(anchor="e", pady=(8, 0))
+
+    def _r_bt(self, d):
+        tk, mono = self.tk, _font_name()
+        radio, devs = d.get("radio"), d.get("devices") or []
+        n = sum(1 for x in devs if x.get("connected"))
+        self.status.config(text=f"{n} collegati", fg=NEON if n else MUTED)
+        top = tk.Frame(self.body, bg=BG_PANEL)
+        top.pack(fill="x")
+        if radio is not None:
+            self._btn(top, "Bluetooth acceso" if radio else "Bluetooth spento", lambda: self.run("set_radio", "Bluetooth", not radio, msg="…"), on=radio).pack(side="left")
+        self._btn(top, "↻ Aggiorna", self.reload, fg=LILLA).pack(side="right")
+        for x in devs[:8]:
+            r = tk.Frame(self.body, bg=BG_ACTIVE if x.get("connected") else BG_BTN, padx=8, pady=5)
+            r.pack(fill="x", pady=2)
+            tk.Label(r, text=x["name"][:30], bg=r["bg"], fg=NEON if x.get("connected") else TEXT, font=(mono, 9), anchor="w").pack(side="left")
+            tk.Label(r, text="collegato" if x.get("connected") else "non collegato", bg=r["bg"], fg=NEON if x.get("connected") else MUTED, font=(mono, 7)).pack(side="right")
+        if not devs:
+            tk.Label(self.body, text="Nessun dispositivo associato.", bg=BG_PANEL, fg=MUTED, font=(mono, 9)).pack(anchor="w", pady=6)
+        tk.Label(self.body, text="Per collegare o associare un dispositivo Windows usa la sua pagina Bluetooth.", bg=BG_PANEL, fg=MUTED,
+                 font=(mono, 7), wraplength=340, justify="left").pack(anchor="w", pady=(8, 2))
+        self._btn(self.body, "Collega / aggiungi dispositivo", lambda: self.run("open_settings", "bluetooth", then_reload=False), fg=LILLA).pack(anchor="e")
+
+    def _r_quick(self, d):
+        tk, mono = self.tk, _font_name()
+        self.status.config(text="")
+        cfg = self.bar.cfg or {}
+        grid = tk.Frame(self.body, bg=BG_PANEL)
+        grid.pack(fill="x")
+        tiles = [
+            ("📶 Wi-Fi", d.get("wifi"), lambda: self.run("set_radio", "WiFi", not d.get("wifi"), msg="…")),
+            ("ᛒ Bluetooth", d.get("bluetooth"), lambda: self.run("set_radio", "Bluetooth", not d.get("bluetooth"), msg="…")),
+            ("✈ Aereo", d.get("airplane"), lambda: self.run("set_radio", "all", bool(d.get("airplane")), msg="…")),
+            ("🔋 Risparmio", d.get("saver"), lambda: self.run("set_power_saver", not d.get("saver"), msg="…")),
+            ("🎙 Ascolto Kestra", cfg.get("os_ascolto", True), lambda: self._cfg("os_ascolto", not cfg.get("os_ascolto", True))),
+            ("✋ Gesti", cfg.get("os_gesti", True), lambda: self._cfg("os_gesti", not cfg.get("os_gesti", True))),
+            ("🌙 Non disturbare", None, lambda: self.run("open_settings", "focus", then_reload=False)),
+            ("☀ Luce notturna", None, lambda: self.run("open_settings", "nightlight", then_reload=False)),
+        ]
+        for i, (label, on, cmd) in enumerate(tiles):
+            b = self._btn(grid, label, cmd, on=bool(on))
+            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=2, pady=2, ipady=4)
+        grid.columnconfigure(0, weight=1)
+        grid.columnconfigure(1, weight=1)
+        if d.get("brightness") is not None:
+            r = tk.Frame(self.body, bg=BG_PANEL)
+            r.pack(fill="x", pady=(10, 0))
+            tk.Label(r, text="☀", bg=BG_PANEL, fg=LILLA, font=(mono, 10)).pack(side="left")
+            self._scale(r, d["brightness"], lambda v: self.run("set_brightness", v, then_reload=False)).pack(side="left", fill="x", expand=True, padx=8)
+        links = tk.Frame(self.body, bg=BG_PANEL)
+        links.pack(fill="x", pady=(10, 0))
+        for label, page in (("Schermo", "display"), ("Energia", "power"), ("Notifiche", "notifications"), ("Tutte", "all")):
+            self._btn(links, label, lambda p=page: self.run("open_settings", p, then_reload=False), fg=LILLA).pack(side="left", padx=(0, 4))
+        self._btn(self.body, "⚙ Impostazioni di Kestra OS", lambda: (self.close(), self.bar.send_action("settings")), fg=LILLA).pack(anchor="e", pady=(6, 0))
+
+    def _cfg(self, key, value):
+        self.bar.cfg = {**(self.bar.cfg or {}), key: value}
+        self.bar.send_action("set_cfg", {"patch": {key: value}})
+        self.reload()
+
+
 class KestraBar:
     """Barra Start sempre sopra al posto di quella di Windows."""
 
@@ -362,6 +675,10 @@ class KestraBar:
         self._stop = False
         self.root = None
         self.menu = None
+        self.panel = None
+        self.cfg = {}
+        self.tray = {}
+        self.tray_info = {"ssid": None, "vol": None, "muted": False}
 
     def run(self):
         import tkinter as tk
@@ -378,6 +695,7 @@ class KestraBar:
         root.geometry(f"{sw}x{self.height}+0+{sh - self.height}")
         self.root = root
         self.menu = StartMenu(self)
+        self.panel = TrayPanel(self)
 
         # Filo neon verde superiore (1px)
         tk.Frame(root, bg=NEON, height=1).pack(fill="x", side="top")
@@ -388,7 +706,7 @@ class KestraBar:
         # 1. Pulsante START Kestra
         start_btn = tk.Button(
             main, text="◆ KESTRA", command=self.menu.toggle,
-            bg=VIOLA, fg="#ffffff", activebackground=NEON, activeforeground="#05020a",
+            bg=VIOLA, fg="#ffffff", activebackground=NEON, activeforeground="#090712",
             bd=0, relief="flat", font=(mono, 10, "bold"), padx=14, cursor="hand2"
         )
         start_btn.pack(side="left", fill="y", padx=(4, 6), pady=4)
@@ -415,6 +733,20 @@ class KestraBar:
         self.date_lbl = tk.Label(clock_box, text="", bg=BG, fg=MUTED, font=(mono, 7))
         self.date_lbl.pack(anchor="e")
 
+        # icone di sistema: un clic apre la finestrella sopra (TrayPanel)
+        tray = tk.Frame(main, bg=BG)
+        tray.pack(side="right", fill="y", pady=5)
+        for key, text, kind in (("quick", "⚙", "quick"), ("vol", "🔊 --", "audio"), ("bt", "ᛒ", "bt"), ("wifi", "📶", "wifi")):
+            b = tk.Button(tray, text=text, bg=BG, fg=NEON, activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat",
+                          font=(mono, 9), padx=8, cursor="hand2", highlightthickness=0)
+            b.configure(command=lambda k=kind, w=b: self.panel.toggle(k, w))
+            b.pack(side="right", fill="y", padx=1)
+            self.tray[key] = b
+        edit = tk.Button(main, text="✎ PERSONALIZZA", command=lambda: self.send_action("personalizza"), bg=BG, fg=LILLA,
+                         activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat", font=(mono, 8), padx=8, cursor="hand2",
+                         highlightthickness=0)
+        edit.pack(side="right", fill="y", pady=5, padx=(0, 6))
+
         self.sys_lbl = tk.Label(main, text="CPU --  RAM --", bg=BG, fg=LILLA, font=(mono, 8), padx=8)
         self.sys_lbl.pack(side="right", fill="y")
 
@@ -439,9 +771,15 @@ class KestraBar:
             self.wins = [{"id": 1, "title": "Google Chrome"}, {"id": 2, "title": "Visual Studio Code"}]
             self.active_hwnd = 1
             self.stats = {"cpu": 18, "ram": 46}
+            self.tray_info = {"ssid": "Casa-5G", "vol": 62, "muted": False}
+            if "--pannello" in sys.argv:  # anteprima: apre subito una finestrella (audio, wifi, bt, quick)
+                kind = sys.argv[sys.argv.index("--pannello") + 1]
+                key = {"audio": "vol", "quick": "quick"}.get(kind, kind)
+                root.after(600, lambda: self.panel.open(kind, self.tray[key]))
         else:
             self._notify_hwnds()
             threading.Thread(target=self._poll_loop, daemon=True, name="barra-poll").start()
+            threading.Thread(target=self._tray_loop, daemon=True, name="barra-tray").start()
 
         self._tick_ui()
         root.mainloop()
@@ -450,7 +788,7 @@ class KestraBar:
     def _notify_hwnds(self):
         if self.demo:
             return
-        hwnds = [h for h in (self.hwnd, self.menu.hwnd if self.menu else 0) if h]
+        hwnds = [h for h in (self.hwnd, self.menu.hwnd if self.menu else 0, self.panel.hwnd if self.panel else 0) if h]
         threading.Thread(target=self._post_safe, args=("/os/barra/register", {"hwnds": hwnds, "height": self.height}), daemon=True).start()
 
     def _post_safe(self, path: str, payload: dict):
@@ -477,6 +815,7 @@ class KestraBar:
                 self.active_hwnd = int(d.get("active") or 0)
                 self.voice = str(d.get("state") or "WAITING").upper()
                 self.stats = d.get("stats") or {}
+                self.cfg = d.get("cfg") or self.cfg
                 if d.get("hide"):
                     self._stop = True
                     if self.root:
@@ -495,12 +834,53 @@ class KestraBar:
                     return
             time.sleep(0.65)
 
+    def _tray_loop(self):
+        """Wi-Fi e volume nelle icone: volume ogni 3 s (pycaw è istantaneo), rete ogni 15 s (netsh)."""
+        import kestra_sistema as sis
+        n = 0
+        while not self._stop:
+            try:
+                a = sis.audio_master()
+                if a.get("ok"):
+                    self.tray_info["vol"], self.tray_info["muted"] = a.get("master"), a.get("muted")
+                if n % 5 == 0:
+                    cur = sis.parse_interfaces(sis._run(["netsh", "wlan", "show", "interfaces"]))
+                    self.tray_info["ssid"] = cur["ssid"] if cur["connected"] else ""
+            except Exception:
+                pass
+            n += 1
+            time.sleep(3)
+
+    def refresh_tray(self):
+        def work():
+            try:
+                import kestra_sistema as sis
+                a = sis.audio_master()
+                if a.get("ok"):
+                    self.tray_info["vol"], self.tray_info["muted"] = a.get("master"), a.get("muted")
+                cur = sis.parse_interfaces(sis._run(["netsh", "wlan", "show", "interfaces"]))
+                self.tray_info["ssid"] = cur["ssid"] if cur["connected"] else ""
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _paint_tray(self):
+        t = self.tray_info
+        if "vol" in self.tray:
+            v = t.get("vol")
+            self.tray["vol"].config(text=("🔇" if t.get("muted") else "🔊") + (f" {v}%" if v is not None else ""))
+        if "wifi" in self.tray:
+            ssid = t.get("ssid")
+            self.tray["wifi"].config(text="📶" + (f" {ssid[:12]}" if ssid else ""), fg=NEON if ssid else MUTED)
+
     def _tick_ui(self):
         if self._stop:
             return
         # Orologio e data
         self.time_lbl.config(text=time.strftime("%H:%M"))
         self.date_lbl.config(text=time.strftime("%d/%m/%Y"))
+
+        self._paint_tray()
 
         # Stato voce Kestra
         txt, fg, bg = VOICE_STYLE.get(self.voice, VOICE_STYLE["WAITING"])

@@ -1,0 +1,12 @@
+/* Tema "Viola Lab" sulla Kestra al centro di Kestra OS (solo sul PC, solo con il tema viola acceso).
+   Messo nell'<head> prima di style.css: per vincere usa selettori doppi (:root:root, html body). Cambia solo i colori
+   di base: verde #4ADE80 per ciò che è attivo, viola #8B5CF6/#A855F7, fondo ossidiana #090712. */
+:root:root {
+  --neon: #4ADE80; --accent: #4ADE80; --neon-soft: rgba(74,222,128,.35); --viola: #A855F7; --lilla: #C084FC; --primary: #8B5CF6;
+  --viola-soft: rgba(168,85,247,.38); --bg: #090712; --surface: rgba(22,14,44,.82); --surface2: rgba(30,19,60,.86);
+  --line: rgba(168,85,247,.36); --divider: rgba(168,85,247,.14); --text: #ECE7FF; --muted: #A59CCB;
+  --bg-art: radial-gradient(70% 55% at 0% 0%, rgba(139,92,246,.26), transparent 62%), radial-gradient(60% 50% at 100% 100%, rgba(34,197,94,.12), transparent 60%);
+}
+html body { background: var(--bg-art), #090712; }
+html .brand-title { color: #ECE7FF; text-shadow: 0 0 12px rgba(168,85,247,.55); }
+html body .hud-win, html body .card { border-radius: 12px; clip-path: none; }
