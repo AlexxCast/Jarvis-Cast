@@ -97,6 +97,7 @@ class JarvisBridge(
         put("voiceStrictness", Settings.voiceStrictness)
         put("voicePhrase", com.jarvisfit.app.voice.VoiceId.PHRASE)
         put("status", JarvisState.status.value.name)
+        put("isLauncher", AppLauncher.isDefaultLauncher(activity))
         put("version", runCatching { activity.packageManager.getPackageInfo(activity.packageName, 0).versionName }.getOrNull() ?: "")
     }.toString()
 
@@ -217,6 +218,27 @@ class JarvisBridge(
     /** "Apri Spotify": cerca l'app per nome e la avvia. */
     @JavascriptInterface
     fun openApp(name: String): Boolean = AppLauncher.open(activity, name)
+
+    @JavascriptInterface
+    fun openPackage(pkg: String): Boolean = AppLauncher.openPackage(activity, pkg)
+
+    @JavascriptInterface
+    fun getInstalledApps(): String = AppLauncher.installedAppsJson(activity, forceRefresh = false)
+
+    @JavascriptInterface
+    fun refreshInstalledApps(): String = AppLauncher.installedAppsJson(activity, forceRefresh = true)
+
+    @JavascriptInterface
+    fun isLauncher(): Boolean = AppLauncher.isDefaultLauncher(activity)
+
+    @JavascriptInterface
+    fun openLauncherSettings() = activity.runOnUiThread { AppLauncher.openHomeSettings(activity) }
+
+    @JavascriptInterface
+    fun openSystemSettings() = activity.runOnUiThread { AppLauncher.openDeviceSettings(activity) }
+
+    @JavascriptInterface
+    fun getBattery(): String = AppLauncher.batteryJson(activity)
 
     @JavascriptInterface
     fun openUrl(url: String): Boolean = AppLauncher.openUrl(activity, url)
@@ -454,7 +476,18 @@ fun WebShell(onDisconnect: () -> Unit) {
         if (Settings.listeningEnabled && hasMic && JarvisState.status.value == JarvisState.Status.OFF) JarvisService.start(ctx)
     }
     BackHandler(enabled = true) {
-        if (webView.canGoBack()) webView.goBack() else activity.moveTaskToBack(true)
+        if (webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            // Se Kestra OS Mobile ha aperto il cassetto App o una cartella, il tasto Indietro lo chiude.
+            // Se Kestra è il Launcher predefinito, non esce mai dalla Home.
+            webView.evaluateJavascript("window.kestraBack ? window.kestraBack() : false") { res ->
+                val handled = res == "true"
+                if (!handled && !AppLauncher.isDefaultLauncher(ctx)) {
+                    activity.moveTaskToBack(true)
+                }
+            }
+        }
     }
     DisposableEffect(Unit) {
         onDispose {
