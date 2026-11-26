@@ -262,6 +262,14 @@ class JarvisBridge(
     @JavascriptInterface
     fun socialOffer(key: String, platform: String) = com.jarvisfit.app.device.SocialPoster.offer(activity, key, platform)
 
+    /** Statistiche di Instagram di ogni giorno, richieste dal server. */
+    @JavascriptInterface
+    fun socialStats() = com.jarvisfit.app.device.SocialPoster.onStatsRequest(activity)
+
+    /** Compito ripetuto arrivato all'inbox letto dalla pagina: lo esegue il telefono e dice com'è andata. */
+    @JavascriptInterface
+    fun routineRun(id: String, kind: String) = com.jarvisfit.app.device.RoutineRunner.run(activity, id, kind)
+
     /** Registra la voce del proprietario (tre frasi). L'esito arriva alla pagina con window.jarvisVoiceEnroll. */
     @JavascriptInterface
     fun enrollVoice() {

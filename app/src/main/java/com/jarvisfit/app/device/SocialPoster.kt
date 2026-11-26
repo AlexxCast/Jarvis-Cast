@@ -23,7 +23,6 @@ import com.jarvisfit.app.voice.Speaker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -49,8 +48,8 @@ object SocialPoster {
         "instagram" to listOf("com.instagram.android"),
     )
     private val NAMES = mapOf("tiktok" to "TikTok", "instagram" to "Instagram")
-    /** Un post alla volta: TikTok e Instagram non si accavallano. */
-    private val lock = Mutex()
+    /** Un compito alla volta sullo schermo: TikTok, Instagram, statistiche e compiti ripetuti non si accavallano. */
+    private val lock get() = PhoneAgent.taskLock
     /** Stesso post arrivato due volte (servizio e pagina leggono lo stesso avviso): si offre una volta sola ogni 10 minuti. */
     private val seen = mutableMapOf<String, Long>()
 
@@ -66,8 +65,8 @@ object SocialPoster {
         }
         JarvisApp.scope.launch {
             val post = Cloud.socialItem(key, platform) ?: return@launch
-            // Automatico solo se il Capo l'ha scelto e il telefono si può usare adesso; altrimenti si chiede.
-            if (post.auto && PhoneAgent.notReady(app) == null) publish(app, post, confirmed = true)
+            // Automatico solo se il Capo l'ha scelto; col telefono bloccato publish lo segna "rimandato" e il server riprova.
+            if (post.auto) publish(app, post, confirmed = true)
             else ask(app, post, PhoneAgent.notReady(app))
         }
     }
@@ -119,7 +118,12 @@ object SocialPoster {
     private suspend fun publish(ctx: Context, post: Cloud.SocialPost, confirmed: Boolean) = lock.withLock {
         val id = notifId(post.key, post.platform)
         val name = NAMES[post.platform] ?: post.platform
-        PhoneAgent.notReady(ctx)?.let { ask(ctx, post, it); return@withLock }
+        PhoneAgent.notReady(ctx)?.let {
+            // Non è un tentativo fallito: il server riprova tra 20 minuti senza contarlo.
+            Cloud.socialDone(post.key, post.platform, false, it, deferred = true)
+            ask(ctx, post, it)
+            return@withLock
+        }
         val pkg = PACKAGES[post.platform].orEmpty().firstOrNull { installed(ctx, it) }
             ?: run { fail(ctx, post, id, "$name non è installata sul telefono"); return@withLock }
         Speaker.init(ctx)
@@ -128,25 +132,36 @@ object SocialPoster {
             ?: run { fail(ctx, post, id, "non riesco a scaricare il video"); return@withLock }
         // Il testo giusto per questo social negli appunti: poi si incolla, come a mano.
         runCatching { ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Monomythos", post.caption)) }
+        // CLEAR_TASK: ogni tentativo riparte da un editor pulito, mai da una schermata lasciata a metà.
         val share = Intent(Intent.ACTION_SEND).setType("video/mp4").setPackage(pkg)
             .putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         if (runCatching { ctx.startActivity(share) }.isFailure) { fail(ctx, post, id, "$name non accetta il video condiviso"); return@withLock }
         delay(4_000) // l'editor dell'app si apre e carica il video
-        val out = PhoneAgent.runTask(ctx, goalFor(post), confirmed = confirmed, clip = post.caption, speakEnd = false)
-        if (!out.ok) { fail(ctx, post, id, out.say.ifBlank { "mi sono fermata a metà" }); return@withLock }
+        // Ricetta fissa del server per le schermate di pubblicazione; il modello solo se lo schermo è diverso dal solito.
+        val out = PhoneAgent.runTask(ctx, goalFor(post), confirmed = confirmed, clip = post.caption, speakEnd = false, recipe = post.platform)
+        if (!out.ok) {
+            JarvisAccessibility.instance?.home()
+            fail(ctx, post, id, out.say.ifBlank { "mi sono fermata a metà" })
+            return@withLock
+        }
         Cloud.socialDone(post.key, post.platform, true, out.say)
-        info(ctx, id, "Pubblicato su $name: «${post.title}».")
+        info(ctx, id, "Pubblicato su $name: «${post.title}». Controllo che sia online appena arrivano le statistiche.")
         Speaker.speak("Fatto, il post è su $name.")
-        if (post.platform == "instagram" && post.stats) stats(ctx, id)
+        if (post.platform == "instagram" && post.stats) {
+            delay(20_000) // lascia finire il caricamento del reel
+            val r = takeStats(ctx)
+            info(ctx, id + 1, if (r.ok) r.why else "Statistiche Instagram non prese: ${r.why}. Riprovo stasera.")
+            if (!r.ok) Cloud.socialStatsFailed(r.why, r.deferred)
+        }
         Unit
     }
 
     private suspend fun fail(ctx: Context, post: Cloud.SocialPost, id: Int, why: String) {
         Cloud.socialDone(post.key, post.platform, false, why)
-        // Il post resta da fare: la notifica permette di riprovare.
-        ask(ctx, post, "ultimo tentativo non riuscito ($why)")
-        Speaker.speak("Non sono riuscita a pubblicare su ${NAMES[post.platform] ?: post.platform}: $why.")
+        // Il post resta da fare: con "Pubblica senza chiedere" riprovo da sola, la notifica permette di riprovare subito.
+        ask(ctx, post, if (post.auto) "non riuscito ($why), riprovo da sola tra 20 minuti" else "ultimo tentativo non riuscito ($why)")
+        Speaker.speak("Non sono riuscita a pubblicare su ${NAMES[post.platform] ?: post.platform}: $why." + if (post.auto) " Riprovo tra poco." else "")
     }
 
     /** Obiettivo per l'agente: il video è già nell'app, il testo è negli appunti. */
@@ -162,33 +177,59 @@ object SocialPoster {
         }
     }
 
-    private const val STATS_GOAL = "Apri Instagram e vai alle statistiche del profilo: tocca il tuo profilo (icona in basso a destra), poi Dashboard professionale o Statistiche/Insight, " +
+    private const val STATS_GOAL = "Instagram è aperta: vai alle statistiche del profilo. Tocca il tuo profilo (icona in basso a destra), poi Dashboard professionale o Statistiche/Insight, " +
         "e apri la panoramica degli ultimi 7 o 30 giorni (account raggiunti, interazioni, follower). Fermati con done appena i numeri sono sullo schermo. " +
         "Solo lettura: non pubblicare, non promuovere, non modificare nulla e non toccare Metti in evidenza/Boost."
+    /** Parole che ci sono solo nella pagina delle statistiche: prima di fotografare si controlla di essere nel posto giusto. */
+    private val STATS_WORDS = Regex("(?i)(account raggiunti|accounts reached|interazioni|engagement|copertura|reach|visualizzazioni|views|panoramica|overview|insight|statistiche|follower)")
 
-    /** Screenshot delle statistiche di Instagram e caricamento nella sezione apposita di Centro social. */
-    private suspend fun stats(ctx: Context, id: Int) {
-        delay(20_000) // lascia finire il caricamento del reel
-        val out = PhoneAgent.runTask(ctx, STATS_GOAL, speakEnd = false)
-        if (!out.ok) { info(ctx, id + 1, "Statistiche Instagram non prese: ${out.say}"); return }
-        val svc = JarvisAccessibility.instance ?: return
-        val shots = mutableListOf<String>()
-        delay(1_500)
-        svc.capture()?.let { shots += jpeg(it) }
-        svc.scroll(null, down = true)
-        delay(1_800)
-        svc.capture()?.let { shots += jpeg(it) }
-        if (shots.isEmpty()) { info(ctx, id + 1, "Non riesco a fare lo screenshot (serve Android 11 o più e Kestra riattivata in Accessibilità)."); return }
-        val err = Cloud.socialStats(shots)
-        info(ctx, id + 1, if (err == null) "Statistiche Instagram caricate in Centro social (${shots.size} screenshot)." else "Statistiche non caricate: $err")
-        svc.home()
+    /** Esito degli screenshot: ok, frase per il Capo, deferred = non si è potuto provare (telefono bloccato o occupato). */
+    data class StatsResult(val ok: Boolean, val why: String, val deferred: Boolean = false)
+
+    /** Statistiche richieste dal server (ogni giorno all'ora scelta): screenshot e caricamento, con l'esito vero. */
+    fun onStatsRequest(ctx: Context) {
+        val app = ctx.applicationContext
+        JarvisApp.scope.launch {
+            val r = lock.withLock { takeStats(app) }
+            if (!r.ok) Cloud.socialStatsFailed(r.why, r.deferred)
+            info(app, NOTIF_BASE + 0x200, if (r.ok) r.why else "Statistiche Instagram non prese: ${r.why}." + if (r.deferred) " Riprovo tra poco." else "")
+        }
     }
 
-    private fun jpeg(src: Bitmap): String {
+    /**
+     * Apre Instagram da capo, arriva alle statistiche, controlla che siano sullo schermo, fa 3 screenshot (PNG, come
+     * quelli che carica Centro social) e li carica in instagram_screen/. Da chiamare con [lock] preso.
+     */
+    suspend fun takeStats(ctx: Context): StatsResult {
+        PhoneAgent.notReady(ctx)?.let { return StatsResult(false, it, deferred = true) }
+        if (Build.VERSION.SDK_INT < 30) return StatsResult(false, "per gli screenshot serve Android 11 o più")
+        val pkg = PACKAGES["instagram"].orEmpty().firstOrNull { installed(ctx, it) } ?: return StatsResult(false, "Instagram non è installata")
+        val open = ctx.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        if (open == null || runCatching { ctx.startActivity(open) }.isFailure) return StatsResult(false, "Instagram non si apre")
+        delay(3_500)
+        val out = PhoneAgent.runTask(ctx, STATS_GOAL, speakEnd = false)
+        val svc = JarvisAccessibility.instance ?: return StatsResult(false, "accessibilità spenta", deferred = true)
+        if (!out.ok) { svc.home(); return StatsResult(false, out.say.ifBlank { "non trovo le statistiche" }) }
+        delay(1_500)
+        if (!STATS_WORDS.containsMatchIn(svc.snapshot().items.joinToString(" ") { it.text })) { svc.home(); return StatsResult(false, "sullo schermo non vedo le statistiche") }
+        val shots = mutableListOf<String>()
+        svc.capture()?.let { shots += png(it) }
+        repeat(2) {
+            svc.scroll(null, down = true)
+            delay(1_800)
+            svc.capture()?.let { shots += png(it) }
+        }
+        svc.home()
+        if (shots.isEmpty()) return StatsResult(false, "non riesco a fare lo screenshot (riattiva Kestra in Accessibilità)")
+        val err = Cloud.socialStats(shots)
+        return if (err == null) StatsResult(true, "Statistiche Instagram caricate in Centro social (${shots.size} screenshot).") else StatsResult(false, "caricamento non riuscito: $err")
+    }
+
+    private fun png(src: Bitmap): String {
         val w = src.width.coerceAtMost(1080)
         val bmp = if (src.width > w) Bitmap.createScaledBitmap(src, w, (src.height * w.toFloat() / src.width).toInt(), true) else src
         val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 

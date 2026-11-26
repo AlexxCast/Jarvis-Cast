@@ -5,7 +5,7 @@
 // se la notifica non arriva o arriva prima del post, ogni ora guardando indietro di poche ore.
 
 import { kvGet, kvSet, memGet, memSet, pushInbox, logEvent } from './db.js';
-import { nowIso } from './clock.js';
+import { nowIso, localParts } from './clock.js';
 
 export const REPO = 'AlexxCast/Monomytos';
 const RAW = `https://raw.githubusercontent.com/${REPO}/hub-dati/`;
@@ -23,12 +23,22 @@ const NAMES = { tiktok: 'TikTok', instagram: 'Instagram' };
 /** L'app Android di Centro social (com.alexxcast.centrosocial) o il suo nome. */
 export const CENTRO_APP = /centrosocial|centro\s*social/i;
 
-const DEFAULTS = { enabled: true, auto: false, stats: true };
+/** Tentativi automatici per ogni post e social prima di passare la mano al Capo. */
+export const MAX_TRIES = 3;
+/** Dopo un tentativo fallito si riprova dopo 20 minuti; col telefono bloccato o occupato dopo 20 minuti senza contarlo. */
+export const RETRY_MS = 20 * 60_000;
+/** Statistiche di Instagram: ogni giorno a quest'ora (se non sono già state caricate dopo un post), al massimo 3 tentativi. */
+const STATS_RETRY_MS = 40 * 60_000;
+const DAY = 24 * HOUR;
+
+const DEFAULTS = { enabled: true, auto: false, stats: true, statsDaily: true, statsAt: '21:30' };
 
 export function settings(db) { return { ...DEFAULTS, ...(kvGet(db, 'socialSettings', {}) || {}) }; }
 export function saveSettings(db, patch = {}) {
   const s = settings(db);
-  for (const k of Object.keys(DEFAULTS)) if (typeof patch[k] === 'boolean') s[k] = patch[k];
+  for (const k of Object.keys(DEFAULTS)) if (typeof DEFAULTS[k] === 'boolean' && typeof patch[k] === 'boolean') s[k] = patch[k];
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(patch.statsAt || ''));
+  if (m && Number(m[1]) < 24 && Number(m[2]) < 60) s.statsAt = `${m[1].padStart(2, '0')}:${m[2]}`;
   kvSet(db, 'socialSettings', s);
   return s;
 }
@@ -47,7 +57,25 @@ export const keyOf = (p) => `${p.id}@${p.data}`;
 
 function state(db) {
   const s = kvGet(db, 'socialState', null) || {};
-  return { done: s.done || {}, offered: s.offered || {}, log: s.log || [] };
+  return {
+    done: s.done || {}, offered: s.offered || {}, log: s.log || [],
+    fails: s.fails || {}, gaveUp: s.gaveUp || {}, sent: s.sent || {}, verified: s.verified || {}, warned: s.warned || {},
+    stats: s.stats || {},
+  };
+}
+
+/** Confronto di testi senza emoji, accenti e punteggiatura (TikTok e Instagram li cambiano un po'). */
+const flat = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+
+/** Va offerto (o riofferto) adesso? Prima volta, ritentativo dopo un errore, o promemoria dopo 3 ore. */
+export function shouldOffer(st, it, ms) {
+  const k = it.key + '|' + it.platform;
+  const last = Number(st.offered[k] || 0);
+  if (!last) return true;
+  const f = st.fails[k];
+  if (f && f.n >= MAX_TRIES) return false;
+  if (f && f.at >= last) return ms - f.at >= RETRY_MS;
+  return ms - last > REOFFER_MS;
 }
 
 /** I post da pubblicare adesso, TikTok prima di Instagram, i più vecchi prima. */
@@ -81,8 +109,13 @@ async function fetchJson(fetchFn, file, ms) {
 /** Legge i dati di Centro social (letture pubbliche, nessuna chiave). */
 export async function load(deps, ms) {
   const fetchFn = deps.fetchFn || fetch;
-  const [pubb, dec] = await Promise.all([fetchJson(fetchFn, 'pubblicazioni.json', ms), fetchJson(fetchFn, 'decisioni.json', ms).catch(() => ({}))]);
-  return { pubb: pubb || [], dec: dec || {} };
+  const [pubb, dec, stat] = await Promise.all([
+    fetchJson(fetchFn, 'pubblicazioni.json', ms),
+    fetchJson(fetchFn, 'decisioni.json', ms).catch(() => ({})),
+    // Le statistiche delle API ufficiali (ogni 6 ore): servono a controllare che il video sia davvero uscito.
+    fetchJson(fetchFn, 'statistiche.json', ms).catch(() => null),
+  ]);
+  return { pubb: pubb || [], dec: dec || {}, stat: stat || null };
 }
 
 const marker = (it) => `[SOCIAL_POST:${it.key}|${it.platform}]`;
@@ -95,6 +128,8 @@ export async function check(db, env, deps, { force = false, reason = 'ora' } = {
   const s = settings(db);
   if (!s.enabled) return { skipped: 'spento' };
   const ms = deps.now();
+  // Statistiche di ogni giorno: solo una lettura finché non è ora.
+  try { statsDue(db, deps, s, ms); } catch { /* riprova al prossimo battito */ }
   const last = Number(memGet(db, 'socialCheckMs', 0));
   const every = ms < Number(memGet(db, 'socialWatchUntil', 0)) ? WATCH_EVERY_MS : NORMAL_EVERY_MS;
   if (!force && ms - last < every) return { skipped: 'presto' };
@@ -108,19 +143,117 @@ export async function check(db, env, deps, { force = false, reason = 'ora' } = {
   const items = pendingPosts(data.pubb, data.dec, st, ms);
   memSet(db, 'socialItems', items);
   memSet(db, 'socialLastCheck', { ms, reason, found: items.length });
-  const fresh = items.filter(it => ms - Number(st.offered[it.key + '|' + it.platform] || 0) > REOFFER_MS);
-  if (fresh.length) {
-    const at = nowIso(ms, deps.tz);
-    for (const it of fresh) {
-      st.offered[it.key + '|' + it.platform] = ms;
-      const how = s.auto ? 'Lo pubblico adesso.' : 'Tocca "Pubblica" nella notifica quando vuoi.';
-      pushInbox(db, at, 'social', `${marker(it)} Nuovo post di Monomythos per ${NAMES[it.platform]}: «${it.title}». ${how}`);
-    }
-    // Le offerte vecchie non servono più dopo la finestra di ricerca.
-    for (const k of Object.keys(st.offered)) if (ms - st.offered[k] > LOOKBACK_MS + HOUR) delete st.offered[k];
-    kvSet(db, 'socialState', st);
+  memSet(db, 'socialApi', Object.fromEntries(PLATFORMS.map(n => [n, data.stat?.piattaforme?.[n]?.stato || '?'])));
+  const at = nowIso(ms, deps.tz);
+  let dirty = false;
+  const fresh = items.filter(it => shouldOffer(st, it, ms));
+  for (const it of fresh) {
+    const k = it.key + '|' + it.platform;
+    const f = st.fails[k];
+    st.offered[k] = ms;
+    const how = s.auto ? 'Lo pubblico adesso.' : 'Tocca "Pubblica" nella notifica quando vuoi.';
+    const text = f && f.at
+      ? `${marker(it)} Riprovo a pubblicare «${it.title}» su ${NAMES[it.platform]}${f.deferred ? '' : ` (tentativo ${f.n + 1} di ${MAX_TRIES})`}.`
+      : `${marker(it)} Nuovo post di Monomythos per ${NAMES[it.platform]}: «${it.title}». ${how}`;
+    pushInbox(db, at, 'social', text);
+    dirty = true;
   }
+  // Tre tentativi falliti: lo si dice una volta, chiaro, con il motivo.
+  for (const it of items) {
+    const k = it.key + '|' + it.platform, f = st.fails[k];
+    if (f && f.n >= MAX_TRIES && !st.gaveUp[k]) {
+      st.gaveUp[k] = ms;
+      pushInbox(db, at, 'social', `Non sono riuscita a pubblicare «${it.title}» su ${NAMES[it.platform]} dopo ${MAX_TRIES} tentativi (ultimo motivo: ${f.why || 'sconosciuto'}). Pubblicalo tu da Centro social, oppure tocca "Pubblica" nella notifica per riprovare.`);
+      addLog(st, ms, deps.tz, `Fermata dopo ${MAX_TRIES} tentativi su ${NAMES[it.platform]}: «${it.title}»`);
+      dirty = true;
+    }
+  }
+  // Post usciti dalla finestra di ricerca senza essere pubblicati: mai in silenzio.
+  for (const k of Object.keys(st.offered)) {
+    const [key, platform] = [k.slice(0, k.lastIndexOf('|')), k.slice(k.lastIndexOf('|') + 1)];
+    const data0 = key.slice(key.indexOf('@') + 1), t = Date.parse(data0);
+    if (Number.isFinite(t) && ms - t <= LOOKBACK_MS) continue;
+    if (!st.done[key]?.[platform] && !st.gaveUp[k] && !data.dec?.['ig:' + data0]) {
+      const title = key.split('@')[0].replace(/^(tt|ig|yt)_/, '').replace(/_/g, ' ');
+      pushInbox(db, at, 'social', `Il post «${title}» per ${NAMES[platform] || platform} non è stato pubblicato da me${st.fails[k]?.why ? ` (${st.fails[k].why})` : ''}: se non l'hai fatto tu, pubblicalo da Centro social.`);
+      addLog(st, ms, deps.tz, `Non pubblicato su ${NAMES[platform] || platform}: «${title}» (tempo scaduto)`);
+    }
+    delete st.offered[k]; delete st.fails[k]; delete st.gaveUp[k];
+    dirty = true;
+  }
+  if (verify(st, data.stat, ms, deps.tz, (text) => pushInbox(db, at, 'social', text))) dirty = true;
+  if (dirty) kvSet(db, 'socialState', st);
   return { found: items.length, offered: fresh.length, items };
+}
+
+/**
+ * Controllo vero dopo la pubblicazione: il video deve comparire nelle statistiche delle API ufficiali
+ * (statistiche.json di Centro social, aggiornato ogni 6 ore). Se c'è: confermato. Se le statistiche sono
+ * più recenti di 2 ore dopo la pubblicazione e il video non c'è: avviso onesto al Capo.
+ */
+export function verify(st, stat, ms, tz, warn) {
+  let dirty = false;
+  for (const [k, s] of Object.entries(st.sent)) {
+    if (ms - Number(s.at || 0) > 3 * DAY) { delete st.sent[k]; delete st.verified[k]; delete st.warned[k]; dirty = true; continue; }
+    if (st.verified[k] || st.warned[k]) continue;
+    const platform = k.slice(k.lastIndexOf('|') + 1);
+    const p = stat?.piattaforme?.[platform];
+    if (!p || p.stato !== 'ok' || !Array.isArray(p.video)) continue; // API non collegata: resta "pubblicato secondo lo schermo"
+    const want = flat(s.cap).slice(0, 24);
+    if (!want) continue;
+    const hit = p.video.find(v => { const f = flat(v.titolo); return f && (f.includes(want) || want.includes(f.slice(0, 24))) && Date.parse(v.data || 0) >= Number(s.at) - 2 * HOUR; });
+    if (hit) {
+      st.verified[k] = hit.link || nowIso(ms, tz);
+      addLog(st, ms, tz, `Confermato da ${NAMES[platform]}: «${s.title}» è online`);
+      dirty = true;
+    } else if (Date.parse(stat.aggiornato || 0) > Number(s.at) + 2 * HOUR) {
+      st.warned[k] = nowIso(ms, tz);
+      addLog(st, ms, tz, `Non trovo «${s.title}» tra i video di ${NAMES[platform]}`);
+      warn?.(`Attenzione: avevo pubblicato «${s.title}» su ${NAMES[platform]}, ma non lo trovo tra i tuoi video nelle statistiche di Centro social. Forse non è uscito: controlla l'app.`);
+      dirty = true;
+    }
+  }
+  return dirty;
+}
+
+/** Ogni giorno, all'ora scelta, chiede al telefono gli screenshot delle statistiche di Instagram (se non ci sono già). */
+export function statsDue(db, deps, s, ms) {
+  if (!s.stats || !s.statsDaily) return null;
+  const { date, time } = localParts(ms, deps.tz);
+  if (time < s.statsAt) return null;
+  const st = state(db);
+  if (st.stats.day === date) return null;
+  const r = st.stats.req?.day === date ? st.stats.req : null;
+  if (r) {
+    if (r.n >= MAX_TRIES) {
+      if (!r.gaveUp) {
+        r.gaveUp = true;
+        pushInbox(db, nowIso(ms, deps.tz), 'social', `Oggi non sono riuscita a prendere le statistiche di Instagram (${r.why || 'il telefono non ha risposto'}). Riprovo domani alle ${s.statsAt}.`);
+        kvSet(db, 'socialState', st);
+      }
+      return null;
+    }
+    if (ms - r.at < STATS_RETRY_MS) return null;
+  }
+  const n = r ? r.n + 1 : 1;
+  st.stats.req = { day: date, at: ms, n, why: r?.why || '' };
+  pushInbox(db, nowIso(ms, deps.tz), 'social', `[SOCIAL_STATS:${date}] Statistiche di Instagram per Centro social${n > 1 ? ` (tentativo ${n} di ${MAX_TRIES})` : ''}.`);
+  kvSet(db, 'socialState', st);
+  return st.stats.req;
+}
+
+/** Il telefono non è riuscito a prendere le statistiche: { why, deferred } (deferred = telefono bloccato/occupato, non conta). */
+export function statsFailed(db, deps, b = {}) {
+  const ms = deps.now();
+  const st = state(db);
+  const r = st.stats.req;
+  if (!r) return { ok: true };
+  r.why = String(b.why || 'motivo sconosciuto').slice(0, 160);
+  if (b.deferred) r.n = Math.max(0, r.n - 1);
+  r.at = ms;
+  addLog(st, ms, deps.tz, `Statistiche Instagram non prese: ${r.why}`);
+  kvSet(db, 'socialState', st);
+  return { ok: true };
 }
 
 /** Notifiche del telefono: se è arrivata quella di Centro social, si controlla subito e poi spesso per 3 ore. */
@@ -176,17 +309,21 @@ function addLog(st, ms, tz, text) {
   st.log = st.log.slice(-30);
 }
 
-/** Esito dal telefono: { key, platform, ok, note }. */
+/** Esito dal telefono: { key, platform, ok, note, deferred, verified }. deferred = non ha potuto provarci (telefono bloccato o occupato). */
 export async function done(db, env, deps, b) {
   const ms = deps.now();
   const key = String(b.key || ''), platform = String(b.platform || '');
   if (!key || !PLATFORMS.includes(platform)) return { error: 'post sconosciuto' };
   const st = state(db);
+  const k = key + '|' + platform;
   const it = (memGet(db, 'socialItems', []) || []).find(x => x.key === key && x.platform === platform);
   const title = it?.title || key.split('@')[0];
+  const note = String(b.note || 'motivo sconosciuto').slice(0, 120);
   let centro = null;
   if (b.ok) {
     st.done[key] = { ...(st.done[key] || {}), [platform]: nowIso(ms, deps.tz) };
+    st.sent[k] = { at: ms, title, cap: String(it?.caption || '').slice(0, 120), how: String(b.verified || 'schermo') };
+    delete st.fails[k]; delete st.gaveUp[k];
     addLog(st, ms, deps.tz, `Pubblicato su ${NAMES[platform]}: «${title}»`);
     // Quando tutti i social mancanti di questo post sono fatti, lo segno in Centro social.
     const data = key.slice(key.indexOf('@') + 1);
@@ -194,13 +331,23 @@ export async function done(db, env, deps, b) {
     if (!stillMissing) {
       try { await markInCentro(env, deps, data, `${NAMES[platform]} dal telefono`); centro = 'segnato'; } catch (e) { centro = e.message; logEvent(db, nowIso(ms, deps.tz), 'error', `Monomythos decisioni: ${e.message}`); }
     }
+  } else if (/saltato dal capo/i.test(note)) {
+    // "Salta" nella notifica: scelta del Capo, nessun nuovo tentativo.
+    st.fails[k] = { n: MAX_TRIES, at: ms, why: 'saltato dal Capo' };
+    st.gaveUp[k] = ms;
+    addLog(st, ms, deps.tz, `Saltato dal Capo su ${NAMES[platform]}: «${title}»`);
   } else {
-    addLog(st, ms, deps.tz, `Non pubblicato su ${NAMES[platform]}: «${title}» (${String(b.note || 'motivo sconosciuto').slice(0, 120)})`);
+    const prev = st.fails[k] || { n: 0 };
+    st.fails[k] = { n: prev.n + (b.deferred ? 0 : 1), at: ms, why: note, deferred: !!b.deferred };
+    delete st.gaveUp[k];
+    addLog(st, ms, deps.tz, `${b.deferred ? 'Rimandato' : `Tentativo ${st.fails[k].n} non riuscito`} su ${NAMES[platform]}: «${title}» (${note})`);
+    // Si ricontrolla spesso finché non riesce.
+    memSet(db, 'socialWatchUntil', Math.max(Number(memGet(db, 'socialWatchUntil', 0)), ms + HOUR));
   }
   // Pulizia: i post fatti più vecchi di 3 giorni non servono.
-  for (const k of Object.keys(st.done)) { const t = Date.parse(k.slice(k.indexOf('@') + 1)); if (Number.isFinite(t) && ms - t > 3 * 24 * HOUR) delete st.done[k]; }
+  for (const d of Object.keys(st.done)) { const t = Date.parse(d.slice(d.indexOf('@') + 1)); if (Number.isFinite(t) && ms - t > 3 * DAY) delete st.done[d]; }
   kvSet(db, 'socialState', st);
-  return { ok: true, centro };
+  return { ok: true, centro, tries: st.fails[k]?.n || 0, maxTries: MAX_TRIES };
 }
 
 /** Screenshot delle statistiche di Instagram (JPEG in base64) nella cartella che legge l'analisi AI di Centro social. */
@@ -208,15 +355,21 @@ export async function uploadStats(db, env, deps, b) {
   const ms = deps.now();
   const images = (Array.isArray(b.images) ? b.images : []).filter(x => typeof x === 'string' && x.length > 100).slice(0, 4);
   if (!images.length) return { error: 'nessuna immagine' };
-  const base = new Date(ms).toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  // Stesso formato dei file che carica Centro social (instagram_screen/2026-11-20-18-13_1.png), all'ora italiana.
+  const { date, time } = localParts(ms, deps.tz);
+  const base = `${date}-${time.slice(0, 5).replace(':', '-')}`;
   const names = [];
   for (let i = 0; i < images.length; i++) {
     if (images[i].length > 14_000_000) return { error: 'immagine troppo grande' };
-    const name = `instagram_screen/${base}_kestra_${i + 1}.jpg`;
-    await gh(env, deps, `/contents/${name}`, { method: 'PUT', body: JSON.stringify({ message: 'Statistiche Instagram da Kestra', content: images[i].replace(/^data:[^,]+,/, ''), branch: 'hub-dati' }) });
+    const data = images[i].replace(/^data:[^,]+,/, '');
+    const ext = data.startsWith('iVBOR') ? 'png' : 'jpg';
+    const name = `instagram_screen/${base}_${i + 1}.${ext}`;
+    await gh(env, deps, `/contents/${name}`, { method: 'PUT', body: JSON.stringify({ message: 'Statistiche Instagram da Kestra', content: data, branch: 'hub-dati' }) });
     names.push(name);
   }
   const st = state(db);
+  st.stats.day = date;
+  st.stats.last = { at: nowIso(ms, deps.tz), files: names.length };
   addLog(st, ms, deps.tz, `Statistiche Instagram caricate in Centro social (${names.length} screenshot)`);
   kvSet(db, 'socialState', st);
   return { ok: true, files: names };
@@ -229,7 +382,10 @@ export function status(db, env) {
     settings: settings(db),
     token: !!tokenOf(env),
     lastCheck: memGet(db, 'socialLastCheck', null),
-    pending: (memGet(db, 'socialItems', []) || []).map(({ key, platform, title, data }) => ({ key, platform, title, data })),
+    pending: (memGet(db, 'socialItems', []) || []).map(({ key, platform, title, data }) => ({ key, platform, title, data, tries: st.fails[key + '|' + platform]?.n || 0, why: st.fails[key + '|' + platform]?.why || '' })),
+    api: memGet(db, 'socialApi', null),
+    stats: { today: st.stats.day || '', last: st.stats.last || null, req: st.stats.req || null },
+    maxTries: MAX_TRIES,
     log: st.log.slice().reverse(),
   };
 }

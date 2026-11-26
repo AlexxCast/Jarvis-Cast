@@ -210,9 +210,13 @@ object Cloud {
     data class PhoneMove(val kind: String, val n: Int?, val text: String, val dir: String, val say: String)
 
     /** Una mossa per il controllo del telefono: mandiamo lo schermo, il server sceglie cosa fare. */
-    suspend fun phoneStep(goal: String, step: Int, history: List<String>, screen: com.jarvisfit.app.device.JarvisAccessibility.Screen, confirmed: Boolean = false): PhoneMove =
+    suspend fun phoneStep(goal: String, step: Int, history: List<String>, screen: com.jarvisfit.app.device.JarvisAccessibility.Screen, confirmed: Boolean = false,
+                          recipe: String = "", expect: String = ""): PhoneMove =
         withContext(Dispatchers.IO) {
-            try {
+            // Una rete che salta per un attimo non deve far fallire tutto il compito: si riprova una volta.
+            var lastError: Exception? = null
+            for (attempt in 0..1) try {
+                if (attempt > 0) kotlinx.coroutines.delay(2_500)
                 val o = request("POST", "/api/phone/step", buildJsonObject {
                     put("goal", goal)
                     put("step", step)
@@ -220,6 +224,8 @@ object Cloud {
                     put("voiceTrusted", com.jarvisfit.app.voice.VoiceId.isTrusted())
                     // Il Capo ha già confermato questo compito con un tocco (es. "Pubblica" su un post di Monomythos).
                     if (confirmed) put("confirmed", true)
+                    // Pubblicazione di un post: il server usa la ricetta fissa di TikTok/Instagram e controlla il testo incollato.
+                    if (recipe.isNotBlank()) { put("recipe", recipe); put("expect", expect.take(80)) }
                     put("history", JsonArray(history.map { JsonPrimitive(it) }))
                     put("screen", buildJsonObject {
                         put("app", screen.app)
@@ -228,7 +234,7 @@ object Cloud {
                         }))
                     })
                 }, readTimeoutMs = 45_000)
-                PhoneMove(
+                return@withContext PhoneMove(
                     kind = str(o, "do").ifBlank { "ask" },
                     n = (o["n"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull(),
                     text = str(o, "text"),
@@ -236,8 +242,9 @@ object Cloud {
                     say = str(o, "say"),
                 )
             } catch (e: Exception) {
-                PhoneMove("ask", null, "", "", "Non riesco a contattare il server: ${e.message ?: "errore di rete"}.")
+                lastError = e
             }
+            PhoneMove("ask", null, "", "", "Non riesco a contattare il server: ${lastError?.message ?: "errore di rete"}.")
         }
 
     // ---------------------------------------------------------------- Monomythos (Centro social)
@@ -254,14 +261,51 @@ object Cloud {
         }.getOrNull()
     }
 
-    suspend fun socialDone(key: String, platform: String, ok: Boolean, note: String) = withContext(Dispatchers.IO) {
-        runCatching { request("POST", "/api/social/done", buildJsonObject { put("key", key); put("platform", platform); put("ok", ok); put("note", note.take(200)) }, readTimeoutMs = 30_000) }
+    /** Esito di un post. [deferred] = non ho potuto provarci (telefono bloccato o occupato): il server riprova senza contarlo. */
+    suspend fun socialDone(key: String, platform: String, ok: Boolean, note: String, deferred: Boolean = false) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("key", key); put("platform", platform); put("ok", ok); put("note", note.take(200))
+            if (deferred) put("deferred", true)
+            if (ok) put("verified", "schermo")
+        }
+        // L'esito non si deve perdere: se la rete salta si riprova.
+        for (attempt in 0..2) {
+            if (runCatching { request("POST", "/api/social/done", body, readTimeoutMs = 30_000) }.isSuccess) break
+            kotlinx.coroutines.delay(5_000L * (attempt + 1))
+        }
         Unit
     }
 
-    /** Carica gli screenshot (JPEG in base64) nella sezione statistiche di Centro social. Ritorna l'errore o null. */
+    /** Statistiche non prese: il server riprova più tardi (deferred = telefono bloccato, non conta). */
+    suspend fun socialStatsFailed(why: String, deferred: Boolean) = withContext(Dispatchers.IO) {
+        runCatching { request("POST", "/api/social/stats-failed", buildJsonObject { put("why", why.take(160)); put("deferred", deferred) }, readTimeoutMs = 20_000) }
+        Unit
+    }
+
+    // ---------------------------------------------------------------- compiti ripetuti
+
+    data class Routine(val id: String, val goal: String, val kind: String)
+
+    suspend fun routine(id: String): Routine? = withContext(Dispatchers.IO) {
+        runCatching {
+            val o = request("GET", "/api/routines", readTimeoutMs = 20_000)
+            (o["routines"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.firstOrNull { str(it, "id") == id }
+                ?.let { Routine(str(it, "id"), str(it, "goal"), str(it, "kind")) }
+        }.getOrNull()
+    }
+
+    suspend fun routineDone(id: String, ok: Boolean, say: String, deferred: Boolean = false) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("id", id); put("ok", ok); put("say", say.take(200)); if (deferred) put("deferred", true) }
+        for (attempt in 0..2) {
+            if (runCatching { request("POST", "/api/routines/done", body, readTimeoutMs = 20_000) }.isSuccess) break
+            kotlinx.coroutines.delay(5_000L * (attempt + 1))
+        }
+        Unit
+    }
+
+    /** Carica gli screenshot (PNG in base64) nella sezione statistiche di Centro social. Ritorna l'errore o null. */
     suspend fun socialStats(images: List<String>): String? = withContext(Dispatchers.IO) {
-        runCatching { request("POST", "/api/social/stats", buildJsonObject { put("images", JsonArray(images.map { JsonPrimitive(it) })) }, readTimeoutMs = 60_000); null }
+        runCatching { request("POST", "/api/social/stats", buildJsonObject { put("images", JsonArray(images.map { JsonPrimitive(it) })) }, readTimeoutMs = 180_000); null }
             .getOrElse { it.message ?: "errore" }
     }
 

@@ -408,7 +408,10 @@ function startLoops() {
       for (const it of (inb.items || [])) {
         const social = /\[SOCIAL_POST:([^|\]]+)\|(\w+)\]/.exec(String(it.text || ''));
         if (social) nativeCall('socialOffer', social[1], social[2]); // il post di Monomythos lo pubblica il telefono
-        const txt = String(it.text || '').replace(/\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST):[^\]]+\]\s*/g, '').trim();
+        if (/\[SOCIAL_STATS:[^\]]+\]/.test(String(it.text || ''))) nativeCall('socialStats');
+        const routine = /\[ROUTINE:([\w-]+)\|(\w+)\]/.exec(String(it.text || ''));
+        if (routine) nativeCall('routineRun', routine[1], routine[2]); // compito ripetuto: lo esegue il telefono
+        const txt = String(it.text || '').replace(/\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST|SOCIAL_STATS|ROUTINE):[^\]]+\]\s*/g, '').trim();
         if (txt) { toast(txt); if ((nativeJson('getConfig') || {}).speakReplies) nativeCall('speak', txt); }
       }
       await refresh();
@@ -2663,12 +2666,44 @@ function viewMonomythos() {
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.enabled, onchange: (e) => save({ enabled: e.target.checked }) }), 'Controlla i post di Centro social'),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.auto, onchange: (e) => save({ auto: e.target.checked }) }), 'Pubblica senza chiedere (altrimenti una notifica con "Pubblica")'),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.stats, onchange: (e) => save({ stats: e.target.checked }) }), 'Dopo Instagram carica gli screenshot delle statistiche'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.statsDaily !== false, disabled: !st.stats, onchange: (e) => save({ statsDaily: e.target.checked }) }), 'Screenshot delle statistiche anche ogni giorno, alle'),
+    h('input', { type: 'time', value: st.statsAt || '21:30', disabled: !st.stats || st.statsDaily === false, 'aria-label': 'Ora delle statistiche', onchange: (e) => save({ statsAt: e.target.value }) }),
+    store.social.stats?.today ? h('div', { class: 'muted small' }, `Statistiche di oggi caricate${store.social.stats.last ? ` (${store.social.stats.last.files} screenshot)` : ''}.`) : null,
+    store.social.api ? h('p', { class: 'small' },
+      `API ufficiali di Centro social: Instagram ${store.social.api.instagram === 'ok' ? 'collegata (pubblica da sola, Kestra non serve)' : 'non collegata (pubblica Kestra dal telefono)'} · TikTok ${store.social.api.tiktok === 'ok' ? 'collegata (il video arriva in bozza, lo finisce Kestra)' : 'non collegata'}.`) : null,
+    h('p', { class: 'muted small' }, 'Se non riesce riprova da sola dopo 20 minuti, al massimo 3 volte; col telefono bloccato aspetta. Dopo la pubblicazione controlla nelle statistiche ufficiali che il video sia davvero online e ti avvisa se non lo trova.'),
     store.social.token ? null : h('p', { class: 'small' }, 'Per segnare i post come fatti e caricare le statistiche serve il Secret MONOMYTOS_TOKEN nel Worker Cloudflare (la stessa chiave GitHub di Centro social).'),
     h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: check }, 'Controlla ora'),
       h('span', { class: 'muted small grow' }, lc ? `Ultimo controllo: ${new Date(lc.ms).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : '')),
-    (store.social.pending || []).length ? h('div', { class: 'list' }, store.social.pending.map(p => h('div', { class: 'item small' }, `${name[p.platform] || p.platform}: «${p.title}»`))) : null,
+    (store.social.pending || []).length ? h('div', { class: 'list' }, store.social.pending.map(p => h('div', { class: 'item small' }, `${name[p.platform] || p.platform}: «${p.title}»${p.tries ? ` · tentativi ${p.tries}/${store.social.maxTries || 3}${p.why ? ` (${p.why})` : ''}` : ''}`))) : null,
     (store.social.log || []).length ? h('details', {}, h('summary', { class: 'small' }, 'Ultime pubblicazioni'),
       h('div', { class: 'list' }, store.social.log.map(x => h('div', { class: 'item small' }, h('span', { class: 'muted num' }, x.at.slice(5, 16).replace('T', ' ')), ' ', x.text)))) : null);
+}
+
+/** Compiti ripetuti: Kestra li fa da sola sul telefono all'ora scelta, riprova se non riesce e dice sempre com'è andata. */
+function viewRoutines() {
+  if (!store.routines) { api('GET', '/routines').then(r => { store.routines = r.routines || []; render(); }).catch(() => {}); return h('div', { class: 'card' }, h('h2', {}, 'Compiti ripetuti'), h('p', { class: 'empty' }, 'Carico…')); }
+  const set = (r) => { store.routines = r.routines || []; render(); };
+  const form = { goal: '', time: '21:00', repeat: 'giorno', kind: 'telefono' };
+  const add = guard(async () => {
+    if (form.kind === 'telefono' && !form.goal.trim()) { toast('Scrivi cosa deve fare.'); return; }
+    set(await api('POST', '/routines', form)); toast('Compito programmato.');
+  });
+  const rep = { giorno: 'ogni giorno', feriali: 'lun–ven', settimana: 'ogni settimana' };
+  return h('div', { class: 'card' }, h('h2', {}, 'Compiti ripetuti'),
+    h('p', { class: 'muted small' }, 'Kestra li fa da sola sul telefono all\'ora scelta (anche "ogni giorno alle 21 fai…" a voce). Se non riesce riprova fino a 3 volte e ti dice sempre com\'è andata.'),
+    store.routines.length ? h('div', { class: 'list' }, store.routines.map(r => h('div', { class: 'item small row wrap' },
+      h('span', { class: 'grow' }, `${rep[r.repeat] || r.repeat} alle ${r.time} — ${r.kind === 'statistiche_instagram' ? 'statistiche di Instagram in Centro social' : r.goal}`,
+        r.last ? h('div', { class: 'muted' }, `Ultima volta: ${r.last.ok ? 'riuscito' : 'non riuscito'}${r.last.say ? ' · ' + r.last.say : ''}`) : null),
+      h('button', { class: 'btn', onclick: guard(async () => set(await api('PATCH', '/routines/' + r.id, { enabled: !r.enabled }))) }, r.enabled ? 'Pausa' : 'Riprendi'),
+      h('button', { class: 'btn', onclick: guard(async () => set(await api('DELETE', '/routines/' + r.id))) }, 'Togli')))) : h('p', { class: 'empty' }, 'Nessun compito ripetuto.'),
+    h('div', { class: 'row wrap', style: 'margin-top:8px' },
+      h('select', { 'aria-label': 'Tipo di compito', onchange: (e) => { form.kind = e.target.value; } },
+        h('option', { value: 'telefono' }, 'Sul telefono'), h('option', { value: 'statistiche_instagram' }, 'Statistiche Instagram')),
+      h('input', { class: 'grow', placeholder: 'Cosa deve fare (es. apri Joytify e metti la playlist Relax)', oninput: (e) => { form.goal = e.target.value; } }),
+      h('input', { type: 'time', value: form.time, 'aria-label': 'Ora', onchange: (e) => { form.time = e.target.value; } }),
+      h('select', { 'aria-label': 'Quando', onchange: (e) => { form.repeat = e.target.value; } }, Object.entries(rep).map(([v, l]) => h('option', { value: v }, l))),
+      h('button', { class: 'btn primary', onclick: add }, 'Aggiungi')));
 }
 
 function viewImpostazioni() {
@@ -2723,6 +2758,7 @@ function viewImpostazioni() {
     viewIniziativa(),
     viewAutotest(),
     viewMonomythos(),
+    viewRoutines(),
     h('div', { class: 'card' }, h('h2', {}, 'Dati'),
       h('p', { class: 'muted' }, store.state.legacyImported ? `Dati della vecchia app importati il ${store.state.legacyImported.replace('T', ' alle ')}.` : 'I dati vivono sul tuo server Cloudflare.'),
       store.writes ? h('p', { class: 'small' }, `Scritture di oggi su Cloudflare: ${store.writes.total.toLocaleString('it-IT')} su ${store.writes.limit.toLocaleString('it-IT')}` +

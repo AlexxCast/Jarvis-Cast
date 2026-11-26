@@ -23,6 +23,7 @@ import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMath
 import * as memory from './memory.js';
 import * as places from './places.js';
 import * as agenda from './agenda.js';
+import * as routines from './routines.js';
 import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as cooking from './cooking.js';
@@ -221,7 +222,7 @@ export function cleanVisual(a) {
 const ACTION_ASK = /\b(aggiungi|segna|segnami|registra|ricordami|ricorda|salva|crea|creami|apri|aprimi|prepara|preparami|organizza|cancella|elimina|togli|sposta|imposta|programma|clicca|seleziona|collegati|configura|correggi|aggiorna|modifica|conta|calcola|cambia|stacch|piegament|trazion|panca|squat|ab\s*roller|sfinimento)\b|\d+\s*[x*]\s*\d+/i;
 
 export const CLAIM_WORDS = /\b(ho|l'ho|li ho|le ho|te l'ho|gliel'ho)\s+(appena\s+|già\s+|subito\s+|anche\s+)?(registrat|aggiunt|aggiornat|salvat|segnat|impostat|annotat|memorizzat|eliminat|cancellat|inserit|creat|modificat|corrett|spostat|tolt|rimoss|chius|apert)|\b(chiudo|apro|avvio|cerco|eseguo|seleziono)\s+(?:subito|ora|adesso|immediatamente)\b|\b(apro|avvio|clicco|forzo|lancio|configuro|premo|faccio partire)\b|\bci penso io\b[^!?]{0,40}\b(apr|cerc|avvi|lanci|mett|clicc|prepar|configur)|\b(promemoria|piano|diario|pasto|peso|allenamento|dispensa|ricetta)\s+(è stat[oa]\s+)?(impostat|aggiornat|registrat|salvat|creat|aggiunt)[oa]\b|^\W*(fatto|registrato|aggiornato|salvato|segnato|annotato|corretto)\b/i;
-const FAIL_LABELS = { show: 'mostrare la grafica', web_search: 'cercare su internet', read_url: 'leggere la pagina', add_meal: 'registrare il pasto (mancano gli alimenti)', update_meal: 'modificare il pasto (non l\'ho trovato)', delete_meal: 'eliminare il pasto (non l\'ho trovato)', add_weight: 'registrare il peso', add_activity: 'registrare l\'allenamento', update_activity: 'modificare l\'allenamento (non l\'ho trovato)', add_reminder: 'creare il promemoria (data non valida)', remember: 'salvare il ricordo', call: 'avviare la chiamata (manca il nome)', update_profile: 'aggiornare il profilo', delete_activity: 'eliminare l\'attività (non l\'ho trovata)' };
+const FAIL_LABELS = { show: 'mostrare la grafica', web_search: 'cercare su internet', read_url: 'leggere la pagina', add_meal: 'registrare il pasto (mancano gli alimenti)', update_meal: 'modificare il pasto (non l\'ho trovato)', delete_meal: 'eliminare il pasto (non l\'ho trovato)', add_weight: 'registrare il peso', add_activity: 'registrare l\'allenamento', update_activity: 'modificare l\'allenamento (non l\'ho trovato)', add_reminder: 'creare il promemoria (data non valida)', routine_add: 'programmare il compito ripetuto (serve obiettivo e ora)', routine_delete: 'togliere il compito ripetuto (non l\'ho trovato)', remember: 'salvare il ricordo', call: 'avviare la chiamata (manca il nome)', update_profile: 'aggiornare il profilo', delete_activity: 'eliminare l\'attività (non l\'ho trovata)' };
 const failLabel = (t) => FAIL_LABELS[t] || `completare l'operazione "${t}"`;
 const REPAIR_PROMPT = (failed) => `CONTROLLO AUTOMATICO: nella tua risposta ${failed.length ? `queste azioni non erano valide e NON sono state eseguite: ${failed.join(', ')}` : 'dichiari di aver fatto qualcosa ma il campo "actions" è vuoto o incompleto'}. Finora NON è stato salvato nulla. Rimanda SOLO il JSON completo, con in "actions" tutte le azioni corrette e complete (per un pasto: items con name, grams, kcal, protein, carbs, fat; per update/delete: l'id esatto preso dal contesto). Se davvero non c'è nulla da salvare, lascia "actions" vuoto e scrivi una reply che NON dica di aver salvato o fatto qualcosa.`;
 
@@ -261,7 +262,7 @@ const PROJECT_NEWCHAT_RE = /^\W*(?:(?:apri|inizia|fai|crea)\s+(?:una\s+)?)?nuova
 export const PROJECT_OPEN_RE = /^\W*(?:(?:ok|ehi|kestra|chestra)\s+)?(apri|entra\s+nel|vai\s+(?:nel|al)|riprendi|torna\s+(?:nel|al)|crea|fai|nuovo|apri\s+un\s+nuovo)\s+(?:il\s+|un\s+)?(?:nuovo\s+)?progetto\s+(?:chiamato\s+|di\s+nome\s+|sul(?:l[ao'])?\s+|di\s+|per\s+)?["“]?(.{2,60}?)["”]?\W*$/i;
 
 // In lezione, con una frase in inglese, niente azioni sulla vita del Capo: solo la lezione.
-const LESSON_BLOCKED = new Set(['claude', 'progetto', 'calendar_add', 'calendar_delete', 'shopping_add', 'shopping_done', 'note_add', 'add_reminder', 'phone_task', 'open_app', 'open_url', 'call', 'pc_action', 'save_place', 'live_card', 'ui_pin', 'ui_note', 'recipe']);
+const LESSON_BLOCKED = new Set(['claude', 'progetto', 'calendar_add', 'calendar_delete', 'shopping_add', 'shopping_done', 'note_add', 'add_reminder', 'routine_add', 'routine_delete', 'phone_task', 'open_app', 'open_url', 'call', 'pc_action', 'save_place', 'live_card', 'ui_pin', 'ui_note', 'recipe']);
 const SILENT_FAILS = new Set(['project_log']);
 // "Usa questo PDF come istruzioni del progetto", "queste sono le caratteristiche del progetto".
 const SPEC_AS_INSTR_RE = /\b(?:usa(?:lo|la|li)?|prendi|imposta|metti|tieni|segui)\b[^.?!]{0,40}\b(?:come|per\s+le|nelle|sono\s+le)\s+(?:istruzioni|regole|caratteristiche|impostazioni)\b|\b(?:queste|ecco)\s+(?:sono\s+)?le\s+(?:istruzioni|caratteristiche|regole)\b/i;
@@ -374,6 +375,8 @@ export function applyActions(db, actions, ctx) {
       }
       else if (a.type === 'note_add') { if (!memory.remember(db, { module: 'note', text: a.text, description: 'note prese al volo dal Capo' }, ctx.nowIso)) { out.failed.push(a.type); continue; } }
       else if (a.type === 'done_reminder') agenda.doneReminder(db, a.id);
+      else if (a.type === 'routine_add') { if (!routines.add(db, a, ctx.ms, ctx.tz)) { out.failed.push(a.type); continue; } }
+      else if (a.type === 'routine_delete') { if (!routines.remove(db, a.id)) { out.failed.push(a.type); continue; } }
       else if (coder.CODE_ACTIONS.has(a.type)) out.code.push({ type: a.type, id: String(a.id || ''), request: String(a.request || '').trim().slice(0, 2000) });
       else if (ui.UI_ACTIONS.has(a.type)) { if (!ui.applyUiAction(db, a, ctx.nowIso)) { out.failed.push(a.type); continue; } out.ui = true; }
       else if (a.type === 'start_job') {
@@ -876,7 +879,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
       memory.topicsIndex(db, mods.map(m => m.name).slice(0, 30))].filter(Boolean).join('\n').slice(0, 1500),
-    agenda: agendaOn ? agenda.agendaContext(db, tz) + '\n' + calendario.context(db, ms, tz) : '',
+    agenda: agendaOn ? [agenda.agendaContext(db, tz), calendario.context(db, ms, tz), routines.context(db)].filter(Boolean).join('\n') : '',
     weather: WEATHER_WORDS.test(userText) ? await weatherContext(db, deps.fetchFn, userText) : '',
     // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda.
     web: firstWeb !== undefined ? web.webBlock(userText, firstWeb) : '',

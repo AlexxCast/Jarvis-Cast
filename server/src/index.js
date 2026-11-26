@@ -12,6 +12,7 @@ import { forwardToBrain } from './forward.js';
 import * as semantic from './semantic.js';
 import * as coder from './coder.js';
 import * as social from './social.js';
+import * as routines from './routines.js';
 import * as pensiero from './pensiero.js';
 import * as spesa from './spesa.js';
 import * as claudePonte from './claude_ponte.js';
@@ -88,6 +89,9 @@ export class JarvisDO extends DurableObject {
     try { codeWait = await coder.checkTests(this.db, env, deps); } catch { /* riprova al prossimo battito */ }
     // Monomythos: post nuovi da pubblicare su TikTok e Instagram (ogni ora, ogni 15 minuti dopo la notifica di Centro social).
     try { await social.check(this.db, env, deps); } catch { /* riprova al prossimo battito */ }
+    // Compiti ripetuti sul telefono ("ogni giorno alle 21 ..."): partono, si riprovano, l'esito arriva sempre.
+    let routineAt = null;
+    try { routineAt = routines.fire(this.db, Date.now(), deps.tz); } catch { /* riprova al prossimo battito */ }
     // Pensiero di fondo: Kestra si guarda attorno e si fa domande (regole + modello piccolo di Cloudflare, zero crediti).
     try { await pensiero.think(this.db, env, Date.now(), deps.tz); } catch (e) { console.error('pensiero:', e?.message || e); }
     // Supermercati vicino a casa (OpenStreetMap, ogni 14 giorni).
@@ -95,7 +99,7 @@ export class JarvisDO extends DurableObject {
     // Impronte di significato dei ricordi che non ce l'hanno ancora (40 per battito, una scrittura ciascuno).
     try { await semantic.backfill(this.db, env, deps.fetchFn, 40); } catch { /* riprova al prossimo battito */ }
     // Battito: anche senza promemoria o compiti, Kestra si risveglia ogni 15 minuti per il motore di iniziativa.
-    const candidates = [nextDue, pulse?.nextTimed, delay != null ? Date.now() + delay : null, codeWait ? Date.now() + 60_000 : null, claudeAt, Date.now() + 15 * 60_000].filter(x => x != null);
+    const candidates = [nextDue, pulse?.nextTimed, delay != null ? Date.now() + delay : null, codeWait ? Date.now() + 60_000 : null, claudeAt, routineAt, Date.now() + 15 * 60_000].filter(x => x != null);
     if (candidates.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...candidates), Date.now() + 100));
     // I conti delle scritture si salvano al massimo ogni 15 minuti (2 righe), così sopravvivono ai riavvii.
     if (Date.now() - (this.statsSavedAt || 0) > 14 * 60_000) {
