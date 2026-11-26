@@ -105,7 +105,7 @@ def _blend(c1: str, c2: str, t: float) -> str:
 class PillButton:
     """Pulsante a capsula arrotondata in stile Liquid Glass (puro Tkinter Canvas, 0% GPU)."""
 
-    def __init__(self, parent, text="", command=None, right_command=None,
+    def __init__(self, parent, text="", command=None, right_command=None, close_command=None,
                  bg=BG_BTN, fg=TEXT, border=BORDER,
                  hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
                  font=None, height=30, padx=13, radius=13, parent_bg=BG, gloss=0.18):
@@ -115,6 +115,7 @@ class PillButton:
         self._text = text
         self._command = command
         self._right_command = right_command
+        self._close_command = close_command
         self._bg = bg
         self._fg = fg
         self._border = border
@@ -129,21 +130,34 @@ class PillButton:
         self._r = min(radius, height // 2)
         self._gloss = gloss
         self._hover = False
+        self._hover_x = False
         self.canvas = tk.Canvas(
             parent, height=height, width=self._calc_w(), bg=parent_bg,
-            bd=0, highlightthickness=0, cursor="hand2" if command else ""
+            bd=0, highlightthickness=0, cursor="hand2" if (command or close_command) else ""
         )
-        if command:
+        if command or close_command:
             self.canvas.bind("<Enter>", self._on_enter)
             self.canvas.bind("<Leave>", self._on_leave)
             self.canvas.bind("<Button-1>", self._on_click)
+        if close_command:
+            self.canvas.bind("<Motion>", self._on_motion)
         if right_command:
             self.canvas.bind("<Button-3>", lambda _e: self._right_command())
         self._draw()
 
+    def _close_center_x(self, w: int) -> int:
+        return w - max(12, self._r)
+
+    def _in_close(self, x: int) -> bool:
+        if not self._close_command:
+            return False
+        w = self._calc_w()
+        return x >= w - max(22, self._r + 10)
+
     def _calc_w(self) -> int:
         tw = self._tfont.measure(self._text) if self._text else 0
-        return max(self._h, tw + self._padx * 2)
+        extra = 20 if self._close_command else 0
+        return max(self._h, tw + self._padx * 2 + extra)
 
     def _rrect(self, x1, y1, x2, y2, r, **kw):
         r = max(1, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
@@ -160,8 +174,8 @@ class PillButton:
         w, h = self._calc_w(), self._h
         c.configure(width=w)
         bg = self._hover_bg if self._hover else self._bg
-        fg = self._hover_fg if self._hover else self._fg
-        bd = self._hover_border if self._hover else self._border
+        fg = self._hover_fg if (self._hover and not self._hover_x) else self._fg
+        bd = (DANGER if self._hover_x else self._hover_border) if self._hover else self._border
         # Corpo arrotondato + bordo luminoso
         self._rrect(1, 1, w - 1, h - 1, self._r, fill=bg, outline=bd, width=1)
         # Riflesso superiore Liquid Glass (leggera luce nella metà alta)
@@ -170,7 +184,16 @@ class PillButton:
             self._rrect(3, 2, w - 3, max(6, h // 2), max(2, self._r - 2), fill=sheen, outline="")
             rim = _blend(bd, "#ffffff", 0.45)
             c.create_line(self._r, 2, w - self._r, 2, fill=rim, width=1)
-        c.create_text(w // 2, h // 2, text=self._text, fill=fg, font=self._font)
+        if self._close_command:
+            cx = self._close_center_x(w)
+            cy = h // 2
+            c.create_text(self._padx, cy, text=self._text, fill=fg, font=self._font, anchor="w")
+            if self._hover_x:
+                c.create_oval(cx - 8, cy - 8, cx + 8, cy + 8, fill="#3b122c", outline=DANGER, width=1)
+            xcol = DANGER if self._hover_x else (LILLA if self._hover else MUTED)
+            c.create_text(cx, cy, text="×", fill=xcol, font=(self._font[0], self._font[1] + 2, "bold"))
+        else:
+            c.create_text(w // 2, h // 2, text=self._text, fill=fg, font=self._font)
 
     def _on_enter(self, _e):
         self._hover = True
@@ -178,9 +201,19 @@ class PillButton:
 
     def _on_leave(self, _e):
         self._hover = False
+        self._hover_x = False
         self._draw()
 
-    def _on_click(self, _e):
+    def _on_motion(self, e):
+        hx = self._in_close(e.x)
+        if hx != self._hover_x:
+            self._hover_x = hx
+            self._draw()
+
+    def _on_click(self, e):
+        if self._close_command and self._in_close(e.x):
+            self._close_command()
+            return
         if self._command:
             self._command()
 
@@ -1097,6 +1130,7 @@ class KestraBar:
                 self.win_frame, text=short,
                 command=lambda h=wid: self.send_action("toggle_window", {"id": h}),
                 right_command=lambda h=wid: self.send_action("close_window", {"id": h}),
+                close_command=lambda h=wid: self.send_action("close_window", {"id": h}),
                 bg=BG_ACTIVE if active else "#171030",
                 fg=NEON if active else TEXT,
                 border=NEON if active else "#442f78",
