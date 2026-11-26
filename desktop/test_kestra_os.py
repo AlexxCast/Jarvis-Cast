@@ -238,7 +238,7 @@ class SelezioneVoluta(unittest.TestCase):
         return [e["type"] if e["type"] != "click" else ("apri" if e.get("double") else "click") for e in ev]
 
     def test_punta_piega_e_tieni_seleziona(self):
-        k = self.seq([("point", 0.8), ("fist", 0.7), ("point", 0.2)])
+        k = self.seq([("point", 0.8), ("fist", 0.7), ("point", 0.35)])
         self.assertEqual(k.count("click"), 1)
         self.assertNotIn("grab_start", k)
         self.assertEqual(k[-1], "press_end")
@@ -483,6 +483,17 @@ class ComandiStorpiati(unittest.TestCase):
 def kc_fix(t):
     import kestra_os_comandi as kc
     return kc.fix_heard(kc.norm(t))
+
+
+class RotellinaJoystick(unittest.TestCase):
+    """26/11: "faccio così e scorre piano piano": la velocità dipende da quanto sposti la mano, e tenendola lì continua."""
+
+    def test_velocita(self):
+        self.assertEqual(kg.scroll_speed(0.01), 0.0)  # zona morta
+        slow, fast = kg.scroll_speed(0.08), kg.scroll_speed(0.3)
+        self.assertTrue(0 < slow < 4 and fast > 3 * slow)
+        self.assertLess(kg.scroll_speed(-0.1), 0)
+        self.assertEqual(kg.scroll_speed(5), kg.SCROLL_MAX)
 
 
 class ManiWebcam(unittest.TestCase):

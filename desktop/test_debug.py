@@ -31,6 +31,14 @@ class ComandoDebug(unittest.TestCase):
         self.assertIsNone(kc.debug_command("Un po' di modalità debug.", woke=False))
         self.assertIsNone(kc.debug_command("ieri ho fatto il debug per tre ore e poi sono andato a cena con mio fratello"))
 
+    def test_debug_del_pomeriggio(self):
+        # debug del portatile 26/11 ore 17
+        self.assertEqual(kc.debug_command("Il debug è attivo, giusto?"), "status")
+        self.assertEqual(kc.debug_command("Il debug è attivo, giusto?", woke=False), "status")
+        self.assertEqual(kc.debug_command("Apri il debug allora.", woke=False), "on")
+        self.assertEqual(kc.debug_command("Chiudi debbato.", woke=False), "off")
+        self.assertEqual(kc.debug_command("Chiudi modalità debug."), "off")
+
 
 class Registrazione(unittest.TestCase):
     def test_schermo_e_trascrizione_in_uno_zip(self):

@@ -47,10 +47,17 @@ GRAB_HOLD_S_VOLUTO = 0.35
 # Il pugno che parte dalla mano APERTA invece prende la finestra: la forma di prima dice cosa vuoi.
 SELECT_HOLD_S = 0.5
 OPEN_HOLD_S = 1.2
-PRESS_MOVE = 0.035     # quanto può muoversi la mano mentre premi (frazione di schermo), oltre si annulla
-PRESS_GRACE_S = 0.15  # mentre premi, la mano può "sfarfallare" fuori dal pugno per così tanto senza annullare
-SCROLL_NOTCHES = 16    # scatti della rotellina per un'altezza di schermo di movimento con due dita
-SCROLL_DEAD = 0.002    # movimenti più piccoli (per fotogramma) sono tremolio: non scorrono
+# Debug del portatile 26/11: "quando faccio così dovrebbe premere, ogni tanto lo fa ogni tanto no: deve essere
+# proprio in linea la mano". Piegando l'indice la mano si sposta un po': si tollera di più.
+PRESS_MOVE = 0.06      # quanto può muoversi la mano mentre premi (frazione di schermo), oltre si annulla
+PRESS_GRACE_S = 0.25   # mentre premi, la mano può "sfarfallare" fuori dal pugno per così tanto senza annullare
+# Rotellina "a joystick" (26/11: "voglio fare così e scorre piano piano, anche se faccio così piano piano; non è
+# fluente, scatta"): alzate le due dita, il punto di partenza è lo zero. Mano un po' più su = scorre piano verso su,
+# più su = più veloce; giù uguale. Tenendo la mano lì continua a scorrere, liscio, a ogni fotogramma.
+SCROLL_ZERO = 0.025    # zona morta attorno al punto di partenza (frazione di schermo): lì non scorre
+SCROLL_RATE = 45.0     # scatti al secondo per un'altezza di schermo oltre la zona morta (0,1 = ~3,4 scatti/s, lento)
+SCROLL_MAX = 18.0      # scatti al secondo al massimo
+SCROLL_STEP = 1 / 12   # si manda la rotellina a pezzetti di 1/12 di scatto (10 su 120): scorrimento liscio
 STABLE_S = 0.12        # una forma conta come "di prima" se è stata tenuta almeno così
 RELEASE_GRACE_S = 0.12 # la presa si lascia solo se la mano resta aperta un attimo (il pugno che "tremola" non la fa cadere)
 MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo schermo (si arriva ai bordi senza sforzo)
@@ -95,6 +102,14 @@ def two_up(lm) -> bool:
     w = lm[WRIST]
     up = [_d3(lm[tip], w) > _d3(lm[pip], w) * 1.12 for tip, pip in FINGERS]
     return up[0] and up[1] and not up[2] and not up[3]
+
+
+def scroll_speed(off: float) -> float:
+    """Scatti della rotellina al secondo per la mano spostata di off (frazione di schermo) dal punto di partenza."""
+    a = abs(off) - SCROLL_ZERO
+    if a <= 0:
+        return 0.0
+    return math.copysign(min(SCROLL_MAX, a * SCROLL_RATE), off)
 
 
 DEFAULT_AREA = (MARGIN, MARGIN, 1 - MARGIN, 1 - MARGIN)
@@ -217,7 +232,9 @@ class Gestures:
         if n >= 4:
             return "palm"
         if n == 0:
-            return "fist"
+            # Debug 26/11: "mi prende il pugno chiuso troppo spesso, anche se non è chiuso". Una mano rilassata o
+            # mezza chiusa non ha dita distese ma non è un pugno: il pugno lo decide solo is_fist.
+            return "fist" if is_fist(lm) else "other"
         if n == 1 and _d3(lm[INDEX_TIP], lm[WRIST]) > _d3(lm[INDEX_PIP], lm[WRIST]) * 1.12:
             return "point"
         if n == 2 and two_up(lm):
@@ -337,17 +354,19 @@ class Gestures:
                 if t - st.shape_since >= STABLE_S:
                     if getattr(st, "scroll_at", None) is None:
                         st.scroll_at = st.trail[0][1] if st.trail else st.pos
-                    last = getattr(st, "scroll_y", None)
-                    if last is not None:
-                        dy = last - st.pos[1]  # mano che sale = positivo = rotellina in avanti (su)
-                        if abs(dy) > SCROLL_DEAD:
-                            st.scroll_acc = getattr(st, "scroll_acc", 0.0) + dy * SCROLL_NOTCHES * 4
-                        n = int(getattr(st, "scroll_acc", 0.0))
-                        if n:
-                            st.scroll_acc -= n
-                            x, y = st.scroll_at
-                            ev.append({"type": "scroll", "notches": n / 4, "x": x, "y": y, "hand": key})
-                    st.scroll_y = st.pos[1]
+                        st.scroll_zero = st.pos[1]  # dove hai alzato le due dita = fermo
+                        st.scroll_t = t
+                    dt = min(0.2, max(0.0, t - (getattr(st, "scroll_t", None) or t)))
+                    st.scroll_t = t
+                    off = st.scroll_zero - st.pos[1]  # mano più su del punto di partenza = positivo = su
+                    speed = scroll_speed(off)
+                    st.scroll_acc = getattr(st, "scroll_acc", 0.0) + speed * dt
+                    n = int(st.scroll_acc / SCROLL_STEP)
+                    if n:
+                        st.scroll_acc -= n * SCROLL_STEP
+                        x, y = st.scroll_at
+                        ev.append({"type": "scroll", "notches": round(n * SCROLL_STEP, 4), "x": x, "y": y, "hand": key,
+                                   "speed": round(speed, 2)})
                 continue
             st.scroll_at = None
             st.scroll_y, st.scroll_acc = None, 0.0

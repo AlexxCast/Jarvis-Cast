@@ -378,6 +378,10 @@ class Sonno(unittest.TestCase):
             self.assertFalse(ka.is_wakeup(t), t)
 
     def test_dorme_e_non_risponde_poi_battimani_e_frase(self):
+        from unittest import mock
+        p = mock.patch.object(ka, "sleep_option", lambda key, default=True: False)  # comandi nel sonno spenti
+        p.start()
+        self.addCleanup(p.stop)
         lst, sent, spoken, done, calls = self.make(["Kestra vai a dormire", "Kestra svegliati", "Kestra", "Kestra svegliati"])
         z = np.zeros(16000, dtype=np.float32)
         lst.handle(z)
@@ -401,6 +405,26 @@ class Sonno(unittest.TestCase):
         lst.handle(z)
         self.assertTrue(lst.asleep)
         self.assertEqual((sent, done), ([], []))  # dormendo nemmeno i comandi del PC
+
+    def test_comandi_del_pc_mentre_dorme(self):
+        """Alessio 26/11: "quando Kestra dorme l'apertura file a voce deve funzionare se attivato". Comando chiaro del
+        PC = si fa, in silenzio, e Kestra resta addormentata; le domande no; con l'opzione spenta niente."""
+        from unittest import mock
+        p = mock.patch.object(ka, "sleep_option", lambda key, default=True: True)
+        p.start()
+        self.addCleanup(p.stop)
+        lst, sent, spoken, done, calls = self.make(["Kestra vai a dormire", "apri steam", "che ore sono"])
+        z = np.zeros(16000, dtype=np.float32)
+        lst.handle(z)
+        n_spoken = len(spoken)
+        lst.handle(z)  # "apri steam": fatto
+        lst.handle(z)  # "che ore sono": niente
+        self.assertTrue(lst.asleep)
+        self.assertEqual(done, ["apri steam"])
+        self.assertEqual(sent, [])
+        self.assertEqual(len(spoken), n_spoken)  # zitta
+        lst.handle(np.zeros(16000 * 10, dtype=np.float32))  # frase lunga: non si trascrive nemmeno
+        self.assertEqual(len(calls), 3)
 
     def test_battito_vero_del_portatile(self):
         """Battito più debole, a cavallo di due frame e con l'eco della stanza (25/11: "non esce dalla sleep mode")."""
