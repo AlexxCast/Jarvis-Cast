@@ -111,7 +111,7 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-w-in small { font-size: .52rem; color: var(--lilla, #d8b4fe); letter-spacing: .06em; }
 .kos-w-in.act { justify-content: space-between; padding: 14% 0 12%; }
 .kos-w-in.top { justify-content: flex-start; padding-top: 20%; }
-.kos-w-lbl { font-family: var(--mono, monospace); font-size: .55rem; color: var(--muted, #86c9a4); text-align: center; line-height: 1.25; max-width: 100%; }
+.kos-w-lbl { font-family: var(--mono, monospace); font-size: .54rem; color: var(--muted, #86c9a4); text-align: center; line-height: 1.25; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kos-w-lbl i { font-style: normal; margin: 0 1px 0 3px; }
 .kos-bar-grow { transform-box: fill-box; transform-origin: bottom; animation: kosGrow .9s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes kosGrow { from { transform: scaleY(0); } }
@@ -598,6 +598,17 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     svg.append(scan);
     svg.append(svgEl('circle', { cx: 50, cy: 50, r: 19, fill: 'none', stroke: 'rgba(216,180,254,.22)', 'stroke-width': 0.6, 'stroke-dasharray': '0.6 2.2' }));
   }
+  // Testo dentro il cerchio disegnato nell'SVG: centrato al millimetro e ridotto se non ci sta.
+  function txt(svg, y, str, size, color, maxW = 50, weight = 700) {
+    str = String(str);
+    const attrs = { x: 50, y, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': size, 'font-weight': weight,
+      fill: color, 'font-family': 'ui-monospace, "JetBrains Mono", "Share Tech Mono", monospace', 'letter-spacing': size < 7 ? 0.6 : 0.2 };
+    if (str.length * size * 0.62 > maxW) Object.assign(attrs, { textLength: maxW, lengthAdjust: 'spacingAndGlyphs' });
+    if (size >= 9) attrs.style = `filter: drop-shadow(0 0 2px ${color})`;
+    const e = svgEl('text', attrs);
+    e.textContent = str;
+    svg.append(e);
+  }
   const pctOf = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 
   function widgetEl(id, d) {
@@ -620,7 +631,8 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       ring(svg, 41, pK, '#39ff14', 5);
       ring(svg, 33, pctOf(t.protein || 0, t.proteinTarget || 0), '#a855f7', 4.5);
       ring(svg, 26, pctOf(t.carbs || 0, carbT), '#d8b4fe', 4);
-      center.innerHTML = `<b>${pK}%</b><small>${Math.round(t.eaten || 0)} kcal</small>`;
+      txt(svg, 46, `${pK}%`, 12, '#39ff14', 36);
+      txt(svg, 57, `${Math.round(t.eaten || 0)} kcal`, 5.4, '#d8b4fe', 34, 500);
       lbl.innerHTML = `<i style="color:#a855f7">◆</i>P ${Math.round(t.protein || 0)}g <i style="color:#d8b4fe">◆</i>C ${Math.round(t.carbs || 0)}g`;
       box.onclick = d.onCal;
     } else if (id === 'act') {
@@ -633,11 +645,13 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const bars = (d.days || []).slice(0, 7).reverse();
       const max = Math.max(1, ...bars.map(x => x.steps || 0));
       bars.forEach((x, i) => {
-        const hgt = 2 + 12 * ((x.steps || 0) / max);
-        svg.append(svgEl('rect', { x: 29 + i * 6.3, y: 58 - hgt, width: 4, height: hgt, rx: 1, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.4)', class: 'kos-bar-grow', style: i === bars.length - 1 ? 'filter: drop-shadow(0 0 2px #39ff14)' : '' }));
+        const hgt = 1.5 + 8 * ((x.steps || 0) / max);
+        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.4)', class: 'kos-bar-grow', style: i === bars.length - 1 ? 'filter: drop-shadow(0 0 2px #39ff14)' : '' }));
       });
-      center.innerHTML = `<small>passi</small><b>${pS}%</b><b class="pink">${pA}%</b><small>attività</small>`;
-      center.classList.add('act');
+      txt(svg, 25, 'PASSI', 4.8, '#d8b4fe', 30, 500);
+      txt(svg, 36, `${pS}%`, 10, '#39ff14', 34);
+      txt(svg, 66, `${pA}%`, 10, '#a855f7', 34);
+      txt(svg, 76, 'ATTIVITÀ', 4.8, '#d8b4fe', 32, 500);
       lbl.textContent = `${Math.round(t.steps || 0)} passi · ${Math.round(t.burned || 0)} kcal`;
       box.onclick = d.onAct;
     } else if (id === 'next') {
@@ -646,7 +660,8 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       hudFrame(svg, '#39ff14');
       ring(svg, 41, mins != null ? 100 - Math.min(100, (mins / (24 * 60)) * 100) : 0, '#39ff14', 5);
       const rel = mins == null ? '' : mins < 60 ? `${mins} min` : mins < 24 * 60 ? `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')}` : `${Math.round(mins / 1440)} gg`;
-      center.innerHTML = n ? `<small>⏰ tra</small><b>${rel || '—'}</b>` : '<small>⏰</small><b>libero</b>';
+      txt(svg, 38, n ? 'TRA' : 'AGENDA', 5.4, '#d8b4fe', 34, 500);
+      txt(svg, 52, n ? (rel || '—') : 'libero', 11, '#39ff14', 54);
       lbl.textContent = n ? (n.title.length > 22 ? n.title.slice(0, 21) + '…' : n.title) : 'Nessun impegno';
       box.onclick = d.onNext;
     } else {
@@ -658,11 +673,11 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       ring(svg, 41, pW, '#a855f7', 5);
       const max = Math.max(1, t.target || 1, ...days.map(x => x.kcal || 0));
       days.forEach((x, i) => {
-        const hgt = 3 + 20 * ((x.kcal || 0) / max);
-        svg.append(svgEl('rect', { x: 29 + i * 6.3, y: 76 - hgt, width: 4, height: hgt, rx: 1, fill: (x.kcal || 0) > (t.target || 1e9) ? '#d8b4fe' : 'rgba(168,85,247,.8)', class: 'kos-bar-grow' }));
+        const hgt = 2 + 16 * ((x.kcal || 0) / max);
+        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 72 - hgt, width: 3.8, height: hgt, rx: 1, fill: (x.kcal || 0) > (t.target || 1e9) ? '#d8b4fe' : 'rgba(168,85,247,.8)', class: 'kos-bar-grow' }));
       });
-      center.innerHTML = `<b>${pW}%</b><small>media 7 gg</small>`;
-      center.classList.add('top');
+      txt(svg, 33, `${pW}%`, 11, '#a855f7', 36);
+      txt(svg, 43, 'MEDIA 7 GG', 4.6, '#d8b4fe', 34, 500);
       lbl.textContent = `${Math.round(avg)} kcal al giorno`;
       box.onclick = d.onWeek;
     }
