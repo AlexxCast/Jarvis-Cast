@@ -1546,13 +1546,17 @@ class JarvisService : LifecycleService(), SensorEventListener {
                         val taskMatch = Regex("\\[PHONE_TASK:([^\\]]+)\\]").find(rawText)
                         val appMatch = Regex("\\[OPEN_APP:([^\\]]+)\\]").find(rawText)
                         val socialMatch = Regex("\\[SOCIAL_POST:([^|\\]]+)\\|(\\w+)\\]").find(rawText)
-                        val text = rawText.replace(Regex("\\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST):[^\\]]+\\]\\s*"), "").trim()
+                        val statsMatch = Regex("\\[SOCIAL_STATS:[^\\]]+\\]").find(rawText)
+                        val routineMatch = Regex("\\[ROUTINE:([\\w-]+)\\|(\\w+)\\]").find(rawText)
+                        val text = rawText.replace(Regex("\\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST|SOCIAL_STATS|ROUTINE):[^\\]]+\\]\\s*"), "").trim()
                         if (text.isNotBlank()) notifyInfoPopup(text, 20 + i)
                         if (appMatch != null) AppLauncher.open(this@JarvisService, appMatch.groupValues[1].trim())
                         if (taskMatch != null) PhoneAgent.start(this@JarvisService, taskMatch.groupValues[1].trim())
                         if (socialMatch != null) com.jarvisfit.app.device.SocialPoster.offer(this@JarvisService, socialMatch.groupValues[1], socialMatch.groupValues[2])
+                        if (statsMatch != null) com.jarvisfit.app.device.SocialPoster.onStatsRequest(this@JarvisService)
+                        if (routineMatch != null) com.jarvisfit.app.device.RoutineRunner.run(this@JarvisService, routineMatch.groupValues[1], routineMatch.groupValues[2])
                     }
-                    val first = items.firstOrNull()?.replace(Regex("\\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST):[^\\]]+\\]\\s*"), "")?.trim()
+                    val first = items.firstOrNull()?.replace(Regex("\\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST|SOCIAL_STATS|ROUTINE):[^\\]]+\\]\\s*"), "")?.trim()
                     val micFree = guard?.busyElsewhere(sessionActive) != true
                     if (first != null && Settings.speakReplies && !busy && !yielded && micFree) {
                         lastSpokenText = first

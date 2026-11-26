@@ -29,6 +29,7 @@ import * as coder from './coder.js';
 import * as mood from './mood.js';
 import * as jobs from './jobs.js';
 import * as social from './social.js';
+import * as routines from './routines.js';
 import * as router from './router.js';
 import * as localLlm from './local_llm.js';
 import * as videoSiti from './video_siti.js';
@@ -665,6 +666,18 @@ export async function handleApi(db, env, deps, request) {
     if (path === '/api/social/stats' && method === 'POST') {
       try { return json(await social.uploadStats(db, env, deps, await body(request))); } catch (e) { return bad('Statistiche non caricate: ' + e.message, 502); }
     }
+    if (path === '/api/social/stats-failed' && method === 'POST') return json(social.statsFailed(db, deps, await body(request)));
+    // ---------------------------------------------------------------- compiti ripetuti sul telefono
+    if (path === '/api/routines' && method === 'GET') return json({ routines: routines.views(db) });
+    if (path === '/api/routines' && method === 'POST') {
+      const b = await body(request);
+      const id = routines.add(db, b, ms, tz);
+      return id ? json({ id, routines: routines.views(db) }) : bad('Serve un obiettivo e un\'ora valida (HH:MM).');
+    }
+    if (path === '/api/routines/done' && method === 'POST') return json(routines.done(db, await body(request), ms, tz));
+    const rt = /^\/api\/routines\/([\w-]+)$/.exec(path);
+    if (rt && method === 'DELETE') { routines.remove(db, rt[1]); return json({ routines: routines.views(db) }); }
+    if (rt && method === 'PATCH') { routines.setEnabled(db, rt[1], (await body(request)).enabled !== false); return json({ routines: routines.views(db) }); }
     if (path === '/api/initiative' && method === 'GET') return json({ settings: initiative.settings(db), history: kvGet(db, 'initiativeHistory', []).slice(-20).reverse() });
     if (path === '/api/initiative' && method === 'POST') return json({ settings: initiative.saveSettings(db, await body(request)) });
     if (path === '/api/lessons' && method === 'GET') return json({ lessons: lessons.list(db).slice().reverse() });
