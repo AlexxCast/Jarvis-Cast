@@ -38,8 +38,8 @@ def load_cloud_sync_credentials(repo_root: Optional[Path] = None) -> Tuple[str, 
     if cfg_path.exists():
         try:
             data = json.loads(cfg_path.read_text(encoding="utf-8"))
-            url = url or str(data.get("server") or data.get("url") or "").strip().rstrip("/")
-            token = token or str(data.get("token") or "").strip()
+            url = url or str(data.get("server") or data.get("server_url") or data.get("url") or "").strip().rstrip("/")
+            token = token or str(data.get("server_token") or data.get("token") or "").strip()
         except Exception:
             pass
     return url, token
