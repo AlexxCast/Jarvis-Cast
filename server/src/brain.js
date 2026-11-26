@@ -460,7 +460,7 @@ export function shouldUseLocalBrainTunnel(env, { proj = null, lessonEn = false, 
   return true;
 }
 
-export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetchFn = fetch, timeoutMs = 4500 } = {}) {
+export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetchFn = fetch, timeoutMs = 15000 } = {}) {
   const base = String(env?.LOCAL_BRAIN_URL || '').trim().replace(/\/+$/, '');
   if (!base || !base.startsWith('https://')) return null;
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
