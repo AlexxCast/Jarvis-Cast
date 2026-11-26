@@ -268,11 +268,12 @@ function blockFor(status, error, fails, headers) {
  * Esegue una richiesta provando i modelli in ordine.
  * build(model) → messages: il contesto viene ricostruito per la finestra di ogni modello provato.
  */
-export async function chat(db, env, { tier = 'fast', needsVision = false, preferKey = '', needsActions = false, best = false, avoid = [], timeoutMs = 0, build, maxTokens = 1200, temperature = 0.4, fetchFn = fetch, now = Date.now, tz }) {
+export async function chat(db, env, { tier = 'fast', needsVision = false, preferKey = '', needsActions = false, best = false, avoid = [], timeoutMs = 0, build, maxTokens = 1200, temperature = 0.4, fetchFn = fetch, now = Date.now, tz, cloudOnly = false }) {
   const tried = [];
   // Server locale del Capo acceso → risponde SOLO lui (regola del 26/11/2026). I cloud solo se è spento,
   // se non risponde, o per le foto quando il locale non ha la visione.
-  if (local.localEnabled(env)) {
+  // cloudOnly: la domanda arriva DAL server locale (cervello di supporto): rimandarla lì sarebbe un giro a vuoto.
+  if (!cloudOnly && local.localEnabled(env)) {
     const ms = now();
     if (await local.isLocalUp(env, fetchFn, ms) && (!needsVision || local.localCanSee(env))) {
       const m = local.localModel(env);

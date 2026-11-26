@@ -799,6 +799,27 @@ export async function handleApi(db, env, deps, request) {
       return json({ items, nextInMs: nextDue ? Math.max(0, nextDue - ms) : null });
     }
 
+    // Cervello di supporto (26/11/2026): Kestra sul PC chiede un ragionamento più profondo per i pensieri importanti.
+    // Rispondono SOLO i modelli cloud gratuiti (cloudOnly), mai il PC stesso. Testo corto, nessuna azione.
+    if (path === '/api/kestra/supporto' && method === 'POST') {
+      const b = await body(request);
+      const messages = (Array.isArray(b.messages) ? b.messages : [])
+        .filter(m => m && ['system', 'user', 'assistant'].includes(m.role) && typeof m.content === 'string')
+        .slice(-6)
+        .map(m => ({ role: m.role, content: m.content.slice(0, 4000) }));
+      if (!messages.length) return bad('messages mancante');
+      try {
+        const res = await router.chat(db, env, {
+          tier: 'smart', cloudOnly: true, build: () => messages,
+          maxTokens: Math.min(400, Math.max(60, Number(b.max_tokens) || 250)), temperature: 0.5,
+          fetchFn: deps.fetchFn, now: deps.now, tz,
+        });
+        return json({ ok: true, text: String(res.text || '').trim(), model: res.key || '' });
+      } catch (e) {
+        return json({ ok: false, error: String(e?.message || e).slice(0, 200) }, 503);
+      }
+    }
+
     // Il PC comunica l'indirizzo nuovo del tunnel verso il server locale (cambia a ogni avvio di cloudflared).
     if (path === '/api/local-brain' && method === 'POST') {
       const b = await body(request);

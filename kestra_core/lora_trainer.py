@@ -146,7 +146,8 @@ def monologue_samples(records: Iterable[Any]) -> List[Tuple[str, str]]:
     """Giri del ragionamento interno → esempi: dato ciò che vede, come pensa Kestra (al femminile, senza azioni)."""
     out: List[Tuple[str, str]] = []
     for r in records:
-        thought = " ".join(str(getattr(r, "pensiero", "") or "").split())
+        # Se il cervello di supporto ha aiutato, Kestra impara la sua versione rielaborata (migliore).
+        thought = " ".join(str(getattr(r, "pensiero_migliore", "") or getattr(r, "pensiero", "") or "").split())
         seen = " ".join(str(getattr(r, "osservazione", "") or "").split())[:500]
         # Solo i giri ben fatti (con la previsione): quelli confusi non devono diventare esempi.
         if thought and seen and getattr(r, "previsione", "") and usable_for_training(thought):
