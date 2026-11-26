@@ -460,7 +460,7 @@ export function shouldUseLocalBrainTunnel(env, { proj = null, lessonEn = false, 
   return true;
 }
 
-export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetchFn = fetch, timeoutMs = 15000 } = {}) {
+export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetchFn = fetch, timeoutMs = 22000 } = {}) {
   const base = String(env?.LOCAL_BRAIN_URL || '').trim().replace(/\/+$/, '');
   if (!base || !base.startsWith('https://')) return null;
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
@@ -486,6 +486,22 @@ export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetch
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Unica Voce: quando un modello operativo cloud esegue azioni (dieta, progetti, meteo, video, telefono),
+ * fa consegnare la risposta finale da Kestra Locale (RTX 5070) così gli altri modelli restano solo operativi.
+ */
+export async function voiceThroughLocalBrain(env, { userText, operationalReply, actions = [], deviceId = 'cloud', fetchFn = fetch, timeoutMs = 15000 } = {}) {
+  const base = String(env?.LOCAL_BRAIN_URL || '').trim();
+  if (!base || !base.startsWith('https://') || !operationalReply) return null;
+  const actTxt = actions.length ? `Azioni già eseguite: ${actions.join(', ')}. ` : '';
+  const relayPrompt =
+    `Il Capo ha chiesto: "${String(userText || '').slice(0, 300)}". ` +
+    `${actTxt}Il modulo operativo ha già completato il lavoro con questo esito reale: ` +
+    `"${String(operationalReply).slice(0, 800)}". ` +
+    'Riferisci tu questo esito al Capo in italiano naturale, diretto e conciso (senza chiamare tool e senza inventare dati diversi).';
+  return tryLocalBrainTunnel(env, { text: relayPrompt, deviceId, fetchFn, timeoutMs });
 }
 
 export async function handleChat(db, env, deps, { text, image = null, files = [], sessionId = 'main', source = 'app', followup = false, afterWake = false, media = false, inCall = false, clientId = '', deviceKind = '', deviceId = '' }) {
@@ -1322,6 +1338,21 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       } catch { /* diario incompleto: resta la frase del modello */ }
     }
     result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, sources: webSources.slice(0, 4), clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
+    // Unica Voce: se la RTX 5070 è accesa via tunnel, i modelli cloud restano solo operativi
+    // e la risposta finale al Capo passa sempre da Kestra Locale (tranne lezioni B2 strette).
+    if (!lessonEn && String(env?.LOCAL_BRAIN_URL || '').startsWith('https://')) {
+      const voiced = await voiceThroughLocalBrain(env, {
+        userText,
+        operationalReply: result.reply,
+        actions: result.actions,
+        deviceId: deviceId || source || 'cloud',
+        fetchFn: deps.fetchFn,
+      });
+      if (voiced && voiced.reply) {
+        result.reply = tidyReply(voiced.reply);
+        result.model = 'kestra-core-rtx5070';
+      }
+    }
     sess.model = res.key;
   } catch (e) {
     logEvent(db, nowIso, 'error', `chat: ${e.message} ${(e.tried || []).join(' | ')}`);
