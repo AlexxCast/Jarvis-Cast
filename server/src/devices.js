@@ -153,7 +153,30 @@ export function namedDesktop(db, text, nowMs = Date.now()) {
     const words = `${d.name} ${d.id.replace(/^desktop-/, '')}`.toLowerCase().split(/[^a-z0-9àèéìòù]+/).filter(w => w.length >= 3 && !NAME_STOP.has(w));
     if (words.some(w => new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(t))) return d;
   }
+  // Come lo scrive il microfono (debug PC 26/11 sera: "aprimi chrome su PC Gideon" per Ghideon, e Chrome si è aperto
+  // sul portatile): stesso suono senza h e doppie, oppure una lettera di differenza nei nomi lunghi.
+  const said = t.split(/[^a-z0-9àèéìòù]+/).filter(w => w.length >= 4).map(soundOf);
+  for (const d of pcs) {
+    const words = `${d.name} ${d.id.replace(/^desktop-/, '')}`.toLowerCase().split(/[^a-z0-9àèéìòù]+/).filter(w => w.length >= 4 && !NAME_STOP.has(w)).map(soundOf);
+    if (words.some(w => said.some(x => x === w || (w.length >= 5 && editDistance(x, w) <= 1)))) return d;
+  }
   return null;
+}
+
+function soundOf(w) {
+  return String(w).replace(/h/g, '').replace(/[kq]/g, 'c').replace(/y/g, 'i').replace(/(.)\1+/g, '$1');
+}
+
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return 2;
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return dp[a.length][b.length];
 }
 
 /**

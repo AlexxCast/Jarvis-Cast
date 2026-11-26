@@ -199,13 +199,72 @@ def installed_apps() -> list:
     return apps
 
 
-def launch(app_id: str) -> None:
+def is_chrome(app_id: str) -> bool:
+    """Google Chrome vero (non le web app installate da Chrome, che hanno "_crx_" o stanno in "Chrome Apps")."""
+    a = str(app_id or "").lower()
+    return "chrome" in a and "_crx_" not in a and "chrome apps" not in a and "proxy" not in a and \
+        (a in ("chrome", "google chrome") or a.endswith(("chrome.exe", "google chrome.lnk", "chrome.lnk")))
+
+
+def chrome_exe() -> str:
+    for base in (os.environ.get("PROGRAMFILES", r"C:\Program Files"), os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+                 os.environ.get("LOCALAPPDATA", "")):
+        p = os.path.join(base, "Google", "Chrome", "Application", "chrome.exe") if base else ""
+        if p and os.path.exists(p):
+            return p
+    return ""
+
+
+def chrome_profile(local_state: dict, wanted: str = "") -> str:
+    """Cartella del profilo con cui aprire Chrome: quello scelto in config (nome o cartella), altrimenti l'ultimo
+    usato, altrimenti Default. Debug PC 26/11 sera: ogni "apri Chrome" mostrava "Chi usa Chrome?" e il Capo doveva
+    scegliere il profilo a mano."""
+    info = (local_state or {}).get("profile", {}) or {}
+    cache = info.get("info_cache", {}) or {}
+    w = str(wanted or "").strip().lower()
+    if w:
+        near = ""
+        for d, i in cache.items():
+            names = [n for n in [str(d).lower()] + [str(i.get(k, "")).lower() for k in ("name", "gaia_name", "user_name", "shortcut_name")] if n]
+            if w in names:
+                return d
+            if not near and any(w in n or (len(n) >= 3 and n in w) for n in names):
+                near = d
+        if near:
+            return near
+    last = str(info.get("last_used") or "")
+    if last and (not cache or last in cache):
+        return last
+    return "Default"
+
+
+def chrome_cmd(wanted_profile: str = "") -> list:
+    exe = chrome_exe()
+    if not exe:
+        return []
+    state = {}
+    try:
+        p = os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\User Data\Local State")
+        if os.path.exists(p):
+            with open(p, encoding="utf-8", errors="ignore") as f:
+                state = json.load(f)
+    except Exception:
+        state = {}
+    return [exe, f"--profile-directory={chrome_profile(state, wanted_profile)}"]
+
+
+def launch(app_id: str, chrome_profile_name: str = "") -> None:
     """Apre un'app dell'elenco: AppID del menu Start oppure percorso di un collegamento."""
     app_id = str(app_id or "")
     if not app_id:
         return
     if os.name != "nt":
         raise RuntimeError("Solo su Windows")
+    if is_chrome(app_id):
+        cmd = chrome_cmd(chrome_profile_name)
+        if cmd:
+            subprocess.Popen(cmd)  # noqa: S603 (chrome.exe installato, col profilo: niente "Chi usa Chrome?")
+            return
     if os.path.exists(app_id):
         os.startfile(app_id)  # noqa: S606 (collegamento del menu Start dell'utente)
     else:

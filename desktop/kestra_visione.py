@@ -99,6 +99,42 @@ def hands_size(calibrating: bool, misses: int) -> tuple:
     return (480, 270) if misses >= 7 else (320, 180)
 
 
+# Mani solo se il Capo guarda lo schermo (debug PC 26/11 sera: "se non sto guardando in camera o allo schermo, e guardo
+# da un'altra parte, non deve prendere il movimento della mano"). YuNet dà occhi, naso e bocca: il naso lontano dal
+# centro degli occhi = testa girata; il naso troppo vicino agli occhi o alla bocca = testa alzata o abbassata.
+LOOK_EVERY_S = 0.25   # controllo dello sguardo mentre ci sono mani (YuNet su 640x360: pochi millisecondi)
+LOOK_GRACE_S = 0.7    # guardando via per meno di così le mani continuano (un'occhiata non interrompe una presa)
+LOOK_NO_FACE_S = 60.0 # se la webcam non trova MAI un volto da un minuto (luce, angolo) il controllo si sospende
+YAW_MAX, PITCH_MIN, PITCH_MAX = 0.38, 0.18, 0.88
+
+
+def facing(face) -> bool:
+    """Una riga di YuNet [x, y, w, h, occhio dx (x, y), occhio sx (x, y), naso (x, y), bocca dx, bocca sx, punteggio]:
+    True se la faccia guarda verso la webcam/lo schermo."""
+    try:
+        rex, rey, lex, ley, nx, ny, rmx, rmy, lmx, lmy = (float(v) for v in list(face)[4:14])
+    except Exception:
+        return False
+    ex, ey = (rex + lex) / 2, (rey + ley) / 2
+    eye = max(1.0, abs(lex - rex))
+    yaw = (nx - ex) / eye
+    mouth_y = (rmy + lmy) / 2
+    span = mouth_y - ey
+    if span <= 1:
+        return False
+    pitch = (ny - ey) / span
+    return abs(yaw) <= YAW_MAX and PITCH_MIN <= pitch <= PITCH_MAX
+
+
+def attention_allows(now: float, checked: float, looked: float, face_seen: float) -> bool:
+    """Le mani comandano? checked = ultimo controllo, looked = ultima volta che guardava, face_seen = ultimo volto visto."""
+    if not checked:
+        return True                          # controllo mai fatto (niente modello del volto): come prima
+    if now - face_seen > LOOK_NO_FACE_S:
+        return True                          # qui la webcam non vede volti: non si blocca tutto per questo
+    return now - looked <= LOOK_GRACE_S
+
+
 class _Hands:
     """MediaPipe: prima l'API classica (mp.solutions, nessun download), se manca l'API Tasks col modello."""
 
@@ -154,6 +190,24 @@ class Vision(threading.Thread):
         self._misses = 0          # fotogrammi di fila senza mani (decide la grandezza per MediaPipe)
         self.hands_status = "spente" if not self.want_hands else "in avvio"
         self.light = None         # luminosità media del fotogramma 0-255 (calibrazione: "poca luce")
+        self.look_checked = 0.0   # sguardo: ultimo controllo, ultima volta che guardava lo schermo, ultimo volto visto
+        self.look_ok = 0.0
+        self.face_seen = 0.0
+
+    def looking(self, now: float = None) -> bool:
+        return attention_allows(time.time() if now is None else now, self.look_checked, self.look_ok, self.face_seen)
+
+    def _look(self, frame, det, now) -> None:
+        h, w = frame.shape[:2]
+        det.setInputSize((w, h))
+        _, faces = det.detect(frame)
+        faces = [] if faces is None else list(faces)
+        self.look_checked = now
+        if faces:
+            self.face_seen = now
+            big = max(faces, key=lambda f: f[2] * f[3])
+            if facing(big):
+                self.look_ok = now
 
     def enroll(self, n: int = 5) -> None:
         """Le prossime n impronte del volto più grande diventano quelle del Capo."""
@@ -218,6 +272,11 @@ class Vision(threading.Thread):
                     self.hands_status = f"MediaPipe non parte: {e}"
             if not self.want_hands:
                 self.hands_status = "spente nelle impostazioni"
+            if self.want_face and det and (now - last_hand_seen < 1.0) and now - self.look_checked >= LOOK_EVERY_S:
+                try:
+                    self._look(frame, det, now)  # prima delle mani: così sanno già se il Capo guarda
+                except Exception as e:
+                    self.log(f"Kestra OS: errore sguardo {e}")
             if self.want_hands and hands:
                 try:
                     size = hands_size(bool(self.preview), self._misses)

@@ -645,3 +645,110 @@ class BarraStart(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DebugSera2611(unittest.TestCase):
+    """Debug del PC 26/11 sera (23:26): scatto = pulizia, scorrimento che segue la mano, mani solo guardando, Chrome."""
+
+    def _engage(self, g, shape="palm", x=0.3, y=0.5, n=20):
+        t = 0.0
+        for _ in range(n):
+            g.feed([hand(x, y, shape)], t)
+            t += 1 / 30
+        return t
+
+    def test_scatto_di_lato_chiude(self):
+        g = kg.Gestures()
+        t = self._engage(g)
+        ev = []
+        for i in range(8):  # 0,4 schermi in ~0,13 s, di lato
+            ev += g.feed([hand(0.3 + i * 0.06, 0.5, "palm")], t)
+            t += 1 / 60
+        fl = [e for e in ev if e["type"] == "flick"]
+        self.assertEqual(len(fl), 1)
+        self.assertAlmostEqual(fl[0]["x"], 0.3 / 1, delta=0.2)  # parte da dove era la mano (sopra la finestra)
+
+    def test_abbassare_il_braccio_non_chiude(self):
+        g = kg.Gestures()
+        t = self._engage(g, y=0.3)
+        ev = []
+        for i in range(8):  # giù, veloce: il braccio che torna a riposo
+            ev += g.feed([hand(0.3, 0.3 + i * 0.07, "palm")], t)
+            t += 1 / 60
+        self.assertFalse([e for e in ev if e["type"] == "flick"])
+
+    def test_scatto_spento(self):
+        g = kg.Gestures(kg.settings_from({"scatto": False}))
+        t = self._engage(g)
+        ev = []
+        for i in range(8):
+            ev += g.feed([hand(0.3 + i * 0.06, 0.5, "palm")], t)
+            t += 1 / 60
+        self.assertFalse([e for e in ev if e["type"] == "flick"])
+
+    @staticmethod
+    def two(cx, cy, s=0.1):
+        h = hand(cx, cy, "point", s)
+        lm = [list(p) for p in h["lm"]]
+        lm[12] = [cx - s * 0.6 + s * 0.4, cy - s * 0.6]
+        return {"lm": [tuple(p) for p in lm], "side": "Right"}
+
+    def test_scorre_solo_mentre_muovi(self):
+        g, t = kg.Gestures(), 0.0
+        for _ in range(25):
+            g.feed([self.two(0.5, 0.5)], t)
+            t += 1 / 30
+        moving = []
+        for i in range(10):
+            moving += [e for e in g.feed([self.two(0.5, 0.5 + i * 0.02)], t) if e["type"] == "scroll"]
+            t += 1 / 30
+        still = []
+        for _ in range(40):  # mano ferma più giù: col joystick scorrerebbe ancora, ora si ferma
+            still += [e for e in g.feed([self.two(0.5, 0.68)], t) if e["type"] == "scroll"]
+            t += 1 / 30
+        self.assertLess(sum(e["notches"] for e in moving), -1)
+        self.assertGreater(sum(e["notches"] for e in still), -0.5)
+
+    def test_due_dita_che_sfarfallano_non_interrompono(self):
+        g, t = kg.Gestures(), 0.0
+        for _ in range(25):
+            g.feed([self.two(0.5, 0.5)], t)
+            t += 1 / 30
+        ev = []
+        for i in range(12):
+            shape = self.two(0.5, 0.5 + i * 0.02) if i % 4 else hand(0.5, 0.5 + i * 0.02, "point")
+            ev += g.feed([shape], t)
+            t += 1 / 30
+        kinds = [e["type"] for e in ev]
+        self.assertNotIn("press", kinds)
+        self.assertNotIn("click", kinds)
+        self.assertIn("scroll", kinds)
+
+    def test_sguardo(self):
+        import kestra_visione as kv
+        dritto = [0, 0, 100, 100, 40, 40, 60, 40, 50, 55, 42, 70, 58, 70, 0.9]
+        girato = [0, 0, 100, 100, 40, 40, 60, 40, 62, 55, 48, 70, 62, 70, 0.9]
+        giu = [0, 0, 100, 100, 40, 40, 60, 40, 50, 68, 42, 70, 58, 70, 0.9]
+        self.assertTrue(kv.facing(dritto))
+        self.assertFalse(kv.facing(girato))
+        self.assertFalse(kv.facing(giu))
+        self.assertTrue(kv.attention_allows(100, 0, 0, 0))          # mai controllato: come prima
+        self.assertTrue(kv.attention_allows(100, 99.9, 99.8, 99.9))  # guarda
+        self.assertFalse(kv.attention_allows(100, 99.9, 98, 99.9))   # guarda altrove da 2 s
+        self.assertTrue(kv.attention_allows(100, 99.9, 0, 10))       # webcam senza volti da 90 s: non blocca
+
+    def test_chrome_col_profilo(self):
+        self.assertTrue(cat.is_chrome("Chrome"))
+        self.assertTrue(cat.is_chrome(r"C:\Program Files\Google\Chrome\Application\chrome.exe"))
+        self.assertFalse(cat.is_chrome("Chrome._crx_abcdef"))
+        state = {"profile": {"last_used": "Profile 2", "info_cache": {
+            "Default": {"name": "Persona 1"}, "Profile 2": {"name": "Alessio", "gaia_name": "Alexx Cast"}}}}
+        self.assertEqual(cat.chrome_profile(state), "Profile 2")
+        self.assertEqual(cat.chrome_profile(state, "alexx cast"), "Profile 2")
+        self.assertEqual(cat.chrome_profile(state, "persona 1"), "Default")
+        self.assertEqual(cat.chrome_profile({}), "Default")
+
+    def test_apriamo(self):
+        import kestra_os_comandi as kc
+        c = kc.parse("Apriamo Chrome.", [{"name": "Google Chrome", "id": "Chrome"}], [], [])
+        self.assertEqual((c or {}).get("do"), "launch")

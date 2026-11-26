@@ -340,6 +340,30 @@ STOP_TALK = re.compile(r"(?:ok |okay |dai )?(?:basta|zitta|stop|fermati|silenzio
 
 COMMAND_LIKE = re.compile(r"^(?:apri|aprei|abre|apre|cartella|cerca|cercami|trova|trovami|avvia|lancia|chiudi|passa|vai|mostra|riduci|ingrandisci|calibra|ferma|cambia|torna|metti)\b")
 
+# Comandi che il PC non fa da solo ma Kestra sì (debug PC 26/11 sera): "Apri Prime Video" detto 4 volte senza il nome
+# finiva in "Comando non riconosciuto" e non succedeva niente, perché i video e i siti di film sono di Kestra (server).
+# Ora vanno a Kestra anche senza dire "Kestra". "Apri per invidio" è Prime Video detto male.
+STREAM_HEARD = ((r"\b(?:per invidio|per in video|prim video|praim video|primo video|prime vidio|prime vide|prain video|praime video)\b", "prime video"),
+                (r"\b(?:net flix|netflics|netfix)\b", "netflix"), (r"\b(?:you tube|iutub|iutube|yutub)\b", "youtube"))
+KESTRA_REQUEST = re.compile(r"\b(?:apri|aprimi|metti|mettimi|vai su|vai a|guarda|avvia|fammi vedere|cerca)\s+(?:l |la |il |lo |su )?"
+                            r"(?:prime(?: video)?|amazon prime|netflix|youtube|disney(?: plus)?|crunchyroll|twitch|spotify|raiplay|video)\b")
+
+
+def fix_streams(t: str) -> str:
+    for bad, good in STREAM_HEARD:
+        t = re.sub(bad, good, t)
+    return t
+
+
+def kestra_request(text: str):
+    """La frase (o la sua ultima parte) è una richiesta chiara per Kestra senza il nome: il testo da mandarle, o None."""
+    parts = [text] + [p for p in re.split(r"[.!?;:]+", str(text or "")) if p.strip()][::-1]
+    for part in parts:
+        t = fix_streams(normalize(part))
+        if t and len(t.split()) <= 10 and KESTRA_REQUEST.search(t):
+            return t[KESTRA_REQUEST.search(t).start():]
+    return None
+
 
 # "Sono in chiamata, non rispondere più" (debug del portatile, 25/11: l'ha dovuto dire due volte): Kestra tace
 # e chiude l'ascolto senza nome finché non la richiami.
@@ -1270,10 +1294,15 @@ class Listener:
             # Senza "Kestra": i comandi chiari del PC (apri app, cartelle, finestre, calibra visione, debug) partono
             # lo stesso, subito. Kestra serve per le domande (Alessio, 25/11).
             # Il testo con la punteggiatura: il comando può essere l'ultima frase ("Non lo apre. Apri Chrome.").
-            if not self._do_local(text, claim=False, woke=False) and any(COMMAND_LIKE.match(normalize(p)) for p in re.split(r"[.!?;:]+", text)):
-                # Sembrava un comando del PC ma non si è trovato cosa aprire: lo si scrive, per capire perché.
-                self.log(f"Comando non riconosciuto (senza nome): {normalize(text)[:80]}")
-            return
+            if self._do_local(text, claim=False, woke=False):
+                return
+            cmd = kestra_request(text)
+            if not cmd:
+                if any(COMMAND_LIKE.match(normalize(p)) for p in re.split(r"[.!?;:]+", text)):
+                    # Sembrava un comando del PC ma non si è trovato cosa aprire: lo si scrive, per capire perché.
+                    self.log(f"Comando non riconosciuto (senza nome): {normalize(text)[:80]}")
+                return
+            self.log(f"Richiesta per Kestra (senza nome): {cmd}")
         if (cmd or in_follow) and is_sleep(cmd if cmd else text):
             self.set_sleep(True, "Vado a dormire, Capo. Batti le mani e dimmi Kestra, svegliati.")
             return
@@ -1298,7 +1327,7 @@ class Listener:
             self.state("THINKING")
         followup = cmd is None and in_follow and not self.awaiting
         if cmd is None:
-            cmd = normalize(text)
+            cmd = fix_streams(normalize(text))
         if (in_follow and is_cancel(text)) or (cmd and is_cancel(cmd)):
             self.awaiting = False
             self.follow_until = 0.0

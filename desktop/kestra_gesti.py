@@ -61,6 +61,20 @@ SCROLL_ZERO = 0.025    # zona morta attorno al punto di partenza (frazione di sc
 SCROLL_RATE = 45.0     # scatti al secondo per un'altezza di schermo oltre la zona morta (0,1 = ~3,4 scatti/s, lento)
 SCROLL_MAX = 18.0      # scatti al secondo al massimo
 SCROLL_STEP = 1 / 12   # si manda la rotellina a pezzetti di 1/12 di scatto (10 su 120): scorrimento liscio
+# Debug PC 26/11 sera: "su, giù, destra, sinistra, come devo fare per andare in basso? è scomodissimo". La rotellina a
+# joystick (spostare la mano dal punto di partenza e TENERLA lì) non si capiva. Ora, di base, con le due dita alzate
+# la pagina scorre mentre muovi la mano e si ferma quando la mano si ferma: mano giù = vai giù, mano su = vai su,
+# come prima. Per andare avanti a lungo: abbassi la mano, chiudi le dita, la rialzi e ripeti (come la rotellina).
+# Il joystick resta con os_calib "scorri": "joystick".
+SCROLL_DRAG_GAIN = 22.0  # scatti della rotellina per un'altezza di schermo di movimento della mano
+SCROLL_GRACE_S = 0.3     # le due dita "sfarfallano" (mano inclinata): lo scorrimento non si interrompe per così poco
+# Scatto veloce = pulizia (debug PC 26/11 sera: "se faccio così con la mano sulla cartella me lo deve chiudere, proprio
+# chiudere. Scatto veloce. Significa pulizia"): mano aperta che parte sopra una finestra o una cartella e scatta di
+# lato, veloce. Solo di lato: abbassare il braccio per riposare (movimento in giù) non chiude niente.
+FLICK_SPEED = 2.4        # schermi al secondo
+FLICK_DIST = 0.22        # quanto deve spostarsi in quell'attimo (frazione di schermo)
+FLICK_WINDOW_S = 0.25
+FLICK_COOLDOWN_S = 1.2
 STABLE_S = 0.12        # una forma conta come "di prima" se è stata tenuta almeno così
 RELEASE_GRACE_S = 0.12 # la presa si lascia solo se la mano resta aperta un attimo (il pugno che "tremola" non la fa cadere)
 MARGIN = 0.15          # la parte centrale dell'inquadratura copre tutto lo schermo (si arriva ai bordi senza sforzo)
@@ -141,7 +155,9 @@ def settings_from(calib: dict) -> dict:
     return {"dominant": hand, "area": area, "pinch_on": clamp(c.get("pizzico"), 0.2, 0.5, PINCH_ON),
             "min_cutoff": clamp(c.get("fluidita"), 0.4, 4.0, EURO_MIN_CUTOFF),
             # il pizzico che clicca e lo scorrimento a mano aperta si possono riaccendere, di base sono spenti
-            "pinch_click": bool(c.get("clic_pizzico", False)), "swipe": bool(c.get("scorrimento", False))}
+            "pinch_click": bool(c.get("clic_pizzico", False)), "swipe": bool(c.get("scorrimento", False)),
+            "scroll_mode": "joystick" if str(c.get("scorri", "")).lower().startswith("joy") else "drag",
+            "flick": c.get("scatto", True) is not False}
 
 
 class Euro:
@@ -207,6 +223,7 @@ class Gestures:
         self.zoom0 = None
         self.zooming = False
         self.last_swipe = -9.0
+        self.last_flick = -9.0
 
     def configure(self, settings: dict) -> None:
         self.dominant = settings.get("dominant", "Right")
@@ -222,6 +239,8 @@ class Gestures:
         self.select_hold = settings.get("select_hold", SELECT_HOLD_S)
         self.open_hold = max(self.select_hold + 0.3, settings.get("open_hold", OPEN_HOLD_S))
         self.release_grace = settings.get("release_grace", RELEASE_GRACE_S)
+        self.scroll_mode = settings.get("scroll_mode", "drag")
+        self.flick_on = settings.get("flick", True)
         for st in getattr(self, "hands", {}).values():
             st.fx.min_cutoff = st.fy.min_cutoff = self.min_cutoff
 
@@ -291,6 +310,9 @@ class Gestures:
             # indice piegato (la punta non è più lontana dal polso della falange): basta questo per premere, anche
             # se medio, anulare e mignolo non sono chiusi del tutto (debug 26/11: "ogni tanto lo fa, ogni tanto no")
             st.index_down = _d3(lm[INDEX_TIP], lm[WRIST]) < _d3(lm[INDEX_PIP], lm[WRIST]) * 1.05
+            st.open_hand = not fist and fingers_up(lm) >= 3
+            if shape == "two":
+                st.two_seen = t
             if shape != st.shape:
                 if st.shape and st.shape not in ("fist", "other") and t - st.shape_since >= STABLE_S:
                     st.stable = st.shape  # la forma appena lasciata era tenuta: conta come "di prima"
@@ -356,6 +378,25 @@ class Gestures:
             # funzionare come la rotellina"): il puntatore resta fermo dove hai alzato le due dita, la mano su = su,
             # giù = giù, a piccoli scatti morbidi (un quarto di scatto della rotellina alla volta). Una zona morta
             # ferma il tremolio: tenendo la mano ferma non scorre.
+            scrolling = getattr(st, "scroll_at", None) is not None
+            if scrolling and st.shape != "two" and st.shape not in ("fist", "pinch") and not grabbing \
+                    and t - getattr(st, "two_seen", -9.0) < SCROLL_GRACE_S:
+                continue  # le due dita sfarfallano un attimo: si resta nello scorrimento, fermo
+            if st.shape == "two" and not grabbing and st.press is None and self.scroll_mode == "drag":
+                if t - st.shape_since >= STABLE_S or scrolling:
+                    if not scrolling:
+                        st.scroll_at = st.trail[0][1] if st.trail else st.pos
+                        st.scroll_ref = st.pos[1]
+                        st.scroll_acc = 0.0
+                    # mano giù = rotellina giù (negativo), mano su = rotellina su
+                    want = (st.scroll_ref - st.pos[1]) * SCROLL_DRAG_GAIN
+                    n = int(want / SCROLL_STEP)
+                    if n:
+                        st.scroll_ref -= n * SCROLL_STEP / SCROLL_DRAG_GAIN
+                        x, y = st.scroll_at
+                        ev.append({"type": "scroll", "notches": round(n * SCROLL_STEP, 4), "x": x, "y": y, "hand": key,
+                                   "mode": "drag"})
+                continue
             if st.shape == "two" and not grabbing and st.press is None:
                 if t - st.shape_since >= STABLE_S:
                     if getattr(st, "scroll_at", None) is None:
@@ -391,13 +432,32 @@ class Gestures:
                 st.open_since = st.open_since if st.open_since is not None else t
                 if t - st.open_since >= self.release_grace or st.shape == "palm" and t - st.open_since >= self.release_grace / 2:
                     st.grabbing = False
+                    st.grab_end_t = t  # la finestra lanciata non è anche uno "scatto"
                     vx, vy = self._velocity(st, t)
                     ev.append({"type": "grab_end", "hand": key, "vx": vx, "vy": vy})
                 else:
                     ev.append({"type": "grab_move", "x": st.pos[0], "y": st.pos[1], "hand": key})
             if self.swipe_on:
                 self._swipe(st, key, t, ev)
+            elif self.flick_on and not st.grabbing and st.press is None:
+                self._flick(st, key, t, ev)
         return ev
+
+    def _flick(self, st, key, t, ev) -> None:
+        """Scatto veloce di lato a mano aperta: chiude quello che c'era sotto la mano quando è partita."""
+        if not getattr(st, "open_hand", False) or t - self.last_flick < FLICK_COOLDOWN_S \
+                or t - getattr(st, "grab_end_t", -9.0) < 0.8:
+            return
+        pts = [(ht, hp) for ht, hp in st.trail if t - ht <= FLICK_WINDOW_S]
+        if len(pts) < 3:
+            return
+        (t0, a), (t1, b) = pts[0], pts[-1]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        if t1 - t0 < 0.06 or abs(dx) < FLICK_DIST or abs(dx) < 1.5 * abs(dy) or abs(dx) / (t1 - t0) < FLICK_SPEED:
+            return
+        self.last_flick = t
+        st.fired = True
+        ev.append({"type": "flick", "x": a[0], "y": a[1], "dir": "right" if dx > 0 else "left", "hand": key})
 
     def _press(self, st, key, t, ev) -> bool:
         """Selezione: indice piegato partendo dal dito puntato, tenuto fermo. True = la mano è occupata a premere."""
