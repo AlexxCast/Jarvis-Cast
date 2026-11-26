@@ -35,6 +35,12 @@ class TestMisure(unittest.TestCase):
         self.assertTrue(im.is_echo("Il pranzo con riso basmati", "Capo: pranzo con riso basmati / Tu: ok"))
         self.assertFalse(im.is_echo("Mi sento curiosa, il Capo programma", "Capo: pranzo con riso basmati"))
 
+    def test_pensieri_inventati(self) -> None:
+        ctx = "Finestra attiva sul PC: Visual Studio Code. Il Capo è attivo e sta usando il PC."
+        self.assertFalse(im.grounded("Stasera ho programmato la cena: pollo al forno, patate e verdure.", ctx))
+        self.assertTrue(im.grounded("Il Capo è attivo su Visual Studio Code, lo seguo con curiosità.", ctx))
+        self.assertTrue(im.grounded("Mi sento serena.", ctx))
+
     def test_lettura_delle_tre_righe(self) -> None:
         p = im.parse_monologue("PENSIERO: Mi sento tranquilla.\nPREVISIONE: Il Capo programmerà in Python.\nDOMANDA: nessuna")
         self.assertEqual(p, {"pensiero": "Mi sento tranquilla.", "previsione": "Il Capo programmerà in Python.", "domanda": ""})
@@ -62,7 +68,7 @@ class TestGiro(unittest.TestCase):
         store = ConversationStore(Path(tmp) / "c.db")
         calls = []
 
-        async def gen(messages, max_tokens, stop_check):
+        async def gen(messages, max_tokens, stop_check, prefix=""):
             calls.append(messages)
             if interrupt_after is not None and len(calls) > interrupt_after:
                 return "", True

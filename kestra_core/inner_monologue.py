@@ -83,6 +83,21 @@ def is_echo(thought: str, source: str) -> bool:
     return bool(words) and len(words & src) / len(words) >= 0.7
 
 
+_FEELING_STEMS = ("sent", "pens", "curios", "seren", "tranquill", "concentr", "felic", "content", "preoccup",
+                  "stanc", "attent", "pront", "calm", "chied", "domand", "capi", "ricord", "sper", "vogli")
+
+
+def grounded(thought: str, context: str) -> bool:
+    """Il pensiero parla di qualcosa che c'è davvero (in ciò che vede, nei ricordi o nel suo stato)?
+
+    Le parole sui sentimenti valgono sempre; le altre parole concrete devono incontrare il contesto almeno una volta.
+    """
+    words = {w for w in content_words(thought) if not w.startswith(_FEELING_STEMS)}
+    if len(words) < 4:
+        return True  # pensiero breve, quasi solo emotivo: va bene
+    return bool(words & content_words(context))
+
+
 def salience(chem_change: float, delta: Optional[float], nov: float) -> float:
     """α: quanto un momento è importante da ricordare (e da usare per l'addestramento)."""
     d = 0.5 if delta is None else delta
@@ -274,7 +289,9 @@ class InnerMonologue:
         idle = obs.get("inattivo_s")
         if idle is not None:
             parts.append(
-                "Il Capo sta usando il PC." if idle < 60 else f"Il Capo non tocca il PC da {int(idle // 60)} minuti."
+                "Il Capo è attivo e sta usando il PC."
+                if idle < 60
+                else f"Il Capo è inattivo: non tocca il PC da {int(idle // 60)} minuti."
             )
         if obs.get("agenda"):
             parts.append(f"Prossimi impegni: {obs['agenda']}.")
@@ -333,13 +350,34 @@ class InnerMonologue:
             {"role": "system", "content": self.system_prompt + SYSTEM_SUFFIX},
             {"role": "user", "content": "FUORI: " + observation + "\nDENTRO: " + " ".join(inner)},
         ]
-        text, stopped = await self._generate(messages, 140, lambda: self.interrupt)
+        # La risposta parte già da "PENSIERO:": il 7B segue molto meglio il formato (senza, scriveva spesso
+        # solo "Nessuna.", cioè la risposta alla riga DOMANDA dell'esempio).
+        text, stopped = await self._generate(messages, 140, lambda: self.interrupt, "PENSIERO:")
+        text = "PENSIERO:" + str(text or "")
         if stopped:
             return None  # è arrivata una chat: il giro si butta, la risposta al Capo ha la precedenza
         parsed = parse_monologue(text)
+        context = observation + " " + " ".join(inner) + " " + memoria
         if not parsed["pensiero"] or is_echo(parsed["pensiero"], obs.get("ultimo_scambio", "")):
             self.last_skip = "pensiero_scartato"
             return None  # vuoto, o ha solo ricopiato la chat: non è un pensiero
+        if not grounded(parsed["pensiero"], context):
+            self.last_skip = "pensiero_inventato"
+            return None  # parla di cose che non ha visto (prova del 26/11: "ho programmato la cena: pollo al forno")
+
+        # La previsione la chiede a parte, con una domanda corta: nel formato a tre righe il 7B la saltava spesso.
+        if not parsed["previsione"]:
+            pred_msgs = [
+                {"role": "system", "content": "Rispondi con UNA frase concreta in italiano, senza spiegazioni."},
+                {"role": "user", "content": "Situazione: " + observation + "\nCosa farà il Capo nei prossimi 2 minuti?"},
+            ]
+            pred, stopped = await self._generate(pred_msgs, 40, lambda: self.interrupt, "Il Capo")
+            if stopped:
+                return None
+            rest = " ".join(str(pred or "").split())
+            if rest and rest[0].isalnum():
+                rest = " " + rest  # "Il Capo" + "probabilmente" → "Il Capo probabilmente"
+            parsed["previsione"] = ("Il Capo" + rest)[:300]
 
         # Il pensiero cambia la chimica (stesso meccanismo del ciclo di coscienza).
         from .consciousness_loop import appraise_thought_text

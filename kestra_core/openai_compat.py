@@ -112,6 +112,7 @@ def generate_with_backend(
     max_tokens: int = 1200,
     temperature: float = 0.4,
     stop_check: Optional[Callable[[], bool]] = None,
+    assistant_prefix: str = "",
 ) -> Tuple[str, int, int]:
     """Genera con il modello già caricato da `LocalSteeredLLM` / `LocalVisionSteeredLLM`.
 
@@ -144,7 +145,7 @@ def generate_with_backend(
                 parts.extend({"type": "image", "image": img} for img in images)
             parts.append({"type": "text", "text": m["content"]})
             vl_msgs.append({"role": m["role"], "content": parts})
-        prompt = processor.apply_chat_template(vl_msgs, tokenize=False, add_generation_prompt=True)
+        prompt = processor.apply_chat_template(vl_msgs, tokenize=False, add_generation_prompt=True) + assistant_prefix
         kwargs: Dict[str, Any] = {"text": [prompt], "padding": True, "return_tensors": "pt"}
         if images:
             kwargs["images"] = images
@@ -154,7 +155,7 @@ def generate_with_backend(
         if image_urls:
             raise LocalModelUnavailable("il modello locale caricato non legge le immagini (avvia --mode vision)")
         tokenizer = backend._tokenizer
-        prompt = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        prompt = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True) + assistant_prefix
         inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
         decoder = tokenizer
 

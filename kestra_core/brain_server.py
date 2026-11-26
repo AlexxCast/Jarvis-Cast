@@ -451,13 +451,15 @@ class UnifiedBrainRuntime:
         return "Ultimi scambi con il Capo:\n" + "\n".join(lines)
 
     # ---------------------------------------------------------------- ragionamento interno continuo
-    async def _monologue_generate(self, messages: Any, max_tokens: int, stop_check: Any) -> Tuple[str, bool]:
+    async def _monologue_generate(
+        self, messages: Any, max_tokens: int, stop_check: Any, prefix: str = ""
+    ) -> Tuple[str, bool]:
         assert self._gpu_lock is not None
         if stop_check():
             return "", True
         async with self._gpu_lock:
             text, _, _ = await asyncio.to_thread(
-                openai_compat.generate_with_backend, self.backend, messages, max_tokens, 0.45, stop_check
+                openai_compat.generate_with_backend, self.backend, messages, max_tokens, 0.45, stop_check, prefix
             )
         return text, bool(stop_check())
 
