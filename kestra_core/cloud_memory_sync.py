@@ -69,6 +69,15 @@ def _upsert_if_clean(graph: Any, node_id: str, **kwargs: Any) -> bool:
     placeholder = existing is not None and existing.content.startswith("Proprietario di Jarvis-Cast")
     if existing is not None and getattr(existing, "dirty", False) and not placeholder:
         return False  # modifica locale non ancora sincronizzata: vince il locale
+    if existing is not None and not existing.deleted:
+        same = (
+            existing.area == str(kwargs.get("area", "")).strip().lower()
+            and existing.label == str(kwargs.get("label", "")).strip()
+            and existing.content == str(kwargs.get("content", "")).strip()
+            and (existing.parent_id or None) == (kwargs.get("parent_id") or None)
+        )
+        if same:
+            return False  # niente di nuovo: nessuna scrittura e nessuna riga in più nello storico
     graph.upsert_node(node_id=node_id, reason="cloud_export_import", mark_dirty=False, **kwargs)
     return True
 

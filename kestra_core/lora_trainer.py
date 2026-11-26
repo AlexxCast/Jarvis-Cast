@@ -54,6 +54,28 @@ _SKIP_REPLY = re.compile(r"^\s*(\[|\{)|DEEP_SLEEP|letargo \(0 LLM\)|errore del m
 
 
 # --------------------------------------------------------------------------- raccolta esempi
+# Nelle chat del cloud "ho registrato il pranzo" era vero perché c'era l'azione nel JSON; nell'esempio di
+# addestramento l'azione non c'è, quindi il modello imparerebbe a dire di aver fatto cose senza farle.
+# Prova del 26/11: alla domanda "Hai salvato il pranzo?" la prima LoRA si è inventata riso e salsa di soia.
+_ACTION_CLAIM = re.compile(
+    r"\b(ho|l'ho|li ho|le ho|l’ho)\s+(già\s+)?(registrat|salvat|aggiunt|segnat|impostat|creat|cancellat|tolt|"
+    r"mess|spostat|inviat|mandat|aperto|avviat|programmat|aggiornat|annotat|memorizzat|calcolat)\w*"
+    r"|\b(fatto|registrato|salvato|aggiunto|segnato)[!.,]",
+    re.IGNORECASE,
+)
+# Kestra parla al femminile: le risposte vecchie al maschile ("sono stanco") non si usano.
+_MASCULINE_SELF = re.compile(
+    r"\bsono\s+(un po'?\s+|un po’\s+|molto\s+|davvero\s+)?(stanco|pronto|contento|sicuro|rilassato|occupato|"
+    r"carico|tranquillo|felice di essere stato|curioso|preoccupato|stato)\b",
+    re.IGNORECASE,
+)
+
+
+def usable_for_training(reply: str) -> bool:
+    """Risposta adatta a insegnare il carattere: niente azioni dichiarate senza prova, niente maschile."""
+    return bool(reply) and not _ACTION_CLAIM.search(reply) and not _MASCULINE_SELF.search(reply)
+
+
 def clean_reply(text: str) -> str:
     """Testo pulito della risposta di Kestra, oppure stringa vuota se non è adatto all'addestramento."""
     t = str(text or "").strip()
@@ -153,7 +175,7 @@ def build_samples(
     exchanges: Sequence[Tuple[str, str]],
     memories: Sequence[Tuple[str, str]],
     lessons: Iterable[Any] = (),
-    seed_repeat: int = 2,
+    seed_repeat: int = 4,
     shuffle_seed: int = 7,
 ) -> List[Dict[str, Any]]:
     """Esempi in formato chat (`messages`), senza doppioni, mescolati in modo riproducibile."""
@@ -252,13 +274,16 @@ def collect_dataset(data_dir: Path = DEFAULT_DATA_DIR, use_cloud: bool = True) -
         cloud_ex, cloud_mem = fetch_cloud(url, token)
 
     seed = load_seed()
-    samples = build_samples(seed, local_ex + cloud_ex, cloud_mem + graph_mem, lessons)
+    chats = [(u, a) for u, a in local_ex + cloud_ex if usable_for_training(a)]
+    stats_scartate = len(local_ex) + len(cloud_ex) - len(chats)
+    samples = build_samples(seed, chats, cloud_mem + graph_mem, lessons)
     stats = {
         "carattere": len(seed),
         "chat_locali": len(local_ex),
         "chat_cloud": len(cloud_ex),
         "ricordi": len(cloud_mem) + len(graph_mem),
         "lezioni": len(lessons),
+        "chat_scartate": stats_scartate,
         "esempi_totali": len(samples),
     }
     return samples, stats

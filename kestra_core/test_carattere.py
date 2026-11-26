@@ -276,6 +276,9 @@ class TestTuttoCollegato(unittest.TestCase):
         self.assertEqual(counts, {"ricordi": 1, "argomenti": 2, "riassunti": 1, "profilo": 1})
         self.assertIn("altezza cm: 185", g.get_node("capo:profilo_cloud").content)
         self.assertEqual(g.get_node("topic:programmazione/unity").parent_id, "topic:programmazione/giochi")
+        # un secondo sync uguale non riscrive niente (lo storico non si gonfia ogni 6 ore)
+        again = sync.import_export_into_graph(g, self.EXPORT)
+        self.assertEqual(again, {"ricordi": 0, "argomenti": 0, "riassunti": 0, "profilo": 0})
         self.assertIsNone(g.get_node("mem:p:abc:" + sync._short_id("ricordo di progetto, resta nel progetto")))
         # una modifica locale non ancora sincronizzata non viene sovrascritta
         nid = "mem:generale:" + sync._short_id("Preferisce la voce continua.")
