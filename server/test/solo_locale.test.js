@@ -149,3 +149,12 @@ test('il PC comunica il nuovo indirizzo del tunnel e da lì risponde solo il loc
   // Dopo 30 giorni senza conferme l'indirizzo non vale più.
   assert.equal(local.withLocalUrl(db, env, T0 + 31 * 86400_000).LOCAL_BRAIN_URL, env.LOCAL_BRAIN_URL);
 });
+
+test('cervello di supporto (cloudOnly): anche col server locale acceso rispondono solo i cloud', async () => {
+  const db = setup();
+  const f = fetcher();
+  const res = await run(db, f, { tier: 'smart', cloudOnly: true });
+  assert.equal(res.text, 'dal cloud');
+  assert.ok(!res.local);
+  assert.ok(!f.calls.some(c => c.url.startsWith(BRAIN)), 'nessuna chiamata al server locale');
+});

@@ -360,6 +360,9 @@ class UnifiedBrainRuntime:
                 memory_search=self._monologue_memory,
                 look=self._monologue_look if mode == "vision" else None,
                 diary_dir=data_dir / "monologo",
+                # Cervello di supporto: solo se c'è il Worker (mai in test, mai offline).
+                support=self._ask_cloud_support if (cloud_url and cloud_token) else None,
+                support_state=inner_monologue.SupportState(data_dir / "supporto.json"),
             )
 
         # Riprende il filo: gli ultimi scambi salvati tornano nella memoria a breve termine del modello.
@@ -493,6 +496,30 @@ class UnifiedBrainRuntime:
             "metriche": metrics,
         }
 
+    async def _ask_cloud_support(self, messages: List[Dict[str, Any]]) -> Optional[Tuple[str, str]]:
+        """Lo stesso momento lo pensa un modello cloud gratuito (Worker: /api/kestra/supporto, solo cloud)."""
+
+        def _call() -> Optional[Tuple[str, str]]:
+            req = urllib.request.Request(
+                self._cloud_url.rstrip("/") + "/api/kestra/supporto",
+                data=json.dumps({"messages": messages, "max_tokens": 250}).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {self._cloud_token}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "KestraCore/1.0",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=40) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except Exception:
+                return None  # Worker vecchio, rete giù o crediti finiti: il pensiero resta quello di Kestra
+            text = str(data.get("text") or "").strip()
+            return (text, str(data.get("model") or "")) if data.get("ok") and text else None
+
+        return await asyncio.to_thread(_call)
+
     def _monologue_look(self, kind: str) -> Any:
         try:
             from .vision_engine import capture_screen_frame, capture_webcam_frame
@@ -564,6 +591,11 @@ class UnifiedBrainRuntime:
             "stato": self.monologue_gate() or "pensa",
             "salti": dict(self.monologue_skips),
             "statistiche": self.conversations.monologue_stats(),
+            "cervello_di_supporto": (
+                {"attivo": self.monologue._support is not None, **self.monologue.support_state.as_dict()}
+                if self.monologue is not None
+                else {"attivo": False}
+            ),
             "giri": [vars(r) for r in recs],
         }
 
