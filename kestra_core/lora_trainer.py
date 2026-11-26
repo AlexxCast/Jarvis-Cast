@@ -142,6 +142,18 @@ def pairs_from_export(export: Dict[str, Any], max_pairs: int = 1200) -> List[Tup
     return out[-max_pairs:]  # le più recenti, se sono troppe
 
 
+def monologue_samples(records: Iterable[Any]) -> List[Tuple[str, str]]:
+    """Giri del ragionamento interno → esempi: dato ciò che vede, come pensa Kestra (al femminile, senza azioni)."""
+    out: List[Tuple[str, str]] = []
+    for r in records:
+        thought = " ".join(str(getattr(r, "pensiero", "") or "").split())
+        seen = " ".join(str(getattr(r, "osservazione", "") or "").split())[:500]
+        # Solo i giri ben fatti (con la previsione): quelli confusi non devono diventare esempi.
+        if thought and seen and getattr(r, "previsione", "") and usable_for_training(thought):
+            out.append((f"Momento di riflessione, nessuno ti parla. Cosa noti: {seen}", thought))
+    return out
+
+
 def memory_samples(memories: Sequence[Tuple[str, str]], per_sample: int = 4) -> List[Tuple[str, str]]:
     """Trasforma i ricordi (modulo, testo) in domande/risposte, così finiscono nei pesi."""
     by_module: Dict[str, List[str]] = {}
@@ -240,6 +252,8 @@ def collect_dataset(data_dir: Path = DEFAULT_DATA_DIR, use_cloud: bool = True) -
     store = ConversationStore(data_dir / "conversations.db")
     local_ex = [(clean_user(e.user_text), clean_reply(e.assistant_text)) for e in store.all_exchanges()]
     local_ex = [(u, a) for u, a in local_ex if u and a]
+    # I momenti più importanti del ragionamento interno (salienza α alta, ultimi 7 giorni).
+    inner = monologue_samples(store.salient_monologue(min_alpha=0.55, since=time.time() - 7 * 86400, limit=60))
     store.close()
 
     graph = KnowledgeGraphStore(db_path=data_dir / "knowledge_graph.db")
@@ -283,7 +297,7 @@ def collect_dataset(data_dir: Path = DEFAULT_DATA_DIR, use_cloud: bool = True) -
         cloud_ex, cloud_mem = fetch_cloud(url, token)
 
     seed = load_seed()
-    chats = [(u, a) for u, a in local_ex + cloud_ex if usable_for_training(a)]
+    chats = [(u, a) for u, a in local_ex + cloud_ex if usable_for_training(a)] + inner
     stats_scartate = len(local_ex) + len(cloud_ex) - len(chats)
     samples = build_samples(seed, chats, cloud_mem + graph_mem, lessons)
     stats = {
@@ -293,6 +307,7 @@ def collect_dataset(data_dir: Path = DEFAULT_DATA_DIR, use_cloud: bool = True) -
         "chat_cloud_totali": cloud_total or len(cloud_ex),
         "ricordi": len(cloud_mem) + len(graph_mem),
         "lezioni": len(lessons),
+        "pensieri_salienti": len(inner),
         "chat_scartate": stats_scartate,
         "esempi_totali": len(samples),
     }
@@ -322,7 +337,7 @@ def tokenize_sample(tokenizer: Any, messages: Sequence[Dict[str, str]], max_len:
 
 
 # --------------------------------------------------------------------------- addestramento GPU
-NOVITA_KEYS = ("chat_locali", "chat_cloud_totali", "lezioni", "ricordi")
+NOVITA_KEYS = ("chat_locali", "chat_cloud_totali", "lezioni", "ricordi", "pensieri_salienti")
 
 
 def new_material(stats: Dict[str, int], previous: Dict[str, int]) -> int:

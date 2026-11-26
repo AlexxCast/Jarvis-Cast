@@ -19,7 +19,7 @@ import base64
 import io
 import json
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import urllib.error
 import urllib.request
 
@@ -111,6 +111,7 @@ def generate_with_backend(
     messages: Sequence[Dict[str, Any]],
     max_tokens: int = 1200,
     temperature: float = 0.4,
+    stop_check: Optional[Callable[[], bool]] = None,
 ) -> Tuple[str, int, int]:
     """Genera con il modello già caricato da `LocalSteeredLLM` / `LocalVisionSteeredLLM`.
 
@@ -157,6 +158,20 @@ def generate_with_backend(
         inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
         decoder = tokenizer
 
+    extra: Dict[str, Any] = {}
+    if stop_check is not None:
+        # Interrompe a metà (es. il ragionamento interno quando arriva una chat del Capo).
+        from transformers import StoppingCriteria, StoppingCriteriaList
+
+        class _Stop(StoppingCriteria):
+            def __call__(self, *_a: Any, **_k: Any) -> bool:
+                try:
+                    return bool(stop_check())
+                except Exception:
+                    return False
+
+        extra["stopping_criteria"] = StoppingCriteriaList([_Stop()])
+
     with torch.no_grad():
         out_ids = model.generate(
             **inputs,
@@ -165,6 +180,7 @@ def generate_with_backend(
             temperature=temp,
             top_p=0.9,
             repetition_penalty=1.08,
+            **extra,
         )
     n_in = int(inputs["input_ids"].shape[1])
     gen_ids = out_ids[0][n_in:]
