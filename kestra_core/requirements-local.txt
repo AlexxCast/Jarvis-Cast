@@ -1,0 +1,13 @@
+# Dipendenze opzionali SOLO per eseguire il modello neurale locale su GPU (RTX 5070).
+# Il resto di kestra_core gira con la sola libreria standard Python.
+# Installa con:
+#   pip install -r kestra_core/requirements-local.txt
+torch>=2.5.0
+torchvision>=0.20.0
+transformers>=4.46.0
+accelerate>=1.0.0
+bitsandbytes>=0.44.0
+peft>=0.13.0
+pillow>=10.0.0
+opencv-python>=4.9.0
+qwen-vl-utils>=0.0.8

@@ -176,13 +176,78 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, p.read_bytes(), ctype, cache=cache)
         return True
 
+    def _try_local_brain(self, data, token: str, cfg: dict) -> bool:
+        """
+        Se il Cervello Unico locale (`kestra_core.brain_server` sulla RTX 5070) è acceso,
+        instrada qui la chat di Kestra OS a 0 token. Se è spento o la richiesta riguarda
+        moduli solo cloud (dieta, progetti, video, promemoria, allegati), ripiega su Cloudflare.
+        """
+        if not data or cfg.get("local_brain_enabled") is False:
+            return False
+        try:
+            body = json.loads(data.decode("utf-8"))
+        except Exception:
+            return False
+        if not isinstance(body, dict) or body.get("files") or body.get("image"):
+            return False
+        msg = str(body.get("message") or body.get("text") or "").strip()
+        if not msg:
+            return False
+
+        # Richieste gestite dai moduli cloud di Jarvis-Cast restano sul Worker Cloudflare
+        low = msg.lower()
+        cloud_hints = (
+            "dieta", "colazione", "pranzo", "cena", "spuntino", "calorie", "peso",
+            "spesa", "supermercato", "calendario", "promemoria", "ricordami",
+            "progetto", "lezione", "inglese", "meteo", "che tempo fa",
+            "video", "musica", "canzone", "chiama ", "telefon", "claude",
+        )
+        if any(h in low for h in cloud_hints):
+            return False
+
+        brain_url = str(cfg.get("local_brain_url") or "http://127.0.0.1:47850").rstrip("/")
+        try:
+            # Check rapido (<0.35s): se il cervello locale è spento non rallenta mai Kestra OS
+            with urllib.request.urlopen(urllib.request.Request(brain_url + "/health"), timeout=0.35) as hr:
+                hdata = json.loads(hr.read().decode("utf-8"))
+                if not hdata.get("ok"):
+                    return False
+
+            headers = {"Content-Type": "application/json", "Accept": "application/json"}
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            payload = json.dumps({"message": msg, "device_id": "kestra_os"}).encode("utf-8")
+            req = urllib.request.Request(brain_url + "/api/core/chat", data=payload, method="POST", headers=headers)
+            with urllib.request.urlopen(req, timeout=45) as r:
+                res = json.loads(r.read().decode("utf-8"))
+            if not res.get("ok") or not res.get("reply"):
+                return False
+
+            val = float(((res.get("neuro") or {}).get("axes") or {}).get("valence", 0.2))
+            mood_name = "calma" if val >= 0.0 else "tensione"
+            out = {
+                "reply": str(res["reply"]),
+                "model": "kestra-core-local",
+                "mood": mood_name,
+                "expect_reply": False,
+                "tts_mute": True,
+                "actions": [],
+            }
+            self._send(200, json.dumps(out, ensure_ascii=False).encode("utf-8"), "application/json")
+            return True
+        except Exception:
+            return False
+
     def _proxy(self, method: str) -> None:
         cfg = load_cfg()
         base, token = server_base(cfg), str(cfg.get("server_token", "")).strip()
-        if not base or not token:
-            return self._send(503, b'{"error":"Kestra Desktop non configurato"}', "application/json")
         n = int(self.headers.get("Content-Length") or 0)
         data = self.rfile.read(n) if n else None
+        if method == "POST" and self.path.split("?")[0] == "/api/chat":
+            if self._try_local_brain(data, token, cfg):
+                return
+        if not base or not token:
+            return self._send(503, b'{"error":"Kestra Desktop non configurato"}', "application/json")
         req = urllib.request.Request(base + self.path, data=data, method=method, headers={
             "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json",
             "User-Agent": BROWSER_UA})

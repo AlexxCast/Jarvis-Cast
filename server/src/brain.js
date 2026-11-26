@@ -449,6 +449,45 @@ export function isReplayable(type) {
  * Gestisce un messaggio dell'utente.
  * deps: { now, fetchFn, tz, defer(promise), startJob({title, goal}) }
  */
+export function shouldUseLocalBrainTunnel(env, { proj = null, lessonEn = false, image = null, pdfBase64 = null, fileList = [], needsActions = false, userText = '' } = {}) {
+  const url = String(env?.LOCAL_BRAIN_URL || '').trim();
+  if (!url || !url.startsWith('https://')) return false;
+  if (proj || lessonEn || image || pdfBase64 || fileList.length || needsActions) return false;
+  const low = String(userText || '').toLowerCase();
+  if (/(dieta|colazione|pranzo|cena|spuntino|calorie|peso|spesa|calendario|promemoria|meteo|video|musica|chiama|progetto|claude)/i.test(low)) {
+    return false;
+  }
+  return true;
+}
+
+export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetchFn = fetch, timeoutMs = 4500 } = {}) {
+  const base = String(env?.LOCAL_BRAIN_URL || '').trim().replace(/\/+$/, '');
+  if (!base || !base.startsWith('https://')) return null;
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  const token = String(env?.JARVIS_TOKEN || '').trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetchFn(`${base}/api/core/chat`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ message: text, device_id: deviceId }),
+      signal: controller.signal,
+    });
+    if (!resp || !resp.ok) return null;
+    const data = await resp.json();
+    const reply = String(data?.reply || '').trim();
+    if (!data?.ok || !reply) return null;
+    const val = Number(data?.neuro?.axes?.valence ?? 0.2);
+    return { reply, mood: val >= 0 ? 'calma' : 'tensione' };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function handleChat(db, env, deps, { text, image = null, files = [], sessionId = 'main', source = 'app', followup = false, afterWake = false, media = false, inCall = false, clientId = '', deviceKind = '', deviceId = '' }) {
   const ms = deps.now();
   const tz = deps.tz;
@@ -851,6 +890,31 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const needsActions = ACTION_ASK.test(userText) || phone.DOING_WORDS.test(userText) || jarvisCore.isPcTarget(db, userText);
   // Lezione di inglese: mentre la tutor risponde, il revisore controlla la frase del Capo (revisore.js).
   const lessonCheck = lessonEn ? revisore.check(db, env, { text: userText, lastTutor: [...history].reverse().find(h => h.role === 'assistant')?.text || '', voice: source === 'voice', fetchFn: deps.fetchFn, now: deps.now, tz }).catch(() => null) : null;
+
+  // Ponte Cloudflare Tunnel -> Cervello Unico locale (RTX 5070): se il PC fisso è acceso e LOCAL_BRAIN_URL è configurato,
+  // risponde direttamente il modello locale con chimica sui layer; se il PC è spento ripiega subito sui modelli cloud.
+  if (shouldUseLocalBrainTunnel(env, { proj, lessonEn, image, pdfBase64, fileList, needsActions, userText })) {
+    const tunnelRes = await tryLocalBrainTunnel(env, { text: userText, deviceId: deviceId || source || 'cloud', fetchFn: deps.fetchFn });
+    if (tunnelRes && tunnelRes.reply) {
+      addMessage(db, sessionId, 'assistant', tunnelRes.reply, nowIso, { model: 'kestra-core-rtx5070' });
+      return {
+        reply: tunnelRes.reply,
+        expectReply: tunnelRes.reply.endsWith('?'),
+        card: '',
+        visual: null,
+        photoRequest: null,
+        model: 'kestra-core-rtx5070',
+        switched: false,
+        actions: [],
+        device: [],
+        layoutChanged: false,
+        touched: [],
+        touchedLeaves: [],
+        mood: tunnelRes.mood,
+      };
+    }
+  }
+
   try {
     let res = await router.chat(db, env, {
       tier, needsVision: !!image || !!pdfBase64, preferKey: sess.model, needsActions, maxTokens: 2000, temperature: LIVE_TEMPERATURE,
