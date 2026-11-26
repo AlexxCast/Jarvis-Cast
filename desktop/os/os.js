@@ -16,6 +16,12 @@ async function api(name, ...args) {
     set_cfg: (c) => { Object.assign(demo.info.cfg, c); return demo.info; },
     move_app: (key, folder) => { moveDemo(key, folder); return demo.folders; },
     debug_status: () => store.debug,
+    widgets: () => ({ layout: demo.widgets || { L: ['app', 'oggi'], R: ['agenda', 'musica', 'finestre'] }, auto: !!demo.info.cfg.os_widget_auto, catalog: demo.catalog, tema: demo.info.cfg.os_tema || 'viola', meteo: 'Klagenfurt' }),
+    widgets_save: (l) => { demo.widgets = l; return d.widgets(); },
+    widget_used: () => null,
+    proposal: () => demo.proposal || null,
+    proposal_answer: (p, a) => { demo.proposal = null; if (a !== 'no' && p) { const l = demo.widgets || { L: ['app', 'oggi'], R: ['agenda', 'musica', 'finestre'] }; for (const c of ['L', 'R']) l[c] = l[c].filter(x => x !== p.widget); if (p.op === 'add') l[p.col || 'R'].unshift(p.widget); demo.widgets = l; } return d.widgets(); },
+    system: (cmd) => cmd === 'audio' ? demo.audio : { ok: true },
     debug_toggle: () => { store.debug = { active: !store.debug.active, elapsed: 0 }; return { ...store.debug, msg: store.debug.active ? 'Debug acceso (demo).' : 'Debug fermato (demo).' }; },
   }[name];
   return d ? d(...args) : null;
@@ -141,6 +147,7 @@ async function stats() {
   const s = await api('stats') || {};
   if (s.cpu != null) { $('cpu').textContent = `CPU ${s.cpu}%`; $('cpu').classList.toggle('hot', s.cpu > 85); }
   if (s.ram != null) { $('ram').textContent = `RAM ${s.ram}%`; $('ram').classList.toggle('hot', s.ram > 90); }
+  renderSistema(s);
   if (s.bat != null) { $('bat').hidden = false; $('bat').textContent = `${s.plug ? '⚡' : 'BAT'} ${s.bat}%`; $('bat').classList.toggle('hot', s.bat < 15 && !s.plug); }
 }
 function renderWins() {
@@ -155,6 +162,7 @@ function renderFace() {
   el.className = 'hud-pill' + (f.owner ? ' owner' : f.faces && f.enrolled ? ' stranger' : on && store.vision === 'accesa' ? ' on' : '');
   el.textContent = f.owner ? '◉ TI VEDO, CAPO' : f.faces && f.enrolled ? '◉ VOLTO SCONOSCIUTO'
     : f.faces ? '◉ VOLTO (non registrato)' : store.vision === 'accesa' ? '◉ webcam accesa' : `◉ webcam ${store.vision || 'spenta'}`;
+  if ($('eye2')) { $('eye2').className = el.className; $('eye2').textContent = el.textContent; }
   document.body.classList.toggle('nohands', !cfg.os_gesti);
   $('gstate').textContent = !cfg.os_gesti ? 'SPENTI' : cfg.os_solo_capo && f.enrolled && !f.owner ? 'SOLO CON TE' : 'ATTIVI';
 }
@@ -164,7 +172,7 @@ let hover = null, lastHitAt = 0, lastHitX = -99, lastHitY = -99;
 function under(x, y) {
   const hand = $('hand'); hand.style.display = 'none';
   const el = document.elementFromPoint(x, y); hand.style.display = '';
-  return el?.closest('.fold, .app, .win, button, .hud-pill, label, input, textarea') || null;
+  return el?.closest('.fold, .app, .win, button, .hud-pill, label, input, textarea, .addslot') || null;
 }
 const KOS = {
   hand({ x, y, pinch, shape, grab, snap }) {
@@ -190,7 +198,7 @@ const KOS = {
   visible(v) {
     try { $('kapp').contentWindow?.postMessage({ kestraOS: 'visible', visible: !!v }, '*'); } catch (e) {}
   },
-  closeLayers() { for (const id of ['folder', 'settings']) $(id).hidden = true; closeCalib(); },
+  closeLayers() { for (const id of ['folder', 'settings', 'wgal']) $(id).hidden = true; closeCalib(); setEditing(false); },
   calibOpen({ calib }) { openCalib(calib || {}); },
   calib(data) { calibFrame(data); },
   zoom() {},
@@ -202,6 +210,8 @@ const KOS = {
     try { $('kapp').contentWindow?.postMessage({ kestraOS: 'status', status: String(s || 'WAITING') }, '*'); } catch (e) {}
   },
   toast,
+  editWidgets(on) { setEditing(on !== false); },
+  cfg(info) { if (info?.cfg) { store.cfg = info.cfg; applyTheme(); renderFace(); } },
 };
 window.KOS = KOS;
 
@@ -213,6 +223,7 @@ function toast(msg) {
 // ── impostazioni ──
 function renderSettings() {
   for (const c of $('settings').querySelectorAll('input[data-k]')) c.checked = !!store.cfg[c.dataset.k];
+  $('tema').checked = (store.cfg.os_tema || 'viola') === 'viola';
 }
 $('gear').onclick = () => { renderSettings(); renderVocab(); $('settings').hidden = false; };
 // Parole che Kestra sbaglia (kestra_vocabolario.py): si aggiungono e si tolgono a mano
@@ -280,9 +291,9 @@ $('refresh').onclick = async () => { toast('Rileggo le app…'); store.folders =
 $('quit').onclick = () => api('quit_os');
 for (const id of ['folder', 'settings']) $(id).onclick = (e) => { if (e.target === $(id)) $(id).hidden = true; };
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { $('folder').hidden = true; $('settings').hidden = true; closeCalib(); store.results = []; renderResults(); return; }
+  if (e.key === 'Escape') { $('folder').hidden = true; $('settings').hidden = true; $('wgal').hidden = true; setEditing(false); closeCalib(); store.results = []; renderResults(); return; }
   // si scrive in qualsiasi punto del desktop: va nella barra
-  if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && document.activeElement !== $('ask')) $('ask').focus();
+  if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && document.activeElement !== $('ask') && $('ask').closest('.wcol') && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) $('ask').focus();
 });
 
 // ── aggancio del puntatore: dove sono le cose cliccabili (desktop + app al centro), in frazioni dello schermo ──
@@ -298,9 +309,9 @@ let lastTargets = '';
 function sendTargets() {
   if (Date.now() - (KOS._handAt || 0) > 3000) return;  // solo mentre la mano è davanti alla webcam
   try { $('kapp').contentWindow?.postMessage({ kestraOS: 'targets?' }, '*'); } catch (e) {}
-  const layer = ['folder', 'settings', 'calib'].map($).find(l => !l.hidden);
+  const layer = ['folder', 'settings', 'calib', 'wgal'].map($).find(l => !l.hidden);
   const root = layer || document;
-  const els = [...root.querySelectorAll('.fold, .app, .win, button, .hud-pill, input, label.check, #results button')];
+  const els = [...root.querySelectorAll('.fold, .app, .win, button, .hud-pill, input, label.check, #results button, .addslot')].filter(el => !el.closest('#wpool'));
   const mine = els.map(el => el.getBoundingClientRect()).filter(r => r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight)
     .map(r => [r.left, r.top, r.width, r.height]);
   const all = (layer ? mine : mine.concat(appTargets))
@@ -385,6 +396,192 @@ $('calibbtn').onclick = async () => {
   if (!r && DEMO) openCalib({});
 };
 
+// ── widget del desktop (Viola Lab, 26/11/2026) ──
+// Alessio: "deve essere modulare a piacere cosa mettere e adattabile: Kestra piano piano deve capire cosa mi serve e
+// riconfigurare la formazione oltre le richieste dirette". I widget sono blocchi fissi della pagina (in #wpool):
+// la disposizione li sposta nelle due colonne, così ogni funzione di prima (cartelle, finestre, gesti) resta com'era.
+const W = { layout: { L: ['app', 'oggi'], R: ['agenda', 'finestre', 'gesti'] }, catalog: {}, editing: false, meteo: 'Klagenfurt', data: null };
+const wgEl = (w) => document.querySelector(`.wg[data-w="${w}"]`);
+function applyTheme() { document.documentElement.classList.toggle('kx-viola', (store.cfg.os_tema || 'viola') === 'viola'); }
+async function loadWidgets() {
+  const r = await api('widgets');
+  if (r) { W.layout = r.layout || W.layout; W.catalog = r.catalog || {}; W.meteo = r.meteo || W.meteo; if (r.tema) { store.cfg.os_tema = r.tema; applyTheme(); } }
+  placeWidgets();
+}
+function placeWidgets(fresh) {
+  const pool = $('wpool');
+  for (const el of document.querySelectorAll('.wg')) pool.appendChild(el);
+  for (const col of ['L', 'R']) {
+    const box = col === 'L' ? $('left') : $('right');
+    box.textContent = '';
+    for (const w of W.layout[col] || []) { const el = wgEl(w); if (el) box.appendChild(el); }
+    const add = document.createElement('div');
+    add.className = 'addslot'; add.textContent = '+ AGGIUNGI WIDGET'; add.onclick = () => openGallery(col);
+    add.ondragover = (e) => e.preventDefault(); add.ondrop = (e) => { e.preventDefault(); dropWidget(e.dataTransfer.getData('kx-w'), col, null); };
+    box.appendChild(add);
+  }
+  if (fresh) wgEl(fresh)?.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 400, easing: 'ease-out' });
+  for (const el of document.querySelectorAll('.wcol > .wg')) {
+    el.draggable = W.editing;
+    el.ondragstart = (e) => { if (!W.editing) return; e.dataTransfer.setData('kx-w', el.dataset.w); el.classList.add('drag'); };
+    el.ondragend = () => el.classList.remove('drag');
+    el.ondragover = (e) => { if (W.editing) e.preventDefault(); };
+    el.ondrop = (e) => { e.preventDefault(); dropWidget(e.dataTransfer.getData('kx-w'), el.parentElement.dataset.col, el.dataset.w); };
+  }
+}
+async function saveLayout(fresh) {
+  const r = await api('widgets_save', W.layout);
+  if (r?.layout) W.layout = r.layout;
+  placeWidgets(fresh);
+  refreshData();
+}
+function dropWidget(w, col, before) {
+  if (!w || w === before) return;
+  for (const c of ['L', 'R']) W.layout[c] = (W.layout[c] || []).filter(x => x !== w);
+  const list = W.layout[col] || (W.layout[col] = []);
+  const i = before ? list.indexOf(before) : -1;
+  list.splice(i < 0 ? list.length : i, 0, w);
+  saveLayout(w);
+}
+function removeWidget(w) {
+  for (const c of ['L', 'R']) W.layout[c] = (W.layout[c] || []).filter(x => x !== w);
+  saveLayout(); toast(`${W.catalog[w]?.[0] || w}: tolto`);
+}
+function setEditing(on) {
+  W.editing = !!on;
+  document.body.classList.toggle('editing', W.editing);
+  $('editbtn').textContent = W.editing ? '✓ Fatto' : '✎ Personalizza';
+  placeWidgets();
+}
+let galCol = 'R';
+function openGallery(col) {
+  galCol = col;
+  const used = new Set([...(W.layout.L || []), ...(W.layout.R || [])]);
+  $('wglist').innerHTML = Object.entries(W.catalog).map(([id, [t, d]]) => `<button type="button" data-g="${esc(id)}" ${used.has(id) ? 'disabled' : ''}><b>${esc(t)}</b><em>${esc(d)}</em></button>`).join('');
+  for (const b of $('wglist').querySelectorAll('button')) b.onclick = () => {
+    $('wgal').hidden = true;
+    (W.layout[galCol] = W.layout[galCol] || []).push(b.dataset.g);
+    saveLayout(b.dataset.g); toast(`${W.catalog[b.dataset.g][0]}: aggiunto`);
+  };
+  $('wgal').hidden = false;
+}
+$('editbtn').onclick = () => setEditing(!W.editing);
+$('wgclose').onclick = () => { $('wgal').hidden = true; };
+$('wgal').onclick = (e) => { if (e.target === $('wgal')) $('wgal').hidden = true; };
+for (const x of document.querySelectorAll('.wg .wx')) x.onclick = (e) => { e.stopPropagation(); removeWidget(x.closest('.wg').dataset.w); };
+// ogni widget toccato lo annota (così Kestra sa quali usi davvero e quali no)
+for (const el of document.querySelectorAll('.wg')) el.addEventListener('pointerdown', () => {
+  if (W.editing) return;
+  const w = el.dataset.w, now = Date.now();
+  if (now - (el._usedAt || 0) > 60000) { el._usedAt = now; api('widget_used', w); }
+}, true);
+$('tema').onchange = async () => {
+  const i = await api('set_cfg', { os_tema: $('tema').checked ? 'viola' : 'classico' });
+  store.cfg.os_tema = $('tema').checked ? 'viola' : 'classico'; if (i?.cfg) store.cfg = i.cfg; applyTheme();
+};
+
+// ── Kestra propone come cambiare lo schermo ──
+let prop = null;
+async function askProposal() {
+  if (W.editing || !$('sugg').hidden) return;
+  const p = await api('proposal');
+  if (!p) return;
+  if (p.applied) { const r = await api('widgets'); if (r?.layout) { W.layout = r.layout; placeWidgets(p.widget); } toast(`Kestra ha riorganizzato lo schermo: ${p.op === 'add' ? 'aggiunto' : 'tolto'} ${W.catalog[p.widget]?.[0] || p.widget}`); return; }
+  prop = p; $('suggt').textContent = p.text; $('sugg').hidden = false;
+}
+async function answer(a) {
+  $('sugg').hidden = true;
+  const r = await api('proposal_answer', prop, a);
+  if (a !== 'no' && r?.layout) { W.layout = r.layout; placeWidgets(prop?.widget); refreshData(); }
+  if (a === 'sempre') { store.cfg.os_widget_auto = true; toast('Ok: da ora riorganizzo da sola e te lo dico'); }
+  else if (a === 'no') toast('Ok, non te lo ripropongo per un mese');
+  prop = null;
+}
+$('sugy').onclick = () => answer('si');
+$('sugn').onclick = () => answer('no');
+$('suga').onclick = () => answer('sempre');
+window.KOS_demoProposal = async () => { askProposal(); };
+
+// ── dati dei widget: diario, impegni, spesa (dal server di Kestra), meteo, musica, sistema ──
+const visible = (w) => !!wgEl(w)?.closest('.wcol');
+async function refreshData() {
+  if (visible('oggi') || visible('agenda') || visible('spesa')) {
+    try {
+      const r = await fetch('/api/state', { cache: 'no-store' });
+      if (r.ok) W.data = await r.json();
+    } catch (e) {}
+    if (!W.data && DEMO) { demo = demo || await fetch('/os/demo.json').then(r => r.json()).catch(() => ({})); W.data = demo.state || null; }
+    renderOggi(); renderAgenda(); renderSpesa();
+  }
+  if (visible('meteo')) renderMeteo();
+  if (visible('musica')) renderMusica();
+}
+const ring = (p) => `<svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="31" fill="none" stroke="rgba(139,92,246,.25)" stroke-width="8"/>
+  <circle cx="38" cy="38" r="31" fill="none" stroke="var(--neon)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${Math.max(0, Math.min(1, p)) * 194.8} 195" transform="rotate(-90 38 38)"/>
+  <text x="38" y="43" text-anchor="middle" fill="currentColor" font-family="monospace" font-size="14">${Math.round(p * 100)}%</text></svg>`;
+const num = (n) => Number(n || 0).toLocaleString('it-IT');
+function renderOggi() {
+  const t = W.data?.today, box = $('w-oggi');
+  if (!t) { box.innerHTML = '<p class="empty">Diario non raggiungibile.</p>'; return; }
+  box.innerHTML = `<div class="wg-ring">${ring(t.target ? t.eaten / t.target : 0)}<div class="kv">
+    <div><span>Calorie</span><b>${num(t.eaten)} / ${num(t.target)}</b></div>
+    <div><span>Proteine</span><b>${num(t.protein)} / ${num(t.proteinTarget)} g</b></div>
+    <div><span>Passi</span><b>${num(t.steps)}</b></div></div></div>`;
+}
+function renderAgenda() {
+  const today = (W.data?.now || '').slice(0, 10);
+  const cal = (W.data?.calendar || []).slice(0, 5);
+  // i promemoria creati dagli impegni ("Alle 15:30: Lezione B2") sono già nell'elenco: si mostrano solo gli altri
+  const rem = (W.data?.reminders || []).filter(r => !cal.some(e => String(r.text || r.title || '').includes(e.title))).slice(0, 3);
+  const rows = cal.map(e => `<div><span>${esc(e.title)}</span><b>${e.date === today ? '' : esc(e.date.slice(8, 10) + '/' + e.date.slice(5, 7)) + ' '}${esc(e.time || '')}</b></div>`)
+    .concat(rem.map(r => `<div><span>⏰ ${esc(r.text || r.title || '')}</span><b>${esc(String(r.when || r.at || '').slice(11, 16))}</b></div>`));
+  $('w-agenda').innerHTML = rows.length ? `<div class="kv">${rows.join('')}</div>` : '<p class="empty">Niente in programma.</p>';
+  $('w-agenda-n').textContent = cal.length || '';
+}
+function renderSpesa() {
+  const l = W.data?.shopping || [];
+  $('w-spesa').innerHTML = l.length ? `<div class="kv">${l.slice(0, 8).map(x => `<div><span>☐ ${esc(x.name)}</span><b>${esc(x.qty || '')}</b></div>`).join('')}</div>` : '<p class="empty">Lista vuota.</p>';
+  $('w-spesa-n').textContent = l.length || '';
+}
+const WMO = (c) => c === 0 ? ['☀', 'sereno'] : c <= 2 ? ['⛅', 'poco nuvoloso'] : c === 3 ? ['☁', 'nuvoloso'] : c <= 48 ? ['🌫', 'nebbia'] : c <= 67 ? ['🌧', 'pioggia'] : c <= 77 ? ['❄', 'neve'] : c <= 82 ? ['🌦', 'rovesci'] : ['⛈', 'temporale'];
+let meteoAt = 0;
+async function renderMeteo() {
+  if (Date.now() - meteoAt < 20 * 60 * 1000 && $('w-meteo').dataset.ok) return;
+  try {
+    let d;
+    if (DEMO) d = (demo || {}).meteo;
+    if (!d) {
+      const g = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=it&name=${encodeURIComponent(W.meteo)}`).then(r => r.json());
+      const p = g.results?.[0];
+      d = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1`).then(r => r.json());
+      d.city = p.name;
+    }
+    const [ic, txt] = WMO(d.current.weather_code);
+    $('w-meteo').innerHTML = `<div class="wg-meteo"><span class="ic">${ic}</span><b>${Math.round(d.current.temperature_2m)}°</b><span>${esc(d.city || W.meteo)}<br>${txt} · max ${Math.round(d.daily.temperature_2m_max[0])}° min ${Math.round(d.daily.temperature_2m_min[0])}°</span></div>`;
+    $('w-meteo').dataset.ok = '1'; meteoAt = Date.now();
+  } catch (e) { $('w-meteo').innerHTML = '<p class="empty">Meteo non raggiungibile.</p>'; }
+}
+async function renderMusica() {
+  const a = await api('system', 'audio');
+  const box = $('w-musica-mix');
+  if (!a || !a.ok) { box.innerHTML = `<p class="empty">${esc(a?.msg || 'Volume delle app non disponibile.')}</p>`; return; }
+  const apps = (a.apps || []).filter(x => x.name !== 'Suoni di sistema').slice(0, 4);
+  box.innerHTML = apps.map((x, i) => `<label><span>${esc(x.name)}</span><input type="range" min="0" max="100" value="${x.vol}" data-i="${i}"><b>${x.vol}%</b></label>`).join('')
+    || '<p class="empty">Nessuna app sta suonando.</p>';
+  for (const r of box.querySelectorAll('input')) {
+    const x = apps[Number(r.dataset.i)];
+    r.oninput = () => { r.nextElementSibling.textContent = r.value + '%'; };
+    r.onchange = () => api('system', 'app_volume', { key: x.key, vol: Number(r.value) });
+  }
+}
+for (const b of document.querySelectorAll('[data-media]')) b.onclick = () => api('system', 'media', { cmd: b.dataset.media });
+function renderSistema(s) {
+  if (!visible('sistema')) return;
+  const rows = [['CPU', s.cpu != null ? s.cpu + '%' : '–'], ['RAM', s.ram != null ? s.ram + '%' : '–']];
+  if (s.bat != null) rows.push([s.plug ? 'Batteria (in carica)' : 'Batteria', s.bat + '%']);
+  $('w-sistema').innerHTML = `<div class="kv">${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+}
+
 async function boot() {
   tick(); setInterval(tick, 1000 * 10);
   const info = await api('info') || {};
@@ -393,11 +590,15 @@ async function boot() {
   renderFace();
   renderDebug(info.debug);
   initApp();
+  applyTheme();
+  await loadWidgets();
   store.folders = await api('apps') || []; renderFolders();
   store.wins = await api('windows') || []; renderWins();
   stats(); setInterval(stats, 5000);
   setInterval(() => { if (store.debug.active) { store.debug.elapsed += 1; renderDebug(); } }, 1000);
   setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 10000);
+  refreshData(); setInterval(refreshData, 5 * 60 * 1000);
+  setTimeout(askProposal, 20 * 1000); setInterval(askProposal, 10 * 60 * 1000);
 }
 // pywebview prepara window.pywebview.api poco dopo il caricamento della pagina
 if (window.pywebview?.api) boot();

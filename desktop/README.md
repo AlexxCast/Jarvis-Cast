@@ -69,6 +69,8 @@ Finestrelle e musica dell'HUD compaiono solo sul PC scelto. Per dare un nome tuo
 
 ## Kestra OS: Kestra al posto del desktop di Windows
 Avvia una volta **`Installa_Kestra_OS.bat`**: installa i componenti, accende Kestra OS e lo fa partire con Windows.
+
+**Viola Lab (26/11/2026):** vetro viola e verde per ciò che è attivo (Impostazioni › "Tema Viola Lab" per tornare al nero e verde di prima). Wi-Fi, Bluetooth, volume con mixer e impostazioni rapide sono piccole icone a destra nella Barra Start: un clic apre la finestrella sopra. I lati del desktop sono widget: "✎ Personalizza" per toglierli (✕), spostarli (trascina) o aggiungerne (+). Kestra impara cosa usi e a che ora e propone come cambiarli; con "Sempre da sola" lo fa lei e te lo dice.
 - Al posto del desktop c'è Kestra: al centro l'app vera di Kestra (grafo, chat, Oggi, Progetti, tutto), a sinistra le app raggruppate da sole in cartelle, a destra le finestre aperte. Kestra ascolta sempre dal microfono del PC ("Kestra…").
 - Trascina un'app su un'altra cartella per spostarla: la scelta resta.
 - Con la webcam: mano dominante = puntatore, pizzica e lascia = clic (il puntatore resta fermo), pugno e muovi = sposta la finestra, due pizzichi = doppio clic, due mani = ingrandisci/rimpicciolisci, mano che scorre = cambia finestra; riduci la finestra a voce ("riduci").

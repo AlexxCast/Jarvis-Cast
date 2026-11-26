@@ -49,6 +49,7 @@ sys.path.insert(0, str(DIR))
 import kestra_app_catalogo as catalogo  # noqa: E402
 import kestra_finestre as fin  # noqa: E402
 import kestra_os_comandi as comandi  # noqa: E402
+import kestra_abitudini as abitudini  # noqa: E402
 from kestra_gesti import Gestures, Magnet, settings_from  # noqa: E402
 
 DEFAULTS = {
@@ -64,7 +65,12 @@ DEFAULTS = {
     "os_lancio": True,         # finestre lasciate in corsa scivolano; lancio forte = via; bordi = mezzo/tutto schermo
     "os_lancio_fuori": "chiudi",  # finestra lanciata fuori dallo schermo: "chiudi" (come la X) o "riduci"
     "os_accartoccia": "riduci",  # due mani strette sulla finestra: "riduci", "chiudi" o "no"
+    "os_tema": "viola",        # "viola" (Viola Lab, 26/11/2026) o "classico" (nero e verde neon di prima)
+    "os_widget": {},           # widget del desktop: {"L": [...], "R": [...]} (vuoto = disposizione di base)
+    "os_widget_auto": False,   # "Sempre da sola": Kestra riorganizza i widget senza chiedere (e te lo dice)
+    "os_meteo": "Klagenfurt",  # città del widget Meteo
 }
+HABITS_FILE = DIR / "os_abitudini.json"
 APPS_CACHE_FILE = DIR / "os_apps_cache.json"
 SHELL = None  # la Shell accesa (per i comandi a voce che arrivano da Kestra Desktop su /os/comando)
 _CFG_CACHE = (None, 0.0, None)  # (path, mtime, dict)
@@ -374,7 +380,7 @@ class AppHandler(Handler):
             return self._proxy("GET")
         if path in ("/", "/index.html"):
             path = "/index.html"
-        if path == "/os/calma.css" and self._file(OS_DIR, "calma.css"):
+        if path in ("/os/calma.css", "/os/viola-app.css") and self._file(OS_DIR, path[4:]):
             return
         body, ctype = self._static(path)
         if body is None:
@@ -385,6 +391,8 @@ class AppHandler(Handler):
             # dell'ascolto (ascolta, pensa, parla) con postMessage e qui diventa window.jarvisStatus dell'app.
             inject = (b"<script>try{if(!localStorage.getItem('jarvis_token'))localStorage.setItem('jarvis_token','"
                       + APP_TOKEN.encode() + b"')}catch(e){}</script>" + APP_INJECT)
+            if load_cfg().get("os_tema", "viola") == "viola":  # tema Viola Lab anche sulla Kestra al centro
+                inject += b'<link rel="stylesheet" href="/os/viola-app.css">'
             body = body.replace(b"<head>", b"<head>" + inject, 1)
         self._send(200, body, ctype)
 
@@ -417,6 +425,7 @@ class Shell:
         self._hud_state_cache = (0.0, 0.0, "WAITING")  # (mtime, at, state)
         self._stats_cache = (0.0, {})
         self._debug_cache = (0.0, {"active": False, "elapsed": 0})
+        self._habits = abitudini.Store(HABITS_FILE)
 
     # ── chiamate dalla pagina ──
     def log(self, msg):
@@ -511,6 +520,10 @@ class Shell:
                 webbrowser.open(server_base(self._cfg) + "/")
             else:
                 catalogo.launch(app_id)
+            app = next(({**a, "folder": f["name"]} for f in (self._apps_cache or []) for a in f.get("apps", [])
+                        if a.get("id") == app_id), None)
+            if app:
+                self._habits.add("app", app.get("name", ""), app.get("folder", ""))
             return True
         except Exception as e:
             log(f"Apertura non riuscita {app_id}: {e}")
@@ -562,6 +575,56 @@ class Shell:
         self._stats_cache = (now, out)
         return out
 
+    # ── widget del desktop (Viola Lab): scelti da te, riorganizzati da Kestra ──
+    def widgets(self):
+        layout = abitudini.normalize(self._cfg.get("os_widget"))
+        return {"layout": layout, "auto": bool(self._cfg.get("os_widget_auto")), "catalog": abitudini.WIDGETS,
+                "tema": self._cfg.get("os_tema", "viola"), "meteo": self._cfg.get("os_meteo", "Klagenfurt")}
+
+    def widgets_save(self, layout):
+        layout = abitudini.normalize(layout)
+        self._cfg = {**self._cfg, **save_cfg({"os_widget": layout})}
+        self._habits.data = abitudini.track_since(self._habits.data, layout, time.time())
+        self._habits.save()
+        return self.widgets()
+
+    def widget_used(self, wid):
+        self._habits.add("widget", str(wid))
+
+    def proposal(self):
+        """La proposta di Kestra per lo schermo, o None. Con "Sempre da sola" la applica subito e lo dice."""
+        layout = abitudini.normalize(self._cfg.get("os_widget"))
+        self._habits.data = abitudini.track_since(self._habits.data, layout, time.time())
+        self._habits.save()
+        prop = abitudini.suggest(self._habits.data, layout, time.time())
+        if prop and self._cfg.get("os_widget_auto"):
+            self.widgets_save(abitudini.apply(layout, prop))
+            return {**prop, "applied": True}
+        return prop
+
+    def proposal_answer(self, prop, answer):
+        prop = prop or {}
+        if answer == "no":
+            self._habits.refuse(str(prop.get("id", "")))
+            return self.widgets()
+        if answer == "sempre":
+            self._cfg = {**self._cfg, **save_cfg({"os_widget_auto": True})}
+        return self.widgets_save(abitudini.apply(self._cfg.get("os_widget"), prop))
+
+    def system(self, cmd, arg=None):
+        """Comandi di sistema dalla pagina (widget Musica, Sistema): stessi della Barra Start."""
+        import kestra_sistema as sis
+        arg = arg or {}
+        if cmd == "media":
+            return sis.media(str(arg.get("cmd", "")))
+        if cmd == "audio":
+            return sis.audio_state()
+        if cmd == "app_volume":
+            return sis.set_app(str(arg.get("key", "")), arg.get("vol"), arg.get("muted"))
+        if cmd == "settings":
+            return sis.open_settings(str(arg.get("page", "all")))
+        return {"ok": False}
+
     # ── Barra Start nativa di Kestra (copre la barra di Windows) ──
     def bar_state(self):
         mine = self._mine()
@@ -571,6 +634,7 @@ class Shell:
             "state": self.state(),
             "stats": self.stats(),
             "hide": bool(self._closing or self._cfg.get("os_taskbar", False)),
+            "cfg": {k: self._cfg.get(k) for k in ("os_ascolto", "os_gesti", "os_tema")},
         }
 
     def bar_apps(self):
@@ -601,6 +665,18 @@ class Shell:
         if act == "close_window":
             fin.close(int(body.get("id") or 0))
             return {"ok": True}
+        if act == "personalizza":
+            self.show_desktop()
+            self._js("KOS.editWidgets", True)
+            return {"ok": True}
+        if act == "panel":  # finestrella della barra aperta: serve a Kestra per capire cosa usi
+            self._habits.add("panel", str(body.get("which") or ""))
+            return {"ok": True}
+        if act == "set_cfg":  # interruttori rapidi della barra (ascolto, gesti)
+            patch = {k: bool(v) for k, v in (body.get("patch") or {}).items() if k in ("os_ascolto", "os_gesti", "os_volto")}
+            info = self.set_cfg(patch)
+            self._js("KOS.cfg", info)
+            return {"ok": True, "cfg": info.get("cfg")}
         if act == "lock":
             fin.lock_pc()
             return {"ok": True}
