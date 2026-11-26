@@ -225,6 +225,12 @@ class MonologueRecord:
     durata_ms: int = 0
     interrotto: bool = False
     metriche: Dict[str, float] = field(default_factory=dict)
+    # Cervello di supporto (cloud): pensiero del modello grande, somiglianza con il suo, versione rielaborata da Kestra
+    supporto_modello: str = ""
+    supporto_pensiero: str = ""
+    supporto_previsione: str = ""
+    somiglianza: Optional[float] = None
+    pensiero_migliore: str = ""
 
 
 def _chem_vector(tel: Dict[str, Any]) -> List[float]:
@@ -247,6 +253,71 @@ SYSTEM_SUFFIX = (
 )
 
 
+def thought_similarity(p1: str, v1: str, p2: str, v2: str) -> float:
+    """Quanto il pensiero (e la previsione) di Kestra somigliano a quelli del modello grande, in [0,1]."""
+    def jac(a: str, b: str) -> Optional[float]:
+        wa, wb = content_words(a), content_words(b)
+        return len(wa & wb) / len(wa | wb) if wa and wb else None
+
+    vals = [x for x in (jac(p1, p2), jac(v1, v2)) if x is not None]
+    return round(sum(vals) / len(vals), 3) if vals else 0.0
+
+
+class SupportState:
+    """Quanto spesso chiedere aiuto al cervello di supporto: si parte da 1 volta su 10 tra i pensieri
+    importanti e si scende fino a 1 su 50 man mano che i pensieri di Kestra somigliano a quelli del modello grande."""
+
+    MIN_ALPHA = 0.6
+    START_P = 0.10
+    MIN_P = 0.02
+
+    def __init__(self, path: Optional[Path] = None) -> None:
+        self.path = path
+        self.ema: Optional[float] = None
+        self.calls = 0
+        self.history: List[Tuple[float, float]] = []  # (quando, somiglianza): la curva di apprendimento
+        if path is not None and path.exists():
+            try:
+                d = json.loads(path.read_text(encoding="utf-8"))
+                self.ema = d.get("ema")
+                self.calls = int(d.get("calls", 0))
+                self.history = [tuple(x) for x in d.get("history", [])][-500:]
+            except Exception:
+                pass
+
+    def probability(self) -> float:
+        if self.ema is None:
+            return self.START_P
+        # somiglianza 0 → 1 su 10; somiglianza ≥ 0,5 (con Jaccard è già molto) → 1 su 50
+        sim = min(1.0, self.ema / 0.5)
+        return round(self.START_P - (self.START_P - self.MIN_P) * sim, 4)
+
+    def update(self, similarity: float) -> None:
+        self.calls += 1
+        self.ema = similarity if self.ema is None else round(0.8 * self.ema + 0.2 * similarity, 4)
+        self.history.append((time.time(), similarity))
+        self.history = self.history[-500:]
+        if self.path is not None:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(
+                    json.dumps({"ema": self.ema, "calls": self.calls, "history": self.history}), encoding="utf-8"
+                )
+            except Exception:
+                pass
+
+    def as_dict(self) -> Dict[str, Any]:
+        h = [s for _, s in self.history]
+        half = len(h) // 2
+        return {
+            "chiamate": self.calls,
+            "probabilita_attuale": self.probability(),
+            "somiglianza_media": round(self.ema, 3) if self.ema is not None else None,
+            "somiglianza_prima_meta": round(sum(h[:half]) / half, 3) if half else None,
+            "somiglianza_seconda_meta": round(sum(h[half:]) / (len(h) - half), 3) if half else None,
+        }
+
+
 class InnerMonologue:
     """Un giro del ragionamento interno. Tutto quello che tocca GPU, sensori e memoria è iniettato."""
 
@@ -263,7 +334,17 @@ class InnerMonologue:
         screen_every: int = 4,
         webcam_every: int = 8,
         clock: Callable[[], float] = time.time,
+        support: Optional[Callable[[List[Dict[str, Any]]], Awaitable[Optional[Tuple[str, str]]]]] = None,
+        support_state: Optional["SupportState"] = None,
+        rng: Optional[Callable[[], float]] = None,
+        support_min_alpha: float = 0.6,
     ) -> None:
+        self._support = support
+        self.support_min_alpha = support_min_alpha
+        self.support_state = support_state or SupportState()
+        import random as _random
+
+        self._rng = rng or _random.random
         self._generate = generate
         self._observe = observe
         self.neuro = neuro
@@ -419,14 +500,49 @@ class InnerMonologue:
             durata_ms=int((time.perf_counter() - started) * 1000),
             metriche={k: float(v) for k, v in (obs.get("metriche") or {}).items()},
         )
+        if self._support is not None and alpha >= self.support_min_alpha and self._rng() < self.support_state.probability():
+            await self._ask_support(rec, messages)
         self.store.add_monologue(rec)
-        self.store.add_thought(rec.pensiero, valence=rec.valenza, arousal=rec.attivazione)
+        self.store.add_thought(rec.pensiero_migliore or rec.pensiero, valence=rec.valenza, arousal=rec.attivazione)
         if parsed["domanda"] and alpha >= 0.6:
             self.store.add_proposal(parsed["domanda"], kind="domanda")
         self._write_diary(rec)
         self.last_prediction = parsed["previsione"]
         self.last_question = parsed["domanda"]
         return rec
+
+    async def _ask_support(self, rec: MonologueRecord, messages: List[Dict[str, Any]]) -> None:
+        """Pensiero importante: lo stesso momento lo pensa anche un modello cloud più bravo."""
+        try:
+            got = await self._support(messages)
+        except Exception:
+            got = None
+        if not got:
+            return
+        text, model = got
+        sup = parse_monologue("PENSIERO:" + text if not re.match(r"\s*pens", text, re.IGNORECASE) else text)
+        if not sup["pensiero"]:
+            return
+        rec.supporto_modello = model
+        rec.supporto_pensiero = sup["pensiero"]
+        rec.supporto_previsione = sup["previsione"]
+        rec.somiglianza = thought_similarity(rec.pensiero, rec.previsione, sup["pensiero"], sup["previsione"])
+        self.support_state.update(rec.somiglianza)
+        # Kestra lo riscrive con parole sue (è questa la frase che poi impara la LoRA).
+        rewrite = [
+            {"role": "system", "content": self.system_prompt},
+            {"role": "user", "content": (
+                "Il tuo pensiero era: \"" + rec.pensiero + "\". Un'altra mente, guardando la stessa situazione, ha pensato: \""
+                + sup["pensiero"] + "\". Riscrivi il pensiero migliore con parole tue, in prima persona e al femminile, "
+                "1-2 frasi, senza aggiungere fatti nuovi."
+            )},
+        ]
+        better, stopped = await self._generate(rewrite, 90, lambda: self.interrupt, "PENSIERO:")
+        if stopped:
+            return
+        better = parse_monologue("PENSIERO:" + str(better or ""))["pensiero"]
+        if better and not is_echo(better, "") and grounded(better, rec.osservazione + " " + sup["pensiero"]):
+            rec.pensiero_migliore = better
 
     def _write_diary(self, rec: MonologueRecord) -> None:
         if self.diary_dir is None:

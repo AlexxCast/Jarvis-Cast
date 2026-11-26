@@ -255,4 +255,5 @@ class ConversationStore:
             "durata_media_ms": int(sum(r.durata_ms for r in rows) / len(rows)),
             "con_vista": sum(1 for r in rows if getattr(r, "vista", "")),
             "domande": sum(1 for r in rows if getattr(r, "domanda", "")),
+            "aiutati_dal_supporto": sum(1 for r in rows if getattr(r, "supporto_pensiero", "")),
         }

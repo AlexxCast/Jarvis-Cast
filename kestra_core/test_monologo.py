@@ -139,6 +139,57 @@ class TestGiro(unittest.TestCase):
         self.assertIn("Duolingo", samples[0][0])
 
 
+class TestCervelloDiSupporto(unittest.TestCase):
+    def test_probabilita_adattiva(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            st = im.SupportState(Path(tmp) / "s.json")
+            self.assertEqual(st.probability(), 0.10)  # all'inizio 1 volta su 10
+            for _ in range(20):
+                st.update(0.6)  # i suoi pensieri somigliano sempre di più a quelli del modello grande
+            self.assertAlmostEqual(st.probability(), 0.02, places=3)  # 1 su 50
+            again = im.SupportState(Path(tmp) / "s.json")  # sopravvive al riavvio
+            self.assertEqual(again.calls, 20)
+            self.assertEqual(again.as_dict()["probabilita_attuale"], st.probability())
+
+    def test_somiglianza(self) -> None:
+        self.assertEqual(im.thought_similarity("Il Capo programma Python", "aprirà Chrome", "Il Capo programma Python", "aprirà Chrome"), 1.0)
+        self.assertEqual(im.thought_similarity("gatti", "", "astronomia", ""), 0.0)
+
+    def test_giro_aiutato_e_rielaborato(self) -> None:
+        async def run():
+            with tempfile.TemporaryDirectory() as tmp:
+                store = ConversationStore(Path(tmp) / "c.db")
+                replies = iter([
+                    "PENSIERO: Il Capo programma in Visual Studio Code, mi sento concentrata.\nPREVISIONE: Continuerà con Visual Studio Code.\nDOMANDA: nessuna",
+                    "PENSIERO: Il Capo lavora in Visual Studio Code da tempo: forse sta preparando la consegna, resto concentrata con lui.",
+                ])
+
+                async def gen(messages, max_tokens, stop_check, prefix=""):
+                    return next(replies), False
+
+                async def support(messages):
+                    return ("PENSIERO: Il Capo lavora in Visual Studio Code da tempo, forse prepara una consegna.\nPREVISIONE: Resterà su Visual Studio Code.", "gemini-test")
+
+                mono = im.InnerMonologue(
+                    generate=gen,
+                    observe=lambda: {"finestra": "Visual Studio Code", "inattivo_s": 3, "metriche": {}},
+                    neuro=NeurochemicalEngine(), store=store, system_prompt="Sei Kestra.",
+                    support=support, support_state=im.SupportState(Path(tmp) / "s.json"), rng=lambda: 0.0,
+                    support_min_alpha=0.0,
+                )
+                try:
+                    rec = await mono.step()
+                finally:
+                    store.close()
+                self.assertEqual(rec.supporto_modello, "gemini-test")
+                self.assertIsNotNone(rec.somiglianza)
+                self.assertIn("consegna", rec.pensiero_migliore)
+                self.assertEqual(mono.support_state.calls, 1)
+                self.assertEqual(rec.pensiero_migliore.count("Visual Studio Code"), 1)
+
+        asyncio.run(run())
+
+
 class TestServer(unittest.TestCase):
     def test_precedenza_alle_chat(self) -> None:
         from kestra_core.brain_server import UnifiedBrainRuntime
