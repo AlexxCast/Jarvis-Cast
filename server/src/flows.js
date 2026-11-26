@@ -419,8 +419,21 @@ export function listSkills(db) {
  * (es. ?q=El+uva+boss) e nessuna frase intera al posto del nome di un'app (es. "uva boss su prime video").
  * Quelli sbagliati imparati prima restano salvati ma non vengono più eseguiti.
  */
+// Un "servizio" deve essere un nome (chrome, prime, whatsapp), mai un verbo o una parola qualunque. Debug PC 26/11
+// sera: un automatismo salvato col servizio "apri" ("apri su PC", passi: Orologio + cronometro) partiva a OGNI
+// "apri ..." ("apri per invidio" = Prime Video detto male → cronometro).
+const GENERIC_SERVICE = new Set(['apri', 'aprimi', 'aprire', 'avvia', 'lancia', 'metti', 'mettimi', 'cerca', 'cercami', 'guarda',
+  'riproduci', 'vai', 'fai', 'fammi', 'accendi', 'chiudi', 'su', 'sul', 'il', 'la', 'lo', 'l', 'un', 'una', 'app', 'pc', 'computer',
+  'desktop', 'telefono', 'sito', 'pagina', 'programma', 'applicazione', 'kestra', 'per', 'e', 'nuovo', 'nuova']);
+
+export function isGenericService(service) {
+  const s = String(service || '').trim().toLowerCase();
+  return !s || s.length < 3 || GENERIC_SERVICE.has(s);
+}
+
 export function isSaneSkill(s) {
   if (!s || !Array.isArray(s.steps) || !s.steps.length) return false;
+  if (s.service !== undefined && isGenericService(s.service)) return false;
   // I video si guardano solo dentro Kestra (Alessio, 24/11): gli automatismi che aprono YouTube nel browser non partono più.
   if (s.service === 'youtube' || s.steps.some(st => st.kind === 'play_youtube' || /youtu\.?be/i.test(String(st.target || '')))) return false;
   return s.steps.every(st => {
@@ -447,7 +460,9 @@ export function canonicalService(raw) {
   if (/\binstagram\b/.test(s)) return 'instagram';
   if (/\bgithub\b/.test(s)) return 'github';
   if (/\bgoogle\b/.test(s)) return 'google';
-  return s.split(/\s+/)[0] || s;
+  // primo nome vero, saltando verbi e articoli ("apri l'app orologio" → "orologio")
+  const words = s.replace(/'/g, ' ').split(/\s+/).filter(Boolean);
+  return words.find(w => !isGenericService(w)) || '';
 }
 
 /**

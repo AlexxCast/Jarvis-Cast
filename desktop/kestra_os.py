@@ -65,6 +65,8 @@ DEFAULTS = {
     "os_ologramma": True,      # contorno olografico sopra la finestra puntata/presa e anello della selezione
     "os_lancio": True,         # finestre lasciate in corsa scivolano; lancio forte = via; bordi = mezzo/tutto schermo
     "os_lancio_fuori": "chiudi",  # finestra lanciata fuori dallo schermo: "chiudi" (come la X) o "riduci"
+    "os_scatto": "chiudi",      # scatto veloce di lato a mano aperta sopra una finestra: "chiudi" o "riduci"
+    "os_mani_sguardo": True,    # le mani comandano solo se guardi lo schermo (volto verso la webcam)
     "os_accartoccia": "riduci",  # due mani strette sulla finestra: "riduci", "chiudi" o "no"
     "os_tema": "viola",        # "viola" (Viola Lab, 26/11/2026) o "classico" (nero e verde neon di prima)
     "os_widget": {},           # widget del desktop: {"L": [...], "R": [...]} (vuoto = disposizione di base)
@@ -531,7 +533,7 @@ class Shell:
                 import webbrowser
                 webbrowser.open(server_base(self._cfg) + "/")
             else:
-                catalogo.launch(app_id)
+                catalogo.launch(app_id, str(self._cfg.get("chrome_profile") or ""))
             app = next(({**a, "folder": f["name"]} for f in (self._apps_cache or []) for a in f.get("apps", [])
                         if a.get("id") == app_id), None)
             if app:
@@ -1184,6 +1186,27 @@ class Shell:
             self._holo_frame(None, None)
         threading.Thread(target=run, daemon=True).start()
 
+    def _flick_close(self, px, py):
+        """Scatto veloce di lato a mano aperta = pulizia (debug PC 26/11 sera): chiude la cartella o la finestra che
+        c'era sotto la mano quando è partita. Con "os_scatto": "riduci" la riduce soltanto."""
+        if self._grab or self._zoom:
+            return
+        if self._over_mine(px, py):
+            self._js("KOS.closeLayers", None)  # cartella, pannello o finestrella di Kestra OS
+            log("Scatto della mano: chiusa la cartella di Kestra OS.")
+            return
+        h = fin.window_at(px, py, self._mine())
+        if not h:
+            return
+        name = fin.title(h)[:60]
+        self._holo_frame(fin.rect(h), "fling")
+        if self._cfg.get("os_scatto", "chiudi") == "riduci":
+            fin.minimize(h)
+        else:
+            fin.close(h)
+        log(f"Scatto della mano: chiusa \"{name}\".")
+        threading.Timer(0.35, lambda: self._holo_frame(None, None)).start()
+
     def _crumple(self, z):
         """Due mani strette sulla finestra: si accartoccia (contorno che si chiude) e si riduce, o si chiude."""
         import kestra_fisica as fis
@@ -1376,7 +1399,16 @@ class Shell:
         if (DIR / "kestra_dorme.flag").exists() and not self._cfg.get("os_sonno_mani", True):
             return False  # Kestra dorme e le mani nel sonno sono spente nelle impostazioni (kestra_ascolto.set_sleep)
         if self._cfg.get("os_solo_capo", True) and self._face.get("enrolled"):
-            return time.time() - self._owner_seen < 15
+            if time.time() - self._owner_seen >= 15:
+                return False
+        # mani solo guardando lo schermo (debug PC 26/11 sera); "os_mani_sguardo": false lo spegne
+        v = getattr(self, "_vision", None)
+        if self._cfg.get("os_mani_sguardo", True) and v is not None and hasattr(v, "looking") and not v.looking():
+            if not getattr(self, "_look_logged", False):
+                self._look_logged = True
+                log("Mani in pausa: non stai guardando lo schermo.")
+            return False
+        self._look_logged = False
         return True
 
     # ── mani ──
@@ -1487,6 +1519,8 @@ class Shell:
                 pass
             elif t == "swipe":
                 fin.cycle(1 if e["dir"] == "right" else -1, self._mine())
+            elif t == "flick":
+                self._flick_close(px, py)
 
     # ── avvio e uscita ──
     def restore(self):

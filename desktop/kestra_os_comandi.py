@@ -101,7 +101,7 @@ CALIB_RE = re.compile(r"^(?:calibra|calibrare|regola|sistema)(?: la| le| il)? (?
 # "Chiudi calibra visione" (debug del portatile 25/11, detto 3 volte e mai capito): chiude la calibrazione.
 CALIB_CLOSE_RE = re.compile(r"^(?:chiudi|esci da|ferma|basta)(?: la| il)? (?:calibra(?:zione)?|calibrare)(?: (?:la |le |il )?(?:visione|visiona|visioni|vision|visone|vista|webcam|mani|gesti))?$")
 # "aprei", "aprimi", "aprire": come lo scrive il microfono (debug del portatile, 25/11: "Aprei Clip Studio Paint")
-OPEN_RE = re.compile(r"^(?:apri|aprei|aprii|aprimi|aprire|apra|avvia|avviami|lancia|fai partire|metti|accendi)(?: l| la| il| lo| le| i| gli)? (.+)$")
+OPEN_RE = re.compile(r"^(?:apri|aprei|aprii|aprimi|aprire|apra|apriamo|avvia|avviami|lancia|fai partire|metti|accendi)(?: l| la| il| lo| le| i| gli)? (.+)$")
 FOLDER_RE = re.compile(r"^(?:(?:apri|mostra|fammi vedere|vai)(?: la| nella| alla| in)? )?cartella(?: delle| dei| degli| del| della| di)? (.+)$")
 GOTO_RE = re.compile(r"^(?:passa a|vai su|vai a|torna a|torna su|mostrami|mostra|porta su|metti davanti)(?: l| la| il| lo)? (.+)$")
 CLOSE_WIN_RE = re.compile(r"^chiudi(?: questa| la)? finestra$|^chiudila$|^chiudi questo$")

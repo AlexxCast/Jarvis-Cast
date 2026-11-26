@@ -314,6 +314,21 @@ class ComandiVeloci(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertEqual(spoken, ["Apro Steam."])
 
+    def test_senza_nome_prime_video_va_a_kestra(self):
+        # debug PC 26/11 sera: "Apri Prime Video" detto 4 volte finiva in "Comando non riconosciuto"
+        lst, sent, spoken, _ = self.make(["Apri Prime Video."])
+        self.assertEqual(sent, ["apri prime video"])
+        self.assertEqual(spoken, ["Sono le 5, Capo."])
+        _, sent, _, _ = self.make(["Apri per invidio."])
+        self.assertEqual(sent, ["apri prime video"])
+        _, sent, _, _ = self.make(["Capuno... Vai su Prime Video."])
+        self.assertEqual(sent, ["vai su prime video"])
+
+    def test_senza_nome_le_chiacchiere_restano_ignorate(self):
+        for t in ("Tipo qua, no?", "Vai suprar in video!", "Non so perché, ma non lo sapremo."):
+            _, sent, spoken, _ = self.make([t])
+            self.assertEqual((sent, spoken), ([], []), t)
+
 
 class CapitoMale(unittest.TestCase):
     """Debug del portatile 25/11: "Grazie." inventati sul silenzio e cose a caso. Frase capita male = niente azioni."""

@@ -460,7 +460,33 @@ export function shouldUseLocalBrainTunnel(env, { proj = null, lessonEn = false, 
   if (/(dieta|colazione|pranzo|cena|spuntino|calorie|peso|spesa|calendario|promemoria|meteo|video|musica|chiama|progetto|claude)/i.test(low)) {
     return false;
   }
+  // Il modello locale riceve solo la frase: niente data, diario, agenda né elenco dei dispositivi. Debug PC 26/11 sera:
+  // "dammi informazioni su oggi" → "Giorno 2023-12-21, 2110 kcal..." tutto inventato. Le domande sui dati veri vanno
+  // al cloud, che li ha.
+  if (LOCAL_NEEDS_DATA_RE.test(low)) return false;
   return true;
+}
+
+const LOCAL_NEEDS_DATA_RE = /\b(?:oggi|ieri|domani|stamattina|stasera|giornata|settimana|che\s+(?:ore|ora|giorno)|data\s+di\s+oggi|informazion\w*|riepilogo|resoconto|situazione|agenda|impegn\w*|appuntament\w*|allenament\w*|palestra|passi|mangiat\w*|kcal|proteine|notizie|news|pc|computer|telefono|app|apri|aprimi|chiudi|cerca|trova)\b/i;
+
+/**
+ * Risposta del modello locale che non si può dire così com'è (debug PC 26/11 sera):
+ * - una data con un anno diverso da quello di oggi che il Capo non ha nominato (inventata: "Giorno 2023-12-21");
+ * - un elenco lunghissimo di nomi ("Aggiornamento dei processi: Chrome, Teams, Discord, Steam, ..." a "come va").
+ * In quei casi risponde il cloud, come se il PC fosse spento.
+ */
+export function localReplyLooksWrong(reply, userText = '', year = new Date().getFullYear()) {
+  const r = String(reply || '');
+  if (!r.trim()) return true;
+  const asked = String(userText || '');
+  for (const m of r.matchAll(/\b(20\d\d)\b/g)) {
+    const y = Number(m[1]);
+    if (Math.abs(y - Number(year)) >= 1 && !asked.includes(m[1])) return true;
+  }
+  const commas = (r.match(/,/g) || []).length;
+  const words = r.split(/\s+/).filter(Boolean).length;
+  if (commas >= 12 && commas / Math.max(1, words) > 0.25) return true;
+  return false;
 }
 
 export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetchFn = fetch, timeoutMs = 22000 } = {}) {
@@ -914,7 +940,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // risponde direttamente il modello locale con chimica sui layer; se il PC è spento ripiega subito sui modelli cloud.
   if (shouldUseLocalBrainTunnel(env, { proj, lessonEn, image, pdfBase64, fileList, needsActions, userText })) {
     const tunnelRes = await tryLocalBrainTunnel(env, { text: userText, deviceId: deviceId || source || 'cloud', fetchFn: deps.fetchFn });
-    if (tunnelRes && tunnelRes.reply) {
+    if (tunnelRes && tunnelRes.reply && !localReplyLooksWrong(tunnelRes.reply, userText, Number(today.slice(0, 4)))) {
       addMessage(db, sessionId, 'assistant', tunnelRes.reply, nowIso, { model: 'kestra-core-rtx5070' });
       return {
         reply: tunnelRes.reply,
@@ -1351,7 +1377,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         deviceId: deviceId || source || 'cloud',
         fetchFn: deps.fetchFn,
       });
-      if (voiced && voiced.reply) {
+      // La "voce" locale riformula l'esito vero: se ci mette date o elenchi inventati si tiene l'esito com'era.
+      if (voiced && voiced.reply && !localReplyLooksWrong(voiced.reply, `${userText} ${result.reply}`, Number(today.slice(0, 4)))) {
         result.reply = tidyReply(voiced.reply);
         result.model = 'kestra-core-rtx5070';
       }
@@ -1433,6 +1460,7 @@ export async function isAddressed(db, env, deps, text) {
 
 // Frasi chiaramente dette in una call/riunione o rivolte ad altre persone (mai a Kestra senza il suo nome).
 const CALL_OR_OTHERS_RE = /\b(?:mi\s+sentite|non\s+(?:ti|vi)\s+sento|ti\s+sento\s+(?:male|basso|a\s+scatti)|vi\s+sento(?:\s+male|\s+bene)?|sei\s+mut[oa]|sei\s+mutat[oa]|siete\s+mut[ai]|togli\s+il\s+muto|hai\s+il\s+microfono\s+spento|condivid[oei]\s+(?:lo\s+)?schermo|ved(?:i|ete)\s+(?:lo\s+)?schermo|sono\s+in\s+(?:call|chiamata|riunione)|entra(?:te)?\s+in\s+(?:call|chiamata)|su\s+(?:teams|meet|zoom|discord|slack|webex)|ciao\s+(?:ragazzi|ragazze|a\s+tutti)|buongiorno\s+a\s+tutti|buonasera\s+a\s+tutti|ci\s+sentiamo\s+dopo|a\s+dopo\s+ragazzi|ti\s+richiamo|parlavo\s+con|stavo\s+dicendo\s+a|aspetta\s+un\s+(?:secondo|attimo)|scusa\s+un\s+(?:secondo|attimo)|ragazzi|ragazze|colleghi)\b/;
+const SECOND_PERSON_RE = /\b(?:come\s+ti\s+senti|ti\s+senti\s+(?:bene|meglio|male|ora|oggi|adesso)|come\s+stai|come\s+va|cosa\s+stai\s+facendo|che\s+(?:cosa\s+)?stai\s+facendo|stai\s+(?:facendo|dicendo|pensando)|(?:mi\s+)?hai\s+(?:capito|sentito|fatto|aperto|chiuso)|sei\s+(?:sicura|pronta|ancora\s+l[iì]|sveglia)|mi\s+(?:spieghi|dici|rispondi)|rispondimi|ripetimi|spiegami)\b/;
 const CALL_HINT_RE = /\b(?:voi|tutti|schermo|call|riunione|meet|teams|zoom|discord|microfono|telecamera|muto|mutato|slide)\b/;
 
 /**
@@ -1462,6 +1490,10 @@ export function followupVerdict(text, lastAssistant = '', { afterWake = false, i
     return 'ask';
   }
   if (!afterWake && /\?\s*$/.test(String(lastAssistant || '').trim()) && words.length <= 8) return 'yes';
+  // Domande a Kestra in seconda persona (debug PC 26/11 sera: "no non ho capito che cosa stai facendo però comunque
+  // come ti senti ora" veniva scartata e Kestra "si ammutoliva"). "Ti senti", "stai facendo", "hai capito" sono
+  // rivolte a lei, anche se la frase è lunga.
+  if (!afterWake && words.length <= 20 && SECOND_PERSON_RE.test(t)) return 'yes';
   if (afterWake && words.length <= 6 && /^(?:che\s+(?:ore|ora|tempo|giorno)|ciao|buongiorno|buonasera|buonanotte|grazie|sei\s+l[iì]|ci\s+sei|mi\s+senti)\b/.test(t)) return 'yes';
   if (words.length <= 12 && /^(?:e\s+|poi\s+|ora\s+|adesso\s+|allora\s+|no\s+|s[iì]\s+)?(?:apri|aprimi|metti|mettimi|aggiungi|segna|registra|togli|cancella|chiama|cerca|cercami|ricordami|ricorda|dimmi|mostrami|mostra|fai|fammi|leggi|leggimi|scrivi|manda|invia|imposta|spegni|accendi|quanto|quanti|quante|qual|quale|cosa|come|perch[eé]|dove|quando|puoi|sai|mi\s+(?:dici|serve|servono)|ho\s+(?:mangiato|bevuto|fatto))\b/.test(t)) return 'yes';
   return 'ask';
