@@ -334,6 +334,17 @@ class TestTuttoCollegato(unittest.TestCase):
                 rt.close()
 
 
+class TestAddestramentoNotturno(unittest.TestCase):
+    def test_riaddestra_solo_con_cose_nuove(self) -> None:
+        prev = {"chat_locali": 10, "chat_cloud_totali": 1500, "lezioni": 1, "ricordi": 70}
+        same = dict(prev)
+        self.assertEqual(lora_trainer.new_material(same, prev), 0)
+        more = {"chat_locali": 25, "chat_cloud_totali": 1510, "lezioni": 2, "ricordi": 69}
+        self.assertEqual(lora_trainer.new_material(more, prev), 26)  # un ricordo in meno non toglie niente
+        # adattatori vecchi senza "chat_cloud_totali": si confronta con "chat_cloud"
+        self.assertEqual(lora_trainer.new_material({"chat_cloud_totali": 1250}, {"chat_cloud": 1200}), 50)
+
+
 class TestOnestaLocale(unittest.TestCase):
     def test_niente_azioni_dichiarate_senza_azione(self) -> None:
         from kestra_core.brain_server import honest_reply

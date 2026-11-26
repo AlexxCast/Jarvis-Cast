@@ -269,8 +269,11 @@ def collect_dataset(data_dir: Path = DEFAULT_DATA_DIR, use_cloud: bool = True) -
             cloud_memory_sync.save_export(export, data_dir)
     if export is None:
         export = cloud_memory_sync.load_saved_export(data_dir)  # l'ultima copia scaricata dal Cervello
+    cloud_total = 0
     if export is not None:
-        cloud_ex = pairs_from_export(export)
+        all_cloud = pairs_from_export(export, max_pairs=10**9)
+        cloud_total = len(all_cloud)
+        cloud_ex = all_cloud[-1200:]  # le più recenti
         cloud_mem = [
             (str(m.get("module") or ""), str(m.get("text") or ""))
             for m in (export.get("memories") or [])
@@ -287,6 +290,7 @@ def collect_dataset(data_dir: Path = DEFAULT_DATA_DIR, use_cloud: bool = True) -
         "carattere": len(seed),
         "chat_locali": len(local_ex),
         "chat_cloud": len(cloud_ex),
+        "chat_cloud_totali": cloud_total or len(cloud_ex),
         "ricordi": len(cloud_mem) + len(graph_mem),
         "lezioni": len(lessons),
         "chat_scartate": stats_scartate,
@@ -318,6 +322,24 @@ def tokenize_sample(tokenizer: Any, messages: Sequence[Dict[str, str]], max_len:
 
 
 # --------------------------------------------------------------------------- addestramento GPU
+NOVITA_KEYS = ("chat_locali", "chat_cloud_totali", "lezioni", "ricordi")
+
+
+def new_material(stats: Dict[str, int], previous: Dict[str, int]) -> int:
+    """Quanti ricordi, chat e lezioni nuovi ci sono rispetto all'ultimo addestramento attivo."""
+    prev = dict(previous or {})
+    if "chat_cloud_totali" not in prev:  # adattatori del 26/11, prima di questo campo
+        prev["chat_cloud_totali"] = prev.get("chat_cloud", 0)
+    return sum(max(0, int(stats.get(k, 0)) - int(prev.get(k, 0))) for k in NOVITA_KEYS)
+
+
+def active_info(models_dir: Path = DEFAULT_MODELS_DIR) -> Dict[str, Any]:
+    try:
+        return json.loads((models_dir / "lora_adapters" / ACTIVE_LORA_FILE).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 def brain_server_busy(url: str = "http://127.0.0.1:47850/health") -> bool:
     """True se il Cervello Unico è acceso con un modello in VRAM (allora non c'è posto per addestrare)."""
     try:
@@ -507,6 +529,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--senza-cloud", action="store_true", help="Non scaricare chat e ricordi dal server Cloudflare")
     ap.add_argument("--non-attivare", action="store_true", help="Salva l'adattatore ma non lo rende attivo")
     ap.add_argument("--forza", action="store_true", help="Addestra anche se il Cervello Unico sembra acceso")
+    ap.add_argument(
+        "--controlla-novita",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Solo controllo (senza GPU): esce con 0 se ci sono almeno N ricordi/chat/lezioni nuovi, altrimenti 3",
+    )
     args = ap.parse_args(argv)
 
     samples, stats = collect_dataset(Path(args.dati), use_cloud=not args.senza_cloud)
@@ -517,6 +546,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for s in samples:
             fh.write(json.dumps(s, ensure_ascii=False) + "\n")
     print(f"[LoRA] dataset salvato in {out_jsonl}")
+    if args.controlla_novita > 0:
+        nuovi = new_material(stats, active_info().get("fonti") or {})
+        print(f"[LoRA] novità dall'ultimo addestramento: {nuovi} (soglia {args.controlla_novita})")
+        return 0 if nuovi >= args.controlla_novita else 3
     if args.solo_dataset:
         return 0
 
