@@ -97,13 +97,17 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-brain2 .hud-core { flex: 1; min-height: 0; }
 .kos-brain2 .caption { flex: none; margin: 0; font-size: .7rem; line-height: 1.25; max-height: 2.5em; overflow: hidden; text-align: center; }
 .kos-w { display: flex; flex-direction: column; align-items: center; gap: 3px; background: none; border: 0; padding: 0; color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
-.kos-w-circle { position: relative; width: 100%; max-width: 104px; aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, rgba(168,85,247,.22), rgba(10,5,20,.55) 65%); border: 1px solid rgba(168,85,247,.3);
-  box-shadow: inset 0 0 14px rgba(168,85,247,.25), 0 0 12px rgba(57,255,20,.08); backdrop-filter: blur(6px); }
+.kos-w-circle { position: relative; width: 100%; max-width: 106px; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle, rgba(5,2,10,.92) 52%, rgba(168,85,247,.10) 70%, transparent 72%);
+  box-shadow: 0 0 18px rgba(168,85,247,.18); }
+.kos-scan { transform-origin: 50px 50px; animation: kosScan 6s linear infinite; }
+@keyframes kosScan { to { transform: rotate(360deg); } }
+.kos-seg { animation: kosSegIn .5s ease-out both; }
+@keyframes kosSegIn { from { opacity: 0; } }
 .kos-w-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .kos-w-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--mono, monospace); line-height: 1.05; }
-.kos-w-in b { font-size: .95rem; color: var(--neon, #39ff14); }
-.kos-w-in b.pink { color: #f472b6; font-size: .82rem; }
+.kos-w-in b { font-size: .95rem; color: var(--neon, #39ff14); text-shadow: 0 0 6px rgba(57,255,20,.55); letter-spacing: .02em; }
+.kos-w-in b.pink { color: var(--primary, #a855f7); font-size: .82rem; text-shadow: 0 0 6px rgba(168,85,247,.7); }
 .kos-w-in small { font-size: .52rem; color: var(--lilla, #d8b4fe); letter-spacing: .06em; }
 .kos-w-in.act { justify-content: space-between; padding: 14% 0 12%; }
 .kos-w-in.top { justify-content: flex-start; padding-top: 20%; }
@@ -112,13 +116,14 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-bar-grow { transform-box: fill-box; transform-origin: bottom; animation: kosGrow .9s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes kosGrow { from { transform: scaleY(0); } }
 /* Barra Liquid Glass per scrivere a Kestra */
-.kos-glass { position: relative; border-radius: 26px; padding: 4px; background: linear-gradient(135deg, rgba(255,255,255,.14), rgba(168,85,247,.10) 45%, rgba(57,255,20,.08));
+.kos-glass { position: relative; width: 74%; align-self: center; margin: 0 auto; border-radius: 22px; padding: 2px 3px; background: linear-gradient(135deg, rgba(255,255,255,.14), rgba(168,85,247,.10) 45%, rgba(57,255,20,.08));
   border: 1px solid rgba(255,255,255,.22); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -8px 18px rgba(168,85,247,.15), 0 8px 24px rgba(0,0,0,.45);
   backdrop-filter: blur(18px) saturate(1.6); -webkit-backdrop-filter: blur(18px) saturate(1.6); }
 .kos-glass .composer { margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; flex-wrap: nowrap; gap: 4px; }
 .kos-glass .composer > button:not([aria-label="Invia"]):not([aria-pressed]) { display: none; }
-.kos-glass .composer textarea { background: transparent; border: 0; box-shadow: none; min-height: 40px; }
-.kos-glass .composer .btn.icon { width: 40px; height: 40px; min-width: 40px; border-radius: 50%; }
+.kos-glass .composer textarea { background: transparent; border: 0; box-shadow: none; min-height: 32px; padding: 6px 10px; font-size: .82rem; }
+.kos-glass .composer .btn.icon { width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
+.kos-glass .composer .btn.icon svg { width: 16px; height: 16px; }
 .kos-wins { display: flex; flex-direction: column; gap: 8px; }
 .kos-wins:empty { display: none; }
 .kos-wins .hud-win { position: relative !important; left: auto !important; top: auto !important; width: auto !important; max-width: none; margin: 0; transform: none; }
@@ -555,13 +560,43 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   // ── Grafici: cerchi di caricamento con la percentuale dentro ──
   const NS = 'http://www.w3.org/2000/svg';
   const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  // Anelli HUD: segmenti staccati come un display, punta luminosa sul valore, tacche esterne e un arco che scansiona.
   function ring(svg, r, pct, color, width = 5, from = -90, span = 360) {
-    const c = 2 * Math.PI * r * (span / 360);
-    const rot = `rotate(${from} 50 50)`;
-    svg.append(svgEl('circle', { cx: 50, cy: 50, r, fill: 'none', stroke: 'rgba(168,85,247,.18)', 'stroke-width': width, 'stroke-dasharray': `${c} ${2 * Math.PI * r}`, transform: rot, 'stroke-linecap': 'round' }));
+    const segs = Math.max(12, Math.round((r * span) / 360 * 1.15));
+    const step = span / segs;
+    const gap = step * 0.28;
     const v = Math.max(0, Math.min(1, pct / 100));
-    if (v > 0) svg.append(svgEl('circle', { cx: 50, cy: 50, r, fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linecap': 'round',
-      'stroke-dasharray': `${c * v} ${2 * Math.PI * r}`, transform: rot, style: `filter: drop-shadow(0 0 3px ${color})` }));
+    const on = Math.round(segs * v);
+    const arc = (a0, a1) => {
+      const p0 = [50 + r * Math.cos((a0 * Math.PI) / 180), 50 + r * Math.sin((a0 * Math.PI) / 180)];
+      const p1 = [50 + r * Math.cos((a1 * Math.PI) / 180), 50 + r * Math.sin((a1 * Math.PI) / 180)];
+      return `M${p0[0].toFixed(2)} ${p0[1].toFixed(2)} A${r} ${r} 0 0 1 ${p1[0].toFixed(2)} ${p1[1].toFixed(2)}`;
+    };
+    const g = svgEl('g', {});
+    for (let i = 0; i < segs; i++) {
+      const a0 = from + i * step, a1 = a0 + step - gap;
+      const lit = i < on;
+      g.append(svgEl('path', { d: arc(a0, a1), fill: 'none', stroke: lit ? color : 'rgba(216,180,254,.13)', 'stroke-width': width,
+        ...(lit ? { style: `filter: drop-shadow(0 0 2.5px ${color})`, class: 'kos-seg', 'data-i': i } : {}) }));
+    }
+    if (on > 0) {
+      const ae = ((from + on * step - gap / 2) * Math.PI) / 180;
+      g.append(svgEl('circle', { cx: 50 + r * Math.cos(ae), cy: 50 + r * Math.sin(ae), r: width * 0.42, fill: '#fff', style: `filter: drop-shadow(0 0 4px ${color})` }));
+    }
+    svg.append(g);
+  }
+  function hudFrame(svg, color) {
+    // Tacche esterne ogni 6°, più lunghe ogni 30°; arco scanner che gira piano; cerchio interno a puntini.
+    for (let i = 0; i < 60; i++) {
+      const a = (i * 6 * Math.PI) / 180, long = i % 5 === 0;
+      const r0 = long ? 46.2 : 47.4, r1 = 49.2;
+      svg.append(svgEl('line', { x1: 50 + r0 * Math.cos(a), y1: 50 + r0 * Math.sin(a), x2: 50 + r1 * Math.cos(a), y2: 50 + r1 * Math.sin(a),
+        stroke: long ? color : 'rgba(216,180,254,.28)', 'stroke-width': long ? 0.9 : 0.5 }));
+    }
+    const scan = svgEl('g', { class: 'kos-scan' });
+    scan.append(svgEl('path', { d: 'M50 0.8 A49.2 49.2 0 0 1 84.8 15.2', fill: 'none', stroke: color, 'stroke-width': 1.2, 'stroke-linecap': 'round', opacity: 0.85 }));
+    svg.append(scan);
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 19, fill: 'none', stroke: 'rgba(216,180,254,.22)', 'stroke-width': 0.6, 'stroke-dasharray': '0.6 2.2' }));
   }
   const pctOf = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 
@@ -581,23 +616,25 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       // Calorie fuori, proteine e carboidrati negli anelli dentro (stile anelli attività).
       const pK = pctOf(t.eaten || 0, t.target || 0);
       const carbT = Math.round(((t.target || 2000) * 0.45) / 4);
-      ring(svg, 44, pK, '#39ff14', 7);
-      ring(svg, 34, pctOf(t.protein || 0, t.proteinTarget || 0), '#a855f7', 6);
-      ring(svg, 25, pctOf(t.carbs || 0, carbT), '#22d3ee', 5);
+      hudFrame(svg, '#39ff14');
+      ring(svg, 41, pK, '#39ff14', 5);
+      ring(svg, 33, pctOf(t.protein || 0, t.proteinTarget || 0), '#a855f7', 4.5);
+      ring(svg, 26, pctOf(t.carbs || 0, carbT), '#d8b4fe', 4);
       center.innerHTML = `<b>${pK}%</b><small>${Math.round(t.eaten || 0)} kcal</small>`;
-      lbl.innerHTML = `<i style="color:#a855f7">●</i>P ${Math.round(t.protein || 0)}g <i style="color:#22d3ee">●</i>C ${Math.round(t.carbs || 0)}g`;
+      lbl.innerHTML = `<i style="color:#a855f7">◆</i>P ${Math.round(t.protein || 0)}g <i style="color:#d8b4fe">◆</i>C ${Math.round(t.carbs || 0)}g`;
       box.onclick = d.onCal;
     } else if (id === 'act') {
       // Passi sopra e attività sotto, in un emiciclo intorno al cerchio; dentro solo le percentuali e barrette che crescono.
       const pS = pctOf(t.steps || 0, 10000);
       const pA = pctOf(t.burned || 0, 300);
-      ring(svg, 44, pS, '#39ff14', 7, 180, 180);
-      ring(svg, 44, pA, '#f472b6', 7, 0, 180);
+      hudFrame(svg, '#a855f7');
+      ring(svg, 41, pS, '#39ff14', 5, 182, 176);
+      ring(svg, 41, pA, '#a855f7', 5, 2, 176);
       const bars = (d.days || []).slice(0, 7).reverse();
       const max = Math.max(1, ...bars.map(x => x.steps || 0));
       bars.forEach((x, i) => {
         const hgt = 2 + 12 * ((x.steps || 0) / max);
-        svg.append(svgEl('rect', { x: 29 + i * 6.3, y: 58 - hgt, width: 4, height: hgt, rx: 1, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.45)', class: 'kos-bar-grow' }));
+        svg.append(svgEl('rect', { x: 29 + i * 6.3, y: 58 - hgt, width: 4, height: hgt, rx: 1, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.4)', class: 'kos-bar-grow', style: i === bars.length - 1 ? 'filter: drop-shadow(0 0 2px #39ff14)' : '' }));
       });
       center.innerHTML = `<small>passi</small><b>${pS}%</b><b class="pink">${pA}%</b><small>attività</small>`;
       center.classList.add('act');
@@ -606,7 +643,8 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     } else if (id === 'next') {
       const n = d.nextItem;
       const mins = n?.inMs != null ? Math.max(0, Math.round(n.inMs / 60000)) : null;
-      ring(svg, 44, mins != null ? 100 - Math.min(100, (mins / (24 * 60)) * 100) : 0, '#fbbf24', 6);
+      hudFrame(svg, '#39ff14');
+      ring(svg, 41, mins != null ? 100 - Math.min(100, (mins / (24 * 60)) * 100) : 0, '#39ff14', 5);
       const rel = mins == null ? '' : mins < 60 ? `${mins} min` : mins < 24 * 60 ? `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')}` : `${Math.round(mins / 1440)} gg`;
       center.innerHTML = n ? `<small>⏰ tra</small><b>${rel || '—'}</b>` : '<small>⏰</small><b>libero</b>';
       lbl.textContent = n ? (n.title.length > 22 ? n.title.slice(0, 21) + '…' : n.title) : 'Nessun impegno';
@@ -616,11 +654,12 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const days = (d.days || []).slice(0, 7).reverse();
       const avg = days.length ? days.reduce((a, x) => a + (x.kcal || 0), 0) / days.length : 0;
       const pW = pctOf(avg, t.target || 0);
-      ring(svg, 44, pW, '#a855f7', 6);
+      hudFrame(svg, '#a855f7');
+      ring(svg, 41, pW, '#a855f7', 5);
       const max = Math.max(1, t.target || 1, ...days.map(x => x.kcal || 0));
       days.forEach((x, i) => {
         const hgt = 3 + 20 * ((x.kcal || 0) / max);
-        svg.append(svgEl('rect', { x: 29 + i * 6.3, y: 76 - hgt, width: 4, height: hgt, rx: 1, fill: (x.kcal || 0) > (t.target || 1e9) ? '#f472b6' : '#a855f7', class: 'kos-bar-grow' }));
+        svg.append(svgEl('rect', { x: 29 + i * 6.3, y: 76 - hgt, width: 4, height: hgt, rx: 1, fill: (x.kcal || 0) > (t.target || 1e9) ? '#d8b4fe' : 'rgba(168,85,247,.8)', class: 'kos-bar-grow' }));
       });
       center.innerHTML = `<b>${pW}%</b><small>media 7 gg</small>`;
       center.classList.add('top');
