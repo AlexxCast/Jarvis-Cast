@@ -20,6 +20,7 @@ import re
 import threading
 import time
 import wave
+from pathlib import Path
 
 SR = 16000
 FRAME = 480  # 30 ms
@@ -459,6 +460,88 @@ class Hotkey:
 
 # ------------------------------------------------------------------ rilevatore di voce
 
+# ── Modalità sonno (Alessio, 25/11/2026 sera) ──
+# "Quando non devo interagire con lei: vai a dormire, e non risponde proprio finché non batto le mani almeno una
+# volta e dico Kestra al lavoro / svegliati / è il momento di svegliarsi. Non basta Kestra: deve essere una frase."
+# Dormendo non si trascrive niente (zero chiamate al server): si ascolta solo il battito di mani. Dopo il battito,
+# per CLAP_WINDOW_S secondi si ascolta UNA frase: se è una frase di risveglio col nome si sveglia, se no torna a dormire.
+SLEEP_RE = re.compile(r"^(?:(?:ora|adesso|ok|dai|puoi) )?(?:vai a dormire|vai a nanna|vai in pausa|mettiti a dormire|"
+                      r"metti(?:ti)? in (?:modalit[aà] )?(?:sonno|pausa|riposo)|modalit[aà] (?:sonno|riposo)|dormi|buonanotte|"
+                      r"buona notte|riposati|addormentati|vai a riposare|stacca)(?: un po| per ora| adesso| capo| grazie)*$")
+WAKEUP_RE = re.compile(r"\b(?:svegliati|svegliate|sveglia ti|sveglia|si sveglia|risvegliati|al lavoro|a lavoro|si torna al lavoro|torniamo al lavoro|"
+                       r"(?:[eè]|ed [eè]) (?:il momento|ora|l ora) di (?:svegliarsi|svegliarti|lavorare|tornare al lavoro)|"
+                       r"torna (?:attiva|operativa|al lavoro|sveglia)|riprendi(?:amo)?|rimettiti al lavoro|buongiorno|"
+                       r"si riparte|operativa|in piedi|attivati)\b")
+WAKEUP_ALONE_RE = re.compile(r"^(?:ehi |dai |ok |su )?(?:svegliati|svegliate|sveglia ti|risvegliati|sveglia sveglia|"
+                             r"(?:[eè] )?(?:il momento|ora) di svegliarsi|torna al lavoro|si torna al lavoro|torniamo al lavoro)\b")
+CLAP_WINDOW_S = 8.0
+
+
+def is_sleep(cmd: str) -> bool:
+    return bool(SLEEP_RE.match(normalize(cmd or "")))
+
+
+def is_wakeup(text: str) -> bool:
+    """Frase di risveglio: il nome di Kestra E una frase da sveglia. "Kestra" da solo non basta."""
+    cmd = wake_command(text or "")
+    if cmd is not None:
+        return bool(WAKEUP_RE.search(normalize(cmd)))
+    # il nome capito male ("Questra, svegliati"): una parola che somiglia a Kestra + una frase di risveglio chiara
+    t = normalize(text or "").split()
+    return len(t) >= 2 and _like_kestra(t[0]) and bool(WAKEUP_ALONE_RE.match(" ".join(t[1:])))
+
+
+def _like_kestra(w: str) -> bool:
+    import difflib
+    return len(w) >= 4 and difflib.SequenceMatcher(None, w, "kestra").ratio() >= 0.6
+
+
+class ClapDetector:
+    """Battito di mani: un colpo improvviso (il frame salta ad almeno 2,5 volte il precedente e ben sopra il rumore
+    della stanza) che si spegne entro 150 ms. La voce dura di più. Il battito apre solo la finestra di ascolto:
+    serve comunque la frase di risveglio, quindi meglio sentirne uno in più che perderne uno.
+    Prima versione (#111) troppo severa sul portatile: chiedeva un picco enorme e lo spegnimento già nel frame dopo,
+    ma un battito vero cade spesso a cavallo di due frame e la stanza fa un po' d'eco (Alessio: "non esce dalla sleep mode")."""
+
+    def __init__(self, ratio=5.0, min_rms=500.0, min_peak=1800.0):
+        self.noise = 150.0
+        self.ratio, self.min_rms, self.min_peak = ratio, min_rms, min_peak
+        self.prev = 0.0
+        self.cand = None   # energie dei frame dal colpo in poi
+        self.last = 0.0
+        self.seen = None   # (rms, picco) dell'ultimo colpo: va nel debug per regolare le soglie
+        self.rejected = None  # energie di un colpo scartato (troppo lungo): idem
+
+    def push(self, frame, t=None) -> bool:
+        import numpy as np
+        t = time.time() if t is None else t
+        x = frame.astype(np.float32)
+        rms = float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0
+        peak = float(np.max(np.abs(x))) if len(x) else 0.0
+        if self.cand is not None:
+            self.cand.append(rms)
+            top = max(self.cand[:2])  # il colpo può cadere a cavallo di due frame
+            self.prev = rms
+            if len(self.cand) >= 2 and rms < top * 0.4:
+                self.cand = None
+                if t - self.last > 0.25:
+                    self.last = t
+                    return True
+                return False
+            if len(self.cand) > 5:  # dopo 150 ms ancora forte: è voce, musica, un rumore lungo
+                self.rejected = [int(v) for v in self.cand]
+                self.cand = None
+            return False
+        if rms > max(self.min_rms, self.noise * self.ratio) and peak > self.min_peak and rms > self.prev * 2.5:
+            self.cand = [rms]
+            self.seen = (int(rms), int(peak))
+            self.prev = rms
+            return False
+        self.noise = self.noise * 0.98 + min(rms, self.noise * 2) * 0.02
+        self.prev = rms
+        return False
+
+
 # Quanto deve superare il rumore della stanza la voce per contare (config "soglia_voce", 2.0-5.0).
 THR_MULT = 3.0
 THR_MIN = 180.0
@@ -734,6 +817,13 @@ class Listener:
         self._wake_idx = 0
         self.session = False
         self.session_last = 0.0
+        self.asleep = False        # modalità sonno: niente risposte finché non batti le mani e dici "Kestra, svegliati"
+        try:  # all'avvio Kestra è sveglia: via il segnale rimasto da prima
+            (Path(__file__).resolve().parent / "kestra_dorme.flag").unlink()
+        except OSError:
+            pass
+        self.clap_until = 0.0
+        self._clap = ClapDetector()
         self._toggle = threading.Event()
 
     def start(self):
@@ -1016,7 +1106,7 @@ class Listener:
                     while not self.stop_event.is_set():
                         if self._toggle.is_set():
                             self._toggle.clear()
-                            self.set_session(not self.session)
+                            self._on_toggle()
                             seg.reset()
                         if self.session and time.time() - self.session_last > SESSION_IDLE_S and not self.speaking:
                             self.set_session(False, "Chiudo la sessione di lavoro, Capo: non ti sento da un po'.")
@@ -1029,6 +1119,14 @@ class Listener:
                             frame = self.frames.get(timeout=0.5)
                         except queue.Empty:
                             continue
+                        if self.asleep and self._clap.push(frame):
+                            self.clap_until = time.time() + CLAP_WINDOW_S
+                            self.log("Battito di mani: ti ascolto per la frase di risveglio.")
+                            _debug_note(f"Battito di mani sentito {self._clap.seen}: aspetto la frase di risveglio.")
+                            self.state("LISTENING")
+                        if self.asleep and self._clap.rejected:
+                            _debug_note(f"Colpo forte ma non battito (energie {self._clap.rejected}).")
+                            self._clap.rejected = None
                         audio = seg.push(frame)
                         if audio is not None:
                             self._lvl["phrases"] += 1
@@ -1049,8 +1147,56 @@ class Listener:
             except queue.Empty:
                 return
 
+    def _on_toggle(self):
+        """Ctrl+Alt+K. Mentre dorme la sveglia a mano (se il battito non lo sente), se no sessione di lavoro."""
+        if self.asleep:
+            self.set_sleep(False, "Eccomi, Capo. Si torna al lavoro.")
+        else:
+            self.set_session(not self.session)
+
+    def set_sleep(self, on: bool, why: str = ""):
+        """Dorme / si sveglia. Dormendo i gesti di Kestra OS si fermano (file kestra_dorme.flag)."""
+        self.asleep = bool(on)
+        self.clap_until = 0.0
+        flag = Path(__file__).resolve().parent / "kestra_dorme.flag"
+        try:
+            flag.write_text("1") if on else (flag.unlink() if flag.exists() else None)
+        except OSError:
+            pass
+        if on:
+            self.session = False
+            self.follow_until = 0.0
+            self.awaiting = False
+        self.log("Kestra dorme: battimani + \"Kestra, svegliati\" per svegliarla." if on else "Kestra è sveglia.")
+        _debug_note("Modalità sonno accesa." if on else "Modalità sonno spenta: sveglia.")
+        if why:
+            self._say(why)
+        self.state("SLEEP" if on else "WAITING")
+
+    def _handle_asleep(self, audio, started, text=None):
+        """Dormendo: si trascrive solo la frase subito dopo un battito di mani, e conta solo una frase di risveglio."""
+        if not (started <= self.clap_until or time.time() <= self.clap_until):
+            return  # niente battito: non si ascolta niente (nemmeno si trascrive)
+        if text is None:
+            try:
+                text = self.transcriber(audio)
+            except Exception as e:
+                self.log(f"Trascrizione non riuscita: {e}")
+                text = ""
+        _debug_note(text, getattr(self.transcriber, "last", None))
+        text = self._fixed(text)
+        if text and is_wakeup(text):
+            self.set_sleep(False, "Eccomi, Capo. Si torna al lavoro.")
+            self.follow_until = time.time() + FOLLOW_S
+            self.state("LISTENING")
+            return
+        self.log(f"Dormo ancora (serve \"Kestra, svegliati\" dopo il battito): {normalize(text)[:60]}")
+        self.state("SLEEP")
+
     def handle(self, audio, started=None, text=None):
         started = time.time() if started is None else started
+        if self.asleep:
+            return self._handle_asleep(audio, started, text=text)
         if self.session:
             return self._handle_session(audio, text=text)
         call_app = self._check_call()
@@ -1090,6 +1236,9 @@ class Listener:
             if not self._do_local(text, claim=False, woke=False) and any(COMMAND_LIKE.match(normalize(p)) for p in re.split(r"[.!?;:]+", text)):
                 # Sembrava un comando del PC ma non si è trovato cosa aprire: lo si scrive, per capire perché.
                 self.log(f"Comando non riconosciuto (senza nome): {normalize(text)[:80]}")
+            return
+        if (cmd or in_follow) and is_sleep(cmd if cmd else text):
+            self.set_sleep(True, "Vado a dormire, Capo. Batti le mani e dimmi Kestra, svegliati.")
             return
         if cmd and is_session_on(cmd):
             self.set_session(True)
@@ -1225,6 +1374,10 @@ class Listener:
             self.state("LISTENING")
             return
         self.session_last = time.time()
+        if is_sleep(cmd):
+            self.set_session(False)
+            self.set_sleep(True, "Vado a dormire, Capo. Batti le mani e dimmi Kestra, svegliati.")
+            return
         if is_session_off(cmd):
             self.set_session(False)
             return
