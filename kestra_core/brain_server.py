@@ -383,6 +383,22 @@ class UnifiedBrainRuntime:
                     self.neuro.apply_stimulus("bonding", intensity=0.35)
                 self.neuro.sync_into_mental_state(self.mental_state)
 
+                # Se il server API riceve un messaggio autenticato esplicito (es. da Kestra OS o Android)
+                # mentre era entrato in DEEP_SLEEP per inattività, riattiva la sessione invece di bloccare la chat.
+                if self.wake.state == SleepState.DEEP_SLEEP and body.get("auto_wake", True):
+                    now = time.monotonic()
+                    await self.orchestrator.process_acoustic_frame(
+                        AcousticFrame(
+                            timestamp_s=now,
+                            dominant_frequencies_hz=(1850.0, 2450.0),
+                            energy_ratio=0.5,
+                            rms=350.0,
+                        )
+                    )
+                    await self.orchestrator.process_stt_transcript(
+                        "protocollo ossidiana attiva nucleo", stt_confidence=0.95
+                    )
+
                 out = await self.orchestrator.process_stt_transcript(message, allow_open_session_followup=True)
                 reply_text = (
                     out.ui_output.text
