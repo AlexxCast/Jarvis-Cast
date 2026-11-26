@@ -180,18 +180,26 @@ export function createOrb() {
   // Pulviscolo che fluttua attorno alla rete e gira con lei.
   const motes = Array.from({ length: 34 }, (_, i) => ({ r: 0.35 + Math.random() * 0.95, lat: (Math.random() - 0.5) * 2.6, lon: Math.random() * 6.3, v: 0.04 + Math.random() * 0.12, ph: Math.random() * 6.3, violet: i % 3 === 0 }));
 
+  let auraGrad = null, auraR = 0;
+
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, window.KESTRA_CALM ? 1 : 2);  // Kestra OS: meno pixel, meno GPU
+    const dpr = Math.min(window.devicePixelRatio || 1, window.KESTRA_CALM ? 1 : 1.5);  // Nitido ma leggero sulla GPU
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
     w = r.width; hgt = r.height;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(hgt * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Cache del gradiente ambientale statico (evita allocazioni a ogni frame)
+    auraR = Math.min(w, hgt) * 0.415 * 1.18;
+    auraGrad = ctx.createRadialGradient(w / 2, hgt / 2, auraR * 0.22, w / 2, hgt / 2, auraR);
+    auraGrad.addColorStop(0, 'rgba(168,85,247,0.14)');
+    auraGrad.addColorStop(0.55, 'rgba(74,222,128,0.06)');
+    auraGrad.addColorStop(1, 'rgba(8,6,18,0)');
   }
 
   /** Un impulso parte da Jarvis, raggiunge il ramo e, se indicato, prosegue verso le foglie. */
   function fireBranch(b, leafIds = null, speed = 1) {
-    if (trails.length > 50) return;
+    if (trails.length > 32) return;
     center.heat = 1;
     trails.push({ path: b.spoke, t: 0, speed, col: pulseColor(), then: () => {
       b.hub.heat = Math.max(b.hub.heat, leafIds ? 1 : 0.6);
@@ -228,6 +236,7 @@ export function createOrb() {
   function frame(now) {
     if (!el.isConnected) { raf = 0; return; }
     raf = requestAnimationFrame(frame);
+    if (document.hidden) return;
     if (!w) resize();
     if (!w) return;
     // Kestra OS (Alessio, 24/11/2026: "utilizza troppa GPU"): 15 immagini al secondo a riposo, 30 quando ascolta,
@@ -383,13 +392,13 @@ export function createOrb() {
         ctx.save();
         ctx.lineCap = 'round';
 
-        // Alone ambientale morbido dietro la sfera (viola + verde)
-        const softAura = ctx.createRadialGradient(cx, cy, fuiR * 0.25, cx, cy, fuiR * 1.18);
-        softAura.addColorStop(0, `rgba(168,85,247,${0.14 * cur.glow})`);
-        softAura.addColorStop(0.55, `rgba(74,222,128,${0.06 * cur.glow})`);
-        softAura.addColorStop(1, 'rgba(8,6,18,0)');
-        ctx.fillStyle = softAura;
-        ctx.beginPath(); ctx.arc(cx, cy, fuiR * 1.18, 0, Math.PI * 2); ctx.fill();
+        // Alone ambientale morbido dietro la sfera (gradiente in cache: 0 allocazioni/frame)
+        if (auraGrad) {
+          ctx.globalAlpha = Math.max(0.2, Math.min(1, cur.glow));
+          ctx.fillStyle = auraGrad;
+          ctx.beginPath(); ctx.arc(cx, cy, auraR, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = 1;
+        }
 
         // Due orbite ellittiche inclinate attorno alla sfera (stile Jarvis Core in viola/verde)
         const orbA = spinRing * 0.18;

@@ -1137,6 +1137,9 @@ class Shell:
                     # Riavvia la Barra Start se fosse uscita inaspettatamente
                     if self._bar_proc and self._bar_proc.poll() is not None:
                         self._start_bar()
+                # Contorno e barra titolo stile Kestra su Chrome e su tutte le finestre aperte (con cache DWM)
+                mine = self._mine()
+                fin.theme_all_windows(mine, fin.active_window(mine))
                 # stato della voce (ascolta, pensa, parla) solo quando cambia
                 st = self.state()
                 if st != last_state:
@@ -1369,6 +1372,7 @@ class Shell:
     # ── avvio e uscita ──
     def restore(self):
         self._stop_bar()
+        fin.restore_kestra_windows()
         fin.desktop_icons(True)
         fin.taskbar(True)
         fin.restore_work_area()

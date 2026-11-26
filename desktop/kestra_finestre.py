@@ -300,6 +300,70 @@ def desktop_icons(show: bool) -> None:
             user32.ShowWindow(lv, SW_SHOW if show else SW_HIDE)
 
 
+_STYLED_HWNDS: dict = {}  # hwnd -> active (bool), così DWM viene chiamato solo quando cambia qualcosa
+
+
+def _bgr(hex_color: str) -> int:
+    """Converte #RRGGBB nel formato COLORREF (0x00BBGGRR) richiesto da Windows DWM."""
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
+def style_kestra_window(hwnd, active: bool = False) -> None:
+    """Applica il tema Kestra (barra titolo ossidiana-viola, testo lilla, bordo verde/viola, angoli arrotondati)
+    via DWM nativo di Windows 11 a Chrome, Google e qualsiasi altra app aperta."""
+    if not IS_WIN or not hwnd:
+        return
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        h = ctypes.c_void_p(int(hwnd))
+        dark = ctypes.c_int(1)  # DWMWA_USE_IMMERSIVE_DARK_MODE (20)
+        dwmapi.DwmSetWindowAttribute(h, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+        round_pref = ctypes.c_int(2)  # DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND (33)
+        dwmapi.DwmSetWindowAttribute(h, 33, ctypes.byref(round_pref), ctypes.sizeof(round_pref))
+        border = ctypes.c_uint(_bgr("#4ADE80" if active else "#8B5CF6"))  # DWMWA_BORDER_COLOR (34)
+        dwmapi.DwmSetWindowAttribute(h, 34, ctypes.byref(border), ctypes.sizeof(border))
+        caption = ctypes.c_uint(_bgr("#0C081C"))  # DWMWA_CAPTION_COLOR (35)
+        dwmapi.DwmSetWindowAttribute(h, 35, ctypes.byref(caption), ctypes.sizeof(caption))
+        text = ctypes.c_uint(_bgr("#E2C6FF"))  # DWMWA_TEXT_COLOR (36)
+        dwmapi.DwmSetWindowAttribute(h, 36, ctypes.byref(text), ctypes.sizeof(text))
+    except Exception:
+        pass
+
+
+def theme_all_windows(exclude=(), active_hwnd: int = 0) -> None:
+    """Applica lo stile Kestra a tutte le finestre aperte solo quando sono nuove o cambia quella attiva (0% CPU)."""
+    if not IS_WIN:
+        return
+    current = {}
+    for h, _ in app_windows(exclude):
+        is_act = (h == active_hwnd)
+        current[h] = is_act
+        if _STYLED_HWNDS.get(h) != is_act:
+            style_kestra_window(h, active=is_act)
+            _STYLED_HWNDS[h] = is_act
+    # Ripulisce handle di finestre chiuse
+    for stale in [h for h in _STYLED_HWNDS if h not in current]:
+        _STYLED_HWNDS.pop(stale, None)
+
+
+def restore_kestra_windows() -> None:
+    """Ripristina i colori DWM predefiniti di Windows sulle finestre stilizzate quando Kestra OS si chiude."""
+    if not IS_WIN or not _STYLED_HWNDS:
+        return
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        default_col = ctypes.c_uint(0xFFFFFFFF)  # DWMWA_COLOR_DEFAULT
+        for hwnd in list(_STYLED_HWNDS):
+            h = ctypes.c_void_p(int(hwnd))
+            for attr in (34, 35, 36):
+                dwmapi.DwmSetWindowAttribute(h, attr, ctypes.byref(default_col), ctypes.sizeof(default_col))
+    except Exception:
+        pass
+    _STYLED_HWNDS.clear()
+
+
 def strip_win11_border(hwnd) -> None:
     """Rimuove angoli arrotondati e bordo grigio DWM di Windows 11 sulle finestre senza cornice."""
     if not (IS_WIN and hwnd):
@@ -370,11 +434,12 @@ def restore_work_area() -> None:
     set_work_area(0, 0, sw, sh - bar_h)
 
 
-def _taskbar_windows() -> list:
+def _taskbar_windows(include_widgets: bool = False) -> list:
     if not IS_WIN:
         return []
     out = []
-    for cls in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+    classes = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TaskListThumbnailWnd") if include_widgets else ("Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+    for cls in classes:
         h = 0
         while True:
             h = user32.FindWindowExW(0, h, cls, None)
@@ -384,6 +449,21 @@ def _taskbar_windows() -> list:
     start_btn = user32.FindWindowW("Button", "Start")
     if start_btn:
         out.append(start_btn)
+    if include_widgets:
+        def _cb(h, _):
+            try:
+                if user32.IsWindowVisible(h) and class_name(h) == "Windows.UI.Core.CoreWindow":
+                    t = title(h).lower()
+                    if any(k in t for k in ("widget", "ricerca", "search", "notific", "start")):
+                        out.append(h)
+            except Exception:
+                pass
+            return True
+        try:
+            ENUM = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+            user32.EnumWindows(ENUM(_cb), 0)
+        except Exception:
+            pass
     return out
 
 
@@ -391,15 +471,15 @@ def taskbar(show: bool) -> None:
     if not IS_WIN:
         return
     cmd = SW_SHOW if show else SW_HIDE
-    for h in _taskbar_windows():
+    for h in _taskbar_windows(include_widgets=not show):
         user32.ShowWindow(h, cmd)
 
 
 def ensure_taskbar_hidden() -> None:
-    """Ri-nasconde la barra di Windows solo se Explorer l'ha fatta ricomparire (costo quasi zero)."""
+    """Ri-nasconde barra e pannelli Widget/Start di Windows solo se Explorer li fa ricomparire (costo quasi zero)."""
     if not IS_WIN:
         return
-    for h in _taskbar_windows():
+    for h in _taskbar_windows(include_widgets=True):
         if user32.IsWindowVisible(h):
             user32.ShowWindow(h, SW_HIDE)
 
