@@ -118,9 +118,20 @@ DEBUG_ON_RE = re.compile(r"^(?:avvia|attiva|accendi|inizia|fai partire|metti|apr
 DEBUG_OFF_RE = re.compile(r"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|fine|disattiva|salva)(?: il| la| col)? (?:modalita )?(?:debug|di bug|debag|debugging)$")
 
 
+# Debug del portatile 26/11: "Ci hanno detto chiudi modalità debug" (parole in più davanti) non era capito, il
+# modello ha risposto "Chiusa, Capo" senza chiudere niente e il debug è andato avanti 15 minuti. Il comando si cerca
+# anche in fondo alla frase, purché corta.
+_DBG_WORD = r"(?:modalita )?(?:debug|di bug|debag|debugging|de bug)"
+DEBUG_ON_TAIL = re.compile(rf"\b(?:avvia|attiva|accendi|inizia|fai partire|apri|parti con)(?: il| la)? {_DBG_WORD}$")
+DEBUG_OFF_TAIL = re.compile(rf"\b(?:ferma|fermare|stop|spegni|chiudi|chiudere|finisci|termina|basta|disattiva|esci da|esci dalla|togli)(?: il| la| col| dalla)? {_DBG_WORD}$")
+DEBUG_ANY_TAIL = re.compile(rf"\b{_DBG_WORD}$")
+
+
 def debug_command(text: str, woke: bool = True):
-    """'avvia debug' → 'on', 'ferma debug' → 'off', altrimenti None. Senza "Kestra" non basta la parola "debug" da sola."""
-    for part in [text] + clauses(text):
+    """'avvia debug' → 'on', 'ferma debug' → 'off', 'boh modalità debug' (verbo non capito) → 'ask', altrimenti None.
+    Senza "Kestra" non basta la parola "debug" da sola."""
+    parts = [text] + clauses(text)
+    for part in parts:
         t = norm(part)
         if not woke and t == "debug":
             continue
@@ -128,6 +139,19 @@ def debug_command(text: str, woke: bool = True):
             return "on"
         if DEBUG_OFF_RE.match(t):
             return "off"
+    for part in parts:
+        t = norm(part)
+        if not t or len(t.split()) > 8:
+            continue
+        if DEBUG_OFF_TAIL.search(t):
+            return "off"
+        if DEBUG_ON_TAIL.search(t):
+            return "on"
+    for part in parts:
+        t = norm(part)
+        # "Un po' di modalità debug": c'è il debug ma il verbo è storpiato. Solo dopo "Kestra", e frase corta.
+        if woke and t and len(t.split()) <= 5 and t != "debug" and DEBUG_ANY_TAIL.search(t):
+            return "ask"
     return None
 
 
@@ -139,6 +163,9 @@ KESTRA_OWN_RE = re.compile(r"\b(?:youtube|video|player|musica|canzone|playlist|p
 # "Abrekroma", "Apricromo", "A prestimo". Qui si rimettono a posto prima di capire il comando.
 HEARD_VERB_RE = re.compile(r"^(?:abre|abri|abra|abrir|apre|apr|apply|aply|a pri|a pre|ah pri|hai pri)\b ?")
 GLUED_RE = re.compile(r"^(?:apri|abre|abri|apre|apply|a pre|a pri)([a-z]{3,})$")
+# Verbi che il microfono storpia in parole che da sole vogliono dire altro ("Adri Croma", debug 26/11): valgono
+# "apri" solo se dopo c'è un nome di app conosciuto.
+RISKY_VERBS = ("adri", "atri", "a dri", "ah dri", "abbri", "opri", "upri")
 REAL_WORDS = {"le", "lo", "la", "li", "mi", "re", "rla", "rlo", "ti", "te", "ci", "rmi", "rti", "remo", "rete"}
 # Nomi di app storpiati dal microfono → come si chiamano davvero (si prova il primo installato).
 APP_ALIASES = {
@@ -162,6 +189,13 @@ def fix_heard(t: str) -> str:
         t = "apri " + m.group(1)
     elif HEARD_VERB_RE.match(t):
         t = HEARD_VERB_RE.sub("apri ", t, count=1).strip()
+    else:
+        for v in RISKY_VERBS:
+            if t.startswith(v + " "):
+                rest = t[len(v) + 1:]
+                for real, bad in APP_ALIASES.items():
+                    if rest == real or rest in bad:
+                        return f"apri {real}"
     head, _, rest = t.partition(" ")
     if head in ("apri", "chiudi", "avvia", "lancia") and rest:
         for real, bad in APP_ALIASES.items():

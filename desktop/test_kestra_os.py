@@ -470,9 +470,29 @@ class ComandiStorpiati(unittest.TestCase):
             self.assertEqual(self.p(t)["do"], "calib_close", t)
         self.assertEqual(self.p("Chiudi.")["do"], "close_bare")
 
+    def test_adri_croma(self):
+        # debug del portatile 26/11: "Adri Croma" = apri Chrome; "Adri" da solo resta un nome
+        self.assertEqual(kc_fix("Adri Croma"), "apri chrome")
+        self.assertEqual(kc_fix("Adri, vieni qui"), "adri vieni qui")
+
     def test_frasi_normali_niente(self):
         for t in ("Grazie.", "aprile è bello", "Allora, come vedi qui, il pallino è lì", "Apre..."):
             self.assertIsNone(self.p(t), t)
+
+
+def kc_fix(t):
+    import kestra_os_comandi as kc
+    return kc.fix_heard(kc.norm(t))
+
+
+class ManiWebcam(unittest.TestCase):
+    def test_grandezza_per_mediapipe(self):
+        # debug del portatile 26/11: a 320x180 una mano lontana o in controluce non veniva confermata
+        import kestra_visione as kv
+        self.assertEqual(kv.hands_size(True, 0), (640, 360))    # calibrazione: fotogramma intero
+        self.assertEqual(kv.hands_size(False, 0), (320, 180))   # mano agganciata: leggero
+        self.assertEqual(kv.hands_size(False, 10), (480, 270))
+        self.assertEqual(kv.hands_size(False, 50), (640, 360))  # da un po' non la vede: si guarda meglio
 
 
 class Volto(unittest.TestCase):

@@ -644,6 +644,10 @@ def is_ghost(text: str) -> bool:
     n = normalize(text)
     if not n or n in GHOSTS or n.startswith("sottotitoli a cura") or n == "kestra ehi kestra":
         return True
+    # "Sottotitoli e revisione a cura di QTSS" (debug del portatile 26/11, 3 volte sul rumore): firme dei sottotitoli
+    # dei video con cui Whisper è stato addestrato, mai dette da Alessio.
+    if re.match(r"^(?:sottotitoli|sottotitolato|revisione|traduzione|sottotitoli e revisione)\b.*\ba cura di\b", n) or "qtss" in n.split() or "amara org" in n:
+        return True
     # Pezzo del suggerimento ripetuto da Whisper sul rumore ("parliamo in italiano chrome whatsapp")
     return len(n.split()) >= 3 and f" {n} " in f" {normalize(PROMPT)} "
 
