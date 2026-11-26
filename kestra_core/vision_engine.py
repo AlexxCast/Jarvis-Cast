@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from .kestra_state import SamplingConstraints
 from .neural_steering import (
     ActivationSteeringEngine,
+    attach_active_lora,
     DEFAULT_MODELS_DIR,
     LocalSteeredLLM,
     SteeringConfig,
@@ -104,6 +105,7 @@ class LocalVisionSteeredLLM:
         )
         self.steering = ActivationSteeringEngine(neuro=self.neuro, config=steer_cfg)
         self._model: Any = None
+        self.active_lora: Optional[str] = None
         self._processor: Any = None
         self._chat_history: List[Dict[str, str]] = []
         self._max_history_turns: int = 12
@@ -166,6 +168,8 @@ class LocalVisionSteeredLLM:
             self.steering.attach_to_model(self._model)
         except Exception as exc:
             logger.warning("Steering sui layer VL non agganciato (%s): continuo in modalità standard.", exc)
+        # Carattere addestrato con `lora_trainer.py` (se c'è un adattatore attivo).
+        self.active_lora = attach_active_lora(self._model, self.config.models_dir, self.config.model_id)
 
     async def see_and_analyze(
         self,

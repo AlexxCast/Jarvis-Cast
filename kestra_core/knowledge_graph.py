@@ -273,7 +273,8 @@ class KnowledgeGraphStore:
             return 0
         req = urllib.request.Request(
             f"{self.cloud_base_url}/api/graph",
-            headers={"Authorization": f"Bearer {self.cloud_token}", "Accept": "application/json"},
+            # Senza User-Agent Cloudflare risponde 403 a Python-urllib: per questo il grafo non si scaricava mai.
+            headers={"Authorization": f"Bearer {self.cloud_token}", "Accept": "application/json", "User-Agent": "KestraCore/1.0"},
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:

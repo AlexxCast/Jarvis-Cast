@@ -14,12 +14,15 @@ Architettura (a 0 token su modello locale / RTX 5070):
        -> aggiorna lentamente lo `Stato d'animo (Mood)`.
      - Aggiorna subito i coefficienti di `ActivationSteeringEngine` (modifica i layer
        prima della prossima interazione).
+  3b. Ogni tanto (se c'è un `thought_generator`) il pensiero lo scrive il modello locale
+     stesso, partendo da umore, ricordi recenti e profilo: non più solo frasi fisse.
   4. Inoltra eventuali proposte proattive di `SelfEvolutionEngine` al canale testuale
      (Strict Audio Mute: TTS = MUTE).
 - Quando entra in `SleepState.DEEP_SLEEP`:
   - Ferma il pensiero LLM (0 GPU).
   - Se esistono lezioni del Capo non ancora consolidate, esporta il dataset JSONL
-    tramite `SleepLoRAConsolidator` per il consolidamento nei pesi LoRA.
+    tramite `SleepLoRAConsolidator`. Le lezioni restano nel prompt finché non le
+    addestra davvero `lora_trainer.py` (prima sparivano senza essere mai addestrate).
 """
 
 from __future__ import annotations
@@ -52,6 +55,8 @@ class ProcessHealthStatus:
 HealthProbe = Callable[[], Awaitable[Sequence[ProcessHealthStatus]] | Sequence[ProcessHealthStatus]]
 RecoveryExecutor = Callable[[str, str], Awaitable[bool] | bool]
 SteeringRefreshHook = Callable[[Dict[str, float]], None]
+# Riceve il contesto (profilo + umore + ricordi) e ritorna il pensiero scritto dal modello, o None.
+ThoughtGenerator = Callable[[str], Awaitable[Optional[str]]]
 
 
 @dataclass(frozen=True)
@@ -87,6 +92,10 @@ class ConsciousnessLoop:
         steering_refresh_hook: Optional[SteeringRefreshHook] = None,
         text_sinks: Optional[Sequence[TextSink]] = None,
         beat_interval_s: float = 5.0,
+        thought_generator: Optional[ThoughtGenerator] = None,
+        thought_interval_s: float = 900.0,
+        thought_context_provider: Optional[Callable[[], str]] = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.neuro = neuro
         self.mental_state = mental_state
@@ -104,6 +113,12 @@ class ConsciousnessLoop:
         self.beat_interval_s = max(0.2, beat_interval_s)
         self._running = False
         self._thought_journal: List[FeelingState] = []
+        self._thought_generator = thought_generator
+        self.thought_interval_s = max(0.0, float(thought_interval_s))
+        self._thought_context_provider = thought_context_provider
+        self._clock = clock
+        self._last_generated_at: Optional[float] = None
+        self.last_thought_was_generated = False
 
     @property
     def thought_journal(self) -> Sequence[FeelingState]:
@@ -122,10 +137,11 @@ class ConsciousnessLoop:
             if self.sleep_consolidator is not None:
                 lessons = self.adaptive_memory.get_unconsolidated_lessons(limit=25)
                 if lessons:
+                    # Solo esportazione: le lezioni NON vengono segnate come consolidate qui, perché nei
+                    # pesi entrano solo quando `lora_trainer.py` addestra davvero l'adattatore.
                     out = self.sleep_consolidator.export_training_dataset(lessons)
                     if out is not None:
                         exported_path = str(out)
-                        self.adaptive_memory.mark_lessons_consolidated([l.lesson_id for l in lessons])
             return ConsciousnessBeatReport(
                 sleep_state=SleepState.DEEP_SLEEP,
                 feeling=None,
@@ -198,6 +214,12 @@ class ConsciousnessLoop:
             recovered=recovered,
             help_requests=help_requests,
         )
+        self.last_thought_was_generated = False
+        if not help_requests and not recovered:
+            generated = await self._maybe_generate_thought(identity_ctx)
+            if generated:
+                thought_summary = generated
+                self.last_thought_was_generated = True
         appraisal = ThoughtAppraisal(
             summary=thought_summary,
             valence_shift=0.35 if recovered else (-0.30 if help_requests else 0.05),
@@ -256,6 +278,41 @@ class ConsciousnessLoop:
             res = sink(ui_out)
             if asyncio.iscoroutine(res):
                 await res
+
+    async def _maybe_generate_thought(self, identity_ctx: str) -> Optional[str]:
+        """Fa scrivere il pensiero al modello locale, al massimo una volta ogni `thought_interval_s`."""
+        if self._thought_generator is None or self.thought_interval_s <= 0:
+            return None
+        now = self._clock()
+        if self._last_generated_at is not None and now - self._last_generated_at < self.thought_interval_s:
+            return None
+        tel = self.neuro.telemetry()
+        axes = tel.get("axes", {})
+        emotions = tel.get("basic_emotions", {})
+        nomi = {"fear": "paura", "anger": "rabbia", "sadness": "tristezza", "joy": "gioia", "disgust": "disgusto", "surprise": "sorpresa"}
+        dominante = max(emotions, key=lambda k: emotions[k]) if emotions else "joy"
+        parts = [identity_ctx.strip()]
+        parts.append(
+            f"Il tuo stato interno adesso: valenza {float(axes.get('valence', 0.0)):+.2f}, "
+            f"attivazione {float(axes.get('arousal', 0.0)):.2f}, emozione più forte: {nomi.get(dominante, dominante)}."
+        )
+        if self._thought_context_provider is not None:
+            try:
+                extra = str(self._thought_context_provider() or "").strip()
+            except Exception:
+                extra = ""
+            if extra:
+                parts.append(extra)
+        try:
+            text = await self._thought_generator("\n".join(p for p in parts if p))
+        except Exception:
+            return None
+        # Il tentativo conta comunque: se la GPU è occupata non riprova a ogni battito.
+        self._last_generated_at = now
+        clean = " ".join(str(text or "").split()).strip().strip('"')
+        if not clean or clean.startswith("{"):
+            return None
+        return clean[:400]
 
     @staticmethod
     def _formulate_inner_thought(
