@@ -91,9 +91,12 @@ body.editing .wcol { min-height: 120px; }
 .wg-ring { display: flex; align-items: center; gap: 14px; }
 .wg-ring svg { width: 76px; height: 76px; flex: none; }
 .wg-ring .kv { flex: 1; min-width: 0; }
+.wg-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 10px; justify-items: center; }
+.hud-gauge svg { width: 76px; height: 76px; display: block; }
 .wg-meteo { display: flex; align-items: center; gap: 14px; }
-.wg-meteo .ic { font-size: 2rem; }
-.wg-meteo b { font-family: var(--mono); font-size: 1.8rem; font-weight: 400; }
+.wg-meteo-ring { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; flex: none; border: 2px solid var(--neon-soft); }
+.wg-meteo-ring b { font-family: var(--mono); font-size: 1.35rem; font-weight: 500; }
+.wg-meteo .ic { font-size: 1.4rem; margin-right: 4px; }
 .wg-meteo span { font-size: .78rem; color: var(--muted); line-height: 1.5; }
 .wg-gal { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .wg-gal button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; text-align: left; cursor: pointer; background: rgba(0,0,0,.25); border: 1px solid var(--line); color: var(--text); }

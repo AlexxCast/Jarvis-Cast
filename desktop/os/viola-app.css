@@ -1,12 +1,70 @@
-/* Tema "Viola Lab" sulla Kestra al centro di Kestra OS (solo sul PC, solo con il tema viola acceso).
-   Messo nell'<head> prima di style.css: per vincere usa selettori doppi (:root:root, html body). Cambia solo i colori
-   di base: verde #4ADE80 per ciò che è attivo, viola #8B5CF6/#A855F7, fondo ossidiana #090712. */
+/* Tema "Viola Lab Liquid HUD" sulla Kestra al centro di Kestra OS (palette viola + verde, effetto Liquid Glass).
+   Messo nell'<head> prima di style.css: per vincere usa selettori doppi (:root:root, html body). */
 :root:root {
-  --neon: #4ADE80; --accent: #4ADE80; --neon-soft: rgba(74,222,128,.35); --viola: #A855F7; --lilla: #C084FC; --primary: #8B5CF6;
-  --viola-soft: rgba(168,85,247,.38); --bg: #090712; --surface: rgba(22,14,44,.82); --surface2: rgba(30,19,60,.86);
-  --line: rgba(168,85,247,.36); --divider: rgba(168,85,247,.14); --text: #ECE7FF; --muted: #A59CCB;
-  --bg-art: radial-gradient(70% 55% at 0% 0%, rgba(139,92,246,.26), transparent 62%), radial-gradient(60% 50% at 100% 100%, rgba(34,197,94,.12), transparent 60%);
+  --neon: #4ADE80;
+  --accent: #4ADE80;
+  --neon-soft: rgba(74, 222, 128, .38);
+  --viola: #A855F7;
+  --lilla: #E2C6FF;
+  --primary: #8B5CF6;
+  --viola-soft: rgba(168, 85, 247, .40);
+  --bg: #070510;
+  --surface: rgba(24, 15, 50, .52);
+  --surface2: rgba(34, 22, 68, .60);
+  --line: rgba(216, 180, 254, .28);
+  --divider: rgba(192, 132, 252, .14);
+  --text: #F5F2FF;
+  --muted: #A79DD0;
+  --radius: 20px;
+  --bg-art:
+    radial-gradient(66% 54% at 50% 24%, rgba(168, 85, 247, .22), transparent 62%),
+    radial-gradient(60% 50% at 0% 0%, rgba(139, 92, 246, .28), transparent 60%),
+    radial-gradient(56% 48% at 100% 100%, rgba(34, 197, 94, .18), transparent 60%);
 }
-html body { background: var(--bg-art), #090712; }
-html .brand-title { color: #ECE7FF; text-shadow: 0 0 12px rgba(168,85,247,.55); }
-html body .hud-win, html body .card { border-radius: 12px; clip-path: none; }
+html body {
+  background: var(--bg-art), #070510;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+html .brand-title {
+  color: #F5F2FF;
+  letter-spacing: .08em;
+  text-shadow: 0 0 14px rgba(168, 85, 247, .58), 0 0 6px rgba(74, 222, 128, .28);
+}
+html body .hud-win,
+html body .card {
+  border-radius: 20px;
+  clip-path: none;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .11) 0%, rgba(168, 85, 247, .13) 28%, rgba(14, 9, 32, .54) 66%, rgba(74, 222, 128, .08) 100%),
+    linear-gradient(180deg, rgba(28, 17, 58, .56) 0%, rgba(10, 7, 22, .68) 100%);
+  border-color: rgba(216, 180, 254, .28);
+  border-top-color: rgba(255, 255, 255, .30);
+  box-shadow: 0 16px 36px rgba(4, 2, 12, .50), inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 -1px 0 rgba(74, 222, 128, .12);
+}
+html body .btn {
+  border-radius: 999px;
+  clip-path: none;
+  border-top-color: rgba(255, 255, 255, .28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+html body .btn.primary {
+  background: linear-gradient(135deg, rgba(168, 85, 247, .92) 0%, rgba(109, 40, 217, .92) 72%, rgba(34, 197, 94, .65) 100%);
+  border-color: rgba(233, 213, 255, .60);
+  box-shadow: 0 8px 22px rgba(139, 92, 246, .40), inset 0 1px 0 rgba(255, 255, 255, .36);
+}
+html body .msg { border-radius: 18px; clip-path: none; }
+html body .msg.assistant {
+  background: linear-gradient(145deg, rgba(255, 255, 255, .09) 0%, rgba(24, 16, 48, .66) 55%, rgba(12, 8, 26, .76) 100%);
+  border-color: rgba(216, 180, 254, .26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20);
+}
+html body .msg.user {
+  background: linear-gradient(135deg, rgba(168, 85, 247, .38), rgba(109, 40, 217, .26), rgba(74, 222, 128, .12));
+  border: 1px solid rgba(216, 180, 254, .48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26);
+}
+html body nav.tabs {
+  background: linear-gradient(180deg, rgba(24, 15, 50, .72), rgba(8, 6, 18, .90));
+  border-top-color: rgba(216, 180, 254, .26);
+}
+html body nav.tabs button[aria-current="page"] { color: #4ADE80; }

@@ -364,70 +364,88 @@ export function createOrb() {
       }
       ctx.setLineDash([]);
 
-      // Cornice polare FUI calibrata attorno alla sfera 3D (goniometro hairline, archi controrotanti e mirini ottici)
+      // Cornice orbitale HUD morbida e futuristica attorno alla sfera 3D (orbite inclinate, archi arrotondati e nodi luminosi in viola e verde)
       const fuiR = Math.min(w, hgt) * 0.445;
       if (fuiR > 72) {
         ctx.save();
-        // Anello esterno hairline 0.6px
-        ctx.lineWidth = 0.6;
-        ctx.strokeStyle = `rgba(168,85,247,${0.22 * cur.glow})`;
+        ctx.lineCap = 'round';
+
+        // Alone ambientale morbido dietro la sfera (viola + verde)
+        const softAura = ctx.createRadialGradient(cx, cy, fuiR * 0.25, cx, cy, fuiR * 1.18);
+        softAura.addColorStop(0, `rgba(168,85,247,${0.14 * cur.glow})`);
+        softAura.addColorStop(0.55, `rgba(74,222,128,${0.06 * cur.glow})`);
+        softAura.addColorStop(1, 'rgba(8,6,18,0)');
+        ctx.fillStyle = softAura;
+        ctx.beginPath(); ctx.arc(cx, cy, fuiR * 1.18, 0, Math.PI * 2); ctx.fill();
+
+        // Due orbite ellittiche inclinate attorno alla sfera (stile Jarvis Core in viola/verde)
+        const orbA = spinRing * 0.18;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.26);
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = `rgba(192,132,252,${0.28 * cur.glow})`;
+        ctx.beginPath(); ctx.ellipse(0, 0, fuiR * 1.08, fuiR * 0.34, 0, 0, Math.PI * 2); ctx.stroke();
+        const nx1 = Math.cos(orbA) * fuiR * 1.08, ny1 = Math.sin(orbA) * fuiR * 0.34;
+        ctx.fillStyle = `rgba(216,180,254,${0.85 * cur.glow})`;
+        ctx.beginPath(); ctx.arc(nx1, ny1, 2.6, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(0.28);
+        ctx.lineWidth = 1;
+        ctx.setLineDash([6, 10]);
+        ctx.strokeStyle = `rgba(74,222,128,${0.24 * cur.glow})`;
+        ctx.beginPath(); ctx.ellipse(0, 0, fuiR * 1.02, fuiR * 0.30, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+        const nx2 = Math.cos(-orbA * 1.15 + 2.1) * fuiR * 1.02, ny2 = Math.sin(-orbA * 1.15 + 2.1) * fuiR * 0.30;
+        ctx.fillStyle = `rgba(74,222,128,${0.85 * cur.glow})`;
+        ctx.beginPath(); ctx.arc(nx2, ny2, 2.4, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+
+        // Doppio anello HUD morbido esterno
+        ctx.lineWidth = 0.85;
+        ctx.strokeStyle = `rgba(168,85,247,${0.26 * cur.glow})`;
         ctx.beginPath(); ctx.arc(cx, cy, fuiR, 0, Math.PI * 2); ctx.stroke();
 
-        // Archi FUI segmentati in rotazione lenta opposta
-        ctx.lineWidth = 1.1;
-        ctx.strokeStyle = `rgba(57,255,20,${0.28 * cur.glow})`;
-        const arcRot = -spinRing * 0.22;
-        for (let q = 0; q < 4; q++) {
-          const a0 = arcRot + q * (Math.PI / 2) + 0.28;
-          ctx.beginPath(); ctx.arc(cx, cy, fuiR + 4, a0, a0 + 0.42); ctx.stroke();
-        }
+        ctx.setLineDash([2, 10]);
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = `rgba(74,222,128,${0.20 * cur.glow})`;
+        ctx.beginPath(); ctx.arc(cx, cy, fuiR * 0.93, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
 
-        // Tacche graduate ogni 15° (cardinali più lunghe)
-        for (let deg = 0; deg < 360; deg += 15) {
-          const rad = (deg - 90) * (Math.PI / 180);
-          const cardinal = deg % 90 === 0;
-          const tIn = fuiR - (cardinal ? 5.5 : 2.5);
-          const tOut = fuiR + (cardinal ? 2 : 0);
-          ctx.lineWidth = cardinal ? 1 : 0.55;
-          ctx.strokeStyle = cardinal ? `rgba(57,255,20,${0.48 * cur.glow})` : `rgba(168,85,247,${0.22 * cur.glow})`;
+        // Archi olografici arrotondati controrotanti (verde attivo + viola morbido) + 4 micro-tacche Stark cardinali
+        const arcRot = -spinRing * 0.22;
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = `rgba(74,222,128,${0.48 * cur.glow})`;
+        for (let q = 0; q < 3; q++) {
+          const a0 = arcRot + q * ((Math.PI * 2) / 3) + 0.25;
+          ctx.beginPath(); ctx.arc(cx, cy, fuiR + 5, a0, a0 + 0.58); ctx.stroke();
+        }
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = `rgba(216,180,254,${0.42 * cur.glow})`;
+        for (let q = 0; q < 3; q++) {
+          const a0 = -arcRot * 0.7 + q * ((Math.PI * 2) / 3) + 1.1;
+          ctx.beginPath(); ctx.arc(cx, cy, fuiR + 10, a0, a0 + 0.40); ctx.stroke();
+        }
+        // 4 micro-tacche cardinali discrete stile HUD
+        ctx.lineWidth = 1.3;
+        ctx.strokeStyle = `rgba(255,255,255,${0.32 * cur.glow})`;
+        for (let q = 0; q < 4; q++) {
+          const a = q * (Math.PI / 2);
           ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(rad) * tIn, cy + Math.sin(rad) * tIn);
-          ctx.lineTo(cx + Math.cos(rad) * tOut, cy + Math.sin(rad) * tOut);
+          ctx.moveTo(cx + Math.cos(a) * (fuiR - 4), cy + Math.sin(a) * (fuiR - 4));
+          ctx.lineTo(cx + Math.cos(a) * (fuiR + 3), cy + Math.sin(a) * (fuiR + 3));
           ctx.stroke();
         }
 
-        // Etichette cardinali 000° / 090° / 180° / 270° e telemetria azimutale discreta
         if (w >= 260 && hgt >= 220) {
-          ctx.font = '9px ' + MONO;
-          ctx.fillStyle = `rgba(143,214,166,${0.48 * cur.glow})`;
-          ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-          ctx.fillText('000°', cx, cy - fuiR - 6);
-          ctx.textBaseline = 'top';
-          ctx.fillText('180°', cx, cy + fuiR + 6);
-          ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-          ctx.fillText('090°', cx + fuiR + 8, cy);
-          ctx.textAlign = 'right';
-          ctx.fillText('270°', cx - fuiR - 8, cy);
-
-          // Mirini ottici (+) e micro-telemetria FUI negli angoli del quadrante
-          const mx = Math.min(cx - 12, fuiR + 24), my = Math.min(cy - 12, fuiR * 0.88);
-          ctx.strokeStyle = `rgba(57,255,20,${0.32 * cur.glow})`;
-          ctx.lineWidth = 0.75;
-          for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-            const px = cx + sx * mx, py = cy + sy * my;
-            ctx.beginPath();
-            ctx.moveTo(px - 3.5, py); ctx.lineTo(px + 3.5, py);
-            ctx.moveTo(px, py - 3.5); ctx.lineTo(px, py + 3.5);
-            ctx.stroke();
-          }
-          const azm = (((angle * 180 / Math.PI) % 360) + 360) % 360;
           const leafCnt = branches.reduce((n, x) => n + x.leaves.length, 0);
           ctx.font = '9px ' + MONO;
-          ctx.fillStyle = `rgba(216,180,254,${0.42 * cur.glow})`;
-          ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-          ctx.fillText(`AZM:${azm.toFixed(1).padStart(5, '0')}°`, 10, 8);
-          ctx.textAlign = 'right';
-          ctx.fillText(`NODI:${String(branches.length + leafCnt).padStart(2, '0')}`, w - 10, 8);
+          ctx.fillStyle = `rgba(216,180,254,${0.48 * cur.glow})`;
+          ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+          ctx.fillText(`NODI · ${String(branches.length + leafCnt).padStart(2, '0')}`, w - 12, 10);
         }
         ctx.restore();
       }

@@ -516,9 +516,18 @@ async function refreshData() {
   if (visible('meteo')) renderMeteo();
   if (visible('musica')) renderMusica();
 }
-const ring = (p) => `<svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="31" fill="none" stroke="rgba(139,92,246,.25)" stroke-width="8"/>
-  <circle cx="38" cy="38" r="31" fill="none" stroke="var(--neon)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${Math.max(0, Math.min(1, p)) * 194.8} 195" transform="rotate(-90 38 38)"/>
-  <text x="38" y="43" text-anchor="middle" fill="currentColor" font-family="monospace" font-size="14">${Math.round(p * 100)}%</text></svg>`;
+const ring = (p, color = 'var(--neon)', sub = '') => {
+  const pct = Math.max(0, Math.min(1, Number(p) || 0));
+  const c = 188.5;
+  return `<svg viewBox="0 0 84 84">
+  <circle cx="42" cy="42" r="39" fill="none" stroke="rgba(216,180,254,.24)" stroke-width="1" stroke-dasharray="14 8 4 8"/>
+  <circle cx="42" cy="42" r="35" fill="none" stroke="rgba(74,222,128,.22)" stroke-width="1.2" stroke-dasharray="2 7"/>
+  <circle cx="42" cy="42" r="30" fill="none" stroke="rgba(168,85,247,.20)" stroke-width="5.5"/>
+  <circle cx="42" cy="42" r="30" fill="none" stroke="${color}" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="${(pct * c).toFixed(1)} ${c}" transform="rotate(-90 42 42)"/>
+  <circle cx="42" cy="42" r="24" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.10)" stroke-width=".8"/>
+  <text x="42" y="${sub ? 41 : 46}" text-anchor="middle" fill="currentColor" font-family="var(--mono, monospace)" font-size="14" font-weight="600">${Math.round(pct * 100)}%</text>
+  ${sub ? `<text x="42" y="55" text-anchor="middle" fill="var(--muted)" font-family="var(--mono, monospace)" font-size="8.5" letter-spacing="1.2">${esc(sub)}</text>` : ''}</svg>`;
+};
 const num = (n) => Number(n || 0).toLocaleString('it-IT');
 function renderOggi() {
   const t = W.data?.today, box = $('w-oggi');
@@ -557,7 +566,7 @@ async function renderMeteo() {
       d.city = p.name;
     }
     const [ic, txt] = WMO(d.current.weather_code);
-    $('w-meteo').innerHTML = `<div class="wg-meteo"><span class="ic">${ic}</span><b>${Math.round(d.current.temperature_2m)}°</b><span>${esc(d.city || W.meteo)}<br>${txt} · max ${Math.round(d.daily.temperature_2m_max[0])}° min ${Math.round(d.daily.temperature_2m_min[0])}°</span></div>`;
+    $('w-meteo').innerHTML = `<div class="wg-meteo"><div class="wg-meteo-ring"><b>${Math.round(d.current.temperature_2m)}°</b></div><span><span class="ic">${ic}</span>${esc(d.city || W.meteo)}<br>${txt} · max ${Math.round(d.daily.temperature_2m_max[0])}° min ${Math.round(d.daily.temperature_2m_min[0])}°</span></div>`;
     $('w-meteo').dataset.ok = '1'; meteoAt = Date.now();
   } catch (e) { $('w-meteo').innerHTML = '<p class="empty">Meteo non raggiungibile.</p>'; }
 }
@@ -577,9 +586,13 @@ async function renderMusica() {
 for (const b of document.querySelectorAll('[data-media]')) b.onclick = () => api('system', 'media', { cmd: b.dataset.media });
 function renderSistema(s) {
   if (!visible('sistema')) return;
-  const rows = [['CPU', s.cpu != null ? s.cpu + '%' : '–'], ['RAM', s.ram != null ? s.ram + '%' : '–']];
-  if (s.bat != null) rows.push([s.plug ? 'Batteria (in carica)' : 'Batteria', s.bat + '%']);
-  $('w-sistema').innerHTML = `<div class="kv">${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+  const gauges = [];
+  if (s.cpu != null) gauges.push(['CPU', s.cpu / 100, s.cpu > 85 ? 'var(--error)' : '#4ADE80']);
+  if (s.ram != null) gauges.push(['RAM', s.ram / 100, s.ram > 90 ? 'var(--error)' : '#A855F7']);
+  if (s.bat != null) gauges.push([s.plug ? '⚡ BAT' : 'BAT', s.bat / 100, s.bat < 15 && !s.plug ? 'var(--error)' : '#22C55E']);
+  $('w-sistema').innerHTML = gauges.length
+    ? `<div class="wg-gauges">${gauges.map(([lbl, v, col]) => `<div class="hud-gauge">${ring(v, col, lbl)}</div>`).join('')}</div>`
+    : '<p class="empty">In lettura…</p>';
 }
 
 async function boot() {

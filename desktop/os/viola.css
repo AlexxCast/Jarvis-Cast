@@ -1,63 +1,404 @@
-/* Kestra OS · tema "Viola Lab" (Alessio, 26/11/2026: prova approvata con "unisci").
-   Vetro viola su ossidiana (#090712, #8B5CF6/#A855F7), verde (#22C55E/#4ADE80) SOLO per le cose attive, bordi sottili
-   da 1px, angoli arrotondati, laboratorio scuro sullo sfondo. Solo colori e forme: impaginazione in os.css.
-   Niente sfocatura dietro le finestre né animazioni decorative (calma.css resta valida: poca GPU). */
+/* Kestra OS · tema "Viola Lab Liquid HUD" (palette viola + verde, effetto Liquid Glass lucido/trasparente
+   con leggero gradiente e dettagli Stark HUD discreti).
+   Zero backdrop-filter e zero animazioni continue su PC: leggero sulla GPU rispettando calma.css. */
 #lab { display: none; }
 html.kx-viola {
-  --neon: #4ADE80; --neon-soft: rgba(74,222,128,.4); --viola: #A855F7; --lilla: #C084FC; --viola-soft: rgba(168,85,247,.4);
-  --bg: #090712; --surface: rgba(22,14,44,.72); --surface2: rgba(30,19,60,.78); --line: rgba(168,85,247,.38); --divider: rgba(168,85,247,.14);
-  --text: #ECE7FF; --muted: #8F86B3; --primary: #8B5CF6; --accent: #4ADE80; --error: #f472b6; --warn: #C084FC;
+  --neon: #4ADE80;
+  --neon-soft: rgba(74, 222, 128, .40);
+  --viola: #A855F7;
+  --lilla: #E2C6FF;
+  --viola-soft: rgba(168, 85, 247, .40);
+  --bg: #070510;
+  --surface: rgba(24, 15, 50, .48);
+  --surface2: rgba(34, 22, 68, .56);
+  --line: rgba(216, 180, 254, .28);
+  --divider: rgba(192, 132, 252, .14);
+  --text: #F5F2FF;
+  --muted: #A79DD0;
+  --primary: #8B5CF6;
+  --accent: #4ADE80;
+  --error: #F472B6;
+  --warn: #C084FC;
   --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
-  --bg-art: radial-gradient(60% 55% at 12% -5%, rgba(139,92,246,.30), transparent 60%),
-    radial-gradient(45% 50% at 95% 105%, rgba(34,197,94,.16), transparent 62%);
+  --bg-art:
+    radial-gradient(60% 54% at 14% 8%, rgba(147, 51, 234, .30), transparent 62%),
+    radial-gradient(52% 50% at 88% 92%, rgba(34, 197, 94, .18), transparent 64%),
+    radial-gradient(48% 44% at 50% 46%, rgba(168, 85, 247, .16), transparent 66%);
 }
-html.kx-viola body { background: #090712; font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
-html.kx-viola #lab { display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: var(--bg-art), url("/os/lab.svg") center / cover no-repeat, #090712; filter: brightness(1.7) saturate(1.15); }
-html.kx-viola #lab::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(9,7,18,.15), rgba(9,7,18,.55)); }
 
-/* la barra in alto non serve più: ora, sistema, Wi-Fi, volume e Bluetooth stanno nella Barra Start in basso */
+html.kx-viola body {
+  background: #070510;
+  color: var(--text);
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+html.kx-viola #lab {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--bg-art), url("/os/lab.svg") center / cover no-repeat, #070510;
+}
+html.kx-viola #lab::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 48%, transparent 38%, rgba(5, 3, 12, .38) 100%);
+}
+
+/* Barra in alto nascosta: ora, sistema, Wi-Fi, volume e Bluetooth stanno nella Barra Start in basso */
 html.kx-viola header.top#bar { display: none; }
-html.kx-viola #grid { height: 100%; padding: 14px 16px 14px; gap: 14px; grid-template-columns: minmax(300px, 22%) 1fr minmax(300px, 22%); }
-html.kx-viola .wcol { gap: 12px; }
+html.kx-viola #grid {
+  height: 100%;
+  padding: 20px 18px 16px;
+  gap: 16px;
+  grid-template-columns: minmax(304px, 22%) 1fr minmax(304px, 22%);
+}
+html.kx-viola .wcol { gap: 14px; }
+html.kx-viola .wcol::-webkit-scrollbar { width: 5px; }
+html.kx-viola .wcol::-webkit-scrollbar-thumb { background: rgba(216, 180, 254, .28); border-radius: 99px; }
 
-/* finestre e widget: vetro viola, 1px, angoli arrotondati (niente angoli tagliati del cyberpunk) */
-html.kx-viola .hud-win, html.kx-viola .hud-win:hover {
-  background: linear-gradient(180deg, rgba(30,19,60,.72), rgba(14,9,30,.80)); border: 1px solid var(--line); border-radius: 12px;
-  clip-path: none; box-shadow: 0 14px 34px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06); }
+/* Finestre e widget: Liquid Glass lucido e trasparente con leggero gradiente viola->smeraldo e riflesso superiore */
+html.kx-viola .hud-win {
+  position: relative;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .11) 0%, rgba(168, 85, 247, .13) 26%, rgba(14, 9, 32, .52) 64%, rgba(74, 222, 128, .08) 100%),
+    linear-gradient(180deg, rgba(28, 17, 58, .54) 0%, rgba(10, 7, 22, .64) 100%);
+  border: 1px solid rgba(216, 180, 254, .28);
+  border-top-color: rgba(255, 255, 255, .30);
+  border-radius: 20px;
+  clip-path: none;
+  box-shadow:
+    0 18px 44px rgba(3, 2, 12, .52),
+    0 0 26px rgba(168, 85, 247, .12),
+    inset 0 1px 0 rgba(255, 255, 255, .26),
+    inset 1px 0 0 rgba(232, 213, 255, .12),
+    inset 0 -1px 0 rgba(74, 222, 128, .12);
+  transition: border-color .22s ease, box-shadow .22s ease, transform .2s ease;
+}
+html.kx-viola .hud-win:hover {
+  border-color: rgba(216, 180, 254, .46);
+  border-top-color: rgba(255, 255, 255, .42);
+  box-shadow:
+    0 22px 48px rgba(3, 2, 12, .58),
+    0 0 32px rgba(74, 222, 128, .14),
+    inset 0 1px 0 rgba(255, 255, 255, .34),
+    inset 0 -1px 0 rgba(74, 222, 128, .22);
+}
 html.kx-viola .hud-win::before, html.kx-viola .hud-win::after { display: none; }
-html.kx-viola .hud-win-bar { border-radius: 12px 12px 0 0; background: rgba(0,0,0,.18); border-bottom: 1px solid rgba(168,85,247,.22); }
-html.kx-viola .hud-win-title { color: var(--text); text-shadow: none; font-family: var(--mono); letter-spacing: .16em; font-weight: 500; font-size: .7rem; }
-html.kx-viola .hud-dot { background: var(--viola); box-shadow: none; }
-html.kx-viola .wg.used .hud-dot, html.kx-viola .wg[data-w="musica"] .hud-dot { background: var(--neon); box-shadow: 0 0 8px var(--neon); }
-html.kx-viola .hud-pill { border-radius: 8px; clip-path: none; border: 1px solid var(--line); background: rgba(0,0,0,.25); color: var(--lilla); }
-html.kx-viola .hud-pill:hover, html.kx-viola .hud-pill.hover { border-color: var(--neon); color: var(--neon); }
-html.kx-viola .btn { border-radius: 8px; clip-path: none; }
-html.kx-viola .btn.primary { background: var(--primary); border-color: var(--primary); }
-html.kx-viola input, html.kx-viola #ask { border-radius: 8px; clip-path: none; background: rgba(0,0,0,.32); border: 1px solid var(--line); color: var(--text); }
-html.kx-viola #ask:focus { border-color: var(--neon); outline: none; }
 
-/* centro: la Kestra vera, con il bordo verde di chi è attivo */
-html.kx-viola #kapp { clip-path: none; border-radius: 12px; border: 1px solid rgba(74,222,128,.5); background: #0b0818;
-  box-shadow: 0 20px 50px rgba(0,0,0,.55), -12px 0 40px -22px rgba(168,85,247,.7), 0 0 30px rgba(74,222,128,.10); }
+/* Testata lucida con sottile filo HUD viola->verde */
+html.kx-viola .hud-win-bar {
+  position: relative;
+  border-radius: 20px 20px 0 0;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .09) 0%, rgba(168, 85, 247, .10) 60%, rgba(74, 222, 128, .03) 100%);
+  border-bottom: 1px solid rgba(216, 180, 254, .18);
+  min-width: 0;
+}
+html.kx-viola .hud-win-bar::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  bottom: -1px;
+  width: 54px;
+  height: 2px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--neon), var(--viola), transparent);
+  box-shadow: 0 0 10px rgba(74, 222, 128, .45);
+  pointer-events: none;
+}
+html.kx-viola .hud-win-title {
+  color: #f6f1ff;
+  text-shadow: 0 0 12px rgba(192, 132, 252, .45);
+  font-family: var(--mono);
+  letter-spacing: .14em;
+  font-weight: 600;
+  font-size: .68rem;
+  text-transform: uppercase;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html.kx-viola .hud-win-bar .count {
+  flex: none;
+  color: #efe2ff;
+  font-size: .66rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(168, 85, 247, .20));
+  border: 1px solid rgba(216, 180, 254, .30);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+html.kx-viola .hud-win-bar .count:empty { display: none; }
 
-/* cartelle con le icone vere delle app */
-html.kx-viola .fold { border-radius: 10px; }
-html.kx-viola .fold:hover, html.kx-viola .fold.hover { border-color: var(--neon); transform: translateY(-1px); }
-html.kx-viola .tile-ic { border-radius: 9px; border: 1px solid rgba(255,255,255,.10); background: linear-gradient(150deg, rgba(139,92,246,.40), rgba(20,12,40,.7));
-  color: var(--text); box-shadow: 0 3px 10px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.1); }
-html.kx-viola .tile-ic img { width: 72%; height: 72%; }
-html.kx-viola .app:hover, html.kx-viola .app.hover { border-color: var(--neon); background: rgba(74,222,128,.06); border-radius: 10px; }
+html.kx-viola .hud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: none;
+  background: radial-gradient(circle at 30% 30%, #f3e8ff, var(--viola));
+  box-shadow: 0 0 10px rgba(168, 85, 247, .85);
+}
+html.kx-viola .wg.used .hud-dot,
+html.kx-viola .wg[data-w="musica"] .hud-dot,
+html.kx-viola .wg[data-w="sistema"] .hud-dot {
+  background: radial-gradient(circle at 30% 30%, #dcfce7, var(--neon));
+  box-shadow: 0 0 12px rgba(74, 222, 128, .9);
+}
 
-/* puntatore della mano, avvisi, proposte */
-html.kx-viola #hand { border-color: var(--neon); box-shadow: 0 0 14px rgba(74,222,128,.6); }
+/* Pillole, pulsanti e campi: vetro lucido Liquid Glass con riflesso superiore */
+html.kx-viola .hud-pill {
+  border-radius: 999px;
+  clip-path: none;
+  border: 1px solid rgba(216, 180, 254, .32);
+  border-top-color: rgba(255, 255, 255, .32);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .14) 0%, rgba(139, 92, 246, .20) 48%, rgba(16, 10, 36, .58) 100%);
+  color: var(--lilla);
+  padding: 5px 12px;
+  box-shadow: 0 4px 14px rgba(4, 2, 12, .28), inset 0 1px 0 rgba(255, 255, 255, .26);
+  transition: border-color .18s ease, color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+html.kx-viola .hud-pill:hover,
+html.kx-viola .hud-pill.hover {
+  border-color: var(--neon);
+  border-top-color: rgba(220, 252, 231, .65);
+  color: #ffffff;
+  background: linear-gradient(180deg, rgba(220, 252, 231, .18) 0%, rgba(34, 197, 94, .26) 52%, rgba(14, 34, 26, .62) 100%);
+  box-shadow: 0 0 18px rgba(74, 222, 128, .28), inset 0 1px 0 rgba(255, 255, 255, .34);
+}
+
+html.kx-viola .btn {
+  border-radius: 999px;
+  clip-path: none;
+  border: 1px solid rgba(216, 180, 254, .30);
+  border-top-color: rgba(255, 255, 255, .30);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .13) 0%, rgba(139, 92, 246, .18) 50%, rgba(16, 10, 36, .64) 100%);
+  color: var(--text);
+  box-shadow: 0 4px 14px rgba(4, 2, 12, .30), inset 0 1px 0 rgba(255, 255, 255, .24);
+  transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+html.kx-viola .btn:hover {
+  border-color: var(--neon);
+  box-shadow: 0 0 18px rgba(74, 222, 128, .26), inset 0 1px 0 rgba(255, 255, 255, .32);
+}
+html.kx-viola .btn.primary {
+  background: linear-gradient(135deg, rgba(168, 85, 247, .92) 0%, rgba(109, 40, 217, .92) 72%, rgba(34, 197, 94, .65) 100%);
+  border-color: rgba(233, 213, 255, .62);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(139, 92, 246, .42), inset 0 1px 0 rgba(255, 255, 255, .38);
+}
+html.kx-viola .btn.primary:hover {
+  box-shadow: 0 10px 28px rgba(168, 85, 247, .52), 0 0 16px rgba(74, 222, 128, .22), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+
+html.kx-viola input,
+html.kx-viola #ask {
+  border-radius: 999px;
+  clip-path: none;
+  background: linear-gradient(180deg, rgba(12, 8, 28, .54), rgba(18, 12, 38, .44));
+  border: 1px solid rgba(216, 180, 254, .26);
+  color: var(--text);
+  padding: 9px 16px;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, .32), inset 0 -1px 0 rgba(255, 255, 255, .10);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+html.kx-viola #ask::placeholder { color: rgba(186, 174, 224, .72); }
+html.kx-viola #ask:focus {
+  border-color: var(--neon);
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, .18), inset 0 2px 8px rgba(0, 0, 0, .32);
+  outline: none;
+}
+
+/* Centro: cornice Liquid Glass + aura HUD del Core AI di Kestra */
+html.kx-viola #kapp {
+  clip-path: none;
+  border-radius: 24px;
+  border: 1px solid rgba(74, 222, 128, .48);
+  border-top-color: rgba(220, 252, 231, .45);
+  background: rgba(9, 6, 20, .72);
+  box-shadow:
+    0 24px 64px rgba(3, 2, 12, .68),
+    0 0 46px rgba(168, 85, 247, .22),
+    0 0 26px rgba(74, 222, 128, .14),
+    inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+
+/* Cartelle e icone app: piastrelle Liquid Glass traslucide */
+html.kx-viola .fold {
+  border-radius: 15px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, .09) 0%, rgba(139, 92, 246, .14) 35%, rgba(14, 9, 32, .52) 100%);
+}
+html.kx-viola .fold .hud-win-bar {
+  padding: 7px 10px;
+  gap: 5px;
+  border-radius: 15px 15px 0 0;
+}
+html.kx-viola .fold .hud-win-bar::after { display: none; }
+html.kx-viola .fold .hud-win-title {
+  letter-spacing: .06em;
+  font-size: .64rem;
+}
+html.kx-viola .fold:hover,
+html.kx-viola .fold.hover {
+  border-color: rgba(74, 222, 128, .66);
+  box-shadow: 0 10px 26px rgba(4, 2, 12, .45), 0 0 22px rgba(74, 222, 128, .18), inset 0 1px 0 rgba(255, 255, 255, .30);
+  transform: translateY(-2px);
+}
+html.kx-viola .tile-ic {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  background: linear-gradient(145deg, rgba(255, 255, 255, .14) 0%, rgba(139, 92, 246, .30) 45%, rgba(18, 11, 38, .64) 100%);
+  color: var(--text);
+  box-shadow: 0 4px 12px rgba(4, 2, 12, .34), inset 0 1px 0 rgba(255, 255, 255, .24);
+}
+html.kx-viola .tile-ic img { width: 70%; height: 70%; }
+html.kx-viola .app { border-radius: 14px; transition: border-color .18s ease, background .18s ease, transform .18s ease; }
+html.kx-viola .app:hover,
+html.kx-viola .app.hover {
+  border-color: rgba(74, 222, 128, .52);
+  background: rgba(74, 222, 128, .10);
+  transform: translateY(-2px);
+}
+
+/* Liste chiave-valore, finestre aperte e widget */
+html.kx-viola .kv > div {
+  padding: 7px 4px;
+  border-bottom: 1px solid rgba(216, 180, 254, .12);
+}
+html.kx-viola .kv b {
+  color: var(--neon);
+  text-shadow: 0 0 12px rgba(74, 222, 128, .32);
+}
+html.kx-viola .win {
+  border-radius: 12px;
+  padding: 8px 11px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .06), rgba(18, 12, 40, .42));
+  border: 1px solid rgba(216, 180, 254, .16);
+  transition: background .16s ease, color .16s ease, border-color .16s ease;
+}
+html.kx-viola .win::before { color: var(--neon); }
+html.kx-viola .win:hover,
+html.kx-viola .win.hover {
+  color: #ffffff;
+  background: linear-gradient(135deg, rgba(74, 222, 128, .16), rgba(139, 92, 246, .16));
+  border-color: rgba(74, 222, 128, .48);
+}
+
+/* Anelli radiali HUD (Sistema, Oggi, Meteo) */
+html.kx-viola .wg-gauges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  gap: 10px;
+  align-items: center;
+  justify-items: center;
+  padding: 4px 0;
+}
+html.kx-viola .hud-gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+html.kx-viola .hud-gauge svg {
+  width: 80px;
+  height: 80px;
+  overflow: visible;
+}
+html.kx-viola .wg-ring svg {
+  width: 84px;
+  height: 84px;
+  overflow: visible;
+}
+html.kx-viola .wg-meteo-ring {
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background:
+    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, .22), transparent 52%),
+    radial-gradient(circle at 60% 70%, rgba(168, 85, 247, .30), rgba(12, 8, 28, .70));
+  border: 2px solid rgba(74, 222, 128, .62);
+  box-shadow: 0 0 22px rgba(168, 85, 247, .28), inset 0 1px 0 rgba(255, 255, 255, .35), inset 0 0 14px rgba(74, 222, 128, .18);
+}
+html.kx-viola .wg-meteo-ring b {
+  font-size: 1.35rem;
+  color: #f6f1ff;
+  text-shadow: 0 0 12px rgba(74, 222, 128, .50);
+}
+html.kx-viola .wg-meteo .ic { font-size: 1.45rem; margin-right: 4px; }
+
+/* Puntatore della mano, avvisi, proposte, modali */
+html.kx-viola #hand {
+  border-color: var(--neon);
+  box-shadow: 0 0 18px rgba(74, 222, 128, .68);
+}
 html.kx-viola #hand::after { background: var(--neon); }
-html.kx-viola #hand.grab { border-color: var(--viola); }
-html.kx-viola #toast { border-radius: 9px; }
-html.kx-viola #sugg { border-radius: 12px; background: rgba(10,24,16,.94); border-color: rgba(74,222,128,.7); }
+html.kx-viola #hand.grab {
+  border-color: var(--viola);
+  box-shadow: 0 0 22px rgba(168, 85, 247, .85);
+  background: rgba(168, 85, 247, .26);
+}
+html.kx-viola #toast {
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .12), rgba(24, 15, 50, .86));
+  border-color: rgba(74, 222, 128, .56);
+  box-shadow: 0 12px 32px rgba(4, 2, 12, .65), 0 0 22px rgba(168, 85, 247, .26), inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+html.kx-viola #sugg {
+  border-radius: 20px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .12) 0%, rgba(34, 197, 94, .14) 36%, rgba(18, 12, 40, .86) 100%);
+  border: 1px solid rgba(74, 222, 128, .56);
+  border-top-color: rgba(220, 252, 231, .48);
+  box-shadow: 0 18px 44px rgba(4, 2, 12, .72), 0 0 28px rgba(74, 222, 128, .20), inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+html.kx-viola #sugg b { color: var(--neon); }
 html.kx-viola #editbtn { bottom: 18px; right: 20px; }
-html.kx-viola .os-layer { background: rgba(9,7,18,.6); }
-html.kx-viola .kv b { color: var(--neon); }
-html.kx-viola .wg-gal button { border-radius: 10px; }
-html.kx-viola .wcol .addslot { border-radius: 12px; border-color: rgba(74,222,128,.6); }
-html.kx-viola .wg .wx { border-radius: 6px; }
+html.kx-viola body.editing #editbtn {
+  background: linear-gradient(135deg, #4ade80, #22c55e);
+  color: #06130b;
+  border-color: #86efac;
+}
+html.kx-viola .os-layer { background: rgba(7, 4, 16, .62); }
+html.kx-viola .wg-gal button {
+  border-radius: 15px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, .08), rgba(24, 15, 48, .58));
+  border: 1px solid rgba(216, 180, 254, .26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
+  transition: border-color .18s ease, background .18s ease;
+}
+html.kx-viola .wg-gal button:hover,
+html.kx-viola .wg-gal button.hover {
+  border-color: var(--neon);
+  background: linear-gradient(145deg, rgba(74, 222, 128, .14), rgba(24, 15, 48, .66));
+}
+html.kx-viola .wcol .addslot {
+  border-radius: 18px;
+  border-color: rgba(74, 222, 128, .52);
+  background: rgba(74, 222, 128, .06);
+  color: var(--neon);
+}
+html.kx-viola .wg .wx {
+  border-radius: 999px;
+  border-color: rgba(244, 114, 182, .55);
+  color: #f9a8d4;
+}
+html.kx-viola .wg-mix input[type=range] { accent-color: var(--neon); }
+html.kx-viola #results {
+  border-radius: 18px;
+  background: linear-gradient(160deg, rgba(28, 18, 56, .92), rgba(12, 8, 28, .96));
+  border-color: rgba(216, 180, 254, .42);
+  box-shadow: 0 16px 38px rgba(4, 2, 12, .68), inset 0 1px 0 rgba(255, 255, 255, .24);
+}
+html.kx-viola #results button { border-radius: 10px; }
+html.kx-viola #results button.sel,
+html.kx-viola #results button:hover {
+  background: rgba(74, 222, 128, .14);
+  color: #f5f2ff;
+}

@@ -655,3 +655,217 @@ body[data-k="listening"] .composer textarea { animation: kx-field 1.6s ease-in-o
 .hud-win.floating, .hud-win.sized { overflow: hidden; }
 /* la colonna che contiene la finestra ingrandita passa sopra barra e pulsanti (resta sotto il video, z 60) */
 .hud-wing:has(.hud-win.maximized) { z-index: 50; }
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════════════
+   STILE SOFT FUTURISTICO VIOLA & VERDE (26/11/2026): mantiene la palette viola/verde di Kestra ma
+   sostituisce gli angoli tagliati cyberpunk e le scanline con vetri morbidi arrotondati, bagliori diffusi,
+   pillole a capsula e superfici olografiche pulite per app e assistente.
+   ══════════════════════════════════════════════════════════════════════════════════════════════════════ */
+:root {
+  --neon: #4ADE80;
+  --viola: #A855F7;
+  --lilla: #D8B4FE;
+  --neon-soft: rgba(74, 222, 128, .36);
+  --viola-soft: rgba(168, 85, 247, .38);
+  --bg: #080612;
+  --surface: rgba(20, 13, 40, .78);
+  --surface2: rgba(28, 18, 56, .84);
+  --line: rgba(168, 85, 247, .30);
+  --divider: rgba(168, 85, 247, .14);
+  --text: #F2EEFF;
+  --muted: #9D93C4;
+  --primary: #8B5CF6;
+  --accent: #4ADE80;
+  --error: #F472B6;
+  --warn: #C084FC;
+  --radius: 18px;
+  --bg-art:
+    radial-gradient(64% 52% at 12% 4%, rgba(139, 92, 246, .26), transparent 62%),
+    radial-gradient(54% 48% at 90% 94%, rgba(34, 197, 94, .16), transparent 64%),
+    radial-gradient(48% 42% at 50% 42%, rgba(168, 85, 247, .14), transparent 66%),
+    radial-gradient(circle, rgba(216, 180, 254, .11) 1px, transparent 1px) 0 0 / 40px 40px;
+}
+
+/* Niente scanline CRT: sfondo pulito e morbido */
+body::after { display: none; }
+html, body { font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+
+/* Testata morbida con logo arrotondato e titolo luminoso senza glitch */
+header.top { border-bottom: 1px solid rgba(168, 85, 247, .20); background: linear-gradient(180deg, rgba(12, 8, 26, .82), rgba(8, 6, 18, .25)); }
+header.top::after { height: 2px; border-radius: 99px; background: linear-gradient(90deg, var(--viola), var(--neon)); box-shadow: 0 0 12px rgba(74, 222, 128, .45); }
+.brand-logo { border-radius: 12px; clip-path: none; border: 1px solid rgba(192, 132, 252, .45); box-shadow: 0 4px 16px rgba(168, 85, 247, .32); }
+.brand-title { animation: none; color: #F2EEFF; letter-spacing: .10em; text-shadow: 0 0 16px rgba(168, 85, 247, .55), 0 0 6px rgba(74, 222, 128, .28); }
+.brand-title::after { content: ''; }
+.dot { border-radius: 50%; transform: none; width: 9px; height: 9px; }
+
+/* Schede, finestre HUD e pannelli: Liquid Glass lucido/trasparente viola-verde con riflesso superiore */
+.card, .banner, .ws-panel, .hud-win, .live-card, .widget, .msg.assistant, .offline-banner {
+  border-radius: 20px;
+  clip-path: none;
+  border: 1px solid rgba(216, 180, 254, .28);
+  border-top-color: rgba(255, 255, 255, .30);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .11) 0%, rgba(168, 85, 247, .13) 28%, rgba(14, 9, 32, .54) 66%, rgba(74, 222, 128, .08) 100%),
+    linear-gradient(180deg, rgba(28, 17, 58, .56) 0%, rgba(10, 7, 22, .68) 100%);
+  box-shadow:
+    0 16px 40px rgba(4, 2, 12, .50),
+    0 0 24px rgba(168, 85, 247, .12),
+    inset 0 1px 0 rgba(255, 255, 255, .26),
+    inset 1px 0 0 rgba(232, 213, 255, .12),
+    inset 0 -1px 0 rgba(74, 222, 128, .12);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+}
+.card::before, .hud-win::before, .widget::before, .live-card::before, .msg.assistant::before { display: none; }
+.card::after, .hud-win::after, .widget::after, .live-card::after, .msg.assistant::after { opacity: 0; }
+.card:hover, .hud-win:hover {
+  border-color: rgba(216, 180, 254, .46);
+  border-top-color: rgba(255, 255, 255, .42);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .14) 0%, rgba(168, 85, 247, .16) 28%, rgba(16, 10, 36, .58) 66%, rgba(74, 222, 128, .10) 100%),
+    linear-gradient(180deg, rgba(32, 20, 66, .60) 0%, rgba(12, 8, 26, .72) 100%);
+  box-shadow:
+    0 20px 44px rgba(4, 2, 12, .56),
+    0 0 30px rgba(74, 222, 128, .14),
+    inset 0 1px 0 rgba(255, 255, 255, .34),
+    inset 0 -1px 0 rgba(74, 222, 128, .22);
+}
+.banner, .ws-panel { border-left: 3px solid var(--neon); }
+.login img { border-radius: 22px; clip-path: none; border: 1px solid rgba(233, 213, 255, .50); box-shadow: 0 10px 30px rgba(168, 85, 247, .40), inset 0 1px 0 rgba(255, 255, 255, .30); }
+
+/* Titoli puliti e futuristici */
+h2 { color: #F5F1FF; text-shadow: 0 0 12px rgba(168, 85, 247, .42); letter-spacing: .08em; }
+h2::before { content: '●'; font-size: .58em; vertical-align: middle; color: var(--neon); margin-right: 8px; text-shadow: 0 0 10px var(--neon); }
+
+/* Pulsanti, pillole e sotto-schede a capsula Liquid Glass lucida */
+.btn {
+  border-radius: 999px;
+  clip-path: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .13) 0%, rgba(139, 92, 246, .18) 50%, rgba(16, 10, 36, .64) 100%);
+  border: 1px solid rgba(216, 180, 254, .30);
+  border-top-color: rgba(255, 255, 255, .30);
+  color: var(--text);
+  box-shadow: 0 4px 14px rgba(4, 2, 12, .28), inset 0 1px 0 rgba(255, 255, 255, .24);
+}
+.btn:hover:not(:disabled) { border-color: var(--neon); background: linear-gradient(180deg, rgba(220, 252, 231, .16), rgba(34, 197, 94, .22), rgba(14, 34, 26, .64)); box-shadow: 0 0 18px rgba(74, 222, 128, .24), inset 0 1px 0 rgba(255, 255, 255, .32); }
+.btn.primary {
+  background: linear-gradient(135deg, rgba(168, 85, 247, .92) 0%, rgba(109, 40, 217, .92) 72%, rgba(34, 197, 94, .65) 100%);
+  border-color: rgba(233, 213, 255, .62);
+  box-shadow: 0 8px 24px rgba(139, 92, 246, .42), inset 0 1px 0 rgba(255, 255, 255, .38);
+}
+.btn.primary:hover:not(:disabled) { background: linear-gradient(135deg, #b46bff 0%, #7c3aed 70%, #22c55e 100%); box-shadow: 0 10px 28px rgba(168, 85, 247, .52), 0 0 16px rgba(74, 222, 128, .22); }
+.subtabs > .btn {
+  border-radius: 999px;
+  clip-path: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(22, 14, 46, .62));
+  border: 1px solid rgba(216, 180, 254, .26);
+  padding: 7px 16px;
+}
+.subtabs > .btn.primary, .subtabs > .btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(74, 222, 128, .24), rgba(16, 40, 28, .78));
+  border-color: var(--neon);
+  color: var(--neon);
+  box-shadow: 0 0 18px rgba(74, 222, 128, .24), inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+
+/* Campi input e composer morbidi */
+input, select, textarea {
+  border-radius: 14px;
+  clip-path: none;
+  background: rgba(10, 6, 22, .72);
+  border: 1px solid rgba(168, 85, 247, .30);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, .35);
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--neon);
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, .15), inset 0 2px 6px rgba(0, 0, 0, .35);
+}
+.composer { border-top: 1px solid rgba(168, 85, 247, .16); }
+.composer textarea { border-radius: 22px; clip-path: none; background: rgba(12, 8, 28, .82); }
+.composer > .btn.primary.icon {
+  border-radius: 50%;
+  clip-path: none;
+  background: linear-gradient(135deg, #4ade80, #22c55e);
+  border-color: rgba(187, 247, 208, .7);
+  color: #05160c;
+  box-shadow: 0 6px 20px rgba(74, 222, 128, .42);
+}
+
+/* Chat, barre di progresso, metriche, tag e blocchi morbidi */
+.msg { border-radius: 18px; clip-path: none; }
+.msg.user {
+  border-radius: 18px 18px 6px 18px;
+  clip-path: none;
+  background: linear-gradient(135deg, rgba(139, 92, 246, .34), rgba(109, 40, 217, .24));
+  border: 1px solid rgba(192, 132, 252, .45);
+}
+.msg.assistant { border-radius: 18px 18px 18px 6px; border-left: 2px solid rgba(74, 222, 128, .55); }
+.bar { height: 9px; border-radius: 999px; background: rgba(168, 85, 247, .14); border: 1px solid rgba(168, 85, 247, .22); }
+.bar > i { border-radius: 999px; background: linear-gradient(90deg, #8b5cf6, #4ade80); box-shadow: 0 0 12px rgba(74, 222, 128, .45); animation: none; }
+.bar.over > i { background: linear-gradient(90deg, #a855f7, #f472b6); box-shadow: 0 0 12px rgba(244, 114, 182, .45); }
+.stat, .block, .hud-item, .hud-check, .hud-metric-box, .ws-card {
+  border-radius: 12px;
+  clip-path: none;
+  background: rgba(14, 9, 32, .68);
+  border: 1px solid rgba(168, 85, 247, .20);
+}
+.fui-brackets::before, .fui-brackets::after, .hud-metric-box::before, .hud-metric-box::after { display: none; }
+.tag, .chip, .live-pill, .attach-chip { border-radius: 999px; clip-path: none; padding: 3px 10px; }
+.thumb { border-radius: 10px; }
+
+/* Assistente: cornice del Core AI morbida + etichetta stato a capsula */
+.fui-core-frame {
+  border-radius: 22px;
+  border: 1px solid rgba(168, 85, 247, .22);
+  background: radial-gradient(58% 58% at 50% 48%, rgba(168, 85, 247, .09), rgba(74, 222, 128, .03) 55%, transparent 78%);
+}
+.fui-core-frame::before, .fui-core-frame::after { display: none; }
+.orb-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(20, 13, 42, .75);
+  border: 1px solid rgba(168, 85, 247, .30);
+  color: var(--lilla);
+  letter-spacing: .18em;
+}
+.orb-label::before, .orb-label::after { content: ''; }
+.orb[data-state="thinking"] .orb-label,
+.orb[data-state="speaking"] .orb-label,
+.orb[data-state="listening"] .orb-label {
+  border-color: rgba(74, 222, 128, .55);
+  color: var(--neon);
+  box-shadow: 0 0 16px rgba(74, 222, 128, .22);
+}
+
+/* HUD interno, modali, live overlay, barra tab e toast */
+.hud-pill {
+  border-radius: 999px;
+  clip-path: none;
+  background: linear-gradient(180deg, rgba(32, 20, 64, .72), rgba(14, 9, 30, .82));
+  border: 1px solid rgba(168, 85, 247, .34);
+  padding: 5px 14px;
+}
+.hud-pill.active { background: rgba(168, 85, 247, .26); border-color: var(--neon); box-shadow: 0 0 14px rgba(74, 222, 128, .22); }
+.hud-win { animation: hudMaterialize .24s cubic-bezier(.22, 1, .36, 1); }
+.hud-win-bar { border-radius: 18px 18px 0 0; background: linear-gradient(90deg, rgba(168, 85, 247, .16), rgba(74, 222, 128, .05) 70%, transparent); border-bottom: 1px solid rgba(168, 85, 247, .18); }
+.hud-win-title { color: #EFE7FF; text-shadow: 0 0 10px rgba(168, 85, 247, .4); }
+.hud-dot { border-radius: 50%; transform: none; width: 8px; height: 8px; }
+.hud-ctl { border-radius: 999px; }
+.hud-video-wrap, .live-stage, .doc-stage, .live-sub { border-radius: 16px; }
+nav.tabs {
+  background: linear-gradient(180deg, rgba(14, 9, 30, .92), rgba(8, 6, 18, .98));
+  border-top: 1px solid rgba(168, 85, 247, .28);
+  box-shadow: 0 -6px 24px rgba(4, 2, 12, .5);
+}
+nav.tabs button[aria-current="page"]::before { border-radius: 999px; clip-path: none; height: 3px; }
+#toast {
+  border-radius: 999px;
+  clip-path: none;
+  background: rgba(16, 10, 34, .94);
+  border: 1px solid rgba(74, 222, 128, .52);
+  box-shadow: 0 12px 30px rgba(4, 2, 12, .65), 0 0 20px rgba(168, 85, 247, .24);
+}
+

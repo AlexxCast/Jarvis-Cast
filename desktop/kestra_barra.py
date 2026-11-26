@@ -29,26 +29,26 @@ import kestra_finestre as fin  # noqa: E402
 PORT = 47840
 BAR_HEIGHT = 44  # altezza fisica (scalata con DPI su schermi HiDPI)
 
-# Palette "Viola Lab" (26/11/2026): ossidiana, vetro viola, verde solo per ciò che è attivo
-BG = "#090712"
-BG_PANEL = "#120c24"
-BG_BTN = "#1a1233"
-BG_BTN_HOVER = "#2a1d4d"
-BG_ACTIVE = "#0f2a1a"
-BORDER = "#3b2a66"
+# Palette "Viola Lab Soft HUD": ossidiana viola, vetro morbido, verde smeraldo per ciò che è attivo
+BG = "#080612"
+BG_PANEL = "#120c26"
+BG_BTN = "#1b1236"
+BG_BTN_HOVER = "#2a1d52"
+BG_ACTIVE = "#0f2a1d"
+BORDER = "#3f2c6e"
 NEON = "#4ADE80"
 VIOLA = "#8B5CF6"
-LILLA = "#C084FC"
-TEXT = "#ECE7FF"
-MUTED = "#8F86B3"
-DANGER = "#f472b6"
+LILLA = "#D8B4FE"
+TEXT = "#F2EEFF"
+MUTED = "#9D93C4"
+DANGER = "#F472B6"
 
 VOICE_STYLE = {
-    "LISTENING": ("● ASCOLTA", NEON, "#0c2610"),
-    "THINKING": ("◈ PENSA", LILLA, "#1f1038"),
+    "LISTENING": ("● ASCOLTA", NEON, "#0c2614"),
+    "THINKING": ("◈ PENSA", LILLA, "#221242"),
     "SPEAKING": ("◉ PARLA", "#22C55E", "#0b2416"),
     "WAITING": ("◆ PRONTO", MUTED, BG_BTN),
-    "OFF": ("○ MUTO", "#666677", BG_BTN),
+    "OFF": ("○ MUTO", "#666080", BG_BTN),
 }
 
 
