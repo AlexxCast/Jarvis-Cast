@@ -4,8 +4,9 @@
 import { createOrb } from './orb.js';
 import { renderVisual, VISUAL_CSS } from './visual.js';
 import { cacheGet, cacheSet, queue, enqueue, dequeue, pendingMessages, REPLAYABLE, localAnswer, OFFLINE_HELP } from './offline.js';
+import { createMobileOS, OS_MOBILE_CSS } from './os_mobile.js';
 
-document.head.append(Object.assign(document.createElement('style'), { textContent: VISUAL_CSS }));
+document.head.append(Object.assign(document.createElement('style'), { textContent: VISUAL_CSS + '\n' + OS_MOBILE_CSS }));
 // Ogni grafica si costruisce una volta sola: ridisegnare la pagina non fa ripartire l'animazione.
 const visuals = new WeakMap();
 const visualOf = (m) => { if (!m?.visual) return null; if (!visuals.has(m)) visuals.set(m, renderVisual(m.visual)); return visuals.get(m); };
@@ -13,6 +14,7 @@ const visualOf = (m) => { if (!m?.visual) return null; if (!visuals.has(m)) visu
 const native = window.JarvisNative || null;
 const nativeCall = (name, ...args) => { try { return native && typeof native[name] === 'function' ? native[name](...args) : null; } catch { return null; } };
 const nativeJson = (name, ...args) => { try { return JSON.parse(nativeCall(name, ...args) || 'null'); } catch { return null; } };
+const mobileOS = createMobileOS({ native, nativeCall, nativeJson, toast: (m) => toast(m), onRender: () => render() });
 
 const CLIENT_ID = (() => {
   try {
@@ -1546,6 +1548,7 @@ function renderHudStage(lastReply, caption) {
 
   // Dock rapido olografico sopra la sfera: pillole interattive per aprire/chiudere finestre al volo o spazzare via tutto.
   const dock = t ? h('div', { class: 'hud-dock', role: 'toolbar', 'aria-label': 'Controlli rapidi HUD' },
+    mobileOS.dockButton(h),
     h('button', {
       type: 'button',
       class: 'hud-pill' + (store.hudOpen.diet && !store.hudSwept ? ' active' : ''),
@@ -2700,6 +2703,7 @@ function viewImpostazioni() {
           : h('div', { class: 'row wrap' },
             h('p', { class: 'grow' }, 'Per vedere Kestra e le sue grafiche sopra le altre app, senza aprire l\'app, attiva "Mostra sopra altre app".'),
             h('button', { class: 'btn', onclick: () => { nativeCall('openOverlaySettings'); setTimeout(render, 3000); } }, 'Attiva'))) : null,
+      mobileOS.settingsBlock(h),
       typeof native.setPhonePassword === 'function' || typeof native.enrollVoice === 'function' ? h('div', {},
         h('div', { class: 'small' }, 'Parola d\'ordine opzionale ("niente più fili")'),
         toggle('Attiva richiesta parola d\'ordine ("niente più fili") per le attività sul telefono (disattivata di default)', 'voiceLock', 'setVoiceLock'),
@@ -2804,6 +2808,7 @@ function render() {
   app.append(h('header', { class: 'top' },
     h('img', { src: '/logo.png', alt: '', class: 'brand-logo' }),
     h('h1', { class: 'brand-title' }, title),
+    mobileOS.headerMeta(h),
     native ? h('span', { class: 'muted small' }, listening ? 'in ascolto' : 'ascolto spento') : null, native ? h('span', { class: 'dot' + (listening ? ' on' : '') }) : null));
   const banner = offlineBanner();
   if (banner) app.append(banner);
