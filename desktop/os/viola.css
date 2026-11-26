@@ -88,6 +88,8 @@ html.kx-viola #grid > section.wcol {
   pointer-events: none;
   gap: 12px;
 }
+html.kx-viola #left { grid-column: 1; }
+html.kx-viola #right { grid-column: 3; }
 html.kx-viola .wcol > .wg,
 html.kx-viola .wcol > .addslot {
   pointer-events: auto;
