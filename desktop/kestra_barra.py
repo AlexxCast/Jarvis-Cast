@@ -79,6 +79,139 @@ def _font_name() -> str:
     return "Cascadia Code" if os.name == "nt" else "DejaVu Sans Mono"
 
 
+def _round_win11(hwnd: int) -> None:
+    """Angoli arrotondati nativi su Windows 11 (DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND)."""
+    if os.name != "nt" or not hwnd:
+        return
+    try:
+        import ctypes
+        val = ctypes.c_int(2)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(val), ctypes.sizeof(val))
+    except Exception:
+        pass
+
+
+def _blend(c1: str, c2: str, t: float) -> str:
+    """Sfuma due colori esadecimali (#rrggbb) per creare il riflesso lucido Liquid Glass."""
+    try:
+        a = tuple(int(c1.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+        b = tuple(int(c2.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+        r = tuple(max(0, min(255, int(round(a[i] + (b[i] - a[i]) * t)))) for i in range(3))
+        return f"#{r[0]:02x}{r[1]:02x}{r[2]:02x}"
+    except Exception:
+        return c1
+
+
+class PillButton:
+    """Pulsante a capsula arrotondata in stile Liquid Glass (puro Tkinter Canvas, 0% GPU)."""
+
+    def __init__(self, parent, text="", command=None, right_command=None,
+                 bg=BG_BTN, fg=TEXT, border=BORDER,
+                 hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
+                 font=None, height=30, padx=13, radius=13, parent_bg=BG, gloss=0.18):
+        import tkinter as tk
+        import tkinter.font as tkfont
+        self.tk = tk
+        self._text = text
+        self._command = command
+        self._right_command = right_command
+        self._bg = bg
+        self._fg = fg
+        self._border = border
+        self._hover_bg = hover_bg
+        self._hover_fg = hover_fg
+        self._hover_border = hover_border
+        self._font = font or (_font_name(), 8)
+        self._tfont = tkfont.Font(family=self._font[0], size=self._font[1],
+                                  weight=self._font[2] if len(self._font) > 2 else "normal")
+        self._h = height
+        self._padx = padx
+        self._r = min(radius, height // 2)
+        self._gloss = gloss
+        self._hover = False
+        self.canvas = tk.Canvas(
+            parent, height=height, width=self._calc_w(), bg=parent_bg,
+            bd=0, highlightthickness=0, cursor="hand2" if command else ""
+        )
+        if command:
+            self.canvas.bind("<Enter>", self._on_enter)
+            self.canvas.bind("<Leave>", self._on_leave)
+            self.canvas.bind("<Button-1>", self._on_click)
+        if right_command:
+            self.canvas.bind("<Button-3>", lambda _e: self._right_command())
+        self._draw()
+
+    def _calc_w(self) -> int:
+        tw = self._tfont.measure(self._text) if self._text else 0
+        return max(self._h, tw + self._padx * 2)
+
+    def _rrect(self, x1, y1, x2, y2, r, **kw):
+        r = max(1, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
+        pts = [
+            x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+            x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+            x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+        ]
+        return self.canvas.create_polygon(pts, smooth=True, splinesteps=18, **kw)
+
+    def _draw(self):
+        c = self.canvas
+        c.delete("all")
+        w, h = self._calc_w(), self._h
+        c.configure(width=w)
+        bg = self._hover_bg if self._hover else self._bg
+        fg = self._hover_fg if self._hover else self._fg
+        bd = self._hover_border if self._hover else self._border
+        # Corpo arrotondato + bordo luminoso
+        self._rrect(1, 1, w - 1, h - 1, self._r, fill=bg, outline=bd, width=1)
+        # Riflesso superiore Liquid Glass (leggera luce nella metà alta)
+        if self._gloss > 0:
+            sheen = _blend(bg, "#ffffff", self._gloss)
+            self._rrect(3, 2, w - 3, max(6, h // 2), max(2, self._r - 2), fill=sheen, outline="")
+            rim = _blend(bd, "#ffffff", 0.45)
+            c.create_line(self._r, 2, w - self._r, 2, fill=rim, width=1)
+        c.create_text(w // 2, h // 2, text=self._text, fill=fg, font=self._font)
+
+    def _on_enter(self, _e):
+        self._hover = True
+        self._draw()
+
+    def _on_leave(self, _e):
+        self._hover = False
+        self._draw()
+
+    def _on_click(self, _e):
+        if self._command:
+            self._command()
+
+    def set(self, text=None, fg=None, bg=None, border=None):
+        changed = False
+        if text is not None and text != self._text:
+            self._text = text
+            changed = True
+        if fg is not None and fg != self._fg:
+            self._fg = fg
+            changed = True
+        if bg is not None and bg != self._bg:
+            self._bg = bg
+            changed = True
+        if border is not None and border != self._border:
+            self._border = border
+            changed = True
+        if changed:
+            self._draw()
+
+    def pack(self, **kw):
+        self.canvas.pack(**kw)
+        return self
+
+    def winfo_rootx(self):
+        return self.canvas.winfo_rootx()
+
+    def winfo_width(self):
+        return self.canvas.winfo_width()
+
+
 def _set_bar_styles(hwnd: int, no_activate: bool = True) -> None:
     if os.name != "nt" or not hwnd:
         return
@@ -167,8 +300,12 @@ class StartMenu:
 
         win = tk.Toplevel(self.bar.root)
         win.overrideredirect(True)
-        win.configure(bg=NEON)
+        win.configure(bg=BORDER)
         win.attributes("-topmost", True)
+        try:
+            win.attributes("-alpha", 0.94)
+        except Exception:
+            pass
         win.geometry(f"{w}x{h}+{x}+{y}")
         win.bind("<Escape>", lambda _e: self.close())
         win.bind("<FocusOut>", self._on_focus_out)
@@ -417,8 +554,12 @@ class TrayPanel:
         x = max(6, min(sw - self.W - 6, ax - self.W))
         win = tk.Toplevel(self.bar.root)
         win.overrideredirect(True)
-        win.configure(bg=NEON)
+        win.configure(bg=BORDER)
         win.attributes("-topmost", True)
+        try:
+            win.attributes("-alpha", 0.94)
+        except Exception:
+            pass
         win.bind("<Escape>", lambda _e: self.close())
         win.bind("<FocusOut>", lambda _e: win.after(150, self._check_focus))
         inner = tk.Frame(win, bg=BG_PANEL, padx=14, pady=12)
@@ -441,6 +582,7 @@ class TrayPanel:
         except Exception:
             self.hwnd = 0
         _set_bar_styles(self.hwnd, no_activate=False)
+        _round_win11(self.hwnd)
         self.bar._notify_hwnds()
         self.bar.send_action("panel", {"which": kind})
         win.after(20, win.focus_force)
@@ -692,39 +834,52 @@ class KestraBar:
         root.overrideredirect(True)
         root.configure(bg=BG)
         root.attributes("-topmost", True)
+        try:
+            root.attributes("-alpha", 0.91)
+        except Exception:
+            pass
         root.geometry(f"{sw}x{self.height}+0+{sh - self.height}")
         self.root = root
         self.menu = StartMenu(self)
         self.panel = TrayPanel(self)
 
-        # Filo neon verde superiore (1px)
-        tk.Frame(root, bg=NEON, height=1).pack(fill="x", side="top")
+        # Filo superiore Liquid Glass (bordo viola tenue + leggera scia HUD verde->viola)
+        top_edge = tk.Canvas(root, height=2, bg=BG, bd=0, highlightthickness=0)
+        top_edge.pack(fill="x", side="top")
+        top_edge.create_line(0, 0, sw, 0, fill="#382564", width=1)
+        top_edge.create_line(14, 1, min(260, sw // 4), 1, fill=NEON, width=1)
+        top_edge.create_line(sw // 2 - 140, 1, sw // 2 + 140, 1, fill="#9333ea", width=1)
+        top_edge.create_line(max(0, sw - 220), 1, sw - 14, 1, fill=NEON, width=1)
 
         main = tk.Frame(root, bg=BG)
         main.pack(fill="both", expand=True)
 
-        # 1. Pulsante START Kestra
-        start_btn = tk.Button(
+        pill_h = max(26, self.height - 14)
+
+        # 1. Pulsante START Kestra (pillola Liquid Glass viola luminosa)
+        start_btn = PillButton(
             main, text="◆ KESTRA", command=self.menu.toggle,
-            bg=VIOLA, fg="#ffffff", activebackground=NEON, activeforeground="#090712",
-            bd=0, relief="flat", font=(mono, 10, "bold"), padx=14, cursor="hand2"
+            bg="#7c3aed", fg="#ffffff", border="#c4b5fd",
+            hover_bg="#9333ea", hover_fg="#ffffff", hover_border=NEON,
+            font=(mono, 9, "bold"), height=pill_h, padx=14, radius=pill_h // 2, gloss=0.22
         )
-        start_btn.pack(side="left", fill="y", padx=(4, 6), pady=4)
+        start_btn.pack(side="left", padx=(8, 6), pady=5)
 
-        # 2. Indicatore stato voce Kestra (clic = mostra desktop Kestra)
-        self.voice_btn = tk.Button(
+        # 2. Indicatore stato voce Kestra (pillola morbida, clic = mostra desktop Kestra)
+        self.voice_btn = PillButton(
             main, text="◆ PRONTO", command=lambda: self.send_action("desktop"),
-            bg=BG_BTN, fg=MUTED, activebackground=BG_BTN_HOVER, activeforeground=NEON,
-            bd=0, relief="flat", font=(mono, 8, "bold"), padx=10, cursor="hand2"
+            bg=BG_BTN, fg=MUTED, border=BORDER,
+            hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
+            font=(mono, 8, "bold"), height=pill_h, padx=11, radius=pill_h // 2, gloss=0.14
         )
-        self.voice_btn.pack(side="left", fill="y", padx=(0, 8), pady=5)
+        self.voice_btn.pack(side="left", padx=(0, 8), pady=5)
 
-        # 3. Lato destro: Mostra Desktop, Orologio, CPU/RAM/Batteria
-        desk_strip = tk.Frame(main, bg=BORDER, width=10, cursor="hand2")
-        desk_strip.pack(side="right", fill="y", padx=(4, 0))
+        # 3. Lato destro: Mostra Desktop, Orologio, Tray Liquid Glass, Personalizza, CPU/RAM/Batteria
+        desk_strip = tk.Frame(main, bg="#382564", width=6, cursor="hand2")
+        desk_strip.pack(side="right", fill="y", padx=(4, 0), pady=6)
         desk_strip.bind("<Button-1>", lambda _e: self.send_action("desktop"))
         desk_strip.bind("<Enter>", lambda _e: desk_strip.config(bg=NEON))
-        desk_strip.bind("<Leave>", lambda _e: desk_strip.config(bg=BORDER))
+        desk_strip.bind("<Leave>", lambda _e: desk_strip.config(bg="#382564"))
 
         clock_box = tk.Frame(main, bg=BG, padx=10)
         clock_box.pack(side="right", fill="y")
@@ -733,26 +888,42 @@ class KestraBar:
         self.date_lbl = tk.Label(clock_box, text="", bg=BG, fg=MUTED, font=(mono, 7))
         self.date_lbl.pack(anchor="e")
 
-        # icone di sistema: un clic apre la finestrella sopra (TrayPanel)
+        # Icone di sistema a capsula Liquid Glass: un clic apre la finestrella sopra (TrayPanel)
         tray = tk.Frame(main, bg=BG)
         tray.pack(side="right", fill="y", pady=5)
         for key, text, kind in (("quick", "⚙", "quick"), ("vol", "🔊 --", "audio"), ("bt", "ᛒ", "bt"), ("wifi", "📶", "wifi")):
-            b = tk.Button(tray, text=text, bg=BG, fg=NEON, activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat",
-                          font=(mono, 9), padx=8, cursor="hand2", highlightthickness=0)
-            b.configure(command=lambda k=kind, w=b: self.panel.toggle(k, w))
-            b.pack(side="right", fill="y", padx=1)
+            b = PillButton(
+                tray, text=text,
+                bg="#150e2b", fg=NEON, border="#3a2866",
+                hover_bg="#231647", hover_fg="#ffffff", hover_border=NEON,
+                font=(mono, 8), height=pill_h, padx=10, radius=pill_h // 2, gloss=0.14
+            )
+            b._command = lambda k=kind, w=b: self.panel.toggle(k, w)
+            b.canvas.configure(cursor="hand2")
+            b.canvas.bind("<Enter>", b._on_enter)
+            b.canvas.bind("<Leave>", b._on_leave)
+            b.canvas.bind("<Button-1>", b._on_click)
+            b.pack(side="right", padx=2)
             self.tray[key] = b
-        edit = tk.Button(main, text="✎ PERSONALIZZA", command=lambda: self.send_action("personalizza"), bg=BG, fg=LILLA,
-                         activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat", font=(mono, 8), padx=8, cursor="hand2",
-                         highlightthickness=0)
-        edit.pack(side="right", fill="y", pady=5, padx=(0, 6))
 
-        self.sys_lbl = tk.Label(main, text="CPU --  RAM --", bg=BG, fg=LILLA, font=(mono, 8), padx=8)
-        self.sys_lbl.pack(side="right", fill="y")
+        edit = PillButton(
+            main, text="✎ PERSONALIZZA", command=lambda: self.send_action("personalizza"),
+            bg="#171030", fg=LILLA, border="#49327e",
+            hover_bg="#25184d", hover_fg=NEON, hover_border=NEON,
+            font=(mono, 8), height=pill_h, padx=11, radius=pill_h // 2, gloss=0.16
+        )
+        edit.pack(side="right", pady=5, padx=(2, 6))
 
-        # 4. Centro: Finestre aperte
+        self.sys_lbl = PillButton(
+            main, text="CPU --  RAM --", command=None,
+            bg="#120c26", fg=LILLA, border="#33225c",
+            font=(mono, 8), height=pill_h, padx=10, radius=pill_h // 2, gloss=0.10
+        )
+        self.sys_lbl.pack(side="right", pady=5, padx=(0, 6))
+
+        # 4. Centro: Finestre aperte (pillole arrotondate Liquid Glass)
         self.win_frame = tk.Frame(main, bg=BG)
-        self.win_frame.pack(side="left", fill="both", expand=True, padx=4, pady=4)
+        self.win_frame.pack(side="left", fill="both", expand=True, padx=4, pady=5)
 
         root.update_idletasks()
         try:
@@ -868,10 +1039,10 @@ class KestraBar:
         t = self.tray_info
         if "vol" in self.tray:
             v = t.get("vol")
-            self.tray["vol"].config(text=("🔇" if t.get("muted") else "🔊") + (f" {v}%" if v is not None else ""))
+            self.tray["vol"].set(text=("🔇" if t.get("muted") else "🔊") + (f" {v}%" if v is not None else ""))
         if "wifi" in self.tray:
             ssid = t.get("ssid")
-            self.tray["wifi"].config(text="📶" + (f" {ssid[:12]}" if ssid else ""), fg=NEON if ssid else MUTED)
+            self.tray["wifi"].set(text="📶" + (f" {ssid[:12]}" if ssid else ""), fg=NEON if ssid else MUTED)
 
     def _tick_ui(self):
         if self._stop:
@@ -884,7 +1055,8 @@ class KestraBar:
 
         # Stato voce Kestra
         txt, fg, bg = VOICE_STYLE.get(self.voice, VOICE_STYLE["WAITING"])
-        self.voice_btn.config(text=txt, fg=fg, bg=bg)
+        vbd = NEON if self.voice in ("LISTENING", "SPEAKING") else (LILLA if self.voice == "THINKING" else BORDER)
+        self.voice_btn.set(text=txt, fg=fg, bg=bg, border=vbd)
 
         # CPU / RAM / Batteria
         s = self.stats or {}
@@ -896,7 +1068,7 @@ class KestraBar:
         if s.get("bat") is not None:
             parts.append(f"{'⚡' if s.get('plug') else 'BAT'} {s['bat']}%")
         if parts:
-            self.sys_lbl.config(text="  ".join(parts))
+            self.sys_lbl.set(text="  ".join(parts))
 
         # Finestre aperte (ridisegna solo se cambia qualcosa: zero sfarfallio, zero CPU)
         sig = (self.active_hwnd, tuple((w.get("id"), w.get("title")) for w in self.wins[:10]))
@@ -912,28 +1084,29 @@ class KestraBar:
         self.root.after(500, self._tick_ui)
 
     def _render_wins(self):
-        import tkinter as tk
         for child in self.win_frame.winfo_children():
             child.destroy()
         mono = _font_name()
+        pill_h = max(26, self.height - 14)
         for w in self.wins[:10]:
             wid = int(w.get("id") or 0)
             title = str(w.get("title") or "")
-            short = (title[:22] + "…") if len(title) > 23 else title
+            short = (title[:20] + "…") if len(title) > 21 else title
             active = (wid == self.active_hwnd)
-            cell = tk.Frame(self.win_frame, bg=NEON if active else BORDER, padx=1, pady=1)
-            cell.pack(side="left", fill="y", padx=(0, 4))
-            btn = tk.Button(
-                cell, text=short,
-                bg=BG_ACTIVE if active else BG_BTN,
+            btn = PillButton(
+                self.win_frame, text=short,
+                command=lambda h=wid: self.send_action("toggle_window", {"id": h}),
+                right_command=lambda h=wid: self.send_action("close_window", {"id": h}),
+                bg=BG_ACTIVE if active else "#171030",
                 fg=NEON if active else TEXT,
-                activebackground=BG_BTN_HOVER, activeforeground=NEON,
-                bd=0, relief="flat", font=(mono, 8, "bold" if active else "normal"),
-                padx=10, cursor="hand2",
-                command=lambda h=wid: self.send_action("toggle_window", {"id": h})
+                border=NEON if active else "#442f78",
+                hover_bg="#143624" if active else "#25184c",
+                hover_fg="#ffffff",
+                hover_border=NEON,
+                font=(mono, 8, "bold" if active else "normal"),
+                height=pill_h, padx=11, radius=pill_h // 2, gloss=0.16 if active else 0.13
             )
-            btn.pack(fill="both", expand=True)
-            btn.bind("<Button-3>", lambda _e, h=wid: self.send_action("close_window", {"id": h}))
+            btn.pack(side="left", padx=(0, 5))
 
 
 def main():
