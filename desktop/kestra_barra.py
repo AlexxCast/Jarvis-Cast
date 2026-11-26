@@ -267,6 +267,87 @@ class PillButton:
         return self.canvas.winfo_width()
 
 
+def _start_win_key_hook(on_tap, stop_flag):
+    """Intercetta la pressione singola del tasto Windows (solo tap) per aprire il Menu Start di Kestra
+    al posto di quello di Windows, lasciando intatte tutte le scorciatoie (Win+D, Win+E, Win+Shift+S…)."""
+    if os.name != "nt":
+        return
+
+    def _run():
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        WH_KEYBOARD_LL = 13
+        WM_KEYDOWN, WM_KEYUP = 0x0100, 0x0101
+        WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0104, 0x0105
+        VK_WIN = (0x5B, 0x5C)
+
+        class KBDLLHOOKSTRUCT(ctypes.Structure):
+            _fields_ = [
+                ("vkCode", wintypes.DWORD),
+                ("scanCode", wintypes.DWORD),
+                ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
+
+        LRESULT = ctypes.c_ssize_t
+        HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+        user32.SetWindowsHookExW.restype = ctypes.c_void_p
+        user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallNextHookEx.restype = LRESULT
+        user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+
+        state = {"win": False, "combo": False}
+
+        def _proc(nCode, wParam, lParam):
+            if nCode >= 0:
+                kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                vk = int(kb.vkCode)
+                injected = bool(kb.flags & 0x10)
+                if not injected:
+                    if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                        if vk in VK_WIN:
+                            if not state["win"]:
+                                state["win"] = True
+                                state["combo"] = False
+                        elif state["win"]:
+                            state["combo"] = True
+                    elif wParam in (WM_KEYUP, WM_SYSKEYUP):
+                        if vk in VK_WIN and state["win"]:
+                            solo = not state["combo"]
+                            state["win"] = False
+                            state["combo"] = False
+                            if solo:
+                                # Tasto fittizio 0xFF: annulla il Menu Start di Windows senza mai bloccare il tasto Win
+                                user32.keybd_event(0xFF, 0, 0, 0)
+                                user32.keybd_event(0xFF, 0, 2, 0)
+                                try:
+                                    on_tap()
+                                except Exception:
+                                    pass
+            return user32.CallNextHookEx(hook, nCode, wParam, lParam)
+
+        cb = HOOKPROC(_proc)
+        hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, cb, kernel32.GetModuleHandleW(None), 0)
+        if not hook:
+            return
+        msg = wintypes.MSG()
+        try:
+            while not stop_flag():
+                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+                time.sleep(0.015)
+        finally:
+            user32.UnhookWindowsHookEx(hook)
+
+    threading.Thread(target=_run, daemon=True, name="barra-winkey").start()
+
+
 def _set_bar_styles(hwnd: int, no_activate: bool = True) -> None:
     if os.name != "nt" or not hwnd:
         return
@@ -445,12 +526,32 @@ class StartMenu:
         except Exception:
             self.hwnd = 0
         _set_bar_styles(self.hwnd, no_activate=False)
+        _round_win11(self.hwnd)
 
         self.win = win
         self.selected_folder = ""
         self._render_folders()
         self._render_apps()
         self.bar._notify_hwnds()
+        # Animazione morbida di comparsa (slide + fade-in in ~120ms)
+        def _fade(step=0):
+            if not self.is_open:
+                return
+            t = min(1.0, step / 6.0)
+            e = 1.0 - (1.0 - t) ** 3
+            try:
+                win.attributes("-alpha", 0.94 * e)
+                win.geometry(f"{w}x{h}+{x}+{int(round(y + (1.0 - e) * 18))}")
+            except Exception:
+                return
+            if step < 6:
+                win.after(18, lambda: _fade(step + 1))
+        try:
+            win.attributes("-alpha", 0.0)
+            win.geometry(f"{w}x{h}+{x}+{y + 18}")
+        except Exception:
+            pass
+        win.after(10, _fade)
         win.after(20, lambda: (win.focus_force(), ent.focus_set()))
 
     def _on_focus_out(self, _e=None):
@@ -878,6 +979,9 @@ class KestraBar:
         self.tray_info = {"ssid": None, "vol": None, "muted": False}
         self.fullscreen = False
         self._bar_hidden = False
+        self._anim_p = 1.0      # 0.0 = nascosta sotto schermo, 1.0 = visibile
+        self._anim_target = 1.0
+        self._anim_after = None
         self._leave_at = 0.0
         self._screen = (0, 0)
         self._last_win_w = 0
@@ -1013,11 +1117,24 @@ class KestraBar:
             self._notify_hwnds()
             threading.Thread(target=self._poll_loop, daemon=True, name="barra-poll").start()
             threading.Thread(target=self._tray_loop, daemon=True, name="barra-tray").start()
+            _start_win_key_hook(self._on_win_key_async, lambda: self._stop)
 
         self._tick_ui()
         self._tick_autohide()
         root.mainloop()
         self._stop = True
+
+    def _on_win_key_async(self) -> None:
+        if self.root and not self._stop:
+            try:
+                self.root.after(0, self._on_win_key)
+            except Exception:
+                pass
+
+    def _on_win_key(self) -> None:
+        self._set_bar_visible(True)
+        if self.menu:
+            self.menu.toggle()
 
     def _cursor_y(self) -> int:
         if os.name != "nt":
@@ -1033,20 +1150,44 @@ class KestraBar:
         return -1
 
     def _set_bar_visible(self, show: bool) -> None:
-        if self._bar_hidden == (not show) or not self.root:
-            return
+        target = 1.0 if show else 0.0
         self._bar_hidden = not show
+        if target == self._anim_target or not self.root:
+            return
+        self._anim_target = target
+        if self._anim_after is not None:
+            try:
+                self.root.after_cancel(self._anim_after)
+            except Exception:
+                pass
+            self._anim_after = None
+        self._anim_step()
+
+    def _anim_step(self) -> None:
+        """Animazione fluida ease-out (slide dal basso + fade) per la comparsa/scomparsa della Barra Start."""
+        self._anim_after = None
+        if self._stop or not self.root:
+            return
+        step = 0.14 if self._anim_target > self._anim_p else -0.14
+        nxt = self._anim_p + step
+        done = (step > 0 and nxt >= self._anim_target) or (step < 0 and nxt <= self._anim_target)
+        self._anim_p = self._anim_target if done else max(0.0, min(1.0, nxt))
+        # Curva cubic ease-out per un movimento morbido e naturale
+        e = 1.0 - (1.0 - self._anim_p) ** 3
         sw, sh = self._screen if self._screen[0] else fin.screen()
+        y_show = sh - self.height
+        y_hide = sh + 4
+        y = int(round(y_hide + (y_show - y_hide) * e))
+        alpha = round(0.91 * e, 3)
         try:
-            if show:
-                self.root.geometry(f"{sw}x{self.height}+0+{sh - self.height}")
-                self.root.attributes("-alpha", 0.91)
+            self.root.geometry(f"{sw}x{self.height}+0+{y}")
+            self.root.attributes("-alpha", alpha)
+            if self._anim_p > 0.0:
                 self.root.attributes("-topmost", True)
-            else:
-                self.root.attributes("-alpha", 0.0)
-                self.root.geometry(f"{sw}x{self.height}+0+{sh + 8}")
         except Exception:
-            pass
+            return
+        if not done:
+            self._anim_after = self.root.after(14, self._anim_step)
 
     def _tick_autohide(self) -> None:
         """Auto-hide: sparisce quando c'è un'app a tutto schermo/massimizzata e riappare col cursore sul bordo basso."""
