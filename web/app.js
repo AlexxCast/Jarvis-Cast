@@ -2548,7 +2548,16 @@ function viewModelli() {
   const reload = async () => { store.models = await api('GET', '/models'); render(); };
   const editor = h('textarea', { rows: 8, 'aria-label': 'Elenco modelli in JSON', spellcheck: 'false', style: 'font-family:ui-monospace,monospace;font-size:.8rem' });
   editor.value = JSON.stringify(m.models.map(x => ({ provider: x.provider, model: x.model, tiers: x.tiers, ctx: x.ctx, ...x.limits, free: x.free, prio: x.prio, ...(x.q ? { q: x.q } : {}) })), null, 1);
+  const L = m.local || {};
+  const localCard = h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Server locale'),
+      h('span', { class: 'tag ' + (L.up ? 'ok' : (L.configured ? 'warn' : '')) }, L.up ? '● acceso' : (L.configured ? '○ spento' : '○ non configurato'))),
+    h('p', { class: 'muted' }, !L.configured
+      ? 'Aggiungi su Cloudflare il segreto LOCAL_BRAIN_URL (indirizzo https del tunnel verso il tuo PC): quando il server locale è acceso, risponde solo lui.'
+      : L.up ? `Risponde SOLO il modello locale (${L.model}${L.mode ? ' · ' + L.mode : ''}). I modelli cloud qui sotto restano di riserva.`
+        : `Server locale non raggiungibile${L.lastError ? ' (' + L.lastError + ')' : ''}: per ora rispondono i modelli cloud.`));
   return [
+    localCard,
     h('div', { class: 'card' }, h('h2', {}, 'Provider'),
       h('p', { class: 'muted' }, 'Le chiavi si impostano come segreti su Cloudflare. Kestra usa solo i provider con la chiave e cambia modello all\'80% del limite.'),
       h('div', { class: 'row wrap' }, m.providers.map(p => h('span', { class: 'tag ' + (p.configured ? 'ok' : '') , title: p.env }, (p.configured ? '● ' : '○ ') + p.name)))),

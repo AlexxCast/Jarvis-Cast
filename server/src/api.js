@@ -30,6 +30,7 @@ import * as mood from './mood.js';
 import * as jobs from './jobs.js';
 import * as social from './social.js';
 import * as router from './router.js';
+import * as localLlm from './local_llm.js';
 import * as videoSiti from './video_siti.js';
 import * as web from './web.js';
 import * as transcribe from './transcribe.js';
@@ -798,7 +799,9 @@ export async function handleApi(db, env, deps, request) {
     }
 
     if (path === '/api/models' && method === 'GET') {
+      if (localLlm.localEnabled(env)) await localLlm.isLocalUp(env, deps.fetchFn, ms).catch(() => false);
       return json({
+        local: localLlm.localStatus(env, ms),
         models: router.status(db, env, ms), custom: !!sanitizeModels(kvGet(db, 'models', null)).length,
         providers: Object.entries(PROVIDERS).map(([name, p]) => ({ name, env: p.env, configured: !!env[p.env] })),
         events: db.all('SELECT at, kind, text FROM events ORDER BY id DESC LIMIT 40'),
