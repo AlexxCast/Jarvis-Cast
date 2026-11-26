@@ -1123,7 +1123,7 @@ class Shell:
             x, y, r, b = fin.get_work_area()
             w, h = r - x, b - y
         else:
-            x, y, w, h = 0, 0, sw, max(200, sh - self._bar_height)
+            x, y, w, h = 0, 0, sw, sh
         ctypes.windll.user32.SetWindowPos(self._hwnd, 0, x, y, w, h, 0x4 | 0x10)
 
     def _keeper(self):

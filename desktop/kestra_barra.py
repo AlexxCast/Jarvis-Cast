@@ -108,7 +108,7 @@ class PillButton:
     def __init__(self, parent, text="", command=None, right_command=None, close_command=None,
                  bg=BG_BTN, fg=TEXT, border=BORDER,
                  hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
-                 font=None, height=30, padx=13, radius=13, parent_bg=BG, gloss=0.18):
+                 font=None, height=30, padx=13, radius=13, parent_bg=BG, gloss=0.18, max_width=0):
         import tkinter as tk
         import tkinter.font as tkfont
         self.tk = tk
@@ -129,6 +129,7 @@ class PillButton:
         self._padx = padx
         self._r = min(radius, height // 2)
         self._gloss = gloss
+        self._max_w = int(max_width or 0)
         self._hover = False
         self._hover_x = False
         self.canvas = tk.Canvas(
@@ -145,6 +146,24 @@ class PillButton:
             self.canvas.bind("<Button-3>", lambda _e: self._right_command())
         self._draw()
 
+    def _fit_text(self) -> str:
+        t = self._text or ""
+        if not self._max_w or not t:
+            return t
+        extra = 22 if self._close_command else 0
+        avail = max(16, self._max_w - self._padx * 2 - extra)
+        if self._tfont.measure(t) <= avail:
+            return t
+        ell = "…"
+        lo, hi = 1, len(t)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if self._tfont.measure(t[:mid] + ell) <= avail:
+                lo = mid
+            else:
+                hi = mid - 1
+        return t[:lo].rstrip() + ell
+
     def _close_center_x(self, w: int) -> int:
         return w - max(12, self._r)
 
@@ -155,9 +174,11 @@ class PillButton:
         return x >= w - max(22, self._r + 10)
 
     def _calc_w(self) -> int:
-        tw = self._tfont.measure(self._text) if self._text else 0
-        extra = 20 if self._close_command else 0
-        return max(self._h, tw + self._padx * 2 + extra)
+        disp = self._fit_text()
+        tw = self._tfont.measure(disp) if disp else 0
+        extra = 22 if self._close_command else 0
+        w = max(self._h, tw + self._padx * 2 + extra)
+        return min(w, self._max_w) if self._max_w else w
 
     def _rrect(self, x1, y1, x2, y2, r, **kw):
         r = max(1, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
