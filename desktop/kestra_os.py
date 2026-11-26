@@ -284,6 +284,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(SHELL.bar_state()).encode(), "application/json")
         if path == "/os/barra/apps" and SHELL is not None and type(self) is Handler:
             return self._send(200, json.dumps(SHELL.bar_apps()).encode(), "application/json")
+        if path == "/os/webcam.jpg" and type(self) is Handler:
+            # la webcam nel debug (kestra_debug.Webcam): solo col debug acceso, se no niente immagini a nessuno
+            jpg = SHELL.debug_webcam() if SHELL is not None else None
+            if jpg is None:
+                return self._send(403 if SHELL is not None else 404, b"debug spento")
+            return self._send(200 if jpg else 204, jpg, "image/jpeg")
         if path.startswith("/os/") and self._file(OS_DIR, path[4:]):
             return
         if path.startswith("/icons/") and self._file(ICON_DIR, path[7:], cache="public, max-age=86400"):
@@ -670,6 +676,9 @@ class Shell:
         if act == "toggle_window":
             fin.toggle_window(int(body.get("id") or 0))
             return {"ok": True}
+        if act == "drop_focus":  # file trascinato sopra l'icona: la finestra si apre per lasciarlo lì dentro
+            fin.raise_for_drop(int(body.get("id") or 0))
+            return {"ok": True}
         if act == "close_window":
             fin.close(int(body.get("id") or 0))
             return {"ok": True}
@@ -787,6 +796,53 @@ class Shell:
     def vocab_add(self, wrong, right):
         added = self._vocab().add([(str(wrong or ""), str(right or ""))])
         return {"ok": bool(added), "items": self._vocab().items()}
+
+    def debug_webcam(self):
+        """Ultimo fotogramma della webcam per la registrazione del debug (JPEG). None = debug spento (non si dà),
+        b"" = webcam in avvio o assente. Se la visione è spenta la accende finché il debug la chiede."""
+        if not self.debug_status().get("active"):
+            return None
+        self._debug_cam_at = time.time()
+        v = self._vision
+        if not v or not v.is_alive():
+            # su un PC senza webcam (Ghideon) non riprovo ogni secondo: una volta al minuto basta
+            gap = 60.0 if (v and v.status == "nessuna webcam") else 10.0
+            if time.time() - getattr(self, "_debug_cam_try", 0.0) < gap:
+                return b""
+            self._debug_cam_try = time.time()
+            try:
+                import kestra_visione
+                if kestra_visione.missing_dependencies():
+                    return b""
+            except Exception:
+                return b""
+            self._start_vision()
+            if self._vision and not (bool(self._cfg.get("os_gesti", True)) or bool(self._cfg.get("os_volto", True))):
+                self._vision.want_hands = self._vision.want_face = False
+                self._vision_for_debug = True
+                threading.Thread(target=self._debug_cam_watch, daemon=True).start()
+            return b""
+        f = v.last_frame
+        if f is None:
+            return b""
+        try:
+            import base64
+            return base64.b64decode(v.jpeg(f, 480, 60) or "")
+        except Exception:
+            return b""
+
+    def _debug_cam_watch(self):
+        """Webcam accesa solo per il debug (mani e volto spenti): la spengo 15 s dopo l'ultima foto chiesta."""
+        while getattr(self, "_vision_for_debug", False):
+            time.sleep(3)
+            v = self._vision
+            if not v or getattr(self, "_calib_on", False) or v.want_hands or v.want_face:
+                break
+            if time.time() - getattr(self, "_debug_cam_at", 0.0) > 15:
+                v.stop()
+                self._vision = None
+                break
+        self._vision_for_debug = False
 
     def vocab_del(self, wrong):
         self._vocab().remove(str(wrong or ""))

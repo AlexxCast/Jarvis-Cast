@@ -214,6 +214,54 @@ def focus(hwnd) -> None:
     user32.SetForegroundWindow(hwnd)
 
 
+def left_button_down() -> bool:
+    """Tasto sinistro del mouse premuto adesso (vale anche durante il trascinamento di un file, quando le finestre
+    sotto il cursore non ricevono più gli eventi del mouse)."""
+    if not IS_WIN:
+        return False
+    try:
+        vk = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: mouse per mancini
+        return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+    except Exception:
+        return False
+
+
+def moving_window() -> bool:
+    """True se Windows sta spostando o ridimensionando una finestra col mouse (non è un file trascinato)."""
+    if not IS_WIN:
+        return False
+    try:
+        class GUITHREADINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                        ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                        ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+        gi = GUITHREADINFO()
+        gi.cbSize = ctypes.sizeof(GUITHREADINFO)
+        if user32.GetGUIThreadInfo(0, ctypes.byref(gi)):
+            return bool(gi.flags & 0x2 or gi.hwndMoveSize)  # GUI_INMOVESIZE
+    except Exception:
+        pass
+    return False
+
+
+def raise_for_drop(hwnd) -> None:
+    """Come la barra di Windows quando ci passi sopra con un file: la finestra torna su (anche se era ridotta) e va
+    sopra le altre, così il file si lascia lì dentro. Niente Alt finto (durante il trascinamento cambierebbe
+    "sposta/copia" in "crea collegamento") e senza rubare il trascinamento in corso."""
+    if not (IS_WIN and hwnd):
+        return
+    hwnd = int(hwnd)
+    try:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE: ripristina senza attivare
+        flags = 0x0001 | 0x0002 | 0x0010 | 0x0040  # NOSIZE | NOMOVE | NOACTIVATE | SHOWWINDOW
+        user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags)  # HWND_TOPMOST e subito dopo NOTOPMOST: sale in cima
+        user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)
+        user32.SetForegroundWindow(hwnd)  # se Windows lo permette diventa anche attiva; se no resta comunque sopra
+    except Exception:
+        pass
+
+
 def app_windows(exclude=()) -> list:
     """Finestre come nell'Alt+Tab: visibili, con titolo, non strumenti, non Kestra OS. [(hwnd, titolo)]"""
     if not IS_WIN:
