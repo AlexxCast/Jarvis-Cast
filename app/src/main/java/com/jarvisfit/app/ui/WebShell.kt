@@ -247,6 +247,9 @@ class JarvisBridge(
     fun getBattery(): String = AppLauncher.batteryJson(activity)
 
     @JavascriptInterface
+    fun getNetwork(): String = AppLauncher.networkJson(activity)
+
+    @JavascriptInterface
     fun openUrl(url: String): Boolean = AppLauncher.openUrl(activity, url)
 
     @JavascriptInterface

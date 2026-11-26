@@ -14,7 +14,7 @@ const visualOf = (m) => { if (!m?.visual) return null; if (!visuals.has(m)) visu
 const native = window.JarvisNative || null;
 const nativeCall = (name, ...args) => { try { return native && typeof native[name] === 'function' ? native[name](...args) : null; } catch { return null; } };
 const nativeJson = (name, ...args) => { try { return JSON.parse(nativeCall(name, ...args) || 'null'); } catch { return null; } };
-const mobileOS = createMobileOS({ native, nativeCall, nativeJson, toast: (m) => toast(m), onRender: () => render() });
+const mobileOS = createMobileOS({ native, nativeCall, nativeJson, toast: (m) => toast(m), onRender: () => render(), ask: (q) => send(q) });
 
 const CLIENT_ID = (() => {
   try {
@@ -1627,21 +1627,19 @@ function renderHudStage(lastReply, caption, composer = null) {
   // riga per scrivere, poi la griglia delle app; le schede chieste ("fammi vedere…") entrano nella griglia e le app si spostano.
   if (composer && mobileOS.homeMode()) {
     const toggle = (k, id) => () => { store.hudSwept = false; store.hudOpen[k] = !store.hudOpen[k]; delete store.hudMin[id]; render(); };
-    const corner = (pos, on, onclick, label, value, sub) => h('button', { type: 'button', class: `kos-corner ${pos}` + (on ? ' on' : ''), onclick },
-      h('span', { class: 'kos-corner-lbl' }, label), h('b', {}, value), sub ? h('span', { class: 'kos-corner-sub' }, sub) : null);
-    const kcalPct = t?.target ? Math.max(0, Math.min(100, Math.round((t.eaten / t.target) * 100))) : 0;
-    const chips = [
-      t ? corner('tl', store.hudOpen.diet && !store.hudSwept, toggle('diet', 'hud-diet'), '🍽 CALORIE', `${fmt(t.eaten)}/${fmt(t.target)}`,
-        h('i', { class: 'kos-bar' }, h('i', { style: `width:${kcalPct}%` }))) : null,
-      t ? corner('tr', store.hudOpen.sport && !store.hudSwept, toggle('sport', 'hud-sport'), '🏋 SPORT', `${fmt(t.burned || 0)} kcal`, `${fmt(t.steps || 0)} passi`) : null,
-      nextItem ? corner('bl', false, () => { store.tab = 'oggi'; render(); }, '⏰ ' + nextItem.when, nextItem.title.length > 26 ? nextItem.title.slice(0, 25) + '…' : nextItem.title) : null,
-      corner('br', store.hudOpen.topo && !store.hudSwept, toggle('topo', 'hud-topo'), '🕸 RETE', 'Rami', activeProj ? '◆ ' + (activeProj.title || 'progetto') : null),
-    ];
-    const brain = h('div', { class: 'kos-brain' },
-      h('div', { class: 'hud-core fui-core-frame' }, orb.el),
-      ...chips,
-      caption);
-    return mobileOS.home(h, { brain, dock, composer, widgets: store.hudSwept ? [] : [...leftWins, ...rightWins], banner: codeBanner() });
+    const nextDue = nextTimed ? nextTimed.dueMs : nextRem?.dueMs;
+    const brain = h('div', { class: 'kos-brain2' }, h('div', { class: 'hud-core fui-core-frame' }, orb.el));
+    return mobileOS.home(h, {
+      brain, caption, composer, banner: codeBanner(),
+      // Il prossimo impegno ha già il suo cerchio: niente finestra doppia.
+      widgets: store.hudSwept ? [] : [...leftWins, ...rightWins].filter(w => w?.dataset?.hudId !== 'hud-upcoming'),
+      dash: {
+        t: t || {}, days: s?.days || [], listening: !!nativeJson('getConfig')?.listening,
+        nextItem: nextItem ? { ...nextItem, inMs: nextDue ? nextDue - now : null } : null,
+        onCal: toggle('diet', 'hud-diet'), onAct: toggle('sport', 'hud-sport'),
+        onNext: () => { store.tab = 'oggi'; render(); }, onWeek: toggle('analysis', 'hud-analysis'),
+      },
+    });
   }
 
   return h('div', {
@@ -1740,6 +1738,7 @@ function viewChat() {
   const ws = store.state?.activeWorkspace;
   const wsPanel = ws ? renderAdaptiveWorkspace(ws) : null;
   document.getElementById('app')?.classList.toggle('hud-mode', !store.chatOpen);
+  document.getElementById('app')?.classList.toggle('kos-home-on', !store.chatOpen && mobileOS.homeMode());
   return store.chatOpen
     ? [wsPanel, orb.el, list, attachBar, recBar, composer]
     : mobileOS.homeMode()
@@ -2848,6 +2847,7 @@ function render() {
   const keep = document.querySelector('.composer textarea')?.value;
   const scroll = document.querySelector('main')?.scrollTop;
   app.replaceChildren();
+  app.classList.remove('kos-home-on');
   // Le animazioni che girano sempre ripartono dallo stesso punto del tempo a ogni ridisegno: niente scatti.
   document.documentElement.style.setProperty('--kt', -(performance.now() / 1000).toFixed(2) + 's');
   // Cambiando scheda i riquadri entrano uno dopo l'altro; nei ridisegni normali restano fermi.

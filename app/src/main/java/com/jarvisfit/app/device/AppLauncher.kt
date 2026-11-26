@@ -219,6 +219,18 @@ object AppLauncher {
         runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
+    /** Rete per la barra di stato di Kestra OS Mobile: online e se è Wi-Fi. */
+    fun networkJson(ctx: Context): String = runCatching {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val online = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val wifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        buildJsonObject {
+            put("online", online)
+            put("wifi", wifi)
+        }.toString()
+    }.getOrDefault("{}")
+
     /** Livello batteria e stato carica per la barra di Kestra OS Mobile. */
     fun batteryJson(ctx: Context): String = runCatching {
         val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
