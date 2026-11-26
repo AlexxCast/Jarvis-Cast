@@ -935,6 +935,9 @@ class Shell:
         if not v or v.status != "accesa":
             return {"ok": False, "why": "su questo PC non c'è una webcam" if v and v.status == "nessuna webcam"
                     else (v.status if v else "mancano i pacchetti della visione")}
+        # In calibrazione le mani servono sempre, anche se i gesti sono spenti nelle impostazioni.
+        v.want_hands = True
+        self._calib_stats = {"t": time.time(), "frames": 0, "seen": 0}
         v.preview = self._on_preview
         self._calib_on = True
         self._js("KOS.calibOpen", {"calib": self._cfg.get("os_calib") or {}})
@@ -944,6 +947,7 @@ class Shell:
         self._calib_on = False
         if self._vision:
             self._vision.preview = None
+            self._vision.want_hands = bool(self._cfg.get("os_gesti", True))
 
     def calib_save(self, calib):
         calib = calib if isinstance(calib, dict) else {}
@@ -955,7 +959,23 @@ class Shell:
         import kestra_gesti as kg
         data = [{"lm": [[round(p[0], 4), round(p[1], 4)] for p in h["lm"]], "side": h.get("side"),
                  "pinch": round(kg.pinch_ratio(h["lm"]), 3)} for h in hands if len(h.get("lm") or []) >= 21]
-        self._js("KOS.calib", {"img": jpeg, "hands": data})
+        v = self._vision
+        status = getattr(v, "hands_status", "ok") if v else "ok"
+        light = getattr(v, "light", None) if v else None
+        self._calib_note(bool(data), status, light)
+        self._js("KOS.calib", {"img": jpeg, "hands": data, "status": status, "light": light})
+
+    def _calib_note(self, seen: bool, status: str, light) -> None:
+        """Durante la calibrazione, ogni 5 s una riga in kestra_os.log (finisce anche nel debug): quante volte ha visto
+        la mano, la luce e lo stato di MediaPipe. Così si capisce se non la vede per la luce o perché non è partito."""
+        st = getattr(self, "_calib_stats", None) or {"t": time.time(), "frames": 0, "seen": 0}
+        st["frames"] += 1
+        st["seen"] += int(seen)
+        self._calib_stats = st
+        if time.time() - st["t"] < 5.0:
+            return
+        log(f"Calibrazione: mano vista in {st['seen']}/{st['frames']} fotogrammi, luce {light}, mani: {status}.")
+        self._calib_stats = {"t": time.time(), "frames": 0, "seen": 0}
 
     def enroll_face(self):
         if not self._vision or not self._vision.is_alive():
