@@ -14,6 +14,8 @@
 //   LOCAL_LLM_CTX    (facoltativo) finestra di contesto in token. Default 16000.
 //   LOCAL_ONLY       "0" per spegnere la regola (il locale non viene più usato dal router).
 
+import { kvGet } from './db.js';
+
 const UP_TTL = 30_000;      // un controllo riuscito vale 30 s
 const DOWN_TTL = 20_000;    // spento: si riprova dopo 20 s
 const FAIL_PAUSE = 60_000;  // una risposta fallita: un minuto ai cloud, poi si ricontrolla
@@ -29,6 +31,27 @@ function publicUrl(u) {
   if (!/^https?:\/\//i.test(s)) return '';
   const host = s.replace(/^https?:\/\//i, '').split(/[/:]/)[0];
   return PRIVATE_HOST.test(host) ? '' : s; // un indirizzo di casa il Worker non lo raggiunge mai
+}
+
+/**
+ * Il tunnel gratuito (trycloudflare) cambia indirizzo a ogni avvio: il PC lo comunica da solo con
+ * POST /api/local-brain (kestra_core/tunnel_kestra.py) e qui vince sull'eventuale secret LOCAL_BRAIN_URL.
+ */
+export const REGISTER_MAX_AGE = 30 * 86400_000;
+export function registeredUrl(db, ms = Date.now()) {
+  try {
+    const r = kvGet(db, 'localBrainUrl', null);
+    const url = publicUrl(r?.url);
+    return url && url.startsWith('https://') && ms - Number(r.at || 0) < REGISTER_MAX_AGE ? url : '';
+  } catch { return ''; }
+}
+export function withLocalUrl(db, env, ms = Date.now()) {
+  const url = registeredUrl(db, ms);
+  return url && url !== env?.LOCAL_BRAIN_URL ? { ...env, LOCAL_BRAIN_URL: url } : env;
+}
+export function validTunnelUrl(u) {
+  const url = publicUrl(u);
+  return url.startsWith('https://') ? url : '';
 }
 
 /** Base OpenAI-compatibile ("…/v1") del modello locale, oppure '' se non configurato. */

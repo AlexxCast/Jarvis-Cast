@@ -121,3 +121,31 @@ test('indirizzi di casa non raggiungibili dal Worker e LOCAL_ONLY=0 spengono la 
   assert.equal(local.localEnabled({ LOCAL_BRAIN_URL: BRAIN, LOCAL_ONLY: '0' }), false);
   assert.equal(local.localBase({ LOCAL_BRAIN_URL: BRAIN + '/' }), BRAIN + '/v1');
 });
+
+test('il PC comunica il nuovo indirizzo del tunnel e da lì risponde solo il locale', async () => {
+  const { handleApi } = await import('../src/api.js');
+  const db = setup();
+  const TUN = 'https://grape-river-tall-moon.trycloudflare.com';
+  const calls = [];
+  const f = async (url, opts = {}) => {
+    calls.push(url);
+    if (url === `${TUN}/health`) return ok({ ok: true, mode: 'vision', llm_ready: true });
+    if (url === `${TUN}/v1/chat/completions`) return ok({ choices: [{ message: { content: 'dal tunnel nuovo' } }] });
+    return cloudReply;
+  };
+  const env = { GEMINI_API_KEY: 'g', JARVIS_TOKEN: 'tok', LOCAL_BRAIN_URL: 'https://vecchio.trycloudflare.com' };
+  const d = { now: () => T0, tz: 'Europe/Rome', fetchFn: f };
+  const call = (method, b) => handleApi(db, env, d, new Request('https://x/api/local-brain', { method, headers: { 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }));
+  assert.equal((await call('POST', { url: 'http://192.168.1.5:47850' })).status, 400);
+  const res = await (await call('POST', { url: TUN })).json();
+  assert.equal(res.ok, true);
+  assert.equal(res.up, true);
+  // L'indirizzo registrato vince sul secret vecchio.
+  const eff = local.withLocalUrl(db, env, T0);
+  assert.equal(eff.LOCAL_BRAIN_URL, TUN);
+  const r = await router.chat(db, eff, { tier: 'fast', build, fetchFn: f, now: () => T0, tz: 'Europe/Rome' });
+  assert.equal(r.text, 'dal tunnel nuovo');
+  assert.ok(!calls.some(u => u.includes('vecchio')));
+  // Dopo 30 giorni senza conferme l'indirizzo non vale più.
+  assert.equal(local.withLocalUrl(db, env, T0 + 31 * 86400_000).LOCAL_BRAIN_URL, env.LOCAL_BRAIN_URL);
+});

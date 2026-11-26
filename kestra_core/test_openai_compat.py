@@ -139,5 +139,15 @@ class TestBrainServerV1(unittest.TestCase):
                 server.shutdown(); server.server_close(); rt.close()
 
 
+class TestTunnel(unittest.TestCase):
+    def test_legge_indirizzo_dal_log_di_cloudflared(self) -> None:
+        from kestra_core.tunnel_kestra import find_tunnel_url
+
+        line = "2026-11-26T15:00:00Z INF |  https://grape-river-tall-moon.trycloudflare.com                    |"
+        self.assertEqual(find_tunnel_url(line), "https://grape-river-tall-moon.trycloudflare.com")
+        self.assertIsNone(find_tunnel_url("failed to request quick Tunnel: https://api.trycloudflare.com/tunnel"))
+        self.assertIsNone(find_tunnel_url("INF Starting tunnel"))
+
+
 if __name__ == "__main__":
     unittest.main()

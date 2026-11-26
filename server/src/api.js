@@ -107,6 +107,7 @@ export async function handleApi(db, env, deps, request) {
   // Letture e chat non si bloccano se finiscono le scritture: si salta quello che non si può salvare.
   // Le altre richieste restano rigide (rispondono 503 e il telefono mette la modifica in coda).
   if (db.view) db = db.view({ tolerant: method === 'GET' || path === '/api/chat' || path === '/api/devices/heartbeat' || path === '/api/voice/claim' || path === '/api/voice/release' || path === '/api/transcribe', pendingReplay: [] });
+  env = localLlm.withLocalUrl(db, env, ms); // indirizzo del tunnel del PC comunicato da tunnel_kestra.py
   const startJob = (j) => { jobs.createJob(db, j, deps.now(), tz); deps.schedule?.(deps.now() + 500); };
   setWriteSource(`${method} ${path.replace(/\/[0-9a-z_-]*\d[0-9a-z_-]*(?=\/|$)/gi, '/:id')}`);
   const chatDeps = { ...deps, startJob };
@@ -796,6 +797,28 @@ export async function handleApi(db, env, deps, request) {
       for (const i of items) db.run('UPDATE inbox SET delivered = 1 WHERE id = ?', i.id);
       // Tra quanto scade il prossimo promemoria: il telefono torna a chiedere proprio allora, non minuti dopo.
       return json({ items, nextInMs: nextDue ? Math.max(0, nextDue - ms) : null });
+    }
+
+    // Il PC comunica l'indirizzo nuovo del tunnel verso il server locale (cambia a ogni avvio di cloudflared).
+    if (path === '/api/local-brain' && method === 'POST') {
+      const b = await body(request);
+      const url = localLlm.validTunnelUrl(b.url);
+      if (!url) return json({ error: 'Serve un indirizzo https pubblico (es. https://….trycloudflare.com).' }, 400);
+      const prev = kvGet(db, 'localBrainUrl', null);
+      // Una scrittura solo se cambia l'indirizzo o una volta al giorno (per tenerlo "fresco").
+      if (prev?.url !== url || ms - Number(prev?.at || 0) > 86400_000) kvSet(db, 'localBrainUrl', { url, at: ms });
+      localLlm.resetLocalCache();
+      const up = await localLlm.isLocalUp({ ...env, LOCAL_BRAIN_URL: url }, deps.fetchFn, ms).catch(() => false);
+      return json({ ok: true, url, up, status: localLlm.localStatus({ ...env, LOCAL_BRAIN_URL: url }, ms) });
+    }
+    if (path === '/api/local-brain' && method === 'GET') {
+      if (localLlm.localEnabled(env)) await localLlm.isLocalUp(env, deps.fetchFn, ms).catch(() => false);
+      return json({ ok: true, url: localLlm.localBase(env).replace(/\/v1$/, ''), status: localLlm.localStatus(env, ms) });
+    }
+    if (path === '/api/local-brain' && method === 'DELETE') {
+      db.run("DELETE FROM kv WHERE key = 'localBrainUrl'");
+      localLlm.resetLocalCache();
+      return json({ ok: true });
     }
 
     if (path === '/api/models' && method === 'GET') {
