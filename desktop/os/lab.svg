@@ -1,110 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
   <defs>
     <radialGradient id="bg" cx="50%" cy="46%" r="70%">
-      <stop offset="0%" stop-color="#221247"/>
-      <stop offset="46%" stop-color="#100824"/>
-      <stop offset="100%" stop-color="#05030c"/>
+      <stop offset="0%" stop-color="#24102e"/>
+      <stop offset="48%" stop-color="#110717"/>
+      <stop offset="100%" stop-color="#07030b"/>
     </radialGradient>
     <radialGradient id="auraC" cx="50%" cy="48%" r="40%">
-      <stop offset="0%" stop-color="#a855f7" stop-opacity=".34"/>
-      <stop offset="48%" stop-color="#4ade80" stop-opacity=".11"/>
-      <stop offset="100%" stop-color="#05030c" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#a838a8" stop-opacity=".30"/>
+      <stop offset="50%" stop-color="#148f77" stop-opacity=".14"/>
+      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="auraL" cx="12%" cy="18%" r="44%">
-      <stop offset="0%" stop-color="#8b5cf6" stop-opacity=".34"/>
-      <stop offset="100%" stop-color="#05030c" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#9b2c9e" stop-opacity=".32"/>
+      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="auraR" cx="88%" cy="82%" r="44%">
-      <stop offset="0%" stop-color="#22c55e" stop-opacity=".24"/>
-      <stop offset="100%" stop-color="#05030c" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="auraTR" cx="86%" cy="14%" r="32%">
-      <stop offset="0%" stop-color="#c084fc" stop-opacity=".22"/>
-      <stop offset="100%" stop-color="#05030c" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="stage" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#4ade80" stop-opacity=".22"/>
-      <stop offset="50%" stop-color="#a855f7" stop-opacity=".12"/>
-      <stop offset="100%" stop-color="#a855f7" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#148f77" stop-opacity=".26"/>
+      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
     </radialGradient>
     <pattern id="dotGrid" width="56" height="56" patternUnits="userSpaceOnUse">
-      <circle cx="28" cy="28" r="1" fill="#d8b4fe" fill-opacity=".15"/>
-    </pattern>
-    <pattern id="topScale" width="60" height="16" patternUnits="userSpaceOnUse">
-      <line x1="0" y1="0" x2="0" y2="9" stroke="#d8b4fe" stroke-opacity=".26" stroke-width="1"/>
-      <line x1="15" y1="0" x2="15" y2="5" stroke="#a855f7" stroke-opacity=".18" stroke-width="1"/>
-      <line x1="30" y1="0" x2="30" y2="7" stroke="#4ade80" stroke-opacity=".26" stroke-width="1"/>
-      <line x1="45" y1="0" x2="45" y2="5" stroke="#a855f7" stroke-opacity=".18" stroke-width="1"/>
+      <circle cx="28" cy="28" r="1" fill="#e9b8ee" fill-opacity=".13"/>
     </pattern>
   </defs>
-
-  <!-- Zero-filter fast SVG canvas (nessun feGaussianBlur: rendering istantaneo) -->
   <rect width="1920" height="1080" fill="url(#bg)"/>
   <rect width="1920" height="1080" fill="url(#dotGrid)"/>
   <rect width="1920" height="1080" fill="url(#auraL)"/>
   <rect width="1920" height="1080" fill="url(#auraR)"/>
-  <rect width="1920" height="1080" fill="url(#auraTR)"/>
   <rect width="1920" height="1080" fill="url(#auraC)"/>
-
-  <!-- Subtle Stark-inspired top telemetry scale -->
-  <rect x="40" y="6" width="1840" height="14" fill="url(#topScale)" opacity=".75"/>
-  <line x1="40" y1="6" x2="1880" y2="6" stroke="#c084fc" stroke-opacity=".18" stroke-width="1"/>
-
-  <!-- Subtle holographic floor stage (pure radial gradient, 0% blur cost) -->
-  <ellipse cx="960" cy="920" rx="580" ry="90" fill="url(#stage)"/>
-  <g fill="none" stroke="#a855f7" stroke-opacity=".18">
-    <ellipse cx="960" cy="920" rx="480" ry="54" stroke-dasharray="6 10"/>
-    <ellipse cx="960" cy="920" rx="350" ry="34" stroke="#4ade80" stroke-opacity=".16"/>
-    <ellipse cx="960" cy="920" rx="220" ry="20" stroke-opacity=".22"/>
-  </g>
-
-  <!-- Central Kestra / Stark concentric orbital rings -->
-  <g transform="translate(960 515)" fill="none">
-    <circle r="540" stroke="#c084fc" stroke-opacity=".12" stroke-width="1"/>
-    <circle r="515" stroke="#4ade80" stroke-opacity=".16" stroke-width="1.5" stroke-dasharray="2 14"/>
-    <circle r="475" stroke="#a855f7" stroke-opacity=".14" stroke-width="1"/>
-
-    <!-- Segmented holographic telemetry arcs (double-stroke soft glow, 0% filter cost) -->
-    <circle r="452" stroke="#c084fc" stroke-opacity=".12" stroke-width="8" stroke-dasharray="150 90 60 110 190 120"/>
-    <circle r="452" stroke="#c084fc" stroke-opacity=".30" stroke-width="2.6" stroke-dasharray="150 90 60 110 190 120"/>
-    <circle r="410" stroke="#4ade80" stroke-opacity=".18" stroke-width="1.2" stroke-dasharray="10 8"/>
-    <circle r="375" stroke="#4ade80" stroke-opacity=".10" stroke-width="6" stroke-dasharray="95 140 210 160"/>
-    <circle r="375" stroke="#4ade80" stroke-opacity=".26" stroke-width="2" stroke-dasharray="95 140 210 160"/>
-    <circle r="325" stroke="#d8b4fe" stroke-opacity=".15" stroke-width="1"/>
-    <circle r="285" stroke="#a855f7" stroke-opacity=".24" stroke-width="4" stroke-dasharray="44 28 18 32"/>
-
-    <!-- Tilted orbital ellipses -->
-    <ellipse rx="520" ry="145" transform="rotate(-14)" stroke="#c084fc" stroke-opacity=".20" stroke-width="1.3"/>
-    <ellipse rx="485" ry="125" transform="rotate(16)" stroke="#4ade80" stroke-opacity=".16" stroke-width="1.1" stroke-dasharray="8 12"/>
-
-    <!-- Soft orbital nodes (halo circle + core dot, zero filter) -->
-    <g>
-      <circle cx="-465" cy="110" r="9" fill="#4ade80" fill-opacity=".18"/><circle cx="-465" cy="110" r="3.4" fill="#4ade80" fill-opacity=".85"/>
-      <circle cx="478" cy="-108" r="8" fill="#d8b4fe" fill-opacity=".18"/><circle cx="478" cy="-108" r="3" fill="#d8b4fe" fill-opacity=".85"/>
-      <circle cx="355" cy="215" r="7" fill="#4ade80" fill-opacity=".16"/><circle cx="355" cy="215" r="2.6" fill="#4ade80" fill-opacity=".75"/>
-      <circle cx="-365" cy="-205" r="7" fill="#c084fc" fill-opacity=".16"/><circle cx="-365" cy="-205" r="2.6" fill="#c084fc" fill-opacity=".75"/>
-    </g>
-  </g>
-
-  <!-- Subtle Stark radial HUD dials peeking through the left & right Liquid Glass columns -->
-  <g fill="none" stroke-linecap="round">
-    <g transform="translate(175 185)">
-      <circle r="155" stroke="#a855f7" stroke-opacity=".16" stroke-width="1" stroke-dasharray="4 10"/>
-      <circle r="132" stroke="#4ade80" stroke-opacity=".20" stroke-width="2.5" stroke-dasharray="70 110 40 90"/>
-      <circle r="108" stroke="#c084fc" stroke-opacity=".14" stroke-width="1"/>
-    </g>
-    <g transform="translate(1745 200)">
-      <circle r="165" stroke="#c084fc" stroke-opacity=".16" stroke-width="1.2" stroke-dasharray="60 40 20 80"/>
-      <circle r="138" stroke="#4ade80" stroke-opacity=".22" stroke-width="2.5" stroke-dasharray="50 80 90 70"/>
-      <circle r="112" stroke="#a855f7" stroke-opacity=".14" stroke-width="1" stroke-dasharray="3 8"/>
-    </g>
-    <g transform="translate(210 910)">
-      <circle r="120" stroke="#4ade80" stroke-opacity=".16" stroke-width="1.5" stroke-dasharray="35 55"/>
-      <circle r="92" stroke="#a855f7" stroke-opacity=".14" stroke-width="1"/>
-    </g>
-    <g transform="translate(1730 890)">
-      <circle r="140" stroke="#a855f7" stroke-opacity=".16" stroke-width="1.5" stroke-dasharray="4 10"/>
-      <circle r="110" stroke="#4ade80" stroke-opacity=".18" stroke-width="2" stroke-dasharray="55 75"/>
-    </g>
-  </g>
 </svg>

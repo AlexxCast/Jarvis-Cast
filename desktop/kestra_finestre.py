@@ -322,11 +322,11 @@ def style_kestra_window(hwnd, active: bool = False) -> None:
         dwmapi.DwmSetWindowAttribute(h, 20, ctypes.byref(dark), ctypes.sizeof(dark))
         round_pref = ctypes.c_int(2)  # DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND (33)
         dwmapi.DwmSetWindowAttribute(h, 33, ctypes.byref(round_pref), ctypes.sizeof(round_pref))
-        border = ctypes.c_uint(_bgr("#4ADE80" if active else "#8B5CF6"))  # DWMWA_BORDER_COLOR (34)
+        border = ctypes.c_uint(_bgr("#2DD4BF" if active else "#932B96"))  # DWMWA_BORDER_COLOR (34): petrolio attiva, prugna inattive
         dwmapi.DwmSetWindowAttribute(h, 34, ctypes.byref(border), ctypes.sizeof(border))
-        caption = ctypes.c_uint(_bgr("#0C081C"))  # DWMWA_CAPTION_COLOR (35)
+        caption = ctypes.c_uint(_bgr("#0E0614"))  # DWMWA_CAPTION_COLOR (35): prugna-ossidiana
         dwmapi.DwmSetWindowAttribute(h, 35, ctypes.byref(caption), ctypes.sizeof(caption))
-        text = ctypes.c_uint(_bgr("#E2C6FF"))  # DWMWA_TEXT_COLOR (36)
+        text = ctypes.c_uint(_bgr("#E9B8EE"))  # DWMWA_TEXT_COLOR (36): lilla personaggio
         dwmapi.DwmSetWindowAttribute(h, 36, ctypes.byref(text), ctypes.sizeof(text))
     except Exception:
         pass

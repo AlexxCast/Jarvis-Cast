@@ -189,12 +189,12 @@ export function createOrb() {
     w = r.width; hgt = r.height;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(hgt * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Cache del gradiente ambientale statico (evita allocazioni a ogni frame)
+    // Cache del gradiente ambientale statico con palette del personaggio (prugna + petrolio)
     auraR = Math.min(w, hgt) * 0.415 * 1.18;
     auraGrad = ctx.createRadialGradient(w / 2, hgt / 2, auraR * 0.22, w / 2, hgt / 2, auraR);
-    auraGrad.addColorStop(0, 'rgba(168,85,247,0.14)');
-    auraGrad.addColorStop(0.55, 'rgba(74,222,128,0.06)');
-    auraGrad.addColorStop(1, 'rgba(8,6,18,0)');
+    auraGrad.addColorStop(0, 'rgba(168,56,168,0.16)');
+    auraGrad.addColorStop(0.55, 'rgba(45,212,191,0.08)');
+    auraGrad.addColorStop(1, 'rgba(9,5,13,0)');
   }
 
   /** Un impulso parte da Jarvis, raggiunge il ramo e, se indicato, prosegue verso le foglie. */
@@ -400,16 +400,16 @@ export function createOrb() {
           ctx.globalAlpha = 1;
         }
 
-        // Due orbite ellittiche inclinate attorno alla sfera (stile Jarvis Core in viola/verde)
+        // Due orbite ellittiche inclinate attorno alla sfera (palette personaggio: prugna + petrolio/smeraldo)
         const orbA = spinRing * 0.18;
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(-0.26);
         ctx.lineWidth = 1.1;
-        ctx.strokeStyle = `rgba(192,132,252,${0.28 * cur.glow})`;
+        ctx.strokeStyle = `rgba(200,80,192,${0.28 * cur.glow})`;
         ctx.beginPath(); ctx.ellipse(0, 0, fuiR * 1.08, fuiR * 0.34, 0, 0, Math.PI * 2); ctx.stroke();
         const nx1 = Math.cos(orbA) * fuiR * 1.08, ny1 = Math.sin(orbA) * fuiR * 0.34;
-        ctx.fillStyle = `rgba(216,180,254,${0.85 * cur.glow})`;
+        ctx.fillStyle = `rgba(233,184,238,${0.88 * cur.glow})`;
         ctx.beginPath(); ctx.arc(nx1, ny1, 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
 
@@ -418,35 +418,35 @@ export function createOrb() {
         ctx.rotate(0.28);
         ctx.lineWidth = 1;
         ctx.setLineDash([6, 10]);
-        ctx.strokeStyle = `rgba(74,222,128,${0.24 * cur.glow})`;
+        ctx.strokeStyle = `rgba(45,212,191,${0.26 * cur.glow})`;
         ctx.beginPath(); ctx.ellipse(0, 0, fuiR * 1.02, fuiR * 0.30, 0, 0, Math.PI * 2); ctx.stroke();
         ctx.setLineDash([]);
         const nx2 = Math.cos(-orbA * 1.15 + 2.1) * fuiR * 1.02, ny2 = Math.sin(-orbA * 1.15 + 2.1) * fuiR * 0.30;
-        ctx.fillStyle = `rgba(74,222,128,${0.85 * cur.glow})`;
+        ctx.fillStyle = `rgba(45,212,191,${0.88 * cur.glow})`;
         ctx.beginPath(); ctx.arc(nx2, ny2, 2.4, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
 
         // Doppio anello HUD morbido esterno
         ctx.lineWidth = 0.85;
-        ctx.strokeStyle = `rgba(168,85,247,${0.26 * cur.glow})`;
+        ctx.strokeStyle = `rgba(168,56,168,${0.28 * cur.glow})`;
         ctx.beginPath(); ctx.arc(cx, cy, fuiR, 0, Math.PI * 2); ctx.stroke();
 
         ctx.setLineDash([2, 10]);
         ctx.lineWidth = 1.2;
-        ctx.strokeStyle = `rgba(74,222,128,${0.20 * cur.glow})`;
+        ctx.strokeStyle = `rgba(45,212,191,${0.22 * cur.glow})`;
         ctx.beginPath(); ctx.arc(cx, cy, fuiR * 0.93, 0, Math.PI * 2); ctx.stroke();
         ctx.setLineDash([]);
 
-        // Archi olografici arrotondati controrotanti (verde attivo + viola morbido) + 4 micro-tacche Stark cardinali
+        // Archi olografici arrotondati controrotanti (petrolio attivo + prugna morbido) + 4 micro-tacche cardinali
         const arcRot = -spinRing * 0.22;
         ctx.lineWidth = 2.2;
-        ctx.strokeStyle = `rgba(74,222,128,${0.48 * cur.glow})`;
+        ctx.strokeStyle = `rgba(45,212,191,${0.50 * cur.glow})`;
         for (let q = 0; q < 3; q++) {
           const a0 = arcRot + q * ((Math.PI * 2) / 3) + 0.25;
           ctx.beginPath(); ctx.arc(cx, cy, fuiR + 5, a0, a0 + 0.58); ctx.stroke();
         }
         ctx.lineWidth = 1.6;
-        ctx.strokeStyle = `rgba(216,180,254,${0.42 * cur.glow})`;
+        ctx.strokeStyle = `rgba(216,130,218,${0.44 * cur.glow})`;
         for (let q = 0; q < 3; q++) {
           const a0 = -arcRot * 0.7 + q * ((Math.PI * 2) / 3) + 1.1;
           ctx.beginPath(); ctx.arc(cx, cy, fuiR + 10, a0, a0 + 0.40); ctx.stroke();

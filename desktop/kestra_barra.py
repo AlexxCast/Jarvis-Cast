@@ -29,26 +29,26 @@ import kestra_finestre as fin  # noqa: E402
 PORT = 47840
 BAR_HEIGHT = 44  # altezza fisica (scalata con DPI su schermi HiDPI)
 
-# Palette "Viola Lab Soft HUD": ossidiana viola, vetro morbido, verde smeraldo per ciò che è attivo
-BG = "#080612"
-BG_PANEL = "#120c26"
-BG_BTN = "#1b1236"
-BG_BTN_HOVER = "#2a1d52"
-BG_ACTIVE = "#0f2a1d"
-BORDER = "#3f2c6e"
-NEON = "#4ADE80"
-VIOLA = "#8B5CF6"
-LILLA = "#D8B4FE"
-TEXT = "#F2EEFF"
-MUTED = "#9D93C4"
-DANGER = "#F472B6"
+# Palette personaggio Kestra: prugna-ossidiana, mantello prugna/magenta, petrolio/smeraldo per gli stati attivi
+BG = "#09050D"
+BG_PANEL = "#150A1E"
+BG_BTN = "#22102E"
+BG_BTN_HOVER = "#341846"
+BG_ACTIVE = "#0E2B2A"
+BORDER = "#5A2464"
+NEON = "#2DD4BF"
+VIOLA = "#932B96"
+LILLA = "#E9B8EE"
+TEXT = "#F6EEF8"
+MUTED = "#B098BA"
+DANGER = "#FB7185"
 
 VOICE_STYLE = {
-    "LISTENING": ("● ASCOLTA", NEON, "#0c2614"),
-    "THINKING": ("◈ PENSA", LILLA, "#221242"),
-    "SPEAKING": ("◉ PARLA", "#22C55E", "#0b2416"),
+    "LISTENING": ("● ASCOLTA", "#34D399", "#0D2B27"),
+    "THINKING": ("◈ PENSA", LILLA, "#2B1136"),
+    "SPEAKING": ("◉ PARLA", NEON, "#0C292C"),
     "WAITING": ("◆ PRONTO", MUTED, BG_BTN),
-    "OFF": ("○ MUTO", "#666080", BG_BTN),
+    "OFF": ("○ MUTO", "#6E5B78", BG_BTN),
 }
 
 
@@ -1021,11 +1021,11 @@ class KestraBar:
 
         pill_h = max(26, self.height - 14)
 
-        # 1. Pulsante START Kestra (pillola Liquid Glass viola luminosa)
+        # 1. Pulsante START Kestra (pillola Liquid Glass prugna del personaggio)
         start_btn = PillButton(
             main, text="◆ KESTRA", command=self.menu.toggle,
-            bg="#7c3aed", fg="#ffffff", border="#c4b5fd",
-            hover_bg="#9333ea", hover_fg="#ffffff", hover_border=NEON,
+            bg="#8E248F", fg="#ffffff", border="#e9b8ee",
+            hover_bg="#a838a8", hover_fg="#ffffff", hover_border=NEON,
             font=(mono, 9, "bold"), height=pill_h, padx=14, radius=pill_h // 2, gloss=0.22
         )
         start_btn.pack(side="left", padx=(8, 6), pady=5)
