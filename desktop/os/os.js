@@ -370,7 +370,15 @@ function drawCalib() {
     if (h === dom) { g.beginPath(); g.arc(h.lm[5][0] * W, h.lm[5][1] * H, 9, 0, 7); g.strokeStyle = '#fff'; g.stroke(); }
   }
   $('pznow').textContent = dom ? `${dom.pinch.toFixed(2)} ${dom.pinch < cal.pizzico ? '· CHIUSO' : '· aperto'}` : '–';
-  $('calibinfo').textContent = dom ? 'Vedo la tua mano dominante' : (calLast?.hands?.length ? "Vedo solo l'altra mano" : 'Metti la mano davanti alla webcam');
+  $('calibinfo').textContent = dom ? 'Vedo la tua mano dominante' : (calLast?.hands?.length ? "Vedo solo l'altra mano" : calibWhy(calLast));
+}
+// Perché non vede la mano (debug del portatile 26/11: la webcam si vedeva ma nessuno scheletro, senza spiegazione).
+function calibWhy(d) {
+  const st = d?.status || 'ok';
+  if (st !== 'ok' && st !== 'in avvio') return `Mani non attive: ${st}`;
+  if (d?.light != null && d.light < 60) return 'Poca luce: accendi una luce davanti a te';
+  if (d?.light != null && d.light > 200) return 'Troppa luce dietro: girati o abbassa la tapparella';
+  return 'Metti la mano aperta davanti alla webcam, a un braccio di distanza';
 }
 function markCorner(which) {
   let n = 3;

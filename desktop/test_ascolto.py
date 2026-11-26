@@ -341,7 +341,8 @@ class CapitoMale(unittest.TestCase):
         self.assertEqual(self.make("apri steam", -1.4), [])
 
     def test_fantasmi_del_silenzio(self):
-        for t in ("Grazie.", "Sottotitoli a cura di QTSS", "Parliamo in italiano: Chrome, WhatsApp"):
+        for t in ("Grazie.", "Sottotitoli a cura di QTSS", "Parliamo in italiano: Chrome, WhatsApp",
+                  "Sottotitoli e revisione a cura di QTSS", "Sottotitoli creati dalla comunità Amara.org"):
             self.assertTrue(ka.is_ghost(t), t)
         for t in ("Apri Chrome", "Ciao Kestra.", "Kestra, metti la musica"):
             self.assertFalse(ka.is_ghost(t), t)
