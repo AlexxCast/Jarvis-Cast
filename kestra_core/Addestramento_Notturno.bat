@@ -8,7 +8,6 @@ rem E:\kestra_data\addestramento.log
 
 set "REPO_DIR=E:\Jarvis-Cast"
 set "PY=E:\kestra_venv\Scripts\python.exe"
-set "VBS=%REPO_DIR%\kestra_core\avvia_cervello_silenzioso.vbs"
 cd /d "%REPO_DIR%"
 
 "%PY%" -X utf8 -m kestra_core.lora_trainer --controlla-novita 20
@@ -23,9 +22,7 @@ timeout /t 5 /nobreak >nul
 "%PY%" -X utf8 -m kestra_core.lora_trainer --epoche 2
 set "ESITO=%ERRORLEVEL%"
 
-if exist "%VBS%" (
-    wscript.exe "%VBS%"
-) else (
-    start "" /min "%PY%" -m kestra_core.brain_server --mode vision
-)
+rem Solo il Cervello: il tunnel resta quello gia acceso (il .vbs ne avvierebbe un secondo).
+cd /d "%REPO_DIR%"
+start "" "E:\kestra_venv\Scripts\pythonw.exe" -m kestra_core.brain_server --mode vision
 exit /b %ESITO%

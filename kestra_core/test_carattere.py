@@ -361,8 +361,9 @@ class TestWatchdog(unittest.TestCase):
     def test_controlli_e_riparazioni(self) -> None:
         from kestra_core.watchdog_locale import LocalWatchdog
 
-        started = []
+        started, stopped = [], []
         state = {"bridge": False, "running": False}
+        clock = FakeClock()
         wd = LocalWatchdog(
             model_ready=lambda: True,
             needs_model=True,
@@ -371,14 +372,24 @@ class TestWatchdog(unittest.TestCase):
             bridge_check=lambda _u, _t: state["bridge"],
             tunnel_running=lambda: state["running"],
             tunnel_start=lambda: started.append(1) or True,
+            tunnel_stop=lambda: stopped.append(1) or True,
+            clock=clock,
         )
         names = {s.name: s.healthy for s in wd.probe()}
         self.assertEqual(names, {"modello_locale": True, "ponte_cloud": False})
+        # tunnel spento: lo avvia
+        self.assertTrue(wd.recover("ponte_cloud", "riavvia_tunnel"))
+        self.assertEqual((started, stopped), ([1], []))
+        # appena riavviato: aspetta, senza fallire e senza riavviarlo di nuovo
+        state["running"] = True
+        clock.now += 60
         self.assertTrue(wd.recover("ponte_cloud", "riavvia_tunnel"))
         self.assertEqual(started, [1])
-        state["running"] = True  # gira già: non ne avvia un secondo
-        self.assertFalse(wd.recover("ponte_cloud", "riavvia_tunnel"))
-        self.assertEqual(started, [1])
+        # dopo 10 minuti gira ancora ma il Worker non lo vede: lo spegne e lo riaccende
+        clock.now += 600
+        self.assertTrue(wd.recover("ponte_cloud", "riavvia_tunnel"))
+        self.assertEqual((started, stopped), ([1, 1], [1]))
+        self.assertEqual(wd.tunnel_restarts, 2)
         # Worker senza la rotta del tunnel: il controllo si salta invece di dare un falso guasto
         state["bridge"] = None
         self.assertEqual([s.name for s in wd.probe()], ["modello_locale"])
