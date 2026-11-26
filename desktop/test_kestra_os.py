@@ -1,3 +1,4 @@
+import time
 import unittest
 
 import kestra_app_catalogo as cat
@@ -583,6 +584,63 @@ class BarraStart(unittest.TestCase):
         self.assertIn(12345, s._mine())
         self.assertIn(67890, s._mine())
         self.assertEqual(s._bar_height, 48)
+
+    def test_file_trascinato_sopra_icona_apre_la_finestra(self):
+        # 26/11/2026: "quando trascino un file sopra alle icone della barra Start si deve aprire"
+        import kestra_barra as kb
+        d = kb.DragHover()
+        top, icons = 1036, [(100, 138, 11), (143, 181, 22)]
+        u = lambda t, x, down=True, here=False, move=False, y=1050: d.update(t, down, here, move, x, y, top, icons)
+        self.assertIsNone(u(0.0, 120))
+        self.assertIsNone(u(0.2, 121))
+        self.assertEqual(u(0.5, 122), 11)          # fermo sull'icona: si apre
+        self.assertIsNone(u(0.9, 122))             # una volta sola
+        self.assertIsNone(u(1.0, 150))             # passa all'altra icona
+        self.assertEqual(u(1.5, 150), 22)
+        self.assertIsNone(u(1.6, 150, down=False))  # lasciato il tasto
+        # click premuto sulla barra stessa, finestra spostata col mouse o cursore sopra la barra: niente
+        for kw in ({"here": True}, {"move": True}, {"y": 900}):
+            d.reset()
+            self.assertIsNone(u(0.0, 120, **kw))
+            self.assertIsNone(u(1.0, 120, **kw))
+        # passaggio veloce sopra un'icona: non apre
+        d.reset()
+        self.assertIsNone(u(0.0, 120))
+        self.assertIsNone(u(0.2, 160))
+        self.assertIsNone(u(0.3, 300))
+        self.assertIsNone(u(1.0, 300))
+
+    def test_barra_azione_drop_focus(self):
+        import kestra_os as ko
+        seen = []
+        orig = ko.fin.raise_for_drop
+        ko.fin.raise_for_drop = seen.append
+        try:
+            self.assertEqual(ko.Shell().bar_action({"action": "drop_focus", "id": 777}), {"ok": True})
+        finally:
+            ko.fin.raise_for_drop = orig
+        self.assertEqual(seen, [777])
+
+    def test_webcam_del_debug_solo_col_debug_acceso(self):
+        import kestra_os as ko
+        s = ko.Shell()
+        s._debug_cache = (time.time() + 60, {"active": False, "elapsed": 0})
+        self.assertIsNone(s.debug_webcam())  # debug spento: nessuna immagine a nessuno
+
+        class V:
+            last_frame = "frame"
+            status = "accesa"
+
+            def is_alive(self):
+                return True
+
+            @staticmethod
+            def jpeg(f, w, q):
+                import base64
+                return base64.b64encode(b"jpg").decode()
+        s._vision = V()
+        s._debug_cache = (time.time() + 60, {"active": True, "elapsed": 3})
+        self.assertEqual(s.debug_webcam(), b"jpg")
 
 
 if __name__ == "__main__":

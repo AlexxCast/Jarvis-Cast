@@ -134,5 +134,81 @@ class Registrazione(unittest.TestCase):
                 kd.OUT_DIR = orig_out
 
 
+class Webcam(unittest.TestCase):
+    """26/11/2026: "quando c'è il debug registra anche dalla webcam"."""
+
+    def test_webcam_nello_zip_e_nella_pagina(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            cam = lambda: (b"\xff\xd8cam\xff\xd9", "kestra-os")
+            rec = kd.Recorder(grab=lambda: b"\xff\xd8finto\xff\xd9", out_dir=base / "debug", base=base, fps=20, cam=cam)
+            rec.start()
+            time.sleep(0.25)
+            path = rec.stop()
+            with zipfile.ZipFile(path) as z:
+                names = z.namelist()
+                info = json.loads(z.read("info.json"))
+                page = z.read("guarda.html").decode("utf-8")
+                txt = z.read("trascrizione.txt").decode("utf-8")
+            self.assertTrue(any(n.startswith("webcam/") for n in names))
+            self.assertGreater(info["webcam"], 1)
+            self.assertIn("webcam/00000.jpg", page)
+            self.assertIn("Webcam presa da Kestra OS", txt)
+            self.assertTrue((path.parent / path.stem / "webcam" / "00000.jpg").exists())
+
+    def test_senza_webcam_lo_scrive_e_registra_lo_schermo(self):
+        def no_cam():
+            raise RuntimeError("nessuna webcam su questo PC")
+        with tempfile.TemporaryDirectory() as d:
+            rec = kd.Recorder(grab=lambda: b"\xff\xd8s\xff\xd9", out_dir=Path(d) / "debug", base=Path(d), fps=20, cam=no_cam)
+            rec.start()
+            time.sleep(0.15)
+            path = rec.stop()
+            with zipfile.ZipFile(path) as z:
+                info = json.loads(z.read("info.json"))
+                txt = z.read("trascrizione.txt").decode("utf-8")
+            self.assertEqual(info["webcam"], 0)
+            self.assertGreater(info["schermate"], 0)
+            self.assertIn("Webcam non registrata: nessuna webcam", txt)
+
+    def test_prima_kestra_os_poi_diretta(self):
+        opened = []
+
+        class Cap:
+            released = False
+
+            def release(self):
+                Cap.released = True
+
+        os_frames = [None]  # Kestra OS spento
+        w = kd.Webcam(fetch=lambda: os_frames[0], opener=lambda: opened.append(1) or Cap())
+        w._read_direct = lambda: b"diretta"
+        self.assertEqual(w(), (b"diretta", "diretta"))
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(w(), (b"diretta", "diretta"))  # non riapre
+        self.assertEqual(len(opened), 1)
+        # parte Kestra OS: alla prossima verifica la webcam si lascia a lui (mani e volto)
+        os_frames[0] = b"os"
+        w._os_check = 0
+        self.assertEqual(w(), (b"os", "kestra-os"))
+        self.assertTrue(Cap.released)
+        self.assertIsNone(w.cap)
+        # Kestra OS acceso ma senza fotogramma: nessuna immagine, e non apre la webcam (la tiene lui)
+        os_frames[0] = b""
+        self.assertEqual(w(), (None, "kestra-os"))
+        self.assertEqual(len(opened), 1)
+
+    def test_si_spegne_dalla_config(self):
+        orig = kd.DIR
+        with tempfile.TemporaryDirectory() as d:
+            kd.DIR = Path(d)
+            try:
+                self.assertTrue(kd._webcam_wanted())
+                (Path(d) / "config.json").write_text('{"debug_webcam": false}', encoding="utf-8")
+                self.assertFalse(kd._webcam_wanted())
+            finally:
+                kd.DIR = orig
+
+
 if __name__ == "__main__":
     unittest.main()

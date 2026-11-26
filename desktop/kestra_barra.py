@@ -346,6 +346,43 @@ def _fallback_glyph(title: str) -> str:
     return (words[0][:2].upper() if words else "▣")
 
 
+class DragHover:
+    """File trascinato sopra un'icona della barra (Alessio, 26/11/2026: "quando trascino un file sopra alle icone
+    della barra Start si deve aprire, così incollo il file lì dentro"), come la barra di Windows.
+
+    Durante il trascinamento di un file Tk non riceve eventi del mouse: si guarda ogni ~80 ms il tasto sinistro e la
+    posizione del cursore. È un trascinamento che arriva da fuori se il tasto è premuto ma non è stato premuto sulla
+    barra e Windows non sta spostando una finestra. Dopo HOLD_S fermo sulla stessa icona → quella finestra si apre
+    (una volta sola per icona finché non lasci il tasto o esci dall'icona)."""
+
+    HOLD_S = 0.45
+
+    def __init__(self):
+        self.key = None
+        self.since = 0.0
+        self.done = None
+
+    def reset(self):
+        self.key, self.since, self.done = None, 0.0, None
+
+    def update(self, now: float, button_down: bool, pressed_here: bool, moving_window: bool, x: int, y: int,
+               bar_top: int, targets) -> object:
+        """targets = [(x0, x1, chiave)]. Ritorna la chiave da aprire adesso, o None."""
+        if not button_down or pressed_here or moving_window or y < bar_top:
+            self.reset()
+            return None
+        key = next((k for x0, x1, k in targets if x0 <= x < x1), None)
+        if key != self.key:
+            self.key, self.since = key, now
+            if key != self.done:
+                self.done = None
+            return None
+        if key is None or key == self.done or now - self.since < self.HOLD_S:
+            return None
+        self.done = key
+        return key
+
+
 class AppIconButton:
     """Pulsante compatto solo-logo Liquid Glass per le finestre aperte nella Barra Start."""
 
@@ -424,6 +461,12 @@ class AppIconButton:
 
     def winfo_width(self):
         return self.canvas.winfo_width()
+
+    def set_drag_hover(self, on: bool):
+        """Evidenzia l'icona mentre ci passi sopra con un file (Tk in quel momento non manda Enter/Leave)."""
+        if self._hover != bool(on):
+            self._hover = bool(on)
+            self._draw()
 
 
 class WindowPreview:
@@ -1342,6 +1385,7 @@ class KestraBar:
         self.panel = None
         self.preview = None
         self._icon_cache = {}
+        self._win_btns = []
         self.cfg = {}
         self.tray = {}
         self.tray_info = {"ssid": None, "vol": None, "muted": False}
@@ -1488,10 +1532,56 @@ class KestraBar:
             threading.Thread(target=self._tray_loop, daemon=True, name="barra-tray").start()
             _start_win_key_hook(self._on_win_key_async, lambda: self._stop)
 
+        self._drag = DragHover()
+        self._pressed_here = False
+        self._drag_btn = None
+        root.bind_all("<ButtonPress-1>", lambda _e: setattr(self, "_pressed_here", True), add="+")
+        root.bind_all("<ButtonRelease-1>", lambda _e: setattr(self, "_pressed_here", False), add="+")
+
         self._tick_ui()
         self._tick_autohide()
+        if os.name == "nt":
+            self._tick_drag()
         root.mainloop()
         self._stop = True
+
+    def _tick_drag(self) -> None:
+        """File trascinato sopra un'icona della barra: dopo un attimo quella finestra si apre (vedi DragHover)."""
+        if self._stop or not self.root:
+            return
+        try:
+            down = fin.left_button_down()
+            if not down:
+                self._pressed_here = False
+            pos = fin.cursor_pos() if down else None
+            targets, by_id = [], {}
+            if pos and not self._bar_hidden:
+                for b in self._win_btns:
+                    try:
+                        x0 = b.winfo_rootx()
+                        targets.append((x0, x0 + b.winfo_width(), b.wid))
+                        by_id[b.wid] = b
+                    except Exception:
+                        pass
+            x, y = pos or (-1, -1)
+            bar_top = self._screen[1] - self.height
+            hit = self._drag.update(time.time(), down, self._pressed_here, down and fin.moving_window(), x, y, bar_top, targets)
+            over = by_id.get(self._drag.key) if pos else None
+            if over is not self._drag_btn:
+                for b, on in ((self._drag_btn, False), (over, True)):
+                    if b is not None:
+                        try:
+                            b.set_drag_hover(on)
+                        except Exception:
+                            pass  # icona già ridisegnata
+                self._drag_btn = over
+            if hit:
+                if self.preview:
+                    self.preview.close()
+                self.send_action("drop_focus", {"id": int(hit)})
+        except Exception:
+            pass
+        self.root.after(80, self._tick_drag)
 
     def _on_win_key_async(self) -> None:
         if self.root and not self._stop:
@@ -1787,6 +1877,7 @@ class KestraBar:
                 on_leave=lambda: self.preview.schedule_hide() if self.preview else None,
                 height=pill_h, width=icon_w
             )
+            btn.wid = wid
             btn.pack(side="left", padx=(0, gap))
             self._win_btns.append(btn)
         if overflow > 0:
