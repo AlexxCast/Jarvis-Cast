@@ -40,7 +40,7 @@ import re
 import socket
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import urllib.parse
 
 from .adaptive_memory import AdaptiveMemory
@@ -48,6 +48,7 @@ from .consciousness_loop import ConsciousnessLoop, ProcessHealthStatus
 from .conversation_store import ConversationStore
 from . import cloud_memory_sync
 from .watchdog_locale import LocalWatchdog
+from . import inner_monologue
 from .lora_trainer import _ACTION_CLAIM, KESTRA_SYSTEM, clean_reply, clean_user
 from .kestra_state import KestraMentalState
 from .knowledge_graph import KnowledgeGraphStore
@@ -215,6 +216,7 @@ class UnifiedBrainRuntime:
         openai_model: str = "",
         thought_minutes: float = 15.0,
         cloud_sync_hours: float = 6.0,
+        monologue_seconds: float = 90.0,
     ) -> None:
         self.mode = mode
         # Server OpenAI-compatibile sul PC (Ollama, LM Studio...): se c'è, /v1/chat/completions inoltra lì.
@@ -331,11 +333,34 @@ class UnifiedBrainRuntime:
             steering_refresh_hook=refresh_hook,
             # Un battito ogni `thought_minutes`: il pensiero lo scrive il modello locale quando è libero.
             beat_interval_s=max(60.0, float(thought_minutes) * 60.0),
-            thought_generator=self._generate_thought if mode in ("gpu", "vision") else None,
+            thought_generator=(
+                self._generate_thought
+                if mode in ("gpu", "vision") and not (monologue_seconds > 0 and not self.openai_backend)
+                else None
+            ),
             thought_interval_s=max(30.0, float(thought_minutes) * 30.0),
             thought_context_provider=self._thought_context,
         )
         self.thought_minutes = float(thought_minutes)
+
+        # Ragionamento interno continuo (inner_monologue.py): solo con il modello caricato qui.
+        self._chats_waiting = 0
+        self._last_gpu_request_at = 0.0
+        self._agenda_cache: Tuple[float, Optional[Dict[str, Any]]] = (0.0, None)
+        self.monologue_seconds = float(monologue_seconds)
+        self.monologue_skips: Dict[str, int] = {}
+        self.monologue: Optional[inner_monologue.InnerMonologue] = None
+        if mode in ("gpu", "vision") and monologue_seconds > 0 and not self.openai_backend:
+            self.monologue = inner_monologue.InnerMonologue(
+                generate=self._monologue_generate,
+                observe=self._monologue_observe,
+                neuro=self.neuro,
+                store=self.conversations,
+                system_prompt=KESTRA_SYSTEM,
+                memory_search=self._monologue_memory,
+                look=self._monologue_look if mode == "vision" else None,
+                diary_dir=data_dir / "monologo",
+            )
 
         # Riprende il filo: gli ultimi scambi salvati tornano nella memoria a breve termine del modello.
         if hasattr(self.backend, "_chat_history"):
@@ -425,6 +450,123 @@ class UnifiedBrainRuntime:
         lines = [f"- Capo: {e.user_text[:160]} / Tu: {e.assistant_text[:160]}" for e in recent]
         return "Ultimi scambi con il Capo:\n" + "\n".join(lines)
 
+    # ---------------------------------------------------------------- ragionamento interno continuo
+    async def _monologue_generate(
+        self, messages: Any, max_tokens: int, stop_check: Any, prefix: str = ""
+    ) -> Tuple[str, bool]:
+        assert self._gpu_lock is not None
+        if stop_check():
+            return "", True
+        async with self._gpu_lock:
+            text, _, _ = await asyncio.to_thread(
+                openai_compat.generate_with_backend, self.backend, messages, max_tokens, 0.45, stop_check, prefix
+            )
+        return text, bool(stop_check())
+
+    def _monologue_observe(self) -> Dict[str, Any]:
+        at, export = self._agenda_cache
+        if time.time() - at > 600:
+            export = cloud_memory_sync.load_saved_export(self.data_dir)
+            self._agenda_cache = (time.time(), export)
+        # Solo uno scambio vero e recente (ultimi 30 minuti), non gli avvisi del controllo di onestà.
+        last = [
+            e for e in self.conversations.recent_exchanges(limit=1)
+            if time.time() - e.at < 1800 and not e.assistant_text.startswith("Attenzione Capo")
+        ]
+        metrics = inner_monologue.gpu_stats()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                metrics["vram_kestra_mb"] = round(torch.cuda.memory_allocated() / 2**20, 1)
+                metrics["vram_picco_mb"] = round(torch.cuda.max_memory_allocated() / 2**20, 1)
+        except Exception:
+            pass
+        return {
+            "ora": time.strftime("%A %d/%m %H:%M"),
+            "finestra": inner_monologue.foreground_window_title(),
+            "inattivo_s": inner_monologue.idle_seconds(),
+            "agenda": inner_monologue.agenda_text(export),
+            "ultimo_scambio": (
+                f"Capo: {last[0].user_text[:120]} / Tu: {last[0].assistant_text[:120]}" if last else ""
+            ),
+            "metriche": metrics,
+        }
+
+    def _monologue_look(self, kind: str) -> Any:
+        try:
+            from .vision_engine import capture_screen_frame, capture_webcam_frame
+
+            return capture_webcam_frame(max_size=448) if kind == "webcam" else capture_screen_frame(max_size=448)
+        except Exception:
+            return None  # webcam occupata o assente: si pensa senza guardare
+
+    def _monologue_memory(self, question: str) -> str:
+        words = sorted(inner_monologue.content_words(question), key=len, reverse=True)[:3]
+        found: List[str] = []
+        seen = set()
+        for w in words:
+            for n in self.graph.search_nodes(w, limit=2):
+                if n.node_id not in seen:
+                    seen.add(n.node_id)
+                    found.append(f"{n.label}: {n.content[:120]}" if n.content else n.label)
+        return " | ".join(found)[:400]
+
+    def monologue_gate(self) -> Optional[str]:
+        """Perché il ragionamento interno deve aspettare (None = può pensare)."""
+        if self.monologue is None:
+            return "spento"
+        if self.wake.state == SleepState.DEEP_SLEEP:
+            return "letargo"
+        if self._chats_waiting > 0 or (self._gpu_lock is not None and self._gpu_lock.locked()):
+            return "gpu_occupata_da_kestra"
+        if time.time() - self._last_gpu_request_at < 45:
+            return "chat_recente"
+        util = inner_monologue.gpu_stats().get("gpu_util")
+        if util is not None and util > 40:
+            return "gpu_usata_da_altro"  # giochi, video, addestramento...
+        return None
+
+    async def _monologue_loop(self) -> None:
+        assert self.monologue is not None
+        while True:
+            await asyncio.sleep(self.monologue_seconds)
+            reason = await asyncio.to_thread(self.monologue_gate)
+            if reason:
+                self.monologue_skips[reason] = self.monologue_skips.get(reason, 0) + 1
+                continue
+            self.monologue.interrupt = False
+            try:
+                rec = await self.monologue.step()
+                if rec is None:
+                    why = getattr(self.monologue, "last_skip", "interrotto_da_chat")
+                    self.monologue_skips[why] = self.monologue_skips.get(why, 0) + 1
+            except Exception:
+                self.monologue_skips["errore"] = self.monologue_skips.get("errore", 0) + 1
+
+    def _gpu_request_started(self) -> None:
+        """Una chat ha la precedenza: interrompe subito il pensiero in corso."""
+        self._chats_waiting += 1
+        self._last_gpu_request_at = time.time()
+        if self.monologue is not None:
+            self.monologue.interrupt = True
+
+    def _gpu_request_done(self) -> None:
+        self._chats_waiting = max(0, self._chats_waiting - 1)
+        self._last_gpu_request_at = time.time()
+
+    def handle_monologue(self, n: int = 50) -> Dict[str, Any]:
+        recs = self.conversations.recent_monologue(limit=max(1, min(500, n)))
+        return {
+            "ok": True,
+            "attivo": self.monologue is not None,
+            "ogni_secondi": self.monologue_seconds,
+            "stato": self.monologue_gate() or "pensa",
+            "salti": dict(self.monologue_skips),
+            "statistiche": self.conversations.monologue_stats(),
+            "giri": [vars(r) for r in recs],
+        }
+
     async def _generate_thought(self, context: str) -> Optional[str]:
         """Pensiero in quiete scritto dal modello locale. Mai mentre il Capo sta parlando o la GPU è occupata."""
         if self._gpu_lock is None or self._gpu_lock.locked() or not self.llm_ready() or self.openai_backend:
@@ -474,6 +616,8 @@ class UnifiedBrainRuntime:
             self._consciousness_task = asyncio.ensure_future(self.consciousness.run_forever())
         if self.cloud_sync_hours > 0 and self._cloud_url and self._cloud_token:
             self._cloud_sync_task = asyncio.ensure_future(self._cloud_sync_loop())
+        if self.monologue is not None:
+            self._monologue_task = asyncio.ensure_future(self._monologue_loop())
 
     async def _cloud_sync_loop(self) -> None:
         while True:
@@ -489,7 +633,7 @@ class UnifiedBrainRuntime:
 
     def close(self) -> None:
         self.consciousness.stop()
-        for name in ("_consciousness_task", "_cloud_sync_task"):
+        for name in ("_consciousness_task", "_cloud_sync_task", "_monologue_task"):
             task = getattr(self, name, None)
             if task is not None:
                 self._loop.call_soon_threadsafe(task.cancel)
@@ -603,12 +747,15 @@ class UnifiedBrainRuntime:
                     openai_compat.generate_with_backend, self.backend, messages, max_tokens, temperature
                 )
 
+        self._gpu_request_started()
         try:
             text, n_in, n_out = self._run_coro(_do(), timeout=240.0)
         except openai_compat.LocalModelUnavailable as exc:
             return 422, {"error": {"message": str(exc)}}
         except Exception as exc:
             return 500, {"error": {"message": f"errore del modello locale: {exc}"[:300]}}
+        finally:
+            self._gpu_request_done()
         if not text:
             return 502, {"error": {"message": "risposta vuota"}}
         # Salva solo le chat vere con il Capo (prompt di Kestra), non i lavori tecnici del cloud.
@@ -684,7 +831,11 @@ class UnifiedBrainRuntime:
                     "neuro": self.neuro.telemetry(),
                 }
 
-        return self._run_coro(_do())
+        self._gpu_request_started()
+        try:
+            return self._run_coro(_do())
+        finally:
+            self._gpu_request_done()
 
     def handle_stimulus(self, body: Dict[str, Any]) -> Dict[str, Any]:
         stim = str(body.get("stimulus") or "bonding").strip()
@@ -786,6 +937,11 @@ def create_brain_http_server(
                 self._send_json(200, {"object": "list", "data": [{"id": runtime.local_model_name(), "object": "model", "owned_by": "kestra"}] if runtime.llm_ready() else []})
                 return
 
+            if path == "/api/core/monologo":
+                qs = urllib.parse.parse_qs(parsed.query)
+                self._send_json(200, runtime.handle_monologue(int((qs.get("n") or ["50"])[0] or 50)))
+                return
+
             if path == "/api/core/graph":
                 qs = urllib.parse.parse_qs(parsed.query)
                 q = (qs.get("q") or [""])[0].strip()
@@ -873,6 +1029,12 @@ def main() -> None:
     parser.add_argument(
         "--sync-ore", type=float, default=6.0, help="Ogni quante ore riscaricare tutti i ricordi dal cloud (0 = mai)"
     )
+    parser.add_argument(
+        "--monologo-secondi",
+        type=float,
+        default=90.0,
+        help="Ogni quanti secondi Kestra ragiona tra sé a PC libero (0 = mai; sostituisce il pensiero ogni 15 minuti)",
+    )
     args = parser.parse_args()
 
     runtime = UnifiedBrainRuntime(
@@ -883,6 +1045,7 @@ def main() -> None:
         openai_model=args.openai_model,
         thought_minutes=args.pensieri_minuti,
         cloud_sync_hours=args.sync_ore,
+        monologue_seconds=args.monologo_secondi,
     )
     server = create_brain_http_server(runtime, host=args.host, port=args.port)
     lan_ip = _detect_lan_ip()
