@@ -106,19 +106,47 @@ function search(q) {
   list.sort((x, y) => x.name.toLowerCase().indexOf(q) - y.name.toLowerCase().indexOf(q) || x.name.length - y.name.length);
   return list.slice(0, 6);
 }
+// File (Alessio 26/11: "deve esserci la ricerca file, non solo app"): sotto le app, i file trovati dall'indice di
+// Windows. Clic = apri, tasto destro = Esplora file col file selezionato, ultima riga = ricerca in Esplora file.
+let fileTimer = 0, fileSeq = 0;
+function searchFiles(q) {
+  clearTimeout(fileTimer);
+  q = q.trim();
+  if (q.length < 2) return;
+  const seq = ++fileSeq;
+  fileTimer = setTimeout(async () => {
+    const files = (await api('files', q)) || [];
+    if (seq !== fileSeq || $('ask').value.trim() !== q) return;
+    const apps = store.results.filter(r => !r.file && !r.explorer);
+    store.results = [...apps, ...files.map(f => ({ ...f, file: true })), { explorer: true, name: `Cerca «${q}» in Esplora file`, q }];
+    renderResults();
+  }, 250);
+}
+function pick(a, reveal) {
+  if (a.explorer) { api('explorer_search', a.q); toast('Apro Esplora file…'); }
+  else if (a.file) { api('open_file', a.path, !!reveal); toast(reveal ? 'Mostro il file in Esplora file…' : `Apro ${a.name}…`); }
+  else return launch(a);
+  $('ask').value = ''; store.results = []; renderResults();
+}
 function renderResults() {
   const r = store.results;
   $('results').hidden = !r.length;
-  $('results').innerHTML = r.map((a, i) => `<button type="button" class="${i === store.sel ? 'sel' : ''}" data-i="${i}">${icon(a)}<span>${esc(a.name)}</span><small>${esc(a.folder)}</small></button>`).join('')
-    ;
-  for (const b of $('results').querySelectorAll('button')) b.onclick = () => launch(r[Number(b.dataset.i)]);
+  $('results').innerHTML = r.map((a, i) => {
+    const ic = a.explorer ? '<span class="ficon">🔎</span>' : a.file ? '<span class="ficon">📄</span>' : icon(a);
+    const sub = a.explorer ? 'Esplora file' : a.file ? a.folder : a.folder;
+    return `<button type="button" class="${i === store.sel ? 'sel' : ''}${a.file ? ' file' : ''}" data-i="${i}" title="${esc(a.path || '')}">${ic}<span>${esc(a.name)}</span><small>${esc(sub)}</small></button>`;
+  }).join('');
+  for (const b of $('results').querySelectorAll('button')) {
+    b.onclick = () => pick(r[Number(b.dataset.i)]);
+    b.oncontextmenu = (e) => { e.preventDefault(); const a = r[Number(b.dataset.i)]; if (a.file) pick(a, true); };
+  }
 }
-$('ask').oninput = () => { store.results = search($('ask').value); store.sel = 0; renderResults(); };
+$('ask').oninput = () => { store.results = search($('ask').value); store.sel = 0; renderResults(); searchFiles($('ask').value); };
 $('ask').onkeydown = (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     const a = store.results[store.sel];
-    if (a) launch(a);
+    if (a) return pick(a);
     $('ask').value = ''; store.results = []; renderResults();
     return;
   }

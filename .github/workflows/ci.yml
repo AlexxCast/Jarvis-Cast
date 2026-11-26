@@ -24,7 +24,7 @@ jobs:
       - run: npm test
       - run: node --check web/app.js
       # Ascolto dal microfono del PC: logica della chiamata e rilevatore di voce (riconoscimento finto).
-      - run: pip install numpy && cd desktop && python -m unittest test_ascolto test_pc_agent test_stream test_kestra_os test_debug test_vocabolario test_sistema && python -m py_compile kestra_fisica.py kestra_ologramma.py && python -m py_compile jarvis_desktop.py kestra_debug.py kestra_pc_agent.py kestra_stream.py kestra_os.py kestra_finestre.py kestra_visione.py kestra_gesti.py kestra_app_catalogo.py kestra_os_comandi.py kestra_hud.py kestra_vocabolario.py kestra_sistema.py kestra_abitudini.py kestra_barra.py
+      - run: pip install numpy && cd desktop && python -m unittest test_ascolto test_pc_agent test_stream test_kestra_os test_debug test_vocabolario test_sistema test_file && python -m py_compile kestra_fisica.py kestra_ologramma.py && python -m py_compile jarvis_desktop.py kestra_debug.py kestra_pc_agent.py kestra_stream.py kestra_os.py kestra_finestre.py kestra_visione.py kestra_gesti.py kestra_app_catalogo.py kestra_os_comandi.py kestra_hud.py kestra_vocabolario.py kestra_sistema.py kestra_abitudini.py kestra_barra.py kestra_file.py
 
   android:
     name: App Android (test e build)

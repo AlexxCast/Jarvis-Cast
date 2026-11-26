@@ -1656,6 +1656,12 @@ def debug_voice(text: str, woke: bool = True):
         return {"reply": kestra_debug.start(bg_log)[1]}
     if what == "off":
         return {"reply": kestra_debug.stop()[1]}
+    if what == "status":
+        st = kestra_debug.status()
+        if st.get("active"):
+            m = int(st.get("elapsed", 0)) // 60
+            return {"reply": f"Sì, il debug è acceso da {m} minut{'o' if m == 1 else 'i'}. Per chiuderlo di' ferma debug."}
+        return {"reply": "No, il debug è spento. Di' avvia debug per accenderlo."}
     if what == "ask":
         # verbo non capito ("un po' di modalità debug"): mai al modello, che rispondeva "Chiusa" senza chiudere
         if kestra_debug.active():
@@ -1714,7 +1720,19 @@ def desktop_app_command(text: str):
         fin, wins = None, []
     c = comandi.parse(text, local_apps(wait=4.0), [], wins)
     if not c:
+        # "apri tesi": non è un'app, forse un file con proprio quel nome
+        try:
+            import kestra_file
+            parts = comandi.clauses(text)
+            m = comandi.OPEN_RE.match(comandi.fix_heard(comandi.norm(parts[0] if parts else text)))
+            if m and not comandi.KESTRA_OWN_RE.search(m.group(1)) and len(m.group(1)) >= 3:
+                return kestra_file.strict_open(m.group(1), bg_log)
+        except Exception as e:
+            bg_log(f"Ricerca file non riuscita: {e}")
         return None
+    if c["do"] in ("file_open", "file_find"):
+        import kestra_file
+        return kestra_file.do(c, bg_log)
     if c["do"] == "launch":
         name = c["app"].get("name", "")
         try:

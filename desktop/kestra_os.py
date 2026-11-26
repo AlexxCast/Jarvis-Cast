@@ -50,6 +50,7 @@ import kestra_app_catalogo as catalogo  # noqa: E402
 import kestra_finestre as fin  # noqa: E402
 import kestra_os_comandi as comandi  # noqa: E402
 import kestra_abitudini as abitudini  # noqa: E402
+import kestra_file  # noqa: E402
 from kestra_gesti import Gestures, Magnet, settings_from  # noqa: E402
 
 DEFAULTS = {
@@ -69,6 +70,11 @@ DEFAULTS = {
     "os_widget": {},           # widget del desktop: {"L": [...], "R": [...]} (vuoto = disposizione di base)
     "os_widget_auto": False,   # "Sempre da sola": Kestra riorganizza i widget senza chiedere (e te lo dice)
     "os_meteo": "Klagenfurt",  # città del widget Meteo
+    # Mentre Kestra dorme (Alessio 26/11: "l'apertura file a voce e la gestione con le mani deve funzionare se
+    # attivato"): le mani comandano lo stesso, e i comandi chiari del PC a voce (apri app/file, finestre) si fanno
+    # in silenzio. Kestra non risponde e non chiama il server finché non la svegli.
+    "os_sonno_mani": True,
+    "os_sonno_comandi": True,
 }
 HABITS_FILE = DIR / "os_abitudini.json"
 APPS_CACHE_FILE = DIR / "os_apps_cache.json"
@@ -827,6 +833,11 @@ class Shell:
         if not c:
             m = re.match(r"^(?:apri|avvia|lancia)\s+(.{2,30})$", comandi.norm(comandi.clauses(text)[0] if comandi.clauses(text) else text))
             if m and not comandi.KESTRA_OWN_RE.search(m.group(1)):
+                # non è un'app: forse è un file con proprio quel nome ("apri tesi")
+                f = kestra_file.strict_open(m.group(1), log)
+                if f:
+                    log(f"Comando a voce: {text!r} -> file")
+                    return {"handled": True, **f}
                 # non so cos'è: si può insegnare a voce o dalle impostazioni
                 self._js("KOS.toast", f"Non trovo «{m.group(1)}». Dimmi «quando dico {m.group(1)} intendo …» "
                                       "oppure aggiungilo in Impostazioni › Parole.")
@@ -840,6 +851,8 @@ class Shell:
         if do == "launch":
             ok = self.launch(c["app"].get("id"))
             return {"handled": True, "reply": f"Apro {c['app']['name']}." if ok else f"Non riesco ad aprire {c['app']['name']}."}
+        if do in ("file_open", "file_find"):
+            return {"handled": True, **kestra_file.do(c, log)}
         if do == "folder":
             self._js("KOS.openFolderByName", c["name"])
             return {"handled": True, "reply": f"Ecco la cartella {c['name']}."}
@@ -884,6 +897,36 @@ class Shell:
             fin.click(*pos, double=bool(c.get("double")))
             return {"handled": True, "reply": ""}  # niente voce: si vede subito
         return None
+
+    # ── file: la barra Cerca trova anche i file (indice di Windows, come Esplora file) ──
+    def files(self, q):
+        q = str(q or "").strip()
+        if len(q) < 2:
+            return []
+        try:
+            return kestra_file.search_items(q, limit=6)
+        except Exception as e:
+            log(f"Ricerca file non riuscita: {e}")
+            return []
+
+    def open_file(self, path, reveal=False):
+        p = Path(str(path or ""))
+        if not p.is_file():
+            return False
+        try:
+            (kestra_file.reveal if reveal else kestra_file.open_file)(str(p))
+            return True
+        except Exception as e:
+            log(f"File non aperto: {e}")
+            return False
+
+    def explorer_search(self, q):
+        try:
+            kestra_file.open_explorer_search(str(q or "").strip())
+            return True
+        except Exception as e:
+            log(f"Ricerca in Esplora file non riuscita: {e}")
+            return False
 
     def see(self):
         """'Mi vedi?': sì o no, se è il Capo, e com'è adesso (la foto va al modello solo perché lo chiede lui)."""
@@ -1274,8 +1317,8 @@ class Shell:
     def _gestures_allowed(self) -> bool:
         if not self._cfg.get("os_gesti", True):
             return False
-        if (DIR / "kestra_dorme.flag").exists():  # Kestra dorme: anche le mani non comandano (kestra_ascolto.set_sleep)
-            return False
+        if (DIR / "kestra_dorme.flag").exists() and not self._cfg.get("os_sonno_mani", True):
+            return False  # Kestra dorme e le mani nel sonno sono spente nelle impostazioni (kestra_ascolto.set_sleep)
         if self._cfg.get("os_solo_capo", True) and self._face.get("enrolled"):
             return time.time() - self._owner_seen < 15
         return True

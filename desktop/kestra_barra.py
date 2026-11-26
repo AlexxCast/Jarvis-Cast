@@ -918,6 +918,8 @@ class StartMenu:
         mono = _font_name()
         q = self.search_var.get() if self.search_var else ""
         apps = filter_apps(self.bar.folders, q, self.selected_folder)
+        if len(q.strip()) >= 2:
+            self._search_files(q.strip())
         if not apps:
             self.tk.Label(self.app_frame, text="Nessuna app trovata", bg=BG, fg=MUTED, font=(mono, 9), pady=18).pack()
             return
@@ -929,6 +931,54 @@ class StartMenu:
                 command=lambda aid=a.get("id", ""): self._launch(aid)
             )
             row.pack(fill="x", pady=1)
+
+    # File (Alessio 26/11: "la ricerca file, non solo app; su Esplora file deve essere integrato"): sotto le app
+    # i file dall'indice di Windows, poi "Cerca in Esplora file". Clic = apri, tasto destro = mostra nella cartella.
+    def _search_files(self, q: str):
+        self._file_q = q
+        self._file_seq = getattr(self, "_file_seq", 0) + 1
+        seq = self._file_seq
+
+        def work():
+            try:
+                import kestra_file
+                items = kestra_file.search_items(q, limit=6)
+            except Exception:
+                items = []
+            if self.is_open:
+                try:
+                    self.win.after(0, lambda: self._show_files(seq, q, items))
+                except Exception:
+                    pass
+        self.win.after(250, lambda: seq == self._file_seq and threading.Thread(target=work, daemon=True).start())
+
+    def _show_files(self, seq: int, q: str, items: list):
+        if seq != getattr(self, "_file_seq", 0) or not self.app_frame or not self.is_open:
+            return
+        import kestra_file
+        mono = _font_name()
+        self.tk.Label(self.app_frame, text="FILE", bg=BG, fg=VIOLA, font=(mono, 8, "bold"), anchor="w", padx=10,
+                      pady=4).pack(fill="x")
+        for it in items:
+            row = self.tk.Button(
+                self.app_frame, text=f"📄  {it['name']}", anchor="w", bg=BG, fg=TEXT,
+                activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat", font=(mono, 9),
+                padx=10, pady=5, cursor="hand2", command=lambda p=it["path"]: self._open_file(p))
+            row.bind("<Button-3>", lambda _e, p=it["path"]: self._open_file(p, reveal=True))
+            row.pack(fill="x", pady=1)
+        self.tk.Button(
+            self.app_frame, text=f"🔎  Cerca «{q}» in Esplora file", anchor="w", bg=BG, fg=LILLA,
+            activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat", font=(mono, 9),
+            padx=10, pady=5, cursor="hand2",
+            command=lambda: (self.close(), kestra_file.open_explorer_search(q))).pack(fill="x", pady=1)
+
+    def _open_file(self, path: str, reveal: bool = False):
+        self.close()
+        try:
+            import kestra_file
+            (kestra_file.reveal if reveal else kestra_file.open_file)(path)
+        except Exception:
+            pass
 
     def _launch_first(self, _e=None):
         q = self.search_var.get() if self.search_var else ""
