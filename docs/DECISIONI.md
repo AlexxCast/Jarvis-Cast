@@ -1184,3 +1184,11 @@ Alessio: "per fare dormire Kestra deve funzionare anche sul telefono e sul PC, s
 - **In chat** (scritta o detta al telefono) "Kestra, vai a dormire" / "dormi" / "buonanotte" addormenta senza modello; "svegliati" / "torna al lavoro" sveglia solo se dorme (altrimenti "buongiorno" resta un saluto normale).
 - **Cambia una regola del 25/11:** riavviare il programma del PC non sveglia più Kestra se dorme per tutti (il PC segue il server). Per svegliarla adesso c'è il pulsante ☀, oltre a battimani + "Kestra, svegliati" e Ctrl+Alt+K.
 - Test: `server/test/sonno.test.js`, `desktop/test_ascolto.py` (`test_sonno_condiviso_avvisa_solo_i_cambi_fatti_qui`). `sw.js` `v118`.
+
+## 2026-11-27 · Chrome chiede il profilo a ogni apertura (PC)
+
+Alessio: "sulla versione PC quando attivo Chrome mi fa fare l'accesso subito, ma voglio scegliere ogni volta se apro un nuovo Google Chrome". Questo rovescia la scelta del debug del 26/11 sera (allora "Chi usa Chrome?" a ogni apertura dava fastidio).
+- Nuova impostazione `os_chrome_scegli` (accesa di base, Kestra OS › Impostazioni › "Aprendo Chrome fammi scegliere ogni volta il profilo"). Accesa: aprendo Chrome dalla Barra Start, dal menu, dalle cartelle o a voce ("apri Chrome") si lancia `chrome.exe` senza `--profile-directory`, e Chrome mostra la scelta del profilo. Spenta: profilo di `chrome_profile` o l'ultimo usato, come prima.
+- Il profilo detto apposta ("apri Chrome con Ale", comando `open_chrome_profile`) vale sempre. I link aperti da Kestra (YouTube, siti, streaming) usano ancora `chrome_profile`: lì una domanda bloccherebbe l'apertura.
+- La scelta compare solo se in Chrome è attiva "Mostra all'avvio" nella finestra dei profili (da lì veniva la domanda del 26/11). Se Chrome è già aperto, una finestra nuova la apre Chrome nel profilo in uso.
+- `kestra_app_catalogo.chrome_cmd(choose=)`, `launch(choose_profile=)`, `jarvis_desktop.open_in_chrome(choose=)`. Test: `test_chrome_scegli_profilo_ogni_volta`.

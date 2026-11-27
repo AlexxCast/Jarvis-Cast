@@ -77,6 +77,9 @@ DEFAULTS = {
     # in silenzio. Kestra non risponde e non chiama il server finché non la svegli.
     "os_sonno_mani": True,
     "os_sonno_comandi": True,
+    # Aprendo Chrome (dalla barra, dal menu o a voce) Chrome chiede ogni volta quale profilo usare (Alessio 27/11).
+    # False = entra subito nel profilo di "chrome_profile" o nell'ultimo usato, come dal 26/11.
+    "os_chrome_scegli": True,
 }
 HABITS_FILE = DIR / "os_abitudini.json"
 APPS_CACHE_FILE = DIR / "os_apps_cache.json"
@@ -533,7 +536,8 @@ class Shell:
                 import webbrowser
                 webbrowser.open(server_base(self._cfg) + "/")
             else:
-                catalogo.launch(app_id, str(self._cfg.get("chrome_profile") or ""))
+                catalogo.launch(app_id, str(self._cfg.get("chrome_profile") or ""),
+                                choose_profile=bool(self._cfg.get("os_chrome_scegli", True)))
             app = next(({**a, "folder": f["name"]} for f in (self._apps_cache or []) for a in f.get("apps", [])
                         if a.get("id") == app_id), None)
             if app:

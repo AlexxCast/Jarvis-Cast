@@ -487,11 +487,12 @@ def list_chrome_profiles() -> list:
         return []
 
 
-def open_in_chrome(url: str, cfg: dict, log_fn, profile_hint: str = "") -> bool:
+def open_in_chrome(url: str, cfg: dict, log_fn, profile_hint: str = "", choose: bool = False) -> bool:
+    """choose=True: senza un profilo chiesto apposta, Chrome mostra "Chi usa Chrome?" (config os_chrome_scegli)."""
     chrome = find_chrome_exe()
     if not chrome:
         return False
-    hint = (profile_hint or (cfg or {}).get("chrome_profile") or "").strip()
+    hint = (profile_hint or ("" if choose else (cfg or {}).get("chrome_profile")) or "").strip()
     prof_dir = find_chrome_profile(hint) if hint else ""
     cmd = [chrome]
     if prof_dir:
@@ -822,7 +823,7 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
             open_url_smart(exe, cfg, log_fn)
             return
         if exe == "chrome":
-            if open_in_chrome("", cfg, log_fn):
+            if open_in_chrome("", cfg, log_fn, choose=bool((cfg or {}).get("os_chrome_scegli", True))):
                 return
         resolved = shutil.which(exe) or (exe if os.path.exists(exe) or ":" in exe else None)
         if not resolved:

@@ -748,6 +748,14 @@ class DebugSera2611(unittest.TestCase):
         self.assertEqual(cat.chrome_profile(state, "persona 1"), "Default")
         self.assertEqual(cat.chrome_profile({}), "Default")
 
+    def test_chrome_scegli_profilo_ogni_volta(self):
+        from unittest import mock
+        with mock.patch.object(cat, "chrome_exe", return_value="chrome.exe"):
+            self.assertEqual(cat.chrome_cmd("", choose=True), ["chrome.exe"])  # "Chi usa Chrome?"
+            self.assertEqual(cat.chrome_cmd("alexx cast", choose=True)[0], "chrome.exe")
+            self.assertIn("--profile-directory=", " ".join(cat.chrome_cmd("alexx cast", choose=True)))  # chiesto apposta
+            self.assertIn("--profile-directory=", " ".join(cat.chrome_cmd("")))  # opzione spenta: come prima
+
     def test_apriamo(self):
         import kestra_os_comandi as kc
         c = kc.parse("Apriamo Chrome.", [{"name": "Google Chrome", "id": "Chrome"}], [], [])

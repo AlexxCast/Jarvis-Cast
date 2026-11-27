@@ -238,10 +238,14 @@ def chrome_profile(local_state: dict, wanted: str = "") -> str:
     return "Default"
 
 
-def chrome_cmd(wanted_profile: str = "") -> list:
+def chrome_cmd(wanted_profile: str = "", choose: bool = False) -> list:
+    """choose=True (Alessio 27/11: "voglio scegliere ogni volta se apro un nuovo Google Chrome"): niente
+    --profile-directory, così Chrome mostra "Chi usa Chrome?". Un profilo chiesto a voce ("apri Chrome con Ale") vale sempre."""
     exe = chrome_exe()
     if not exe:
         return []
+    if choose and not str(wanted_profile or "").strip():
+        return [exe]
     state = {}
     try:
         p = os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\User Data\Local State")
@@ -253,7 +257,7 @@ def chrome_cmd(wanted_profile: str = "") -> list:
     return [exe, f"--profile-directory={chrome_profile(state, wanted_profile)}"]
 
 
-def launch(app_id: str, chrome_profile_name: str = "") -> None:
+def launch(app_id: str, chrome_profile_name: str = "", choose_profile: bool = False) -> None:
     """Apre un'app dell'elenco: AppID del menu Start oppure percorso di un collegamento."""
     app_id = str(app_id or "")
     if not app_id:
@@ -261,9 +265,9 @@ def launch(app_id: str, chrome_profile_name: str = "") -> None:
     if os.name != "nt":
         raise RuntimeError("Solo su Windows")
     if is_chrome(app_id):
-        cmd = chrome_cmd(chrome_profile_name)
+        cmd = chrome_cmd("" if choose_profile else chrome_profile_name, choose=choose_profile)
         if cmd:
-            subprocess.Popen(cmd)  # noqa: S603 (chrome.exe installato, col profilo: niente "Chi usa Chrome?")
+            subprocess.Popen(cmd)  # noqa: S603 (chrome.exe installato; col profilo niente "Chi usa Chrome?", senza lo chiede)
             return
     if os.path.exists(app_id):
         os.startfile(app_id)  # noqa: S606 (collegamento del menu Start dell'utente)
