@@ -253,7 +253,13 @@ async function api(method, path, body) {
   clearTimeout(timer);
   let data = null;
   try { data = await res.json(); } catch { /* corpo vuoto */ }
-  if (res.status === 401) { logout(false); throw new Error('Token non valido'); }
+  if (res.status === 401) {
+    // Nell'app Android il token salvato nell'app può essere vecchio (token cambiato sul server): se qui è stato
+    // inserito a mano un token diverso che funzionava, si riprova con quello invece di tornare al login.
+    const saved = (() => { try { return localStorage.getItem('jarvis_token') || ''; } catch { return ''; } })();
+    if (saved && saved !== store.token) { store.token = saved; return api(method, path, body); }
+    logout(false); throw new Error('Token non valido');
+  }
   if (!res.ok) {
     // 502/503/504 o scritture finite: il server è bloccato, non è un errore della richiesta.
     const down = [502, 503, 504].includes(res.status) || !!data?.writesBlocked;
@@ -2821,7 +2827,9 @@ function viewLogin() {
   });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
   return h('div', { class: 'card login' }, h('img', { src: '/logo.png', alt: '' }), h('h1', { style: 'text-align:center' }, 'Kestra Assistente'),
-    h('p', { class: 'muted', style: 'text-align:center' }, 'Inserisci il token scelto durante l\'installazione (JARVIS_TOKEN).'), input, h('button', { class: 'btn primary', onclick: submit }, 'Entra'));
+    h('p', { class: 'muted', style: 'text-align:center' }, 'Inserisci il token scelto durante l\'installazione (JARVIS_TOKEN).'), input, h('button', { class: 'btn primary', onclick: submit }, 'Entra'),
+    native ? h('p', { class: 'muted small', style: 'text-align:center' }, 'Token cambiato? Per salvarlo anche nell\'app (voce in background, riavvii) tocca qui sotto e poi in Profilo › "Collega Jarvis Cloud".') : null,
+    native ? h('button', { class: 'btn ghost', onclick: () => nativeCall('disconnectCloud') }, 'Cambia il token nell\'app') : null);
 }
 
 const TABS = [['chat', 'Kestra'], ['oggi', 'Oggi'], ['progetti', 'Progetti'], ['altro', 'Altro']];
