@@ -21,85 +21,138 @@ export const OS_MOBILE_CSS = `
 .kos-meta { font-family: var(--mono, monospace); font-size: .72rem; letter-spacing: .08em; color: var(--neon, #39ff14);
   display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .kos-meta .kos-bat { color: var(--lilla, #d8b4fe); }
-.kos-overlay { position: fixed; inset: 0; z-index: 95; background: rgba(5, 2, 10, .94);
-  display: flex; flex-direction: column; padding: calc(10px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
-  gap: 10px; overflow: hidden; }
+
+/* ── Cassetto Tutte le App (Liquid Glass + Cyberpunk HUD) ── */
+@keyframes kosDrawerUp { from { opacity: 0; transform: translateY(26px) scale(.985); } to { opacity: 1; transform: none; } }
+.kos-overlay { position: fixed; inset: 0; z-index: 95;
+  background: radial-gradient(120% 55% at 50% 0%, rgba(168,85,247,.16), transparent 55%), rgba(6, 4, 14, .92);
+  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  display: flex; flex-direction: column; padding: calc(8px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));
+  gap: 10px; overflow: hidden; animation: kosDrawerUp .22s cubic-bezier(.2,.85,.25,1); }
 .kos-overlay[hidden] { display: none; }
-.kos-head { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(57,255,20,.28); }
-.kos-head b { font-family: var(--mono, monospace); font-size: .92rem; letter-spacing: .12em; color: var(--neon, #39ff14); flex: 1; }
-.kos-search { width: 100%; min-height: 42px; padding: 9px 12px; background: #080412; color: var(--text, #eef7f1);
-  border: 1px solid rgba(168,85,247,.45); font-family: var(--mono, monospace); font-size: .9rem;
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
-.kos-search:focus { outline: none; border-color: var(--neon, #39ff14); }
-.kos-cats { display: flex; gap: 6px; overflow-x: auto; flex: none; padding: 2px 0; scrollbar-width: none; }
+.kos-drawer-grip { align-self: center; width: 42px; height: 4px; border-radius: 99px; flex: none;
+  background: linear-gradient(90deg, rgba(168,85,247,.45), rgba(57,255,20,.6), rgba(168,85,247,.45)); opacity: .8; margin-bottom: -2px; }
+.kos-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px;
+  border-bottom: 1px solid rgba(168,85,247,.26); }
+.kos-head b { font-family: var(--mono, monospace); font-size: .88rem; letter-spacing: .14em; color: #f3efff;
+  text-shadow: 0 0 12px rgba(168,85,247,.55); flex: 1; }
+.kos-search { width: 100%; min-height: 44px; padding: 10px 16px;
+  background: linear-gradient(135deg, rgba(255,255,255,.08), rgba(168,85,247,.10) 55%, rgba(57,255,20,.05));
+  color: var(--text, #eef7f1); border: 1px solid rgba(216,180,254,.32); border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 20px rgba(0,0,0,.35);
+  font-family: var(--mono, monospace); font-size: .88rem; transition: border-color .2s, box-shadow .2s; }
+.kos-search::placeholder { color: rgba(216,180,254,.62); }
+.kos-search:focus { outline: none; border-color: var(--neon, #39ff14);
+  box-shadow: 0 0 0 3px rgba(57,255,20,.14), inset 0 1px 0 rgba(255,255,255,.28); }
+.kos-cats { display: flex; gap: 7px; overflow-x: auto; flex: none; padding: 2px 0; scrollbar-width: none; }
 .kos-cats::-webkit-scrollbar { display: none; }
-.kos-cat { flex: none; padding: 6px 11px; font-family: var(--mono, monospace); font-size: .74rem; letter-spacing: .04em;
-  background: #10081e; color: var(--text, #eef7f1); border: 1px solid rgba(168,85,247,.35); cursor: pointer;
-  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); }
-.kos-cat.on { background: rgba(57,255,20,.16); border-color: var(--neon, #39ff14); color: var(--neon, #39ff14); }
-.kos-section-lbl { font-family: var(--mono, monospace); font-size: .68rem; letter-spacing: .18em; color: var(--lilla, #d8b4fe);
-  text-transform: uppercase; margin: 2px 2px 4px; }
-.kos-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 10px; }
+.kos-cat { flex: none; padding: 7px 13px; font-family: var(--mono, monospace); font-size: .73rem; letter-spacing: .04em;
+  background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(16,8,30,.72)); color: var(--text, #eef7f1);
+  border: 1px solid rgba(168,85,247,.32); border-radius: 999px; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16); transition: transform .15s, border-color .2s, background .2s; }
+.kos-cat:active { transform: scale(.95); }
+.kos-cat.on { background: linear-gradient(135deg, rgba(57,255,20,.22), rgba(14,34,24,.78));
+  border-color: var(--neon, #39ff14); color: var(--neon, #39ff14);
+  box-shadow: 0 0 14px rgba(57,255,20,.22), inset 0 1px 0 rgba(255,255,255,.24); }
+.kos-section-lbl { font-family: var(--mono, monospace); font-size: .66rem; letter-spacing: .18em; color: var(--lilla, #d8b4fe);
+  text-transform: uppercase; margin: 4px 4px 6px; display: flex; align-items: center; gap: 6px; }
+.kos-section-lbl::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(168,85,247,.32), transparent); }
+.kos-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
 .kos-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
-.kos-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px;
-  background: rgba(16, 8, 30, .72); border: 1px solid rgba(168,85,247,.25); border-left: 2px solid rgba(57,255,20,.55);
+.kos-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 9px 4px 8px;
+  background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(16, 8, 30, .66));
+  border: 1px solid rgba(168,85,247,.22); border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 4px 12px rgba(0,0,0,.28);
   color: var(--text, #eef7f1); cursor: pointer; text-align: center;
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
-.kos-tile:active { transform: scale(.96); border-color: var(--neon, #39ff14); background: rgba(57,255,20,.12); }
-.kos-tile img { width: 42px; height: 42px; object-fit: contain; border-radius: 9px; }
-.kos-tile .kos-ini { width: 42px; height: 42px; display: grid; place-items: center; font-family: var(--mono, monospace);
-  font-weight: 700; font-size: .95rem; color: var(--neon, #39ff14); background: rgba(57,255,20,.08);
-  border: 1px solid rgba(57,255,20,.3); border-radius: 9px; }
-.kos-tile span { font-size: .72rem; line-height: 1.2; max-width: 100%; overflow: hidden;
+  transition: transform .15s cubic-bezier(.2,.8,.2,1), border-color .2s, background .2s; }
+.kos-tile:active { transform: scale(.93); border-color: var(--neon, #39ff14); background: rgba(57,255,20,.12); }
+.kos-tile img { width: 44px; height: 44px; object-fit: contain; border-radius: 12px; filter: drop-shadow(0 3px 6px rgba(0,0,0,.45)); }
+.kos-tile .kos-ini { width: 44px; height: 44px; display: grid; place-items: center; font-family: var(--mono, monospace);
+  font-weight: 700; font-size: .92rem; color: var(--neon, #39ff14);
+  background: linear-gradient(145deg, rgba(57,255,20,.12), rgba(168,85,247,.12));
+  border: 1px solid rgba(57,255,20,.34); border-radius: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,.18); }
+.kos-tile span { font-size: .71rem; line-height: 1.2; max-width: 100%; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
-.kos-pin { position: absolute; top: 3px; right: 4px; font-size: .72rem; color: var(--muted, #86c9a4); opacity: .65; padding: 2px; }
-.kos-pin.on { color: var(--neon, #39ff14); opacity: 1; }
-.kos-foot { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(168,85,247,.28); }
-.kos-foot .btn { flex: 1; min-width: 110px; min-height: 38px; font-size: .78rem; padding: 6px 10px; }
+.kos-pin { position: absolute; top: 4px; right: 5px; font-size: .72rem; color: var(--muted, #86c9a4); opacity: .65; padding: 2px; }
+.kos-pin.on { color: var(--neon, #39ff14); opacity: 1; text-shadow: 0 0 6px rgba(57,255,20,.6); }
+.kos-foot { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(168,85,247,.24); }
+.kos-foot .btn { flex: 1; min-width: 104px; min-height: 38px; font-size: .76rem; padding: 6px 10px; border-radius: 999px; }
 .kos-favs { display: flex; justify-content: safe center; align-items: flex-start; gap: 6px; padding: 6px 4px 2px; flex: none; z-index: 15; overflow-x: auto; scrollbar-width: none; }
 .kos-favs::-webkit-scrollbar { display: none; }
 .kos-favs .kos-tile { flex: 0 0 50px; padding: 5px 1px; gap: 3px; }
 .kos-favs .kos-tile img, .kos-favs .kos-tile .kos-ini { width: 34px; height: 34px; }
 .kos-favs .kos-tile span { font-size: .58rem; -webkit-line-clamp: 1; }
-/* ── Home Kestra OS dallo schizzo: stato, pagine, cruscotto col grafo, Liquid Glass, tendina ── */
+
+/* ── Home Kestra OS Mobile: estetica Liquid Glass + sfera persistente + ricerca app ── */
 #app.kos-home-on > header.top { display: none; }
 #app.kos-home-on main { overflow: hidden; padding-bottom: 0; }
 main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
-.kos-h2 { position: relative; flex: none !important; display: flex; flex-direction: column; min-height: 0; margin: -4px -12px 0; }
-.kos-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px 4px;
-  font-family: var(--mono, monospace); font-size: .72rem; color: var(--text, #eef7f1); flex: none; letter-spacing: .04em; }
-.kos-status b { font-size: .9rem; color: var(--neon, #39ff14); letter-spacing: .1em; }
+.kos-h2 { position: relative; flex: none !important; display: flex; flex-direction: column; min-height: 0; margin: -4px -12px 0;
+  background: radial-gradient(90% 42% at 50% 24%, rgba(168,85,247,.14), transparent 62%),
+              radial-gradient(75% 35% at 50% 82%, rgba(57,255,20,.06), transparent 65%); }
+.kos-status { position: relative; z-index: 12; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 14px 6px; font-family: var(--mono, monospace); font-size: .7rem; color: var(--text, #eef7f1); flex: none; letter-spacing: .04em;
+  background: linear-gradient(180deg, rgba(10, 6, 22, .84), rgba(10, 6, 22, .22));
+  border-bottom: 1px solid rgba(168,85,247,.16); }
+.kos-status b { font-size: .92rem; color: #f6f3ff; letter-spacing: .12em;
+  text-shadow: 0 0 12px rgba(57,255,20,.45), 0 0 20px rgba(168,85,247,.35); }
 .kos-st-l, .kos-st-r { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--lilla, #d8b4fe); }
-.kos-st-r { gap: 10px; }
-.kos-st-l img { width: 18px; height: 18px; }
+.kos-st-r { gap: 7px; }
+.kos-st-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(168,85,247,.14); border: 1px solid rgba(168,85,247,.26); font-size: .66rem; color: #e9d5ff; }
+.kos-st-l img { width: 18px; height: 18px; border-radius: 5px; box-shadow: 0 0 8px rgba(168,85,247,.45); }
 .kos-st-l i { width: 6px; height: 6px; border-radius: 50%; background: #555; display: inline-block; }
-.kos-st-l i.on { background: var(--neon, #39ff14); box-shadow: 0 0 6px var(--neon, #39ff14); }
-.kos-pages { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+.kos-st-l i.on { background: var(--neon, #39ff14); box-shadow: 0 0 8px var(--neon, #39ff14); animation: kosPulseDot 2s ease-in-out infinite; }
+@keyframes kosPulseDot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.82); } }
+
+/* Layer persistente della Sfera di Kestra: resta sempre visibile a ogni scorrimento */
+.kos-orb-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; display: flex; justify-content: center; align-items: flex-start; overflow: hidden; }
+.kos-orb-stage { position: relative; pointer-events: auto; transform-origin: top center; will-change: transform; }
+.kos-orb-stage::before { content: ''; position: absolute; inset: 6%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(168,85,247,.20) 0%, rgba(57,255,20,.08) 46%, transparent 72%);
+  filter: blur(8px); }
+
+.kos-pages { position: relative; z-index: 3; flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
   scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .kos-pages::-webkit-scrollbar { display: none; }
 .kos-page { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; overflow-y: auto; overflow-x: hidden;
-  padding: 4px 12px 10px; scrollbar-width: none; }
+  padding: 6px 12px 10px; scrollbar-width: none; }
+.kos-page::-webkit-scrollbar { display: none; }
 .kos-page-in { display: flex; flex-direction: column; gap: 10px; transform-origin: center; will-change: transform; }
+.kos-pg-spacer { flex: none; height: 118px; pointer-events: none; }
 .kos-row4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
 .kos-rows { align-content: start; }
-.kos-h2 .kos-tile { background: transparent; border: 0; clip-path: none; padding: 4px 2px; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
-.kos-h2 .kos-tile img, .kos-h2 .kos-tile .kos-ini, .kos-h2 .kos-folder-ico { width: 48px; height: 48px; }
-.kos-h2 .kos-tile span { font-size: .68rem; -webkit-line-clamp: 1; text-shadow: 0 1px 3px #000; }
+.kos-h2 .kos-tile { background: transparent; border: 0; box-shadow: none; padding: 4px 2px; border-radius: 14px;
+  touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
+.kos-h2 .kos-tile:active { background: rgba(168,85,247,.12); transform: scale(.92); }
+.kos-h2 .kos-tile img, .kos-h2 .kos-tile .kos-ini, .kos-h2 .kos-folder-ico { width: 48px; height: 48px; border-radius: 14px; }
+.kos-h2 .kos-tile img { background: rgba(14, 9, 28, .55); padding: 3px; border: 1px solid rgba(255,255,255,.10);
+  box-shadow: 0 5px 14px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.16); }
+.kos-h2 .kos-tile span { font-size: .67rem; font-weight: 500; -webkit-line-clamp: 1; color: #f2ecff;
+  text-shadow: 0 1px 4px rgba(0,0,0,.95); }
 .kos-h2 .kos-pin { display: none; }
 .kos-empty { min-height: 66px; }
-.kos-folder-ico { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 5px; border-radius: 14px;
-  background: rgba(168,85,247,.16); border: 1px solid rgba(168,85,247,.45); box-shadow: inset 0 0 10px rgba(168,85,247,.25); backdrop-filter: blur(6px); }
-.kos-h2 .kos-tile .kos-folder-ico img, .kos-folder-ico i { min-width: 0; min-height: 0; width: 100%; height: 100%; border-radius: 4px; object-fit: contain; display: block; background: rgba(57,255,20,.08); }
+.kos-folder-ico { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 5px; border-radius: 15px;
+  background: linear-gradient(145deg, rgba(255,255,255,.12), rgba(168,85,247,.20) 55%, rgba(16,8,34,.75));
+  border: 1px solid rgba(216,180,254,.38);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 0 12px rgba(168,85,247,.25), 0 6px 16px rgba(0,0,0,.42);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.kos-h2 .kos-tile .kos-folder-ico img, .kos-folder-ico i { min-width: 0; min-height: 0; width: 100%; height: 100%;
+  border-radius: 5px; object-fit: contain; display: block; background: rgba(57,255,20,.08); padding: 0; border: 0; box-shadow: none; }
 .kos-dash { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr); gap: 6px; align-items: center; }
 .kos-col { display: flex; flex-direction: column; gap: 8px; }
-.kos-mid { min-width: 0; }
-.kos-brain2 { display: flex; flex-direction: column; aspect-ratio: 1 / 1.08; }
+.kos-mid { min-width: 0; aspect-ratio: 1 / 1.08; pointer-events: none; }
+.kos-brain2 { display: flex; flex-direction: column; aspect-ratio: 1 / 1.08; width: 100%; }
 .kos-brain2 .hud-core { flex: 1; min-height: 0; }
 .kos-brain2 .caption { flex: none; margin: 0; font-size: .7rem; line-height: 1.25; max-height: 2.5em; overflow: hidden; text-align: center; }
-.kos-w { display: flex; flex-direction: column; align-items: center; gap: 3px; background: none; border: 0; padding: 0; color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
+.kos-w { display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; padding: 0;
+  color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none;
+  transition: transform .15s; }
+.kos-w:active { transform: scale(.94); }
 .kos-w-circle { position: relative; width: 100%; max-width: 106px; aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle, rgba(5,2,10,.92) 52%, rgba(168,85,247,.10) 70%, transparent 72%);
-  box-shadow: 0 0 18px rgba(168,85,247,.18); }
+  background: radial-gradient(circle, rgba(8,4,18,.92) 52%, rgba(168,85,247,.14) 70%, rgba(57,255,20,.04) 78%, transparent 80%);
+  border: 1px solid rgba(168,85,247,.22);
+  box-shadow: 0 6px 20px rgba(0,0,0,.42), 0 0 18px rgba(168,85,247,.18), inset 0 1px 0 rgba(255,255,255,.16); }
 .kos-scan { transform-origin: 50px 50px; animation: kosScan 6s linear infinite; }
 @keyframes kosScan { to { transform: rotate(360deg); } }
 .kos-seg { animation: kosSegIn .5s ease-out both; }
@@ -111,35 +164,73 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-w-in small { font-size: .52rem; color: var(--lilla, #d8b4fe); letter-spacing: .06em; }
 .kos-w-in.act { justify-content: space-between; padding: 14% 0 12%; }
 .kos-w-in.top { justify-content: flex-start; padding-top: 20%; }
-.kos-w-lbl { font-family: var(--mono, monospace); font-size: .54rem; color: var(--muted, #86c9a4); text-align: center; line-height: 1.25; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kos-w-lbl { font-family: var(--mono, monospace); font-size: .54rem; color: #c4b5fd; text-align: center; line-height: 1.25;
+  width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px rgba(0,0,0,.85); }
 .kos-w-lbl i { font-style: normal; margin: 0 1px 0 3px; }
 .kos-bar-grow { transform-box: fill-box; transform-origin: bottom; animation: kosGrow .9s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes kosGrow { from { transform: scaleY(0); } }
-/* Barra Liquid Glass per scrivere a Kestra */
-.kos-glass { position: relative; width: 74%; align-self: center; margin: 0 auto; border-radius: 22px; padding: 2px 3px; background: linear-gradient(135deg, rgba(255,255,255,.14), rgba(168,85,247,.10) 45%, rgba(57,255,20,.08));
-  border: 1px solid rgba(255,255,255,.22); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -8px 18px rgba(168,85,247,.15), 0 8px 24px rgba(0,0,0,.45);
-  backdrop-filter: blur(18px) saturate(1.6); -webkit-backdrop-filter: blur(18px) saturate(1.6); }
-.kos-glass .composer { margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; flex-wrap: nowrap; gap: 4px; }
+
+/* Barra Liquid Glass principale (cerca app + chiedi a Kestra) */
+.kos-glass-wrap { position: relative; z-index: 14; width: 84%; max-width: 380px; align-self: center; margin: 0 auto; }
+.kos-glass { position: relative; width: 100%; border-radius: 24px; padding: 3px 4px;
+  background: linear-gradient(135deg, rgba(255,255,255,.16), rgba(168,85,247,.14) 48%, rgba(57,255,20,.10));
+  border: 1px solid rgba(233,213,255,.28);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.40), inset 0 -8px 18px rgba(168,85,247,.18), 0 10px 28px rgba(0,0,0,.48);
+  backdrop-filter: blur(20px) saturate(1.65); -webkit-backdrop-filter: blur(20px) saturate(1.65);
+  transition: border-color .2s, box-shadow .2s; }
+.kos-glass:focus-within { border-color: rgba(57,255,20,.65);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.42), 0 0 0 3px rgba(57,255,20,.14), 0 10px 28px rgba(0,0,0,.52); }
+.kos-glass .composer { margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; flex-wrap: nowrap; gap: 4px; align-items: center; }
 .kos-glass .composer > button:not([aria-label="Invia"]):not([aria-pressed]) { display: none; }
-.kos-glass .composer textarea { background: transparent; border: 0; box-shadow: none; min-height: 32px; padding: 6px 10px; font-size: .82rem; }
-.kos-glass .composer .btn.icon { width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
+.kos-glass .composer textarea { background: transparent; border: 0; box-shadow: none; min-height: 34px; padding: 7px 10px; font-size: .82rem; color: #f6f3ff; }
+.kos-glass .composer textarea::placeholder { color: rgba(233,213,255,.68); }
+.kos-glass .composer .btn.icon { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 50%; }
 .kos-glass .composer .btn.icon svg { width: 16px; height: 16px; }
+
+/* Pannello risultati app live sotto la barra principale */
+.kos-quick-apps { margin-top: 8px; padding: 10px 10px 8px; border-radius: 20px;
+  background: linear-gradient(160deg, rgba(18, 10, 36, .94), rgba(7, 5, 16, .96));
+  border: 1px solid rgba(168,85,247,.42);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 14px 36px rgba(0,0,0,.65), 0 0 24px rgba(168,85,247,.18);
+  backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  display: flex; flex-direction: column; gap: 8px; animation: kosDrawerUp .16s ease-out; }
+.kos-quick-apps[hidden] { display: none; }
+.kos-qa-head { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono, monospace);
+  font-size: .64rem; letter-spacing: .16em; color: var(--lilla, #d8b4fe); text-transform: uppercase; padding: 0 2px; }
+.kos-qa-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.kos-qa-grid .kos-tile { padding: 6px 2px; gap: 4px; background: rgba(255,255,255,.04); border: 1px solid rgba(168,85,247,.20); border-radius: 13px; }
+.kos-qa-grid .kos-tile img, .kos-qa-grid .kos-tile .kos-ini { width: 36px; height: 36px; border-radius: 10px; padding: 0; border: 0; }
+.kos-qa-grid .kos-tile span { font-size: .64rem; -webkit-line-clamp: 1; }
+.kos-qa-ask { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 12px; border-radius: 12px; font-family: var(--mono, monospace); font-size: .72rem;
+  background: linear-gradient(135deg, rgba(168,85,247,.24), rgba(57,255,20,.14));
+  border: 1px solid rgba(57,255,20,.38); color: #eef7f1; cursor: pointer; }
+.kos-qa-ask:active { transform: scale(.97); }
+
 .kos-wins { display: flex; flex-direction: column; gap: 8px; }
 .kos-wins:empty { display: none; }
 .kos-wins .hud-win { position: relative !important; left: auto !important; top: auto !important; width: auto !important; max-width: none; margin: 0; transform: none; }
-.kos-dots { display: flex; justify-content: center; gap: 6px; padding: 2px 0; flex: none; }
-.kos-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(168,85,247,.4); transition: all .25s; }
-.kos-dots i.on { width: 18px; border-radius: 3px; background: var(--neon, #39ff14); box-shadow: 0 0 6px var(--neon, #39ff14); }
-.kos-handle { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 0 4px; background: none; border: 0;
-  color: var(--muted, #86c9a4); font-family: var(--mono, monospace); font-size: .6rem; letter-spacing: .14em; text-transform: uppercase; cursor: pointer; }
-.kos-handle i { width: 38px; height: 4px; border-radius: 2px; background: rgba(216,180,254,.55); }
+.kos-dots { position: relative; z-index: 8; display: flex; justify-content: center; gap: 6px; padding: 3px 0 1px; flex: none; }
+.kos-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(168,85,247,.38); transition: all .25s; }
+.kos-dots i.on { width: 20px; border-radius: 99px; background: linear-gradient(90deg, var(--primary, #a855f7), var(--neon, #39ff14));
+  box-shadow: 0 0 8px rgba(57,255,20,.55); }
+.kos-handle { position: relative; z-index: 8; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 4px 0 6px; background: none; border: 0;
+  color: rgba(216,180,254,.78); font-family: var(--mono, monospace); font-size: .58rem; letter-spacing: .16em; text-transform: uppercase; cursor: pointer;
+  transition: transform .18s ease-out, color .18s; }
+.kos-handle i { width: 42px; height: 4px; border-radius: 99px;
+  background: linear-gradient(90deg, rgba(168,85,247,.5), rgba(57,255,20,.65), rgba(168,85,247,.5));
+  box-shadow: 0 0 8px rgba(168,85,247,.35); transition: width .18s, box-shadow .18s; }
+.kos-handle.pulling { color: var(--neon, #39ff14); }
+.kos-handle.pulling i { width: 56px; box-shadow: 0 0 12px rgba(57,255,20,.75); }
 .kos-editing [data-slot] { animation: kosWiggle .32s ease-in-out infinite alternate; }
 .kos-editing [data-slot]:nth-child(2n) { animation-delay: -.16s; }
 @keyframes kosWiggle { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }
 .kos-lift { outline: 2px dashed var(--neon, #39ff14); outline-offset: 2px; animation: none !important; transform: scale(1.06); }
-.kos-done { position: absolute; top: 4px; right: 50%; transform: translateX(50%); z-index: 30; }
+.kos-done { position: absolute; top: 6px; right: 50%; transform: translateX(50%); z-index: 30; }
 .kos-ask { width: 100%; margin-top: 6px; }
-.kos-caption { margin: -4px 4px 0 !important; font-size: .78rem !important; line-height: 1.3; max-height: 2.7em; overflow: hidden; text-align: center; }
+.kos-caption { margin: -2px 8px 0 !important; font-size: .76rem !important; line-height: 1.3; max-height: 2.7em; overflow: hidden; text-align: center;
+  color: rgba(238,247,241,.86); text-shadow: 0 1px 4px rgba(0,0,0,.75); }
 `;
 
 export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender, ask }) {
@@ -229,6 +320,10 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     el.hidden = !open;
     if (!open) return;
     el.replaceChildren();
+
+    // Maniglia superiore per tirare giù e chiudere
+    const grip = document.createElement('div');
+    grip.className = 'kos-drawer-grip';
 
     // Intestazione
     const head = document.createElement('div');
@@ -365,7 +460,23 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     bRef.onclick = () => { loadApps(true); renderDrawer(); toast(`Caricate ${apps.length} app.`); };
 
     foot.append(bSys, bHome, bRef);
-    el.append(head, search, catsWrap, scroll, foot);
+    el.append(grip, head, search, catsWrap, scroll, foot);
+
+    // Gesto tira giù dalla testata o in cima alla lista per chiudere la tendina
+    let dsy = null, dsx = null, dStartScroll = 0;
+    el.ontouchstart = (e) => {
+      if (e.touches.length !== 1) return;
+      dsy = e.touches[0].clientY;
+      dsx = e.touches[0].clientX;
+      dStartScroll = scroll.scrollTop;
+    };
+    el.ontouchend = (e) => {
+      if (dsy == null) return;
+      const t = e.changedTouches[0];
+      const dy = t.clientY - dsy, dx = t.clientX - dsx;
+      dsy = null;
+      if (dy > 75 && Math.abs(dy) > Math.abs(dx) * 1.4 && dStartScroll <= 2 && scroll.scrollTop <= 2) closeDrawer();
+    };
   }
 
   function openDrawer() {
@@ -696,9 +807,10 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const nn = nativeJson('getNetwork') || {};
     const net = { online: typeof nn.online === 'boolean' ? nn.online : navigator.onLine, wifi: typeof nn.wifi === 'boolean' ? nn.wifi : null };
     const wifi = !net.online ? '✕ offline' : net.wifi === true ? '◉ Wi-Fi' : net.wifi === false ? '📶 dati' : '◉ online';
+    const batHtml = bat.level >= 0 ? `<span class="kos-st-pill">${bat.charging ? '⚡' : ''}${bat.level}%</span>` : '';
     bar.innerHTML = `<span class="kos-st-l"><img src="/logo.png" alt="">${d.listening ? '<i class="on"></i>in ascolto' : '<i></i>muto'}</span>`
       + `<b>${now}</b>`
-      + `<span class="kos-st-r">${wifi}<span>${bat.level >= 0 ? (bat.charging ? '⚡' : '') + bat.level + '%' : ''}</span></span>`;
+      + `<span class="kos-st-r"><span class="kos-st-pill">${wifi}</span>${batHtml}</span>`;
     return bar;
   }
 
@@ -734,6 +846,27 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     root.addEventListener('click', (e) => { if (editMode && e.target.closest('[data-slot]')) { e.stopPropagation(); e.preventDefault(); } }, true);
   }
 
+  // Ricerca app istantanea ordinata per pertinenza (usata dalla barra principale di Kestra).
+  function matchApps(rawQ, limit = 8) {
+    const q = String(rawQ || '').trim().toLowerCase();
+    if (!q) return [];
+    if (!loaded) loadApps(false);
+    const scored = [];
+    for (const a of apps) {
+      const name = String(a.name || '').toLowerCase();
+      const cat = String(a.cat || '').toLowerCase();
+      let score = 0;
+      if (name === q) score = 100;
+      else if (name.startsWith(q)) score = 80;
+      else if (name.split(/\s+/).some(w => w.startsWith(q))) score = 60;
+      else if (name.includes(q)) score = 40;
+      else if (cat.includes(q)) score = 20;
+      if (score > 0) scored.push({ a, score });
+    }
+    scored.sort((x, y) => y.score - x.score || String(x.a.name || '').localeCompare(String(y.a.name || ''), 'it'));
+    return scored.slice(0, limit).map(x => x.a);
+  }
+
   function home(h, { brain, caption = null, composer, widgets = [], banner = null, dash = {} }) {
     if (!loaded && !favsScheduled) {
       favsScheduled = true;
@@ -742,14 +875,23 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const L = loadLayout();
     const root = document.createElement('div');
     root.className = 'kos-h2' + (editMode ? ' kos-editing' : '');
-    root.append(statusBar(dash));
+    const statusEl = statusBar(dash);
+    root.append(statusEl);
+
+    // Layer persistente della Sfera di Kestra: resta sempre visibile su ogni pagina e a ogni scorrimento.
+    const orbLayer = document.createElement('div');
+    orbLayer.className = 'kos-orb-layer';
+    const orbStage = document.createElement('div');
+    orbStage.className = 'kos-orb-stage';
+    orbStage.append(brain);
+    orbLayer.append(orbStage);
 
     const pages = document.createElement('div');
     pages.className = 'kos-pages';
 
     // ── Pagina 1 ──
     const p1 = document.createElement('div');
-    p1.className = 'kos-page kos-page1';
+    p1.className = 'kos-page-in kos-page1';
     const top = document.createElement('div');
     top.className = 'kos-row4';
     L.p1.slice(0, 4).forEach((k, i) => top.append(slotEl(k, 'p1:' + i)));
@@ -759,13 +901,80 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const colR = document.createElement('div'); colR.className = 'kos-col';
     colL.append(widgetEl(L.w[0], dash), widgetEl(L.w[1], dash));
     colR.append(widgetEl(L.w[2], dash), widgetEl(L.w[3], dash));
+    // Segnaposto centrale nel cruscotto: la sfera persistente si allinea esattamente qui su Pagina 1.
     const mid = document.createElement('div');
     mid.className = 'kos-mid';
-    mid.append(brain);
     dashEl.append(colL, mid, colR);
+
+    // Barra Liquid Glass principale: cerca le app installate in tempo reale oppure invia a Kestra.
+    const glassWrap = document.createElement('div');
+    glassWrap.className = 'kos-glass-wrap';
     const glass = document.createElement('div');
     glass.className = 'kos-glass';
     glass.append(composer);
+    const quickApps = document.createElement('div');
+    quickApps.className = 'kos-quick-apps';
+    quickApps.hidden = true;
+    glassWrap.append(glass, quickApps);
+
+    const ta = composer.querySelector('textarea');
+    if (ta) {
+      ta.placeholder = 'Cerca app o chiedi a Kestra…';
+      const hideQuick = () => { quickApps.hidden = true; };
+      const clearMainInput = () => {
+        ta.value = '';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        hideQuick();
+      };
+      const renderQuickApps = (val) => {
+        const q = String(val || '').trim();
+        if (!q || !supported) { hideQuick(); return; }
+        const list = matchApps(q, 8);
+        if (!list.length) { hideQuick(); return; }
+        quickApps.replaceChildren();
+        const hd = document.createElement('div');
+        hd.className = 'kos-qa-head';
+        hd.innerHTML = `<span>◈ App trovate (${list.length})</span><span>tocca per aprire</span>`;
+        const grid = document.createElement('div');
+        grid.className = 'kos-qa-grid';
+        for (const a of list) {
+          const tile = tileEl(a);
+          tile.onclick = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            clearMainInput();
+            launchApp(a);
+          };
+          grid.append(tile);
+        }
+        const askBtn = document.createElement('button');
+        askBtn.type = 'button';
+        askBtn.className = 'kos-qa-ask';
+        askBtn.textContent = `◆ Chiedi a Kestra: "${q.length > 34 ? q.slice(0, 33) + '…' : q}"`;
+        askBtn.onclick = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          clearMainInput();
+          ask?.(q);
+        };
+        quickApps.append(hd, grid, askBtn);
+        quickApps.hidden = false;
+      };
+      ta.addEventListener('focus', () => {
+        if (!loaded) loadApps(false);
+        if (ta.value.trim()) renderQuickApps(ta.value);
+      });
+      ta.addEventListener('input', () => renderQuickApps(ta.value));
+      ta.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') hideQuick();
+        if (e.key === 'Enter' && !e.shiftKey) hideQuick();
+      });
+      root.addEventListener('pointerdown', (e) => {
+        if (!quickApps.hidden && !e.target.closest('.kos-glass-wrap')) hideQuick();
+      });
+      if (ta.value.trim()) renderQuickApps(ta.value);
+    }
+
     const wins = document.createElement('div');
     wins.className = 'kos-wins';
     for (const w of widgets) {
@@ -780,26 +989,30 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     bottom.className = 'kos-row4 kos-rows';
     L.p1.slice(4, 12).forEach((k, i) => bottom.append(slotEl(k, 'p1:' + (i + 4))));
     if (caption) caption.classList.add('kos-caption');
-    p1.append(top, dashEl, caption, glass);
+    p1.append(top, dashEl);
+    if (caption) p1.append(caption);
+    p1.append(glassWrap);
     if (banner) p1.append(banner);
     p1.append(wins, bottom);
     const p1w = document.createElement('div');
     p1w.className = 'kos-page';
-    p1.classList.remove('kos-page');
-    p1.classList.add('kos-page-in');
     p1w.append(p1);
     pages.append(p1w);
 
-    // ── Altre pagine: tutte le app ──
+    // ── Altre pagine: tutte le app (con spazio in alto per la sfera persistente) ──
+    const pageSpacers = [];
     L.pages.forEach((pg, pi) => {
       const el = document.createElement('div');
       el.className = 'kos-page';
+      const spacer = document.createElement('div');
+      spacer.className = 'kos-pg-spacer';
+      pageSpacers.push(spacer);
       const g = document.createElement('div');
       g.className = 'kos-row4 kos-rows';
       pg.forEach((k, i) => g.append(slotEl(k, `pg:${pi}.${i}`)));
       const inner = document.createElement('div');
       inner.className = 'kos-page-in';
-      inner.append(g);
+      inner.append(spacer, g);
       el.append(inner);
       pages.append(el);
     });
@@ -809,7 +1022,40 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const nPages = 1 + L.pages.length;
     for (let i = 0; i < nPages; i++) dots.append(Object.assign(document.createElement('i'), { className: i === page ? 'on' : '' }));
 
-    // Cambio pagina con effetto: le pagine ruotano leggermente come un cubo mentre si scorre.
+    // Posizionamento dinamico della Sfera di Kestra: allineata al cruscotto su Pagina 1,
+    // scivola fluida nella corona superiore su Pagina 2+ e resta sempre visibile a ogni scorrimento.
+    const CROWN_SCALE = 0.76;
+    let cachedBaseW = 150, cachedBaseH = 162, cachedY0 = 104;
+    const measureOrbHome = () => {
+      if (!root.isConnected) return;
+      const prevT = p1.style.transform;
+      p1.style.transform = 'none';
+      const rootRect = root.getBoundingClientRect();
+      const midRect = mid.getBoundingClientRect();
+      p1.style.transform = prevT;
+      if (midRect.width > 10) {
+        cachedBaseW = midRect.width;
+        cachedBaseH = midRect.height || Math.round(cachedBaseW * 1.08);
+        cachedY0 = (midRect.top - rootRect.top) + p1w.scrollTop;
+      }
+      const spH = Math.max(96, Math.round(cachedBaseH * CROWN_SCALE) + 10);
+      for (const sp of pageSpacers) sp.style.height = `${spH}px`;
+    };
+    const positionOrb = () => {
+      if (!root.isConnected) return;
+      const w = pages.clientWidth || 1;
+      const pos = pages.scrollLeft / w;
+      const t = Math.max(0, Math.min(1, pos));
+      const crownY = (statusEl.offsetHeight || 30) + 4;
+      // Su Pagina 1 segue la posizione del cruscotto ma non esce mai dallo schermo scorrendo in verticale.
+      const y0 = Math.max(crownY, cachedY0 - p1w.scrollTop);
+      const y = y0 * (1 - t) + crownY * t;
+      const sc = 1 * (1 - t) + CROWN_SCALE * t;
+      orbStage.style.width = `${cachedBaseW.toFixed(1)}px`;
+      orbStage.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
+    };
+
+    // Cambio pagina con effetto cubo fluido + aggiornamento continuo della sfera persistente.
     const fx = () => {
       const w = pages.clientWidth || 1;
       const pos = pages.scrollLeft / w;
@@ -819,35 +1065,69 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
         if (!el) return;
         const dd = i - pos;
         const a = Math.max(-1, Math.min(1, dd));
-        el.style.transform = `perspective(1100px) rotateY(${a * -28}deg) scale(${1 - Math.abs(a) * 0.1})`;
-        el.style.opacity = String(1 - Math.abs(a) * 0.55);
+        el.style.transform = `perspective(1200px) rotateY(${a * -18}deg) scale(${1 - Math.abs(a) * 0.06})`;
+        el.style.opacity = String(1 - Math.abs(a) * 0.42);
       });
+      positionOrb();
       const cur = Math.round(pos);
       if (cur !== page) { page = cur; [...dots.children].forEach((d, i) => d.className = i === page ? 'on' : ''); }
     };
     pages.addEventListener('scroll', fx, { passive: true });
-
-    // Tirando su dal fondo si apre la tendina con tutte le app.
-    let sy = null, sx = null;
-    root.addEventListener('touchstart', (e) => { const t = e.touches[0]; sy = t.clientY; sx = t.clientX; }, { passive: true });
-    root.addEventListener('touchend', (e) => {
-      if (sy == null || editMode) return;
-      const t = e.changedTouches[0];
-      const dy = t.clientY - sy, dx = t.clientX - sx;
-      const pg = pages.children[page];
-      const atBottom = !pg || pg.scrollTop + pg.clientHeight >= pg.scrollHeight - 4;
-      if (dy < -70 && Math.abs(dx) < 50 && atBottom && !e.target.closest('.kos-glass, .hud-win, textarea')) { activeCat = ''; openDrawer(); }
-      sy = null;
-    }, { passive: true });
+    p1w.addEventListener('scroll', positionOrb, { passive: true });
 
     const handle = document.createElement('button');
     handle.type = 'button';
     handle.className = 'kos-handle';
-    handle.innerHTML = '<i></i><span>Tutte le app</span>';
+    handle.innerHTML = '<i></i><span>⌃ Tutte le app</span>';
     handle.onclick = () => { activeCat = ''; openDrawer(); };
 
+    // Alzando su la tendina da qualsiasi punto della finestra principale si aprono Tutte le app
+    // (non solo toccando in basso), senza interferire con finestre HUD aperte o digitazione.
+    let sy = null, sx = null, startScrollTop = 0, startOnHandle = false, blockedTarget = false;
+    root.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || editMode) { sy = null; return; }
+      const t = e.touches[0];
+      sy = t.clientY;
+      sx = t.clientX;
+      const pg = pages.children[page];
+      startScrollTop = pg ? pg.scrollTop : 0;
+      startOnHandle = !!e.target.closest('.kos-handle, .kos-dots');
+      blockedTarget = !!e.target.closest('.hud-win, textarea, input, .kos-quick-apps');
+    }, { passive: true });
+    root.addEventListener('touchmove', (e) => {
+      if (sy == null || editMode || blockedTarget || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = t.clientY - sy, dx = t.clientX - sx;
+      const pg = pages.children[page];
+      const scrolledVert = pg ? Math.abs(pg.scrollTop - startScrollTop) > 10 : false;
+      if (dy < -16 && Math.abs(dy) > Math.abs(dx) * 1.2 && (startOnHandle || !scrolledVert)) {
+        handle.classList.add('pulling');
+        const lift = Math.max(-18, dy * 0.2);
+        handle.style.transform = `translateY(${lift.toFixed(1)}px)`;
+      } else {
+        handle.classList.remove('pulling');
+        handle.style.transform = '';
+      }
+    }, { passive: true });
+    const resetPull = () => { handle.classList.remove('pulling'); handle.style.transform = ''; };
+    root.addEventListener('touchcancel', () => { sy = null; resetPull(); }, { passive: true });
+    root.addEventListener('touchend', (e) => {
+      resetPull();
+      if (sy == null || editMode || blockedTarget) { sy = null; return; }
+      const t = e.changedTouches[0];
+      const dy = t.clientY - sy, dx = t.clientX - sx;
+      const pg = pages.children[page];
+      const scrolledVert = pg ? Math.abs(pg.scrollTop - startScrollTop) > 12 : false;
+      const atBottom = !pg || pg.scrollTop + pg.clientHeight >= pg.scrollHeight - 10;
+      if (dy < -48 && Math.abs(dy) > Math.abs(dx) * 1.25 && (startOnHandle || !scrolledVert || atBottom)) {
+        activeCat = '';
+        openDrawer();
+      }
+      sy = null;
+    }, { passive: true });
+
     const done = editMode ? h('button', { type: 'button', class: 'hud-pill active kos-done', onclick: () => { editMode = false; onRender?.(); } }, '✓ Fine') : null;
-    root.append(pages, dots, handle);
+    root.append(orbLayer, pages, dots, handle);
     if (done) root.append(done);
     wireEdit(root, L);
 
@@ -856,8 +1136,10 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       if (!root.isConnected) return window.removeEventListener('resize', fit);
       const nav = document.querySelector('nav');
       const navH = nav ? nav.getBoundingClientRect().height : 0;
-      const top = root.getBoundingClientRect().top;
-      root.style.height = Math.max(320, window.innerHeight - navH - Math.max(0, top)) + 'px';
+      const topY = root.getBoundingClientRect().top;
+      root.style.height = Math.max(320, window.innerHeight - navH - Math.max(0, topY)) + 'px';
+      measureOrbHome();
+      positionOrb();
     };
     window.addEventListener('resize', fit);
     requestAnimationFrame(() => {
