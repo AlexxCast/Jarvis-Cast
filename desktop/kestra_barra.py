@@ -49,7 +49,25 @@ VOICE_STYLE = {
     "SPEAKING": ("◉ PARLA", NEON, "#0C292C"),
     "WAITING": ("◆ PRONTO", MUTED, BG_BTN),
     "OFF": ("○ MUTO", "#6E5B78", BG_BTN),
+    "SLEEP": ("☾ DORME", "#8B7BB8", BG_BTN),
 }
+
+
+def sonno_al_demone(action: str = "toggle") -> None:
+    """Pulsante ☾/☀: lo dice al demone di Kestra Desktop (socket 127.0.0.1:47621), che addormenta o sveglia
+    l'ascolto sul PC e avvisa il server, così vale anche per il telefono (jarvis_desktop.sonno_comando)."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", 47621), timeout=0.6) as s:
+            s.settimeout(3)
+            s.sendall(f"sonno:{action}\n".encode("utf-8"))
+            s.recv(256)
+    except Exception:
+        pass
+
+
+def sonno_attivo() -> bool:
+    return (DIR / "kestra_dorme.flag").exists()
 
 
 def bar_height_px() -> int:
@@ -1406,7 +1424,17 @@ class KestraBar:
             hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
             font=(mono, 8, "bold"), height=pill_h, padx=11, radius=pill_h // 2, gloss=0.14
         )
-        self.voice_btn.pack(side="left", padx=(0, 8), pady=5)
+        self.voice_btn.pack(side="left", padx=(0, 6), pady=5)
+
+        # 2b. Pulsante sonno (Alessio 27/11: "serve un pulsante da schiacciare"): ☾ DORMI / ☀ SVEGLIA, vale anche sul telefono
+        self.sleep_btn = PillButton(
+            main, text="☾ DORMI", command=self._toggle_sleep,
+            bg=BG_BTN, fg=LILLA, border=BORDER,
+            hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
+            font=(mono, 8, "bold"), height=pill_h, padx=11, radius=pill_h // 2, gloss=0.14
+        )
+        self.sleep_btn.pack(side="left", padx=(0, 8), pady=5)
+        self._sleep_shown = None
 
         # 3. Lato destro: Mostra Desktop, Orologio, Tray Liquid Glass, Personalizza, CPU/RAM/Batteria
         desk_strip = tk.Frame(main, bg="#382564", width=6, cursor="hand2")
@@ -1613,6 +1641,11 @@ class KestraBar:
         except Exception:
             pass
 
+    def _toggle_sleep(self):
+        if self.demo:
+            return
+        threading.Thread(target=sonno_al_demone, args=("off" if sonno_attivo() else "on",), daemon=True).start()
+
     def send_action(self, action: str, extra: dict = None):
         if self.demo:
             if action == "quit" and self.root:
@@ -1698,6 +1731,13 @@ class KestraBar:
         self.date_lbl.config(text=time.strftime("%d/%m/%Y"))
 
         self._paint_tray()
+
+        # Pulsante sonno: mostra cosa fa il prossimo clic
+        asleep = sonno_attivo() or self.voice == "SLEEP"
+        if asleep != self._sleep_shown:
+            self._sleep_shown = asleep
+            self.sleep_btn.set(text="☀ SVEGLIA" if asleep else "☾ DORMI", fg=NEON if asleep else LILLA,
+                               border=NEON if asleep else BORDER)
 
         # Stato voce Kestra
         txt, fg, bg = VOICE_STYLE.get(self.voice, VOICE_STYLE["WAITING"])

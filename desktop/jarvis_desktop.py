@@ -1505,6 +1505,100 @@ def hud_state(s: str) -> None:
         pass
 
 
+# ── Modalità sonno condivisa (Alessio 27/11/2026: "per fare dormire Kestra deve funzionare anche sul telefono e
+# sul PC, serve un pulsante da schiacciare"). Lo stato vero sta sul server (/api/sonno): il pulsante dell'app,
+# quello della Barra Start (socket del demone, "sonno:toggle") e la voce sul PC lo cambiano per tutti.
+# Il demone lo riceve nel battito e lo applica all'ascolto (set_sleep) o, ad ascolto spento, al file kestra_dorme.flag.
+SONNO_FLAG = DIR / "kestra_dorme.flag"
+_SONNO = {"on": None, "at": 0, "listener": None, "dirty": None, "quiet_until": 0.0}
+
+
+def sonno_locale() -> bool:
+    lst = _SONNO["listener"]
+    if lst is not None and getattr(lst, "alive", False):
+        return bool(getattr(lst, "asleep", False))
+    return SONNO_FLAG.exists()
+
+
+def sonno_applica(on: bool) -> None:
+    """Addormenta o sveglia Kestra su questo PC, senza avvisare il server (lo fa chi chiama, se serve)."""
+    on = bool(on)
+    _SONNO["on"] = on
+    lst = _SONNO["listener"]
+    if lst is not None and getattr(lst, "alive", False):
+        if bool(getattr(lst, "asleep", False)) != on:
+            lst.set_sleep(on, notify=False)
+        return
+    try:
+        SONNO_FLAG.write_text("1") if on else (SONNO_FLAG.unlink() if SONNO_FLAG.exists() else None)
+    except OSError:
+        pass
+    hud_state("SLEEP" if on else "WAITING")
+
+
+def sonno_avvisa(on: bool) -> None:
+    """Il PC ha cambiato stato (voce, battimani, Ctrl+Alt+K, pulsante della Barra Start): lo dice al server."""
+    on = bool(on)
+    _SONNO["on"] = on
+    _SONNO["dirty"] = on
+    _SONNO["quiet_until"] = time.time() + 10  # intanto il battito non deve riportare lo stato vecchio
+
+    def work():
+        try:
+            res = api_call(load_config(), "POST", "/sonno", {"on": on, "by": pc_id()}, timeout=6)
+            s = res.get("sonno") or {}
+            if bool(s.get("on")) == on:
+                _SONNO["at"] = max(_SONNO["at"], int(s.get("at") or 0))
+                if _SONNO["dirty"] == on:
+                    _SONNO["dirty"] = None
+        except Exception as e:
+            bg_log(f"Sonno: server non raggiungibile, riprovo al prossimo battito ({e}).")
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def sonno_dal_server(s) -> None:
+    """Stato del sonno arrivato col battito: se un altro dispositivo l'ha cambiato, il PC si adegua."""
+    if not isinstance(s, dict):
+        return
+    on, at = bool(s.get("on")), int(s.get("at") or 0)
+    if _SONNO["dirty"] is not None:  # un cambio fatto qui non è ancora arrivato al server
+        if on == _SONNO["dirty"]:
+            _SONNO["dirty"] = None
+            _SONNO["at"] = max(_SONNO["at"], at)
+        elif time.time() > _SONNO["quiet_until"]:
+            sonno_avvisa(_SONNO["dirty"])
+        return
+    if time.time() < _SONNO["quiet_until"] and at <= _SONNO["at"]:
+        return
+    if at > _SONNO["at"] or _SONNO["on"] is None:
+        _SONNO["at"] = max(_SONNO["at"], at)
+        if on != sonno_locale():
+            bg_log("Kestra dorme (dal telefono o da un altro dispositivo)." if on else "Kestra è sveglia (dal telefono o da un altro dispositivo).")
+            sonno_applica(on)
+        else:
+            _SONNO["on"] = on
+
+
+def sonno_comando(raw: str) -> dict:
+    """Socket del demone: sonno:status | sonno:on | sonno:off | sonno:toggle (pulsante della Barra Start)."""
+    what = str(raw or "").strip().lower().split(":", 1)[-1]
+    cur = sonno_locale()
+    want = {"on": True, "off": False, "toggle": not cur}.get(what)
+    if want is not None and want != cur:
+        sonno_applica(want)
+        sonno_avvisa(want)
+        bg_log("Kestra dorme (pulsante sul PC)." if want else "Kestra è sveglia (pulsante sul PC).")
+    return {"sonno": sonno_locale()}
+
+
+def sonno_nuovo_ascolto(listener) -> None:
+    """Ascolto appena (ri)acceso: parte sveglio, ma se Kestra dorme per tutti si riaddormenta subito."""
+    _SONNO["listener"] = listener
+    if listener is not None and _SONNO["on"]:
+        listener.set_sleep(True, notify=False)
+
+
 def manage_listener(listener, cfg: dict):
     """Accende o spegne l'ascolto dal microfono secondo la casella nella finestra (config "listen")."""
     want = bool(cfg.get("listen")) and bool(cfg.get("server_url")) and bool(cfg.get("server_token"))
@@ -1560,9 +1654,10 @@ def manage_listener(listener, cfg: dict):
                 claim=claim, release=release, local=local_command, stop_speak=stop_tts, fix=vocab_fix,
                 in_call=kestra_ascolto.detect_pc_call,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
-                transcriber=transcriber,
+                transcriber=transcriber, on_sleep=sonno_avvisa,
             )
             listener.start()
+            sonno_nuovo_ascolto(listener)
             local_apps()  # l'elenco delle app si prepara subito, così il primo "apri ..." è già istantaneo
             # Sessione di lavoro: un tasto globale tiene Kestra sempre in ascolto (config "session_hotkey").
             listener.hotkey = kestra_ascolto.Hotkey(cfg.get("session_hotkey") or "ctrl+alt+k", listener.request_session_toggle, bg_log)
@@ -1847,7 +1942,9 @@ def run_background_daemon() -> None:
         try:
             conn.settimeout(0.08)
             raw = conn.recv(128).decode("utf-8", errors="ignore").strip()
-            if raw.startswith("debug:"):
+            if raw.startswith("sonno:"):
+                conn.sendall(json.dumps(sonno_comando(raw)).encode("utf-8"))
+            elif raw.startswith("debug:"):
                 import kestra_debug
                 out = kestra_debug.handle_daemon_command(raw, log=bg_log, speak=lambda t: speak_tts(t, wait=False))
                 if out is not None:
@@ -1908,6 +2005,7 @@ def run_background_daemon() -> None:
             return
         cfg = load_config()
         listener = manage_listener(listener, cfg)
+        _SONNO["listener"] = listener
         hud_proc, hud_tried = manage_hud(hud_proc, hud_tried, cfg)
         if cfg.get("server_url") and cfg.get("server_token"):
             try:
@@ -1931,6 +2029,7 @@ def run_background_daemon() -> None:
                     },
                 )
                 last_err = ""
+                sonno_dal_server(res.get("sonno"))
                 for cmd in res.get("commands") or []:
                     run_and_report(cmd, bg_log, cfg)
                 wait = poll_wait(res)
