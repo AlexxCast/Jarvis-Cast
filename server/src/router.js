@@ -283,7 +283,10 @@ export async function chat(db, env, { tier = 'fast', needsVision = false, prefer
       if (res.ok) return { text: res.text, key: local.localKey(env), model: m, switched: false, tried, local: true };
       // Spento, timeout o errore del server: un minuto ai cloud. Richiesta non adatta (4xx, es. foto a un
       // modello senza visione): solo questa volta ai cloud, il locale resta il primo per le prossime.
-      if (!res.status || res.status >= 500) local.markLocalDown(ms, `${res.status || 'rete'} ${res.error}`);
+      // 401/403: il PC chiede un token diverso da JARVIS_TOKEN (es. token cambiato solo sul Worker): ogni
+      // messaggio farebbe un giro a vuoto verso il PC. Pausa lunga e motivo chiaro in Impostazioni.
+      if (res.status === 401 || res.status === 403) local.markLocalDown(ms, `${res.status} token diverso tra PC e server: aggiorna server_token in desktop/config.local.json del PC che fa girare il cervello`, 10 * 60_000);
+      else if (!res.status || res.status >= 500) local.markLocalDown(ms, `${res.status || 'rete'} ${res.error}`);
       tried.push(`${local.localKey(env)}: ${res.status || 'rete'} ${res.error}`.slice(0, 160));
       logEvent(db, nowIso(ms, tz), 'switch', `server locale non ha risposto (${res.status || 'rete'} ${res.error}): rispondono i modelli cloud`);
     }
