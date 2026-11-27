@@ -123,8 +123,8 @@ export async function isLocalUp(env, fetchFn = fetch, ms = Date.now()) {
 }
 
 /** Il server locale ha appena fallito una risposta: per un minuto lavorano i cloud. */
-export function markLocalDown(ms, error = '') {
-  cache = { ...cache, up: false, until: ms + FAIL_PAUSE, lastError: String(error || '').slice(0, 200) };
+export function markLocalDown(ms, error = '', pause = FAIL_PAUSE) {
+  cache = { ...cache, up: false, until: ms + pause, lastError: String(error || '').slice(0, 200) };
 }
 
 /** Il modello locale sa leggere le immagini? (brain_server solo in modalità "vision"). */

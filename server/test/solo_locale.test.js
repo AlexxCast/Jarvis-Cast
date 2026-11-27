@@ -88,6 +88,17 @@ test('il locale fallisce una risposta: cloud per un minuto, poi torna al locale'
   assert.equal((await run(db, g, { ms: T0 + 61_000 })).text, 'dalla RTX 5070');
 });
 
+test('il PC rifiuta il token (401): niente giri a vuoto per 10 minuti, motivo chiaro', async () => {
+  const db = setup();
+  const f = fetcher({ chat: fail(401) });
+  assert.equal((await run(db, f)).text, 'dal cloud');
+  assert.equal((await run(db, f, { ms: T0 + 5 * 60_000 })).text, 'dal cloud');
+  assert.equal(f.calls.filter(c => c.url.endsWith('/v1/chat/completions')).length, 1);
+  assert.match(local.localStatus(ENV, T0 + 1000).lastError, /token/);
+  const g = fetcher();
+  assert.equal((await run(db, g, { ms: T0 + 11 * 60_000 })).text, 'dalla RTX 5070');
+});
+
 test('foto con un modello locale senza visione: quella foto ai cloud, il resto resta locale', async () => {
   const db = setup();
   const f = fetcher({ health: { ok: true, mode: 'gpu', llm_ready: true } });
