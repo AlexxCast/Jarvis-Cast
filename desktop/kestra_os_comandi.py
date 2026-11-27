@@ -101,7 +101,9 @@ CALIB_RE = re.compile(r"^(?:calibra|calibrare|regola|sistema)(?: la| le| il)? (?
 # "Chiudi calibra visione" (debug del portatile 25/11, detto 3 volte e mai capito): chiude la calibrazione.
 CALIB_CLOSE_RE = re.compile(r"^(?:chiudi|esci da|ferma|basta)(?: la| il)? (?:calibra(?:zione)?|calibrare)(?: (?:la |le |il )?(?:visione|visiona|visioni|vision|visone|vista|webcam|mani|gesti))?$")
 # "aprei", "aprimi", "aprire": come lo scrive il microfono (debug del portatile, 25/11: "Aprei Clip Studio Paint")
-OPEN_RE = re.compile(r"^(?:apri|aprei|aprii|aprimi|aprire|apra|apriamo|avvia|avviami|lancia|fai partire|metti|accendi)(?: l| la| il| lo| le| i| gli)? (.+)$")
+# "Clicchiamo su crom" (debug PC 27/11): cliccare su un'app = aprirla ("clicca su quello" resta il clic a voce)
+OPEN_RE = re.compile(r"^(?:apri|aprei|aprii|aprimi|aprire|apra|apriamo|avvia|avviami|lancia|fai partire|metti|accendi|"
+                     r"(?:clicca|clicchiamo|cliccare|cliccami|clicco|premi|schiaccia) (?:su|sopra))(?: l| la| il| lo| le| i| gli)? (.+)$")
 FOLDER_RE = re.compile(r"^(?:(?:apri|mostra|fammi vedere|vai)(?: la| nella| alla| in)? )?cartella(?: delle| dei| degli| del| della| di)? (.+)$")
 GOTO_RE = re.compile(r"^(?:passa a|vai su|vai a|torna a|torna su|mostrami|mostra|porta su|metti davanti)(?: l| la| il| lo)? (.+)$")
 CLOSE_WIN_RE = re.compile(r"^chiudi(?: questa| la)? finestra$|^chiudila$|^chiudi questo$")
@@ -117,9 +119,10 @@ SELECT_RE = re.compile(r"^(?:seleziona|selezionalo|selezionala|clicca|cliccalo|c
 OPEN_THIS_RE = re.compile(r"^(?:apri|aprilo|aprila|doppio clic|doppio click)(?: quello| questo| quella| questa| qui| qua| li| la)?$")
 CLOSE_FOLDER_RE = re.compile(r"^chiudi(?: la)? cartella$")
 # "debug" come lo scrive il microfono: "di bug", "debag", "debbato", "debbug" (debug del portatile 26/11)
-_DBG = r"(?:debug\w*|di bug|de bug|debag|dibag|debb\w*)"
+# debug PC 27/11: "Ferma de bag" (2 volte) e "Chiudi i debugg" non chiudevano
+_DBG = r"(?:debug\w*|di bug|de bug|debag|dibag|debb\w*|de bag|di bag|de bagh?|debak|de back|the bug)"
 DEBUG_ON_RE = re.compile(rf"^(?:avvia|attiva|accendi|inizia|fai partire|metti|apri|parti con)(?: il| la)? (?:modalita )?{_DBG}$|^(?:modalita )?debug$")
-DEBUG_OFF_RE = re.compile(rf"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|fine|disattiva|salva)(?: il| la| col)? (?:modalita )?{_DBG}$")
+DEBUG_OFF_RE = re.compile(rf"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|fine|disattiva|salva)(?: il| la| col| i| lo| l)? (?:modalita )?{_DBG}$")
 
 
 # Debug del portatile 26/11: "Ci hanno detto chiudi modalità debug" (parole in più davanti) non era capito, il
@@ -127,7 +130,7 @@ DEBUG_OFF_RE = re.compile(rf"^(?:ferma|stop|spegni|chiudi|finisci|termina|basta|
 # anche in fondo alla frase, purché corta.
 _DBG_WORD = rf"(?:modalita )?{_DBG}"
 DEBUG_ON_TAIL = re.compile(rf"\b(?:avvia|attiva|accendi|inizia|fai partire|apri|parti con)(?: il| la)? {_DBG_WORD}$")
-DEBUG_OFF_TAIL = re.compile(rf"\b(?:ferma|fermare|stop|spegni|chiudi|chiudere|finisci|termina|basta|disattiva|esci da|esci dalla|togli)(?: il| la| col| dalla)? {_DBG_WORD}$")
+DEBUG_OFF_TAIL = re.compile(rf"\b(?:ferma|fermare|stop|spegni|chiudi|chiudere|finisci|termina|basta|disattiva|esci da|esci dalla|togli)(?: il| la| col| dalla| i| lo| l)? {_DBG_WORD}$")
 DEBUG_ANY_TAIL = re.compile(rf"\b{_DBG_WORD}$")
 
 
@@ -289,6 +292,7 @@ def _parse_one(text: str, apps: list = (), folders: list = (), windows: list = (
     m = OPEN_RE.match(t)
     if m:
         what = m.group(1)
+        what = next((real for real, bad in APP_ALIASES.items() if what in bad), what)  # "crom" → chrome
         if KESTRA_OWN_RE.search(what):
             return None
         a = _best(what, list(apps), key=lambda a: a.get("name", ""))

@@ -91,10 +91,23 @@ function dropTarget(el, name) {
   };
 }
 
-async function launch(a) {
+async function launch(a, profile) {
+  // Chrome con più account: prima scegli con quale (Alessio 27/11: "non mi dà la selezione degli account")
+  if (profile === undefined) {
+    const ps = (await api('chrome_profiles', a.id)) || [];
+    if (ps.length >= 2) return chooseProfile(a, ps);
+  }
   toast(`Apro ${a.name}…`);
-  await api('launch', a.id);
+  await api('launch', a.id, profile || '');
   $('folder').hidden = true;
+}
+function chooseProfile(a, ps) {
+  store.open = '';
+  $('ftitle').textContent = '🌐 CON QUALE ACCOUNT APRO CHROME?';
+  $('fdrop').innerHTML = '';
+  $('fapps').innerHTML = ps.map((p, j) => `<button class="app" data-j="${j}" title="${esc(p.email || p.dir)}"><span class="ficon">${j ? '○' : '◉'}</span><span>${esc(p.name || p.dir)}</span><small>${esc(p.email || '')}</small></button>`).join('');
+  for (const el of $('fapps').querySelectorAll('.app')) el.onclick = () => launch(a, ps[Number(el.dataset.j)].dir);
+  $('folder').hidden = false;
 }
 
 // ── barra: cerca un'app o chiedi a Kestra ──

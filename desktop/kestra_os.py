@@ -527,13 +527,13 @@ class Shell:
         finally:
             self._apps_refreshing = False
 
-    def launch(self, app_id):
+    def launch(self, app_id, profile=""):
         try:
             if str(app_id).startswith("kestra:"):
                 import webbrowser
                 webbrowser.open(server_base(self._cfg) + "/")
             else:
-                catalogo.launch(app_id, str(self._cfg.get("chrome_profile") or ""))
+                catalogo.launch(app_id, str(self._cfg.get("chrome_profile") or ""), str(profile or ""))
             app = next(({**a, "folder": f["name"]} for f in (self._apps_cache or []) for a in f.get("apps", [])
                         if a.get("id") == app_id), None)
             if app:
@@ -542,6 +542,16 @@ class Shell:
         except Exception as e:
             log(f"Apertura non riuscita {app_id}: {e}")
             return False
+
+    def chrome_profiles(self, app_id):
+        """Account di Chrome da scegliere prima di aprirlo dal desktop (vuoto se non è Chrome o c'è un solo account)."""
+        try:
+            if not catalogo.is_chrome(app_id):
+                return []
+            ps = catalogo.chrome_profiles()
+            return ps if len(ps) >= 2 else []
+        except Exception:
+            return []
 
     def move_app(self, key, folder):
         catalogo.save_override(key, folder)
@@ -667,7 +677,7 @@ class Shell:
     def bar_action(self, body: dict):
         act = str((body or {}).get("action") or "")
         if act == "launch":
-            return {"ok": self.launch(body.get("id"))}
+            return {"ok": self.launch(body.get("id"), body.get("profile") or "")}
         if act == "desktop":
             self.show_desktop()
             return {"ok": True}

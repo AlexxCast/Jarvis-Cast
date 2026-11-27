@@ -103,7 +103,11 @@ def hands_size(calibrating: bool, misses: int) -> tuple:
 # da un'altra parte, non deve prendere il movimento della mano"). YuNet dà occhi, naso e bocca: il naso lontano dal
 # centro degli occhi = testa girata; il naso troppo vicino agli occhi o alla bocca = testa alzata o abbassata.
 LOOK_EVERY_S = 0.25   # controllo dello sguardo mentre ci sono mani (YuNet su 640x360: pochi millisecondi)
-LOOK_GRACE_S = 0.7    # guardando via per meno di così le mani continuano (un'occhiata non interrompe una presa)
+# Debug PC 27/11: 19 "Mani in pausa" in 7 minuti, ma rianalizzando la webcam il Capo guardava lo schermo in 417 foto
+# su 422. Il controllo partiva solo DOPO il primo fotogramma con la mano (che quindi trovava lo sguardo vecchio e
+# fermava i gesti) e un'occhiata o la mano davanti al viso bastavano a interrompere: ora si controlla sempre e si
+# tollera di più.
+LOOK_GRACE_S = 1.5    # guardando via per meno di così le mani continuano (un'occhiata non interrompe una presa)
 LOOK_NO_FACE_S = 60.0 # se la webcam non trova MAI un volto da un minuto (luce, angolo) il controllo si sospende
 YAW_MAX, PITCH_MIN, PITCH_MAX = 0.38, 0.18, 0.88
 
@@ -272,7 +276,7 @@ class Vision(threading.Thread):
                     self.hands_status = f"MediaPipe non parte: {e}"
             if not self.want_hands:
                 self.hands_status = "spente nelle impostazioni"
-            if self.want_face and det and (now - last_hand_seen < 1.0) and now - self.look_checked >= LOOK_EVERY_S:
+            if self.want_face and det and self.want_hands and now - self.look_checked >= LOOK_EVERY_S:
                 try:
                     self._look(frame, det, now)  # prima delle mani: così sanno già se il Capo guarda
                 except Exception as e:

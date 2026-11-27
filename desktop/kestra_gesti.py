@@ -48,8 +48,10 @@ GRAB_HOLD_S_VOLUTO = 0.35
 # Alessio 26/11 sera: "faccio così e si chiude, deve essere istantaneo" (era il clic che non andava). Resta "gesto +
 # tenere" come chiesto il 25/11 (niente clic per sbaglio), ma la tenuta scende da 0,5 a 0,25 s e basta piegare
 # l'indice (anche con le altre dita non chiuse del tutto). Tenendolo piegato ~1 s apre (doppio clic).
-SELECT_HOLD_S = 0.25
-OPEN_HOLD_S = 1.0
+# Debug PC 27/11: "per far partire la selezione fai che devo stare fermo così sopra quello per mezzo secondo, un po' di
+# più": la tenuta torna a 0,5 s (come dice anche la guida dei gesti) e per aprire 1,2 s. os_calib "tieni" la regola.
+SELECT_HOLD_S = 0.5
+OPEN_HOLD_S = 1.2
 # Debug del portatile 26/11: "quando faccio così dovrebbe premere, ogni tanto lo fa ogni tanto no: deve essere
 # proprio in linea la mano". Piegando l'indice la mano si sposta un po': si tollera di più.
 PRESS_MOVE = 0.06      # quanto può muoversi la mano mentre premi (frazione di schermo), oltre si annulla
@@ -115,10 +117,15 @@ def fingers_up(lm) -> int:
 
 
 def two_up(lm) -> bool:
-    """Indice e medio distesi, anulare e mignolo piegati (la "V"): scorre dentro la finestra."""
+    """Indice e medio distesi, anulare e mignolo piegati (la "V"): scorre dentro la finestra. Debug PC 27/11: la V
+    vera aveva spesso anulare e mignolo "mezzi su" (rapporto 1,0-1,12) e diventava "altro": basta che siano chiaramente
+    meno distesi di indice e medio."""
     w = lm[WRIST]
-    up = [_d3(lm[tip], w) > _d3(lm[pip], w) * 1.12 for tip, pip in FINGERS]
-    return up[0] and up[1] and not up[2] and not up[3]
+    r = [_d3(lm[tip], w) / max(1e-6, _d3(lm[pip], w)) for tip, pip in FINGERS]
+    if not (r[0] > 1.12 and r[1] > 1.12):
+        return False
+    top = min(r[0], r[1])
+    return r[2] < 1.15 and r[3] < 1.15 and r[2] < top - 0.12 and r[3] < top - 0.12
 
 
 def scroll_speed(off: float) -> float:
@@ -157,7 +164,8 @@ def settings_from(calib: dict) -> dict:
             # il pizzico che clicca e lo scorrimento a mano aperta si possono riaccendere, di base sono spenti
             "pinch_click": bool(c.get("clic_pizzico", False)), "swipe": bool(c.get("scorrimento", False)),
             "scroll_mode": "joystick" if str(c.get("scorri", "")).lower().startswith("joy") else "drag",
-            "flick": c.get("scatto", True) is not False}
+            "flick": c.get("scatto", True) is not False,
+            "select_hold": clamp(c.get("tieni"), 0.2, 1.5, SELECT_HOLD_S)}
 
 
 class Euro:
@@ -305,18 +313,24 @@ class Gestures:
                     st.engaged = True
             r = pinch_ratio(lm)
             was = st.pinch
-            st.pinch = not fist and (r < self.pinch_on if not was else r < self.pinch_off)
-            shape = "pinch" if st.pinch else "fist" if fist else self._shape(lm)
             # indice piegato (la punta non è più lontana dal polso della falange): basta questo per premere, anche
             # se medio, anulare e mignolo non sono chiusi del tutto (debug 26/11: "ogni tanto lo fa, ogni tanto no")
             st.index_down = _d3(lm[INDEX_TIP], lm[WRIST]) < _d3(lm[INDEX_PIP], lm[WRIST]) * 1.05
+            # Debug PC 27/11 ("vedete, lo prendo come pugno"): piegando l'indice per selezionare il pollice ci va
+            # sopra e sembrava un pizzico; poi dal "pizzico" al pugno la forma di prima non era più "punta" e la
+            # selezione diventava una presa. Con l'indice piegato non è mai un pizzico: è la pressione.
+            st.pinch = not fist and not st.index_down and (r < self.pinch_on if not was else r < self.pinch_off)
+            shape = "pinch" if st.pinch else "fist" if fist else self._shape(lm)
+            if shape == "pinch" and not st.pinch:
+                shape = "other"  # _shape vede il pizzico, ma con l'indice piegato è una pressione
             st.open_hand = not fist and fingers_up(lm) >= 3
             if shape == "two":
                 st.two_seen = t
             if shape != st.shape:
-                if st.shape and st.shape not in ("fist", "other") and t - st.shape_since >= STABLE_S:
+                # il pizzico è di passaggio come pugno e "altro": non cancella la forma di prima (punta / mano aperta)
+                if st.shape and st.shape not in ("fist", "other", "pinch") and t - st.shape_since >= STABLE_S:
                     st.stable = st.shape  # la forma appena lasciata era tenuta: conta come "di prima"
-                if shape in ("fist", "other"):
+                if shape in ("fist", "other") and st.shape not in ("fist", "other"):
                     st.origin = st.stable
                 st.prev_shape, st.shape, st.shape_since, st.fired = st.shape, shape, t, False
             st.hist = [(ht, hx) for ht, hx in st.hist if t - ht < 0.35] + [(t, st.pos[0])]
@@ -379,10 +393,14 @@ class Gestures:
             # giù = giù, a piccoli scatti morbidi (un quarto di scatto della rotellina alla volta). Una zona morta
             # ferma il tremolio: tenendo la mano ferma non scorre.
             scrolling = getattr(st, "scroll_at", None) is not None
-            if scrolling and st.shape != "two" and st.shape not in ("fist", "pinch") and not grabbing \
+            # Debug PC 27/11: "la mano può essere anche così o così, deve essere sempre riconosciuta": partito lo
+            # scorrimento con la V, continua anche se la mano si apre o le dita cambiano (mano aperta, tre dita).
+            # Finisce con pugno, pizzico, dito puntato o mano sparita.
+            keep_scroll = scrolling and self.scroll_mode == "drag" and st.shape in ("palm", "other") and not st.index_down
+            if scrolling and not keep_scroll and st.shape != "two" and st.shape not in ("fist", "pinch") and not grabbing \
                     and t - getattr(st, "two_seen", -9.0) < SCROLL_GRACE_S:
                 continue  # le due dita sfarfallano un attimo: si resta nello scorrimento, fermo
-            if st.shape == "two" and not grabbing and st.press is None and self.scroll_mode == "drag":
+            if (st.shape == "two" or keep_scroll) and not grabbing and st.press is None and self.scroll_mode == "drag":
                 if t - st.shape_since >= STABLE_S or scrolling:
                     if not scrolling:
                         st.scroll_at = st.trail[0][1] if st.trail else st.pos
@@ -415,6 +433,8 @@ class Gestures:
                         ev.append({"type": "scroll", "notches": round(n * SCROLL_STEP, 4), "x": x, "y": y, "hand": key,
                                    "speed": round(speed, 2)})
                 continue
+            if getattr(st, "scroll_at", None) is not None:
+                st.scroll_end_t = t  # appena finito di scorrere: la mano che si riapre non è uno "scatto"
             st.scroll_at = None
             st.scroll_y, st.scroll_acc = None, 0.0
             # indice piegato dopo aver puntato: premi e tieni per selezionare (mai una presa)
@@ -446,7 +466,7 @@ class Gestures:
     def _flick(self, st, key, t, ev) -> None:
         """Scatto veloce di lato a mano aperta: chiude quello che c'era sotto la mano quando è partita."""
         if not getattr(st, "open_hand", False) or t - self.last_flick < FLICK_COOLDOWN_S \
-                or t - getattr(st, "grab_end_t", -9.0) < 0.8:
+                or t - getattr(st, "grab_end_t", -9.0) < 0.8 or t - getattr(st, "scroll_end_t", -9.0) < 0.8:
             return
         pts = [(ht, hp) for ht, hp in st.trail if t - ht <= FLICK_WINDOW_S]
         if len(pts) < 3:
@@ -461,7 +481,7 @@ class Gestures:
 
     def _press(self, st, key, t, ev) -> bool:
         """Selezione: indice piegato partendo dal dito puntato, tenuto fermo. True = la mano è occupata a premere."""
-        folded = st.shape in ("fist", "other") and getattr(st, "index_down", st.shape == "fist")
+        folded = st.shape in ("fist", "other", "pinch") and getattr(st, "index_down", st.shape == "fist")
         if st.press is None:
             if folded and st.origin == "point":
                 pos = next((hp for ht, hp in st.trail if ht >= st.shape_since - CLICK_BACK_S), st.pos)

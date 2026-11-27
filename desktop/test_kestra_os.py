@@ -487,18 +487,20 @@ def kc_fix(t):
 
 
 class ClicIstantaneo(unittest.TestCase):
-    """26/11 sera: "faccio così e si chiude, deve essere istantaneo" = il clic piegando l'indice (tenuta 0,25 s)."""
+    """Clic piegando l'indice. 26/11 sera tenuta 0,25 s; debug PC 27/11: "devo stare fermo così sopra quello per
+    mezzo secondo, un po' di più" → 0,5 s, mai prima (niente clic per sbaglio)."""
 
     def test_clic_subito(self):
         g, t, clicks = kg.Gestures(), 0.0, []
         for _ in range(24):
             g.feed([hand(0.5, 0.5, "point")], t)
             t += 1 / 30
-        for i in range(12):
+        for i in range(20):
             clicks += [round(t - 0.8, 3) for e in g.feed([hand(0.5, 0.5, "fist")], t) if e["type"] == "click"]
             t += 1 / 30
         self.assertEqual(len(clicks), 1)
-        self.assertLessEqual(clicks[0], 0.3)  # entro ~0,25 s dalla piega (prima 0,5)
+        self.assertGreaterEqual(clicks[0], 0.45)  # dopo mezzo secondo di tenuta
+        self.assertLessEqual(clicks[0], 0.6)
 
     def test_basta_piegare_l_indice(self):
         # medio/anulare/mignolo non chiusi del tutto: forma "other", ma l'indice è piegato → clic lo stesso
@@ -511,7 +513,7 @@ class ClicIstantaneo(unittest.TestCase):
         for _ in range(24):
             g.feed([hand(0.5, 0.5, "point")], t)
             t += 1 / 30
-        for _ in range(12):
+        for _ in range(20):
             ev += [e["type"] for e in g.feed([bent()], t)]
             t += 1 / 30
         self.assertIn("click", ev)
@@ -752,3 +754,93 @@ class DebugSera2611(unittest.TestCase):
         import kestra_os_comandi as kc
         c = kc.parse("Apriamo Chrome.", [{"name": "Google Chrome", "id": "Chrome"}], [], [])
         self.assertEqual((c or {}).get("do"), "launch")
+
+
+class DebugPC2711(unittest.TestCase):
+    """Debug PC 27/11 sera: selezione presa come pugno, rotellina che chiudeva le finestre, account di Chrome."""
+
+    @staticmethod
+    def thumb_on_index(cx=0.5, cy=0.5, s=0.1):
+        """Indice piegato col pollice appoggiato sopra (come nella webcam): sembrava un pizzico."""
+        h = hand(cx, cy, "fist", s)
+        lm = [list(p) for p in h["lm"]]
+        lm[8] = [cx - s * 0.6, cy + s * 0.6]  # indice piegato a metà: non ancora un pugno
+        lm[4] = [lm[8][0] + s * 0.02, lm[8][1] - s * 0.02]
+        return {"lm": [tuple(p) for p in lm], "side": "Right"}
+
+    def test_pollice_sull_indice_piegato_seleziona_non_prende(self):
+        lm = self.thumb_on_index()["lm"]
+        self.assertLess(kg.pinch_ratio(lm), 0.33)  # sembra un pizzico...
+        self.assertFalse(kg.is_fist(lm))           # ...e non è ancora un pugno
+        g, t, ev = kg.Gestures(), 0.0, []
+        for _ in range(24):
+            g.feed([hand(0.5, 0.5, "point")], t)
+            t += 1 / 30
+        # point → "pizzico" (pollice sull'indice) → pugno: prima diventava una presa
+        for i in range(24):
+            h = self.thumb_on_index() if i < 8 else hand(0.5, 0.5, "fist")
+            ev += [e["type"] for e in g.feed([h], t)]
+            t += 1 / 30
+        self.assertIn("click", ev)
+        self.assertNotIn("grab_start", ev)
+
+    def test_v_con_anulare_mezzo_su(self):
+        h = hand(0.5, 0.5, "palm")
+        lm = [list(p) for p in h["lm"]]
+        s, cx, cy = 0.1, 0.5, 0.5
+        for i in (2, 3):  # anulare e mignolo a metà
+            tip, pip = kg.FINGERS[i]
+            lm[tip] = [cx - s * 0.6 + i * s * 0.4, cy + s * 0.25]
+        self.assertTrue(kg.two_up([tuple(p) for p in lm]))
+        self.assertFalse(kg.two_up(hand(0.5, 0.5, "palm")["lm"]))
+
+    def test_scorrimento_continua_a_mano_aperta(self):
+        def v(cy):
+            h = hand(0.5, cy, "palm")
+            lm = [list(p) for p in h["lm"]]
+            s, cx = 0.1, 0.5
+            for i in (2, 3):
+                tip, pip = kg.FINGERS[i]
+                lm[tip] = [cx - s * 0.6 + i * s * 0.4, cy + s * 0.9]
+            return {"lm": [tuple(p) for p in lm], "side": "Right"}
+        g, t, ev = kg.Gestures(), 0.0, []
+        for _ in range(20):
+            g.feed([v(0.4)], t)
+            t += 1 / 30
+        y = 0.4
+        for i in range(20):  # la mano si apre mentre scende: continua a scorrere, niente scatto né presa
+            y += 0.01
+            ev += g.feed([hand(0.5, y, "palm") if i > 4 else v(y)], t)
+            t += 1 / 30
+        kinds = [e["type"] for e in ev]
+        self.assertGreater(sum(1 for e in ev if e["type"] == "scroll" and e["notches"] < 0), 5)
+        self.assertNotIn("flick", kinds)
+        self.assertNotIn("grab_start", kinds)
+
+    def test_lancio_in_giu_non_chiude(self):
+        import kestra_fisica as f
+        self.assertEqual(f.release_action(0.3, 3.0, (0.5, 0.5)), "fling")   # mano che scende veloce: non chiude
+        self.assertEqual(f.release_action(3.0, 0.4, (0.5, 0.5)), "out")     # di lato e forte: chiude come prima
+
+    def test_tenuta_regolabile(self):
+        self.assertEqual(kg.settings_from({"tieni": 0.8})["select_hold"], 0.8)
+        self.assertEqual(kg.settings_from({})["select_hold"], kg.SELECT_HOLD_S)
+
+    def test_account_chrome(self):
+        state = {"profile": {"last_used": "Profile 2", "info_cache": {
+            "Default": {"name": "Persona 1", "user_name": "a@x.it"},
+            "Profile 2": {"name": "Alexx", "gaia_given_name": "Alessio", "user_name": "b@x.it"},
+            "Profile 3": {"name": "Ospite", "is_ephemeral": True}}}}
+        ps = cat.chrome_profiles(state)
+        self.assertEqual([p["dir"] for p in ps], ["Profile 2", "Default"])  # l'ultimo usato per primo
+        self.assertEqual(ps[0]["name"], "Alessio")
+        self.assertEqual(ps[0]["email"], "b@x.it")
+        self.assertEqual(cat.chrome_profiles({}), [])
+
+    def test_comandi_a_voce(self):
+        import kestra_os_comandi as kc
+        self.assertEqual(kc.debug_command("Ferma de bag."), "off")
+        self.assertEqual(kc.debug_command("Chiudi i debugg."), "off")
+        apps = [{"name": "Google Chrome", "id": "chrome"}]
+        self.assertEqual(kc.parse("Clicchiamo su Crom.", apps)["do"], "launch")
+        self.assertEqual(kc.parse("clicca su quello", apps)["do"], "click")
