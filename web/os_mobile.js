@@ -22,59 +22,53 @@ export const OS_MOBILE_CSS = `
   display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .kos-meta .kos-bat { color: var(--lilla, #d8b4fe); }
 
-/* ── Cassetto Tutte le App (Liquid Glass + Cyberpunk HUD) ── */
-@keyframes kosDrawerUp { from { opacity: 0; transform: translateY(26px) scale(.985); } to { opacity: 1; transform: none; } }
-.kos-overlay { position: fixed; inset: 0; z-index: 95;
-  background: radial-gradient(120% 55% at 50% 0%, rgba(168,85,247,.16), transparent 55%), rgba(6, 4, 14, .92);
-  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4);
+/* ── Cassetto Tutte le App (Liquid Glass leggero, 0 backdrop-filter pesanti) ── */
+@keyframes kosDrawerUp { from { opacity: 0; transform: translate3d(0, 22px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+.kos-overlay { position: fixed; inset: 0; z-index: 95; contain: layout style paint;
+  background: radial-gradient(120% 50% at 50% 0%, rgba(168,85,247,.18), transparent 55%), rgba(7, 4, 16, .97);
   display: flex; flex-direction: column; padding: calc(8px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));
-  gap: 10px; overflow: hidden; animation: kosDrawerUp .22s cubic-bezier(.2,.85,.25,1); }
+  gap: 10px; overflow: hidden; animation: kosDrawerUp .18s cubic-bezier(.2,.85,.25,1); }
 .kos-overlay[hidden] { display: none; }
 .kos-drawer-grip { align-self: center; width: 42px; height: 4px; border-radius: 99px; flex: none;
   background: linear-gradient(90deg, rgba(168,85,247,.45), rgba(57,255,20,.6), rgba(168,85,247,.45)); opacity: .8; margin-bottom: -2px; }
 .kos-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px;
   border-bottom: 1px solid rgba(168,85,247,.26); }
 .kos-head b { font-family: var(--mono, monospace); font-size: .88rem; letter-spacing: .14em; color: #f3efff;
-  text-shadow: 0 0 12px rgba(168,85,247,.55); flex: 1; }
+  text-shadow: 0 0 10px rgba(168,85,247,.45); flex: 1; }
 .kos-search { width: 100%; min-height: 44px; padding: 10px 16px;
-  background: linear-gradient(135deg, rgba(255,255,255,.08), rgba(168,85,247,.10) 55%, rgba(57,255,20,.05));
+  background: linear-gradient(135deg, rgba(30,18,52,.92), rgba(14,9,28,.96));
   color: var(--text, #eef7f1); border: 1px solid rgba(216,180,254,.32); border-radius: 22px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 20px rgba(0,0,0,.35);
-  font-family: var(--mono, monospace); font-size: .88rem; transition: border-color .2s, box-shadow .2s; }
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  font-family: var(--mono, monospace); font-size: .88rem; transition: border-color .18s; }
 .kos-search::placeholder { color: rgba(216,180,254,.62); }
-.kos-search:focus { outline: none; border-color: var(--neon, #39ff14);
-  box-shadow: 0 0 0 3px rgba(57,255,20,.14), inset 0 1px 0 rgba(255,255,255,.28); }
+.kos-search:focus { outline: none; border-color: var(--neon, #39ff14); }
 .kos-cats { display: flex; gap: 7px; overflow-x: auto; flex: none; padding: 2px 0; scrollbar-width: none; }
 .kos-cats::-webkit-scrollbar { display: none; }
 .kos-cat { flex: none; padding: 7px 13px; font-family: var(--mono, monospace); font-size: .73rem; letter-spacing: .04em;
-  background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(16,8,30,.72)); color: var(--text, #eef7f1);
+  background: rgba(22, 12, 40, .92); color: var(--text, #eef7f1);
   border: 1px solid rgba(168,85,247,.32); border-radius: 999px; cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.16); transition: transform .15s, border-color .2s, background .2s; }
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
 .kos-cat:active { transform: scale(.95); }
-.kos-cat.on { background: linear-gradient(135deg, rgba(57,255,20,.22), rgba(14,34,24,.78));
-  border-color: var(--neon, #39ff14); color: var(--neon, #39ff14);
-  box-shadow: 0 0 14px rgba(57,255,20,.22), inset 0 1px 0 rgba(255,255,255,.24); }
+.kos-cat.on { background: rgba(20, 44, 30, .94); border-color: var(--neon, #39ff14); color: var(--neon, #39ff14); }
 .kos-section-lbl { font-family: var(--mono, monospace); font-size: .66rem; letter-spacing: .18em; color: var(--lilla, #d8b4fe);
   text-transform: uppercase; margin: 4px 4px 6px; display: flex; align-items: center; gap: 6px; }
 .kos-section-lbl::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(168,85,247,.32), transparent); }
 .kos-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
 .kos-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
-.kos-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 9px 4px 8px;
-  background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(16, 8, 30, .66));
-  border: 1px solid rgba(168,85,247,.22); border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 4px 12px rgba(0,0,0,.28);
-  color: var(--text, #eef7f1); cursor: pointer; text-align: center;
-  transition: transform .15s cubic-bezier(.2,.8,.2,1), border-color .2s, background .2s; }
+.kos-tile { position: relative; contain: layout style paint; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 9px 4px 8px;
+  background: rgba(18, 10, 34, .82); border: 1px solid rgba(168,85,247,.22); border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+  color: var(--text, #eef7f1); cursor: pointer; text-align: center; }
 .kos-tile:active { transform: scale(.93); border-color: var(--neon, #39ff14); background: rgba(57,255,20,.12); }
-.kos-tile img { width: 44px; height: 44px; object-fit: contain; border-radius: 12px; filter: drop-shadow(0 3px 6px rgba(0,0,0,.45)); }
+.kos-tile img { width: 44px; height: 44px; object-fit: contain; border-radius: 12px; }
 .kos-tile .kos-ini { width: 44px; height: 44px; display: grid; place-items: center; font-family: var(--mono, monospace);
   font-weight: 700; font-size: .92rem; color: var(--neon, #39ff14);
   background: linear-gradient(145deg, rgba(57,255,20,.12), rgba(168,85,247,.12));
-  border: 1px solid rgba(57,255,20,.34); border-radius: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,.18); }
+  border: 1px solid rgba(57,255,20,.34); border-radius: 12px; }
 .kos-tile span { font-size: .71rem; line-height: 1.2; max-width: 100%; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
 .kos-pin { position: absolute; top: 4px; right: 5px; font-size: .72rem; color: var(--muted, #86c9a4); opacity: .65; padding: 2px; }
-.kos-pin.on { color: var(--neon, #39ff14); opacity: 1; text-shadow: 0 0 6px rgba(57,255,20,.6); }
+.kos-pin.on { color: var(--neon, #39ff14); opacity: 1; }
 .kos-foot { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(168,85,247,.24); }
 .kos-foot .btn { flex: 1; min-width: 104px; min-height: 38px; font-size: .76rem; padding: 6px 10px; border-radius: 999px; }
 .kos-favs { display: flex; justify-content: safe center; align-items: flex-start; gap: 6px; padding: 6px 4px 2px; flex: none; z-index: 15; overflow-x: auto; scrollbar-width: none; }
@@ -83,42 +77,40 @@ export const OS_MOBILE_CSS = `
 .kos-favs .kos-tile img, .kos-favs .kos-tile .kos-ini { width: 34px; height: 34px; }
 .kos-favs .kos-tile span { font-size: .58rem; -webkit-line-clamp: 1; }
 
-/* ── Home Kestra OS Mobile: estetica Liquid Glass + sfera persistente + ricerca app ── */
+/* ── Home Kestra OS Mobile: leggera e fluida a 60fps ── */
 #app.kos-home-on > header.top { display: none; }
 #app.kos-home-on main { overflow: hidden; padding-bottom: 0; }
 main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-h2 { position: relative; flex: none !important; display: flex; flex-direction: column; min-height: 0; margin: -4px -12px 0;
   background: radial-gradient(90% 42% at 50% 24%, rgba(168,85,247,.14), transparent 62%),
-              radial-gradient(75% 35% at 50% 82%, rgba(57,255,20,.06), transparent 65%); }
+              radial-gradient(75% 35% at 50% 82%, rgba(57,255,20,.05), transparent 65%); }
+.kos-h2.kos-drawer-open .kos-orb-layer { visibility: hidden; }
 .kos-status { position: relative; z-index: 12; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 6px 14px 6px; font-family: var(--mono, monospace); font-size: .7rem; color: var(--text, #eef7f1); flex: none; letter-spacing: .04em;
-  background: linear-gradient(180deg, rgba(10, 6, 22, .84), rgba(10, 6, 22, .22));
+  background: linear-gradient(180deg, rgba(10, 6, 22, .88), rgba(10, 6, 22, .25));
   border-bottom: 1px solid rgba(168,85,247,.16); }
-.kos-status b { font-size: .92rem; color: #f6f3ff; letter-spacing: .12em;
-  text-shadow: 0 0 12px rgba(57,255,20,.45), 0 0 20px rgba(168,85,247,.35); }
+.kos-status b { font-size: .92rem; color: #f6f3ff; letter-spacing: .12em; }
 .kos-st-l, .kos-st-r { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--lilla, #d8b4fe); }
 .kos-st-r { gap: 7px; }
 .kos-st-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
-  background: rgba(168,85,247,.14); border: 1px solid rgba(168,85,247,.26); font-size: .66rem; color: #e9d5ff; }
-.kos-st-l img { width: 18px; height: 18px; border-radius: 5px; box-shadow: 0 0 8px rgba(168,85,247,.45); }
+  background: rgba(168,85,247,.16); border: 1px solid rgba(168,85,247,.28); font-size: .66rem; color: #e9d5ff; }
+.kos-st-l img { width: 18px; height: 18px; border-radius: 5px; }
 .kos-st-l i { width: 6px; height: 6px; border-radius: 50%; background: #555; display: inline-block; }
-.kos-st-l i.on { background: var(--neon, #39ff14); box-shadow: 0 0 8px var(--neon, #39ff14); animation: kosPulseDot 2s ease-in-out infinite; }
-@keyframes kosPulseDot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.82); } }
+.kos-st-l i.on { background: var(--neon, #39ff14); box-shadow: 0 0 6px var(--neon, #39ff14); }
 
-/* Layer persistente della Sfera di Kestra: resta sempre visibile a ogni scorrimento */
+/* Layer persistente della Sfera di Kestra: solo transform GPU, nessun blur */
 .kos-orb-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; display: flex; justify-content: center; align-items: flex-start; overflow: hidden; }
 .kos-orb-stage { position: relative; pointer-events: auto; transform-origin: top center; will-change: transform; }
-.kos-orb-stage::before { content: ''; position: absolute; inset: 6%; border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle, rgba(168,85,247,.20) 0%, rgba(57,255,20,.08) 46%, transparent 72%);
-  filter: blur(8px); }
+.kos-orb-stage::before { content: ''; position: absolute; inset: 4%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(168,85,247,.20) 0%, rgba(57,255,20,.07) 45%, transparent 70%); }
 
 .kos-pages { position: relative; z-index: 3; flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
   scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .kos-pages::-webkit-scrollbar { display: none; }
-.kos-page { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; overflow-y: auto; overflow-x: hidden;
+.kos-page { flex: 0 0 100%; min-width: 0; contain: layout style paint; scroll-snap-align: start; scroll-snap-stop: always; overflow-y: auto; overflow-x: hidden;
   padding: 6px 12px 10px; scrollbar-width: none; }
 .kos-page::-webkit-scrollbar { display: none; }
-.kos-page-in { display: flex; flex-direction: column; gap: 10px; transform-origin: center; will-change: transform; }
+.kos-page-in { display: flex; flex-direction: column; gap: 10px; transform-origin: center; }
 .kos-pg-spacer { flex: none; height: 118px; pointer-events: none; }
 .kos-row4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
 .kos-rows { align-content: start; }
@@ -126,17 +118,15 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
   touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
 .kos-h2 .kos-tile:active { background: rgba(168,85,247,.12); transform: scale(.92); }
 .kos-h2 .kos-tile img, .kos-h2 .kos-tile .kos-ini, .kos-h2 .kos-folder-ico { width: 48px; height: 48px; border-radius: 14px; }
-.kos-h2 .kos-tile img { background: rgba(14, 9, 28, .55); padding: 3px; border: 1px solid rgba(255,255,255,.10);
-  box-shadow: 0 5px 14px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.16); }
-.kos-h2 .kos-tile span { font-size: .67rem; font-weight: 500; -webkit-line-clamp: 1; color: #f2ecff;
-  text-shadow: 0 1px 4px rgba(0,0,0,.95); }
+.kos-h2 .kos-tile img { background: rgba(18, 11, 34, .78); padding: 3px; border: 1px solid rgba(255,255,255,.12);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
+.kos-h2 .kos-tile span { font-size: .67rem; font-weight: 500; -webkit-line-clamp: 1; color: #f2ecff; }
 .kos-h2 .kos-pin { display: none; }
 .kos-empty { min-height: 66px; }
 .kos-folder-ico { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 5px; border-radius: 15px;
-  background: linear-gradient(145deg, rgba(255,255,255,.12), rgba(168,85,247,.20) 55%, rgba(16,8,34,.75));
+  background: linear-gradient(145deg, rgba(44,24,78,.92), rgba(18,10,36,.95));
   border: 1px solid rgba(216,180,254,.38);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 0 12px rgba(168,85,247,.25), 0 6px 16px rgba(0,0,0,.42);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.24); }
 .kos-h2 .kos-tile .kos-folder-ico img, .kos-folder-ico i { min-width: 0; min-height: 0; width: 100%; height: 100%;
   border-radius: 5px; object-fit: contain; display: block; background: rgba(57,255,20,.08); padding: 0; border: 0; box-shadow: none; }
 .kos-dash { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr); gap: 6px; align-items: center; }
@@ -146,40 +136,31 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-brain2 .hud-core { flex: 1; min-height: 0; }
 .kos-brain2 .caption { flex: none; margin: 0; font-size: .7rem; line-height: 1.25; max-height: 2.5em; overflow: hidden; text-align: center; }
 .kos-w { display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; padding: 0;
-  color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none;
-  transition: transform .15s; }
+  color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
 .kos-w:active { transform: scale(.94); }
-.kos-w-circle { position: relative; width: 100%; max-width: 106px; aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle, rgba(8,4,18,.92) 52%, rgba(168,85,247,.14) 70%, rgba(57,255,20,.04) 78%, transparent 80%);
-  border: 1px solid rgba(168,85,247,.22);
-  box-shadow: 0 6px 20px rgba(0,0,0,.42), 0 0 18px rgba(168,85,247,.18), inset 0 1px 0 rgba(255,255,255,.16); }
-.kos-scan { transform-origin: 50px 50px; animation: kosScan 6s linear infinite; }
-@keyframes kosScan { to { transform: rotate(360deg); } }
-.kos-seg { animation: kosSegIn .5s ease-out both; }
-@keyframes kosSegIn { from { opacity: 0; } }
+.kos-w-circle { position: relative; contain: layout style paint; width: 100%; max-width: 106px; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle, rgba(8,4,18,.94) 54%, rgba(168,85,247,.16) 76%, transparent 80%);
+  border: 1px solid rgba(168,85,247,.26);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
 .kos-w-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .kos-w-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--mono, monospace); line-height: 1.05; }
-.kos-w-in b { font-size: .95rem; color: var(--neon, #39ff14); text-shadow: 0 0 6px rgba(57,255,20,.55); letter-spacing: .02em; }
-.kos-w-in b.pink { color: var(--primary, #a855f7); font-size: .82rem; text-shadow: 0 0 6px rgba(168,85,247,.7); }
+.kos-w-in b { font-size: .95rem; color: var(--neon, #39ff14); letter-spacing: .02em; }
+.kos-w-in b.pink { color: var(--primary, #a855f7); font-size: .82rem; }
 .kos-w-in small { font-size: .52rem; color: var(--lilla, #d8b4fe); letter-spacing: .06em; }
 .kos-w-in.act { justify-content: space-between; padding: 14% 0 12%; }
 .kos-w-in.top { justify-content: flex-start; padding-top: 20%; }
 .kos-w-lbl { font-family: var(--mono, monospace); font-size: .54rem; color: #c4b5fd; text-align: center; line-height: 1.25;
-  width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px rgba(0,0,0,.85); }
+  width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kos-w-lbl i { font-style: normal; margin: 0 1px 0 3px; }
-.kos-bar-grow { transform-box: fill-box; transform-origin: bottom; animation: kosGrow .9s cubic-bezier(.2,.8,.2,1) both; }
-@keyframes kosGrow { from { transform: scaleY(0); } }
 
-/* Barra Liquid Glass principale (cerca app + chiedi a Kestra) */
+/* Barra Liquid Glass principale (leggera, senza backdrop-filter costoso) */
 .kos-glass-wrap { position: relative; z-index: 14; width: 84%; max-width: 380px; align-self: center; margin: 0 auto; }
 .kos-glass { position: relative; width: 100%; border-radius: 24px; padding: 3px 4px;
-  background: linear-gradient(135deg, rgba(255,255,255,.16), rgba(168,85,247,.14) 48%, rgba(57,255,20,.10));
-  border: 1px solid rgba(233,213,255,.28);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.40), inset 0 -8px 18px rgba(168,85,247,.18), 0 10px 28px rgba(0,0,0,.48);
-  backdrop-filter: blur(20px) saturate(1.65); -webkit-backdrop-filter: blur(20px) saturate(1.65);
-  transition: border-color .2s, box-shadow .2s; }
-.kos-glass:focus-within { border-color: rgba(57,255,20,.65);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.42), 0 0 0 3px rgba(57,255,20,.14), 0 10px 28px rgba(0,0,0,.52); }
+  background: linear-gradient(135deg, rgba(44,28,74,.86), rgba(18,12,34,.92) 55%, rgba(16,32,26,.88));
+  border: 1px solid rgba(233,213,255,.30);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.32), 0 6px 18px rgba(0,0,0,.42);
+  transition: border-color .18s; }
+.kos-glass:focus-within { border-color: rgba(57,255,20,.72); }
 .kos-glass .composer { margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; flex-wrap: nowrap; gap: 4px; align-items: center; }
 .kos-glass .composer > button:not([aria-label="Invia"]):not([aria-pressed]) { display: none; }
 .kos-glass .composer textarea { background: transparent; border: 0; box-shadow: none; min-height: 34px; padding: 7px 10px; font-size: .82rem; color: #f6f3ff; }
@@ -188,12 +169,11 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-glass .composer .btn.icon svg { width: 16px; height: 16px; }
 
 /* Pannello risultati app live sotto la barra principale */
-.kos-quick-apps { margin-top: 8px; padding: 10px 10px 8px; border-radius: 20px;
-  background: linear-gradient(160deg, rgba(18, 10, 36, .94), rgba(7, 5, 16, .96));
-  border: 1px solid rgba(168,85,247,.42);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 14px 36px rgba(0,0,0,.65), 0 0 24px rgba(168,85,247,.18);
-  backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
-  display: flex; flex-direction: column; gap: 8px; animation: kosDrawerUp .16s ease-out; }
+.kos-quick-apps { margin-top: 8px; padding: 10px 10px 8px; border-radius: 20px; contain: layout style paint;
+  background: linear-gradient(160deg, rgba(22, 12, 42, .97), rgba(9, 6, 20, .98));
+  border: 1px solid rgba(168,85,247,.44);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.20), 0 10px 26px rgba(0,0,0,.58);
+  display: flex; flex-direction: column; gap: 8px; }
 .kos-quick-apps[hidden] { display: none; }
 .kos-qa-head { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono, monospace);
   font-size: .64rem; letter-spacing: .16em; color: var(--lilla, #d8b4fe); text-transform: uppercase; padding: 0 2px; }
@@ -203,7 +183,7 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-qa-grid .kos-tile span { font-size: .64rem; -webkit-line-clamp: 1; }
 .kos-qa-ask { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px;
   padding: 7px 12px; border-radius: 12px; font-family: var(--mono, monospace); font-size: .72rem;
-  background: linear-gradient(135deg, rgba(168,85,247,.24), rgba(57,255,20,.14));
+  background: linear-gradient(135deg, rgba(168,85,247,.26), rgba(57,255,20,.14));
   border: 1px solid rgba(57,255,20,.38); color: #eef7f1; cursor: pointer; }
 .kos-qa-ask:active { transform: scale(.97); }
 
@@ -211,18 +191,15 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-wins:empty { display: none; }
 .kos-wins .hud-win { position: relative !important; left: auto !important; top: auto !important; width: auto !important; max-width: none; margin: 0; transform: none; }
 .kos-dots { position: relative; z-index: 8; display: flex; justify-content: center; gap: 6px; padding: 3px 0 1px; flex: none; }
-.kos-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(168,85,247,.38); transition: all .25s; }
-.kos-dots i.on { width: 20px; border-radius: 99px; background: linear-gradient(90deg, var(--primary, #a855f7), var(--neon, #39ff14));
-  box-shadow: 0 0 8px rgba(57,255,20,.55); }
+.kos-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(168,85,247,.38); transition: width .2s, background .2s; }
+.kos-dots i.on { width: 20px; border-radius: 99px; background: linear-gradient(90deg, var(--primary, #a855f7), var(--neon, #39ff14)); }
 .kos-handle { position: relative; z-index: 8; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
   padding: 4px 0 6px; background: none; border: 0;
-  color: rgba(216,180,254,.78); font-family: var(--mono, monospace); font-size: .58rem; letter-spacing: .16em; text-transform: uppercase; cursor: pointer;
-  transition: transform .18s ease-out, color .18s; }
+  color: rgba(216,180,254,.78); font-family: var(--mono, monospace); font-size: .58rem; letter-spacing: .16em; text-transform: uppercase; cursor: pointer; }
 .kos-handle i { width: 42px; height: 4px; border-radius: 99px;
-  background: linear-gradient(90deg, rgba(168,85,247,.5), rgba(57,255,20,.65), rgba(168,85,247,.5));
-  box-shadow: 0 0 8px rgba(168,85,247,.35); transition: width .18s, box-shadow .18s; }
+  background: linear-gradient(90deg, rgba(168,85,247,.5), rgba(57,255,20,.65), rgba(168,85,247,.5)); }
 .kos-handle.pulling { color: var(--neon, #39ff14); }
-.kos-handle.pulling i { width: 56px; box-shadow: 0 0 12px rgba(57,255,20,.75); }
+.kos-handle.pulling i { width: 56px; }
 .kos-editing [data-slot] { animation: kosWiggle .32s ease-in-out infinite alternate; }
 .kos-editing [data-slot]:nth-child(2n) { animation-delay: -.16s; }
 @keyframes kosWiggle { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }
@@ -230,7 +207,7 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-done { position: absolute; top: 6px; right: 50%; transform: translateX(50%); z-index: 30; }
 .kos-ask { width: 100%; margin-top: 6px; }
 .kos-caption { margin: -2px 8px 0 !important; font-size: .76rem !important; line-height: 1.3; max-height: 2.7em; overflow: hidden; text-align: center;
-  color: rgba(238,247,241,.86); text-shadow: 0 1px 4px rgba(0,0,0,.75); }
+  color: rgba(238,247,241,.86); }
 `;
 
 export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender, ask }) {
@@ -484,6 +461,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     loadApps(false);
     open = true;
     editPins = false;
+    document.querySelector('.kos-h2')?.classList.add('kos-drawer-open');
     renderDrawer();
   }
 
@@ -492,6 +470,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     open = false;
     editPins = false;
     query = '';
+    document.querySelector('.kos-h2')?.classList.remove('kos-drawer-open');
     if (overlayEl) overlayEl.hidden = true;
     return true;
   }
@@ -671,9 +650,9 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   // ── Grafici: cerchi di caricamento con la percentuale dentro ──
   const NS = 'http://www.w3.org/2000/svg';
   const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-  // Anelli HUD: segmenti staccati come un display, punta luminosa sul valore, tacche esterne e un arco che scansiona.
+  // Anelli HUD leggeri: segmenti puliti senza filtri drop-shadow per-elemento (60fps su Android WebView).
   function ring(svg, r, pct, color, width = 5, from = -90, span = 360) {
-    const segs = Math.max(12, Math.round((r * span) / 360 * 1.15));
+    const segs = Math.max(12, Math.round((r * span) / 360 * 0.95));
     const step = span / segs;
     const gap = step * 0.28;
     const v = Math.max(0, Math.min(1, pct / 100));
@@ -681,33 +660,25 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const arc = (a0, a1) => {
       const p0 = [50 + r * Math.cos((a0 * Math.PI) / 180), 50 + r * Math.sin((a0 * Math.PI) / 180)];
       const p1 = [50 + r * Math.cos((a1 * Math.PI) / 180), 50 + r * Math.sin((a1 * Math.PI) / 180)];
-      return `M${p0[0].toFixed(2)} ${p0[1].toFixed(2)} A${r} ${r} 0 0 1 ${p1[0].toFixed(2)} ${p1[1].toFixed(2)}`;
+      return `M${p0[0].toFixed(1)} ${p0[1].toFixed(1)} A${r} ${r} 0 0 1 ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
     };
-    const g = svgEl('g', {});
+    let dOff = '', dOn = '';
     for (let i = 0; i < segs; i++) {
-      const a0 = from + i * step, a1 = a0 + step - gap;
-      const lit = i < on;
-      g.append(svgEl('path', { d: arc(a0, a1), fill: 'none', stroke: lit ? color : 'rgba(216,180,254,.13)', 'stroke-width': width,
-        ...(lit ? { style: `filter: drop-shadow(0 0 2.5px ${color})`, class: 'kos-seg', 'data-i': i } : {}) }));
+      const seg = arc(from + i * step, from + (i + 1) * step - gap);
+      if (i < on) dOn += seg; else dOff += seg;
     }
+    if (dOff) svg.append(svgEl('path', { d: dOff, fill: 'none', stroke: 'rgba(216,180,254,.14)', 'stroke-width': width }));
+    if (dOn) svg.append(svgEl('path', { d: dOn, fill: 'none', stroke: color, 'stroke-width': width }));
     if (on > 0) {
       const ae = ((from + on * step - gap / 2) * Math.PI) / 180;
-      g.append(svgEl('circle', { cx: 50 + r * Math.cos(ae), cy: 50 + r * Math.sin(ae), r: width * 0.42, fill: '#fff', style: `filter: drop-shadow(0 0 4px ${color})` }));
+      svg.append(svgEl('circle', { cx: (50 + r * Math.cos(ae)).toFixed(1), cy: (50 + r * Math.sin(ae)).toFixed(1), r: width * 0.42, fill: '#fff' }));
     }
-    svg.append(g);
   }
   function hudFrame(svg, color) {
-    // Tacche esterne ogni 6°, più lunghe ogni 30°; arco scanner che gira piano; cerchio interno a puntini.
-    for (let i = 0; i < 60; i++) {
-      const a = (i * 6 * Math.PI) / 180, long = i % 5 === 0;
-      const r0 = long ? 46.2 : 47.4, r1 = 49.2;
-      svg.append(svgEl('line', { x1: 50 + r0 * Math.cos(a), y1: 50 + r0 * Math.sin(a), x2: 50 + r1 * Math.cos(a), y2: 50 + r1 * Math.sin(a),
-        stroke: long ? color : 'rgba(216,180,254,.28)', 'stroke-width': long ? 0.9 : 0.5 }));
-    }
-    const scan = svgEl('g', { class: 'kos-scan' });
-    scan.append(svgEl('path', { d: 'M50 0.8 A49.2 49.2 0 0 1 84.8 15.2', fill: 'none', stroke: color, 'stroke-width': 1.2, 'stroke-linecap': 'round', opacity: 0.85 }));
-    svg.append(scan);
-    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 19, fill: 'none', stroke: 'rgba(216,180,254,.22)', 'stroke-width': 0.6, 'stroke-dasharray': '0.6 2.2' }));
+    // Tacche esterne disegnate con 2 soli cerchi tratteggiati (invece di 60 linee) + cerchio interno: 95% nodi SVG in meno.
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 48.2, fill: 'none', stroke: 'rgba(216,180,254,.24)', 'stroke-width': 1.4, 'stroke-dasharray': '0.6 4.45' }));
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 47.6, fill: 'none', stroke: color, 'stroke-width': 2.2, 'stroke-dasharray': '0.9 24.02', opacity: 0.85 }));
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 19, fill: 'none', stroke: 'rgba(216,180,254,.20)', 'stroke-width': 0.6, 'stroke-dasharray': '0.6 2.2' }));
   }
   // Testo dentro il cerchio disegnato nell'SVG: centrato al millimetro e ridotto se non ci sta.
   function txt(svg, y, str, size, color, maxW = 50, weight = 700) {
@@ -715,7 +686,6 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const attrs = { x: 50, y, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': size, 'font-weight': weight,
       fill: color, 'font-family': 'ui-monospace, "JetBrains Mono", "Share Tech Mono", monospace', 'letter-spacing': size < 7 ? 0.6 : 0.2 };
     if (str.length * size * 0.62 > maxW) Object.assign(attrs, { textLength: maxW, lengthAdjust: 'spacingAndGlyphs' });
-    if (size >= 9) attrs.style = `filter: drop-shadow(0 0 2px ${color})`;
     const e = svgEl('text', attrs);
     e.textContent = str;
     svg.append(e);
@@ -757,7 +727,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const max = Math.max(1, ...bars.map(x => x.steps || 0));
       bars.forEach((x, i) => {
         const hgt = 1.5 + 8 * ((x.steps || 0) / max);
-        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.4)', class: 'kos-bar-grow', style: i === bars.length - 1 ? 'filter: drop-shadow(0 0 2px #39ff14)' : '' }));
+        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.45)' }));
       });
       txt(svg, 25, 'PASSI', 4.8, '#d8b4fe', 30, 500);
       txt(svg, 36, `${pS}%`, 10, '#39ff14', 34);
@@ -1025,7 +995,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     // Posizionamento dinamico della Sfera di Kestra: allineata al cruscotto su Pagina 1,
     // scivola fluida nella corona superiore su Pagina 2+ e resta sempre visibile a ogni scorrimento.
     const CROWN_SCALE = 0.76;
-    let cachedBaseW = 150, cachedBaseH = 162, cachedY0 = 104;
+    let cachedBaseW = 150, cachedBaseH = 162, cachedY0 = 104, cachedCrownY = 34;
     const measureOrbHome = () => {
       if (!root.isConnected) return;
       const prevT = p1.style.transform;
@@ -1033,11 +1003,13 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const rootRect = root.getBoundingClientRect();
       const midRect = mid.getBoundingClientRect();
       p1.style.transform = prevT;
+      cachedCrownY = (statusEl.offsetHeight || 30) + 4;
       if (midRect.width > 10) {
         cachedBaseW = midRect.width;
         cachedBaseH = midRect.height || Math.round(cachedBaseW * 1.08);
         cachedY0 = (midRect.top - rootRect.top) + p1w.scrollTop;
       }
+      orbStage.style.width = `${cachedBaseW.toFixed(1)}px`;
       const spH = Math.max(96, Math.round(cachedBaseH * CROWN_SCALE) + 10);
       for (const sp of pageSpacers) sp.style.height = `${spH}px`;
     };
@@ -1046,34 +1018,42 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const w = pages.clientWidth || 1;
       const pos = pages.scrollLeft / w;
       const t = Math.max(0, Math.min(1, pos));
-      const crownY = (statusEl.offsetHeight || 30) + 4;
       // Su Pagina 1 segue la posizione del cruscotto ma non esce mai dallo schermo scorrendo in verticale.
-      const y0 = Math.max(crownY, cachedY0 - p1w.scrollTop);
-      const y = y0 * (1 - t) + crownY * t;
+      const y0 = Math.max(cachedCrownY, cachedY0 - p1w.scrollTop);
+      const y = y0 * (1 - t) + cachedCrownY * t;
       const sc = 1 * (1 - t) + CROWN_SCALE * t;
-      orbStage.style.width = `${cachedBaseW.toFixed(1)}px`;
       orbStage.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
     };
 
-    // Cambio pagina con effetto cubo fluido + aggiornamento continuo della sfera persistente.
+    // Cambio pagina leggero 2D (niente rotateY 3D che glitcha su Android WebView) + throttle rAF a 60fps.
+    let scrollRaf = 0;
     const fx = () => {
+      scrollRaf = 0;
       const w = pages.clientWidth || 1;
       const pos = pages.scrollLeft / w;
-      [...pages.children].forEach((pgEl, i) => {
-        // L'effetto va sul contenuto, non sulla pagina: così l'aggancio dello scorrimento resta esatto.
-        const el = pgEl.firstElementChild;
-        if (!el) return;
-        const dd = i - pos;
-        const a = Math.max(-1, Math.min(1, dd));
-        el.style.transform = `perspective(1200px) rotateY(${a * -18}deg) scale(${1 - Math.abs(a) * 0.06})`;
-        el.style.opacity = String(1 - Math.abs(a) * 0.42);
-      });
+      const kids = pages.children;
+      for (let i = 0; i < kids.length; i++) {
+        const el = kids[i].firstElementChild;
+        if (!el) continue;
+        const absD = Math.abs(i - pos);
+        if (absD < 1.15) {
+          const sc = 1 - absD * 0.045;
+          el.style.transform = absD < 0.005 ? '' : `scale(${sc.toFixed(3)})`;
+          el.style.opacity = absD < 0.005 ? '' : (1 - absD * 0.28).toFixed(3);
+        } else if (el.style.transform || el.style.opacity) {
+          el.style.transform = '';
+          el.style.opacity = '';
+        }
+      }
       positionOrb();
       const cur = Math.round(pos);
       if (cur !== page) { page = cur; [...dots.children].forEach((d, i) => d.className = i === page ? 'on' : ''); }
     };
-    pages.addEventListener('scroll', fx, { passive: true });
-    p1w.addEventListener('scroll', positionOrb, { passive: true });
+    const scheduleFx = () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(fx); };
+    let orbRaf = 0;
+    const scheduleOrb = () => { if (!orbRaf) orbRaf = requestAnimationFrame(() => { orbRaf = 0; positionOrb(); }); };
+    pages.addEventListener('scroll', scheduleFx, { passive: true });
+    p1w.addEventListener('scroll', scheduleOrb, { passive: true });
 
     const handle = document.createElement('button');
     handle.type = 'button';
