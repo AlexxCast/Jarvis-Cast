@@ -489,6 +489,9 @@ export function localReplyLooksWrong(reply, userText = '', year = new Date().get
   return false;
 }
 
+// Frase della guardia d'onestà di brain_server.honest_reply: detta dopo un'azione vera del cloud è una bugia al contrario.
+export const LOCAL_GUARD_RE = /da qui non ho eseguito nessuna azione/i;
+
 export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetchFn = fetch, timeoutMs = 22000 } = {}) {
   const base = String(env?.LOCAL_BRAIN_URL || '').trim().replace(/\/+$/, '');
   if (!base || !base.startsWith('https://')) return null;
@@ -1378,7 +1381,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         fetchFn: deps.fetchFn,
       });
       // La "voce" locale riformula l'esito vero: se ci mette date o elenchi inventati si tiene l'esito com'era.
-      if (voiced && voiced.reply && !localReplyLooksWrong(voiced.reply, `${userText} ${result.reply}`, Number(today.slice(0, 4)))) {
+      // Il cervello del PC non ha eseguito lui l'azione: la sua guardia d'onestà ("non è salvato niente") qui è falsa.
+      if (voiced && voiced.reply && !LOCAL_GUARD_RE.test(voiced.reply) && !localReplyLooksWrong(voiced.reply, `${userText} ${result.reply}`, Number(today.slice(0, 4)))) {
         result.reply = tidyReply(voiced.reply);
         result.model = 'kestra-core-rtx5070';
       }

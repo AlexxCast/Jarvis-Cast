@@ -24,6 +24,13 @@ import urllib.error
 import urllib.request
 
 
+# Diagnosi 27/11 sulla RTX 5070 (12 GB): 3.200 token in 4,5 s, 6.400 token in 91 s, 9.500 token → out of memory.
+# Oltre questa soglia il prompt viene accorciato qui (prima i turni vecchi, poi il centro del messaggio di sistema),
+# così il server risponde sempre invece di andare in errore e passare la parola ai cloud.
+MAX_PROMPT_TOKENS = 6000
+MAX_NEW_TOKENS = 1000
+
+
 class LocalModelUnavailable(RuntimeError):
     """Nessun modello vero caricato (modalità mock): il Worker deve usare i cloud."""
 
@@ -82,6 +89,40 @@ def normalize_messages(messages: Sequence[Dict[str, Any]]) -> Tuple[List[Dict[st
     return out, images
 
 
+def fit_messages(msgs: List[Dict[str, str]], count: Callable[[str], int], limit: int = MAX_PROMPT_TOKENS) -> List[Dict[str, str]]:
+    """Accorcia i messaggi (già normalizzati) finché il totale stimato sta sotto `limit` token.
+
+    Ordine: via i turni più vecchi (l'ultimo messaggio del Capo resta sempre), poi il centro del sistema
+    (in testa ci sono identità e formato JSON, in fondo le regole del momento: si tengono entrambi).
+    """
+    out = [dict(m) for m in msgs]
+    total = lambda: sum(count(m["content"]) + 8 for m in out)
+    first = 1 if out and out[0]["role"] == "system" else 0
+    while total() > limit and len(out) - first > 1:
+        out.pop(first)
+    while out and out[first:] and out[first]["role"] != "user" and len(out) - first > 1:
+        out.pop(first)
+    if first and total() > limit:
+        sys_txt = out[0]["content"]
+        over = total() - limit
+        n = count(sys_txt)
+        keep_chars = max(400, int(len(sys_txt) * max(0.0, (n - over - 20)) / max(1, n)))
+        head = int(keep_chars * 0.6)
+        tail = keep_chars - head
+        out[0]["content"] = sys_txt[:head] + "\n[…contesto accorciato per la memoria della scheda video…]\n" + (sys_txt[-tail:] if tail > 0 else "")
+    return out
+
+
+def _free_cuda() -> None:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 def decode_image(url: str) -> Any:
     from PIL import Image  # import pigro: serve solo con le foto
 
@@ -132,9 +173,12 @@ def generate_with_backend(
             pass
 
     msgs, image_urls = normalize_messages(messages)
-    max_new = max(16, min(int(max_tokens or 1200), 4096))
+    max_new = max(16, min(int(max_tokens or 1200), MAX_NEW_TOKENS))
     temp = max(0.05, float(temperature if temperature is not None else 0.4))
     processor = getattr(backend, "_processor", None)
+    tok = getattr(processor, "tokenizer", None) if processor is not None else getattr(backend, "_tokenizer", None)
+    if tok is not None:
+        msgs = fit_messages(msgs, lambda t: len(tok(t, add_special_tokens=False)["input_ids"]))
 
     if processor is not None:
         images = [decode_image(u) for u in image_urls[-2:]]
@@ -173,16 +217,21 @@ def generate_with_backend(
 
         extra["stopping_criteria"] = StoppingCriteriaList([_Stop()])
 
-    with torch.no_grad():
-        out_ids = model.generate(
-            **inputs,
-            max_new_tokens=max_new,
-            do_sample=temp > 0.06,
-            temperature=temp,
-            top_p=0.9,
-            repetition_penalty=1.08,
-            **extra,
-        )
+    try:
+        with torch.no_grad():
+            out_ids = model.generate(
+                **inputs,
+                max_new_tokens=max_new,
+                do_sample=temp > 0.06,
+                temperature=temp,
+                top_p=0.9,
+                repetition_penalty=1.08,
+                **extra,
+            )
+    except torch.cuda.OutOfMemoryError:
+        _free_cuda()  # la cache di PyTorch resterebbe piena e farebbe fallire anche la chat successiva
+        raise
+    _free_cuda()
     n_in = int(inputs["input_ids"].shape[1])
     gen_ids = out_ids[0][n_in:]
     text = str(decoder.decode(gen_ids, skip_special_tokens=True)).strip()

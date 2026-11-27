@@ -151,3 +151,25 @@ class TestTunnel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPromptCorto(unittest.TestCase):
+    """Diagnosi 27/11: prompt del Worker da ~9.500 token → CUDA out of memory sulla RTX 5070."""
+
+    def test_prompt_lungo_accorciato_sotto_la_soglia(self) -> None:
+        count = lambda t: len(t) // 4
+        msgs = [
+            {"role": "system", "content": "INIZIO identità e JSON. " + "x" * 60000 + " FINE regole del momento."},
+            {"role": "user", "content": "vecchio " * 400},
+            {"role": "assistant", "content": "risposta vecchia " * 400},
+            {"role": "user", "content": "Come stai?"},
+        ]
+        out = openai_compat.fit_messages(msgs, count, limit=6000)
+        self.assertLessEqual(sum(count(m["content"]) + 8 for m in out), 6000)
+        self.assertEqual(out[-1]["content"], "Come stai?")
+        self.assertTrue(out[0]["content"].startswith("INIZIO"))
+        self.assertTrue(out[0]["content"].endswith("FINE regole del momento."))
+
+    def test_prompt_corto_intatto(self) -> None:
+        msgs = [{"role": "system", "content": "Sei KESTRA."}, {"role": "user", "content": "ciao"}]
+        self.assertEqual(openai_compat.fit_messages(msgs, len, limit=6000), msgs)
