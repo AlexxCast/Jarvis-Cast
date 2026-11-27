@@ -115,6 +115,95 @@ function shellGeo(seed) {
   return arcs;
 }
 
+/**
+ * Matrice olografica di circuiti stampati 3D (Variante 2, Alessio 27/11/2026):
+ * bus paralleli a 1–3 piste con gomiti a 45°/90°, salti di layer ("via") e piazzole luminose,
+ * distribuiti sui 3 gusci concentrici con tutta la KESTRA_PALETTE.
+ */
+function buildPcbMatrix(seedInit = 918273) {
+  let s = seedInit >>> 0;
+  const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  const buildPath = (lat0, lon0, r0, dLon1, dDiag, dLat2, rStep, dLon3) => {
+    const pts = [];
+    const addSeg = (a, b, steps) => {
+      for (let i = (pts.length ? 1 : 0); i <= steps; i++) {
+        const f = i / steps;
+        pts.push({ lat: clampLat(a.lat + (b.lat - a.lat) * f), lon: a.lon + (b.lon - a.lon) * f, r: a.r + (b.r - a.r) * f });
+      }
+    };
+    const p0 = { lat: lat0, lon: lon0, r: r0 };
+    const p1 = { lat: lat0, lon: lon0 + dLon1, r: r0 };
+    const p2 = { lat: clampLat(lat0 + dDiag * 0.72), lon: p1.lon + Math.abs(dDiag) * (dLon1 >= 0 ? 1 : -1), r: r0 };
+    const p3 = { lat: clampLat(p2.lat + dLat2), lon: p2.lon, r: r0 };
+    const p4 = { lat: p3.lat, lon: p3.lon, r: r0 + rStep };
+    const p5 = { lat: p4.lat, lon: p4.lon + dLon3, r: p4.r };
+    addSeg(p0, p1, 3);
+    addSeg(p1, p2, 2);
+    addSeg(p2, p3, 3);
+    if (Math.abs(rStep) > 0.01) addSeg(p3, p4, 2);
+    if (Math.abs(dLon3) > 0.02) addSeg(p4, p5, 3);
+    return pts;
+  };
+  const traces = [];
+  const cfgs = [
+    { shell: 0, baseR: 0.48, buses: 8,  speed:  0.22, thick: 1.35 },
+    { shell: 1, baseR: 0.74, buses: 12, speed: -0.16, thick: 1.15 },
+    { shell: 2, baseR: 0.96, buses: 13, speed:  0.11, thick: 0.95 },
+  ];
+  let palCursor = 0;
+  for (const cfg of cfgs) {
+    for (let b = 0; b < cfg.buses; b++) {
+      const lat0 = (rnd() - 0.5) * 2.1;
+      const lon0 = (b / cfg.buses) * Math.PI * 2 + (rnd() - 0.5) * 0.35;
+      const dir = rnd() < 0.5 ? 1 : -1;
+      const dLon1 = dir * (0.15 + rnd() * 0.32);
+      const dDiag = (rnd() < 0.5 ? 1 : -1) * (0.06 + rnd() * 0.13);
+      const dLat2 = (rnd() < 0.5 ? 1 : -1) * (0.11 + rnd() * 0.26);
+      const rStep = (rnd() < 0.55 ? 1 : -1) * (0.045 + rnd() * 0.09);
+      const dLon3 = dir * (0.09 + rnd() * 0.22);
+      const lanes = rnd() < 0.5 ? 2 : (rnd() < 0.3 ? 3 : 1);
+      const palIdx = (palCursor++ * 3) % KESTRA_PALETTE.length;
+      const ph = rnd() * 6.28;
+      for (let ln = 0; ln < lanes; ln++) {
+        const latOff = (ln - (lanes - 1) * 0.5) * 0.04;
+        const rOff = (ln - (lanes - 1) * 0.5) * 0.016;
+        const pts = buildPath(lat0 + latOff, lon0, cfg.baseR + rOff, dLon1, dDiag, dLat2, rStep, dLon3);
+        const pIdx = lanes === 3 && ln === 1 ? (palIdx + 1) % KESTRA_PALETTE.length : palIdx;
+        traces.push({
+          shell: cfg.shell, pts, speed: cfg.speed, palIdx: pIdx, rgb: KESTRA_PALETTE[pIdx],
+          thick: ln === 0 ? cfg.thick : cfg.thick * 0.82, ph: ph + ln * 0.5,
+          padStart: ln === 0 || rnd() < 0.6, padEnd: true,
+          viaIdx: Math.abs(rStep) > 0.01 ? Math.min(pts.length - 1, 9) : -1,
+          pulseT: rnd(), pulseSpd: 0.24 + rnd() * 0.44, hasPulse: ln === 0 || rnd() < 0.4,
+        });
+      }
+    }
+  }
+  return traces;
+}
+
+/** Sprite circolare morbido per bagliori olografici additivi a 60fps (allocato una sola volta per colore). */
+function makeGlowSprite(rgb) {
+  const s = document.createElement('canvas');
+  s.width = s.height = 40;
+  const g = s.getContext('2d');
+  const gr = g.createRadialGradient(20, 20, 0, 20, 20, 20);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.24, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.92)`);
+  gr.addColorStop(0.58, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.26)`);
+  gr.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 40, 40);
+  return s;
+}
+
+const GYRO_RINGS = [
+  { r: 0.21, tx: 0.55, ty: 0.20, spd:  1.25, palIdx: -1, dashes: 3, w: 2.1 }, // colore dell'umore
+  { r: 0.28, tx: -0.9, ty: 0.65, spd: -0.95, palIdx: 3,  dashes: 5, w: 1.7 }, // viola Kestra
+  { r: 0.36, tx: 1.15, ty: -0.4, spd:  0.72, palIdx: 1,  dashes: 4, w: 1.4 }, // verde petrolio
+  { r: 0.56, tx: 0.32, ty: 1.10, spd: -0.38, palIdx: 9,  dashes: 6, w: 1.0 }, // lilla riflessi
+];
+
 /** Dispone i rami: nodo sulla sfera per ogni argomento, foglie ariose che fuoriescono verso l'esterno e piste 3D. */
 function layoutBranches(list, old) {
   const golden = Math.PI * (3 - Math.sqrt(5));
@@ -206,7 +295,22 @@ export function createOrb() {
   let eqNext = 0;
   let voice = 0, voiceTo = 0, voiceNext = 0, level = 0, levelAt = -1e9; // inviluppo della voce (sillabe e pause)
   let listenAmt = 0, speakAmt = 0, thinkAmt = 0;
-  // Bit di dati: puntini quadrati appena fuori dal guscio esterno che si accendono e spengono a scatti.
+  // Bit di dati e nuvola olografica di scintille nell'intera KESTRA_PALETTE.
+  const pcbMatrix = buildPcbMatrix(918273);
+  const palSprites = KESTRA_PALETTE.map(makeGlowSprite);
+  let tintSpriteRgb = BASE, tintSprite = makeGlowSprite(BASE);
+  let waves = []; // impulsi olografici radiali dal nucleo (su tocco o highlight)
+  let dragOn = false, dragMoved = false, dragDist = 0, dragX = 0, dragY = 0, dragVelY = 0, dragVelX = 0;
+  const sparks = Array.from({ length: 150 }, (_, i) => {
+    const band = (i * 0.6180339) % 1;
+    const r = band < 0.28 ? 0.16 + ((i * 0.37) % 0.26) : band < 0.72 ? 0.64 + (((i * 0.73) % 1) - 0.5) * 0.24 : 0.90 + ((i * 0.29) % 0.18);
+    return {
+      r, lat: (((i * 0.4142135) % 1) - 0.5) * 2.3, lon: (i * 2.39996) % (Math.PI * 2),
+      spd: (0.12 + ((i * 0.19) % 0.36)) * (i % 2 ? 1 : -1) * (1.2 - r * 0.45),
+      size: 0.85 + ((i * 0.53) % 1.55), palIdx: i % KESTRA_PALETTE.length,
+      useMood: i % 5 === 0, ph: (i * 1.618) % 6.28, bright: 0.45 + ((i * 0.31) % 0.55),
+    };
+  });
   const motes = Array.from({ length: 34 }, (_, i) => ({ r: 1.04 + Math.random() * 0.12, lat: (Math.random() - 0.5) * 2.6, lon: Math.random() * 6.3, v: 0.04 + Math.random() * 0.12, ph: Math.random() * 6.3, violet: i % 3 === 0 }));
 
   let auraGrad = null, auraR = 0;
@@ -288,9 +392,13 @@ export function createOrb() {
       const { x, y, z } = focused.hub;
       angle += wrap(Math.atan2(-x, z) - angle) * camEase;
       tilt += (Math.atan2(y, Math.hypot(x, z)) - tilt) * camEase;
-    } else {
-      angle += cur.spin * dt * slow;
-      tilt += (0.35 - tilt) * (1 - Math.exp(-dt * 2));
+      dragVelY = 0; dragVelX = 0;
+    } else if (!dragOn) {
+      angle += (cur.spin * slow + dragVelY) * dt;
+      tilt = Math.max(-1.15, Math.min(1.15, tilt + dragVelX * dt));
+      dragVelY *= 0.92;
+      dragVelX *= 0.92;
+      tilt += (0.35 - tilt) * (1 - Math.exp(-dt * 1.4));
     }
     spinRing += dt * (mode === 'thinking' ? 5 : 0.8) * slow;
     flow += dt * (mode === 'thinking' ? 55 : mode === 'speaking' ? 22 + voice * 40 : mode === 'listening' ? -26 : 6) * slow;
@@ -365,15 +473,176 @@ export function createOrb() {
 
     ctx.clearRect(0, 0, w, hgt);
 
-    // Alone attorno a Jarvis (solo vicino al nucleo, del colore dell'umore)
-    const core = tintAt(0).map(Math.round).join(',');
-    const halo = ctx.createRadialGradient(center.sx, center.sy, 0, center.sx, center.sy, Math.min(w, hgt) * 0.3);
-    halo.addColorStop(0, `rgba(${core},${0.12 * cur.glow})`);
+    // Aggiorna sprite dell'umore solo se il colore cambia sensibilmente (0 allocazioni per frame)
+    const curTint = tintAt(0).map(Math.round);
+    if (curTint.some((v, i) => Math.abs(v - tintSpriteRgb[i]) > 14)) {
+      tintSpriteRgb = curTint;
+      tintSprite = makeGlowSprite(curTint);
+    }
+
+    // Aggiorna onde d'urto olografiche dal nucleo (su tocco, highlight o picchi voce/pensiero)
+    if (!calmIdle && !reduced) {
+      if (mode === 'thinking' && waves.length < 2 && Math.random() < dt * 0.9) waves.push({ r: 0.1, sp: 1.25, a: 0.75 });
+      if (mode === 'speaking' && voice > 0.78 && waves.length < 2 && Math.random() < dt * 2.5) waves.push({ r: 0.1, sp: 1.15, a: 0.6 });
+    }
+    waves = waves.filter(wv => { wv.r += wv.sp * dt * slow; wv.a -= dt * 0.85 * slow; return wv.a > 0.02 && wv.r < maxRad * 1.35; });
+
+    // Alone attorno a Jarvis (volumetrico olografico, umore + palette Kestra)
+    const core = curTint.join(',');
+    const halo = ctx.createRadialGradient(center.sx, center.sy, 0, center.sx, center.sy, Math.min(w, hgt) * 0.44);
+    halo.addColorStop(0, `rgba(${core},${(0.18 + voice * speakAmt * 0.08) * cur.glow})`);
+    halo.addColorStop(0.38, `rgba(168,85,247,${0.10 * cur.glow})`);
     halo.addColorStop(1, `rgba(${core},0)`);
     ctx.fillStyle = halo;
     ctx.fillRect(0, 0, w, hgt);
 
-    // Bit di dati attorno alla sfera: quadratini che si accendono e spengono a scatti (niente fluttuare morbido).
+    // ── STRATO OLOGRAFICO ADDITIVO (Variante 2: anelli giroscopici, circuiti stampati 3D in KESTRA_PALETTE, scintille) ──
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const voiceAmp = voice * speakAmt;
+    const holoGlow = Math.max(0.45, cur.glow) * (calmIdle ? 0.65 : 1.0);
+    const padDot = (sx, sy, rad, rgb, alpha, isVia = false) => {
+      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(1, alpha)})`;
+      ctx.lineWidth = isVia ? 1.3 : 1.05;
+      ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 70)},${Math.min(255, rgb[1] + 70)},${Math.min(255, rgb[2] + 70)},${Math.min(1, alpha * 0.92)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, Math.max(1, rad * 0.42), 0, Math.PI * 2); ctx.fill();
+    };
+
+    // 1) Anelli giroscopici olografici attorno al nucleo
+    const gyroN = compact ? 3 : GYRO_RINGS.length;
+    for (let ri = 0; ri < gyroN; ri++) {
+      const g = GYRO_RINGS[ri];
+      const rgb = g.palIdx < 0 ? curTint : KESTRA_PALETTE[g.palIdx];
+      const spinAng = time * g.spd * (0.7 + cur.spin * 1.2) * slow;
+      const rMod = g.r * maxRad * (1 + voiceAmp * (ri < 2 ? 0.14 : 0.05));
+      const cxT = Math.cos(g.tx + time * 0.2 * (ri % 2 ? 1 : -1) * slow);
+      const sxT = Math.sin(g.tx + time * 0.2 * (ri % 2 ? 1 : -1) * slow);
+      const cyT = Math.cos(g.ty + spinAng * 0.35);
+      const syT = Math.sin(g.ty + spinAng * 0.35);
+      ctx.lineWidth = g.w * (compact ? 0.8 : 1.0);
+      for (let d = 0; d < g.dashes; d++) {
+        const a0 = (d / g.dashes) * Math.PI * 2 + spinAng;
+        const aSpan = (Math.PI * 2 / g.dashes) * 0.72;
+        ctx.beginPath();
+        let avgD = 0;
+        const sub = 10;
+        for (let k = 0; k <= sub; k++) {
+          const a = a0 + (k / sub) * aSpan;
+          const x = Math.cos(a) * rMod, y = Math.sin(a) * rMod;
+          const y1 = y * cxT, z1 = y * sxT;
+          const p = { x: x * cyT - z1 * syT, y: y1, z: x * syT + z1 * cyT };
+          project(p);
+          avgD += p.d;
+          if (k === 0) ctx.moveTo(p.sx, p.sy); else ctx.lineTo(p.sx, p.sy);
+        }
+        avgD /= (sub + 1);
+        ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.18 + avgD * 0.48) * holoGlow})`;
+        ctx.stroke();
+      }
+    }
+
+    // 2) Matrice di circuiti stampati 3D (PCB curvi con gomiti 45°/90°, piazzole/via e impulsi elettrici in tutta la KESTRA_PALETTE)
+    const pcbLimit = calmIdle ? Math.floor(pcbMatrix.length * 0.45) : compact ? Math.floor(pcbMatrix.length * 0.55) : pcbMatrix.length;
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (let i = 0; i < pcbLimit; i++) {
+      const tr = pcbMatrix[i];
+      const rgb = tr.rgb;
+      const rotOff = time * tr.speed * (0.55 + cur.spin * 1.1) * slow;
+      const midR = tr.pts[Math.floor(tr.pts.length * 0.5)].r * maxRad;
+      let boost = 0;
+      for (const wv of waves) {
+        const dist = Math.abs(wv.r - midR);
+        if (dist < 0.22 * maxRad) boost = Math.max(boost, (1 - dist / (0.22 * maxRad)) * wv.a);
+      }
+      const rBoost = boost * 0.04 * maxRad + voiceAmp * 0.02 * maxRad;
+      const projPts = [];
+      let avgD = 0;
+      for (let k = 0; k < tr.pts.length; k++) {
+        const pt = tr.pts[k];
+        const p = onSphere(pt.lat, pt.lon + rotOff, pt.r * maxRad + rBoost);
+        project(p);
+        projPts.push(p);
+        avgD += p.d;
+      }
+      avgD /= projPts.length;
+      const alpha = (0.09 + avgD * 0.34 + boost * 0.45) * holoGlow;
+      if (alpha < 0.03) continue;
+      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(0.9, alpha * 0.85)})`;
+      ctx.lineWidth = (tr.thick * (compact ? 0.72 : 0.92)) * (0.7 + avgD * 0.35) + boost * 0.7;
+      ctx.beginPath();
+      for (let k = 0; k < projPts.length; k++) {
+        if (k === 0) ctx.moveTo(projPts[k].sx, projPts[k].sy); else ctx.lineTo(projPts[k].sx, projPts[k].sy);
+      }
+      ctx.stroke();
+
+      if (!compact && avgD > 0.38) {
+        const sc = 0.7 + avgD * 0.5;
+        if (tr.padStart) padDot(projPts[0].sx, projPts[0].sy, 1.9 * sc, rgb, alpha * 1.15);
+        if (tr.padEnd) {
+          const pe = projPts[projPts.length - 1];
+          padDot(pe.sx, pe.sy, (2.1 + boost * 1.1) * sc, rgb, alpha * 1.25);
+          const sz = (5.5 + boost * 6) * sc;
+          ctx.globalAlpha = Math.min(1, alpha * 0.8);
+          ctx.drawImage(palSprites[tr.palIdx], pe.sx - sz * 0.5, pe.sy - sz * 0.5, sz, sz);
+          ctx.globalAlpha = 1;
+        }
+        if (tr.viaIdx > 0 && tr.viaIdx < projPts.length - 1) {
+          const pv = projPts[tr.viaIdx];
+          padDot(pv.sx, pv.sy, 1.8 * sc, curTint, alpha * 1.1, true);
+        }
+      }
+
+      if (tr.hasPulse && !calmIdle) {
+        const dirSign = listenAmt > 0.5 ? -1 : 1;
+        tr.pulseT = (tr.pulseT + dt * tr.pulseSpd * (0.6 + thinkAmt * 1.8 + speakAmt * 0.9) * slow * dirSign + 1) % 1;
+        const idxF = tr.pulseT * (projPts.length - 1);
+        const i0 = Math.floor(idxF), i1 = Math.min(projPts.length - 1, i0 + 1), fr = idxF - i0;
+        const px = projPts[i0].sx + (projPts[i1].sx - projPts[i0].sx) * fr;
+        const py = projPts[i0].sy + (projPts[i1].sy - projPts[i0].sy) * fr;
+        const pd = projPts[i0].d;
+        const sz = (6 + thinkAmt * 3.5 + boost * 4) * (0.65 + pd * 0.55);
+        ctx.globalAlpha = Math.min(1, (0.38 + pd * 0.52) * holoGlow);
+        ctx.drawImage(palSprites[tr.palIdx], px - sz * 0.5, py - sz * 0.5, sz, sz);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // 3) Nuvola volumetrica di scintille olografiche (tutta la KESTRA_PALETTE + umore)
+    const sparkCount = calmIdle ? 0 : compact ? 50 : sparks.length;
+    for (let i = 0; i < sparkCount; i++) {
+      const spk = sparks[i];
+      let rr = spk.r * maxRad;
+      if (listenAmt > 0.05) {
+        const fl = (time * 0.42 + spk.ph) % 1;
+        rr *= 1.10 - fl * 0.32 * listenAmt;
+      }
+      if (voiceAmp > 0.02) rr += voiceAmp * 0.065 * maxRad;
+      const p = onSphere(spk.lat + Math.sin(time * 1.2 + spk.ph) * 0.03, spk.lon + time * spk.spd * (0.6 + cur.spin * 1.2) * slow, rr);
+      project(p);
+      const tw = 0.5 + 0.5 * Math.sin(time * (2.6 + thinkAmt * 3.5) + spk.ph * 3);
+      const al = Math.min(1, (0.14 + p.d * 0.52) * spk.bright * tw * holoGlow);
+      if (al < 0.05) continue;
+      const sp = spk.useMood ? tintSprite : palSprites[spk.palIdx];
+      const sz = spk.size * (2.6 + p.d * 2.2) * (compact ? 0.78 : 1);
+      ctx.globalAlpha = al;
+      ctx.drawImage(sp, p.sx - sz * 0.5, p.sy - sz * 0.5, sz, sz);
+    }
+    ctx.globalAlpha = 1;
+
+    // 4) Onde d'urto olografiche attive
+    for (const wv of waves) {
+      const rr = wv.r * R * 2 / 2.1;
+      ctx.strokeStyle = `rgba(${core},${wv.a * 0.55 * holoGlow})`;
+      ctx.lineWidth = 1.8 * wv.a;
+      ctx.beginPath(); ctx.arc(center.sx, center.sy, rr, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = `rgba(168,85,247,${wv.a * 0.38 * holoGlow})`;
+      ctx.lineWidth = 1.1 * wv.a;
+      ctx.beginPath(); ctx.arc(center.sx, center.sy, rr * 0.88, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+
+    // Bit di dati attorno alla sfera: quadratini che si accendono e spengono a scatti.
     if (!compact && !calmIdle) {
       for (const m of motes) {
         m.lon += m.v * dt * (1 + thinkAmt * 2.5) * slow;
@@ -412,7 +681,7 @@ export function createOrb() {
       ctx.lineWidth = compact ? 0.6 : 0.8;
       buckets.forEach((list, k) => {
         for (const tone of [0, 1]) {
-          ctx.strokeStyle = tone ? `rgba(110,231,200,${[0.07, 0.15, 0.27][k] * cur.glow})` : `rgba(192,132,252,${[0.08, 0.16, 0.3][k] * cur.glow})`;
+          ctx.strokeStyle = tone ? `rgba(110,231,200,${[0.04, 0.08, 0.15][k] * cur.glow})` : `rgba(192,132,252,${[0.05, 0.09, 0.17][k] * cur.glow})`;
           ctx.beginPath();
           for (let i = 0; i < list.length; i += 2) {
             if (list[i + 1] % 2 !== tone) continue;
@@ -794,25 +1063,31 @@ export function createOrb() {
       }
     }
 
-    // Nucleo centrale pulito del globo 3D (senza loghetto dentro la sfera, colori dinamici per emozione)
+    // Nucleo incandescente olografico centrale (colori dinamici per umore + iride orbitante)
     const fadeCenter = focused ? Math.max(0.25, 1 - (cur.zoom - 1) / (ZOOM - 1) * 0.75) : 1;
-    const cr = Math.min(w, hgt) * (compact ? 0.07 : 0.045) * breath * Math.min(1.3, scale);
+    const cr = Math.min(w, hgt) * (compact ? 0.07 : 0.048) * breath * Math.min(1.3, scale);
     const heat = center.heat;
-    const g = ctx.createRadialGradient(center.sx, center.sy, 0, center.sx, center.sy, cr * 3.2);
-    g.addColorStop(0, `rgba(${core},${(0.35 + heat * 0.2) * cur.glow * fadeCenter})`);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(center.sx, center.sy, 0, center.sx, center.sy, cr * 4.2);
+    g.addColorStop(0, `rgba(255,255,255,${Math.min(1, (0.85 + heat * 0.15) * cur.glow * fadeCenter)})`);
+    g.addColorStop(0.20, `rgba(${mix(curTint, [255, 255, 255], 0.45).map(Math.round).join(',')},${Math.min(1, (0.75 + heat * 0.2) * cur.glow * fadeCenter)})`);
+    g.addColorStop(0.48, `rgba(${core},${(0.45 + heat * 0.22) * cur.glow * fadeCenter})`);
+    g.addColorStop(0.76, `rgba(168,85,247,${0.22 * cur.glow * fadeCenter})`);
     g.addColorStop(1, `rgba(${core},0)`);
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 3.2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = `rgba(5,2,10,${0.95 * fadeCenter})`;
-    ctx.strokeStyle = color(0.4 + heat * 0.3, (0.7 + heat * 0.3) * cur.glow * fadeCenter, tintAt(0));
+    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 4.2, 0, Math.PI * 2); ctx.fill();
+    // Iride luminosa ellittica attorno al cuore incandescente
+    ctx.strokeStyle = `rgba(${mix(curTint, [255, 255, 255], 0.55).map(Math.round).join(',')},${0.72 * cur.glow * fadeCenter})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(center.sx, center.sy, cr * 1.15, cr * 0.96, spinRing * 0.65, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = color(0.55, 0.82 * cur.glow * fadeCenter, curTint);
     ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = color(0.55, 0.8 * cur.glow * fadeCenter, tintAt(0));
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 1.35, spinRing, spinRing + Math.PI * 0.7); ctx.stroke();
-    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 1.35, spinRing + Math.PI, spinRing + Math.PI * 1.35); ctx.stroke();
-    ctx.fillStyle = `rgba(225,255,220,${(0.75 + heat * 0.25) * fadeCenter})`;
-    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * (0.45 + voice * speakAmt * 0.2), 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 1.45, spinRing, spinRing + Math.PI * 0.7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 1.45, spinRing + Math.PI, spinRing + Math.PI * 1.35); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = `rgba(240,255,236,${(0.88 + heat * 0.12) * fadeCenter})`;
+    ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * (0.46 + voice * speakAmt * 0.22), 0, Math.PI * 2); ctx.fill();
     // Parla / ascolta: equalizzatore digitale attorno al nucleo, barre a gradini (non onde) del colore dell'umore.
     // Parlando segue la voce; ascoltando resta basso e si muove col volume vero se l'app lo passa (setLevel).
     const eqAmt = Math.max(speakAmt, listenAmt * 0.6);
@@ -857,8 +1132,29 @@ export function createOrb() {
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : el.isConnected && start()));
   window.addEventListener('kestra-visible', (e) => (e.detail === false ? stop() : (!document.hidden && el.isConnected && start())));
 
-  // Tocco: un ramo vicino al dito si apre; toccando altrove si richiude.
+  // Trascinamento per ruotare liberamente la sfera 3D + tocco rapido per aprire/chiudere un ramo e lanciare un impulso.
+  canvas.addEventListener('pointerdown', (e) => {
+    dragOn = true; dragMoved = false; dragDist = 0; dragX = e.clientX; dragY = e.clientY;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragOn || focus) return;
+    const dx = e.clientX - dragX, dy = e.clientY - dragY;
+    dragDist += Math.hypot(dx, dy);
+    if (dragDist > 6) dragMoved = true;
+    angle -= dx * 0.008;
+    tilt = Math.max(-1.15, Math.min(1.15, tilt + dy * 0.007));
+    dragVelY = -dx * 0.07;
+    dragVelX = dy * 0.06;
+    dragX = e.clientX; dragY = e.clientY;
+  });
+  const stopDrag = () => { dragOn = false; };
+  window.addEventListener('pointerup', stopDrag);
+  window.addEventListener('pointercancel', stopDrag);
+
+  // Tocco: un ramo vicino al dito si apre; toccando altrove si richiude (e lancia un impulso dal nucleo).
   canvas.addEventListener('click', (e) => {
+    if (dragMoved) { dragMoved = false; return; }
+    if (!reduced && waves.length < 3) waves.push({ r: 0.08, sp: 1.45, a: 0.95 });
     if (!onPick || !branches.length) return;
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
@@ -915,6 +1211,7 @@ export function createOrb() {
     /** Accende i rami (e le foglie) di cui si sta parlando. */
     highlight(ids = [], leafIds = []) {
       const leaves = new Set(leafIds);
+      if (!reduced && waves.length < 3) waves.push({ r: 0.08, sp: 1.4, a: 0.85 });
       for (const b of branches) if (ids.includes(b.id)) fireBranch(b, leaves, 1.4);
     },
     /** Apre un ramo (zoom) o, con null, torna alla vista intera. */
