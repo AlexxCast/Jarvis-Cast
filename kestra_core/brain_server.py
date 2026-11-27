@@ -175,6 +175,14 @@ TEACH_RE = re.compile(
 )
 
 
+RELAY_RE = re.compile(r"il modulo operativo ha gi[aà] completato il lavoro", re.IGNORECASE)
+
+
+def is_worker_relay(message: str) -> bool:
+    """Messaggio del Worker che chiede solo di riferire un esito già eseguito dal cloud (voiceThroughLocalBrain)."""
+    return bool(RELAY_RE.search(str(message or "")))
+
+
 def honest_reply(reply: str, executed_tools: int) -> str:
     """Controllo di onestà locale (come quello del Worker in brain.js): se dice di aver salvato o
     registrato qualcosa ma qui non è partita nessuna azione, non lo lascia passare come fatto.
@@ -850,7 +858,10 @@ class UnifiedBrainRuntime:
                     else "[DEEP_SLEEP] Kestra è in letargo (0 LLM). Invia /api/core/wake."
                 )
                 if out.handled and out.ui_output is not None:
-                    reply_text = honest_reply(reply_text, executed_tools=len(out.tool_results))
+                    # "Unica Voce" del Worker: l'azione l'ha GIÀ fatta il cloud e qui chiede solo di riferirla.
+                    # Debug 27/11: "70gr" salvato davvero, ma questa guardia diceva al Capo "non è salvato niente".
+                    relayed = is_worker_relay(message)
+                    reply_text = honest_reply(reply_text, executed_tools=len(out.tool_results) + (1 if relayed else 0))
                     self._remember_exchange(message, reply_text, source="lan", device_id=device_id)
                 return {
                     "ok": out.handled,

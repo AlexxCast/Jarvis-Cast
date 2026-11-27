@@ -145,10 +145,17 @@ class LocalVisionSteeredLLM:
         }
         if quant_cfg is not None:
             load_kwargs["quantization_config"] = quant_cfg
-        self._model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-            self.config.model_id,
-            **load_kwargs,
-        )
+        # Attenzione "sdpa" (memory-efficient): con quella di default un prompt del Worker da ~9.500 token
+        # chiedeva 9-14 GiB solo per la matrice d'attenzione → CUDA out of memory (diagnosi 27/11).
+        try:
+            self._model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+                self.config.model_id, attn_implementation="sdpa", **load_kwargs,
+            )
+        except (TypeError, ValueError, ImportError):
+            self._model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+                self.config.model_id,
+                **load_kwargs,
+            )
         # Inizializza eventuali layer Linear4bit/LinearFP4 nella vision tower lasciati senza quant_state
         # Nota: se il peso è già su cuda:0, `.to("cuda:0")` è un no-op; serve il passaggio cpu -> cuda:0
         # per forzare `Params4bit.cuda()` a creare `quant_state`.

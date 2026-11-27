@@ -356,6 +356,15 @@ class TestOnestaLocale(unittest.TestCase):
         self.assertEqual(honest_reply("Pranzo salvo, Capo.", executed_tools=1), "Pranzo salvo, Capo.")
         self.assertEqual(honest_reply("Sto bene, Capo!", executed_tools=0), "Sto bene, Capo!")
 
+    def test_esito_riferito_dal_worker_non_e_una_bugia(self) -> None:
+        from kestra_core.brain_server import is_worker_relay
+
+        # Debug 27/11: "70gr" salvato davvero dal cloud, la voce locale diceva "non è salvato niente".
+        relay = ('Il Capo ha chiesto: "70gr". Azioni già eseguite: add_meal. Il modulo operativo ha già completato '
+                 'il lavoro con questo esito reale: "Fatto! 70 grammi di pretzel". Riferisci tu questo esito al Capo.')
+        self.assertTrue(is_worker_relay(relay))
+        self.assertFalse(is_worker_relay("Hai salvato il pranzo?"))
+
 
 class TestWatchdog(unittest.TestCase):
     def test_controlli_e_riparazioni(self) -> None:
