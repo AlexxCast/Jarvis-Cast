@@ -1,0 +1,33 @@
+name: Anteprima grafica (schede con foto vere)
+
+# Il server di sviluppo non raggiunge Wikipedia: qui le schede si costruiscono con i dati veri
+# (Wikipedia, Wikidata, Wikimedia Commons) e si fotografano come su telefono e HUD del PC.
+# Le immagini vanno nella release "anteprima-grafica" (prerelease), per mostrarle ad Alessio prima di unire.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['server/src/grafica.js', 'web/visual.js', 'scripts/anteprima_grafica.mjs', '.github/workflows/anteprima-grafica.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  anteprima:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/anteprima_grafica.mjs dati anteprima
+      - run: npm i --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
+      - run: node scripts/anteprima_grafica.mjs foto anteprima
+      - name: Pubblica le immagini
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view anteprima-grafica -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create anteprima-grafica -R "$GITHUB_REPOSITORY" --prerelease --title "Anteprima grafica" \
+              --notes "Schede costruite con dati veri, fotografate da GitHub Actions." --target "$GITHUB_SHA"
+          gh release upload anteprima-grafica -R "$GITHUB_REPOSITORY" --clobber anteprima/*.png anteprima/*.json
