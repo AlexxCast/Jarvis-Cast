@@ -4,20 +4,26 @@
 // La sfera quindi non è finta: si compone piano piano, un nodo alla volta.
 // Quando si parla di un argomento il suo ramo si accende; toccando un ramo la sfera ruota verso di lui e fa zoom.
 // Velocità, impulsi e respiro cambiano con lo stato (in attesa, in ascolto, sta pensando, sta parlando).
+// Stile (Alessio, 27/11/2026): sfera pulita e leggibile, a gusci concentrici staccati tra loro ("quasi scomposta"),
+// niente più deformazioni e onde: l'animazione è digitale (scansioni, pannelli di dati, scie di luce,
+// anelli a tacche e un equalizzatore a barre quando parla), sempre con le piste da circuito stampato.
 
 const ZOOM = 2;           // ingrandimento quando un ramo è aperto
 const SPREAD = 0.56;      // distanza (in radianti) delle foglie dal loro ramo: ampia e ariosa
 const STEPS = 7;          // punti per tratto di pista curva
-const SHELL_MIN = 0.34;   // raggio del guscio più interno (ben separato dal nucleo)
-const LEVEL_STEP = 0.88;  // ampio respiro tra un layer e l'altro (sfera molto più distribuita)
+const SHELL_R0 = 0.5;     // raggio del guscio più interno (ben separato dal nucleo)
+const SHELL_GAP = 0.29;   // spazio vuoto tra un guscio e l'altro: la sfera sembra "esplosa" a strati
+/** Raggio del guscio di un anello (ring da /api/graph, da 0 in su, senza limite). Tutti i nodi di un anello stanno
+ *  esattamente sulla stessa sfera, così la forma resta una sfera pulita. */
+const shellR = (ring) => SHELL_R0 + Math.max(0, Number.isFinite(ring) ? ring : 1) * SHELL_GAP;
 
-// wobble = quanto la sfera ondeggia come un organismo, wspd = quanto in fretta, syn = sinapsi al secondo tra nodi vicini.
+// syn = sinapsi al secondo; scan = scansioni al secondo; data = pannelli di dati al secondo; streak = scie di luce al secondo.
 const MODES = {
-  idle:      { spin: 0.12, rate: 1.2, glow: 0.6,  breathe: 0.03, wobble: 0.022, wspd: 0.5, syn: 0.5, label: 'Pronto' },
-  listening: { spin: 0.2,  rate: 3,   glow: 0.85, breathe: 0.08, wobble: 0.03,  wspd: 0.9, syn: 1,   label: 'In ascolto' },
-  thinking:  { spin: 0.7,  rate: 12,  glow: 1,    breathe: 0.04, wobble: 0.045, wspd: 1.9, syn: 7,   label: 'Sto pensando' },
-  speaking:  { spin: 0.28, rate: 5,   glow: 0.95, breathe: 0.14, wobble: 0.03,  wspd: 1.1, syn: 1.5, label: 'Sto parlando' },
-  off:       { spin: 0.05, rate: 0.3, glow: 0.35, breathe: 0.01, wobble: 0.01,  wspd: 0.2, syn: 0,   label: 'Ascolto spento' },
+  idle:      { spin: 0.12, rate: 1.2, glow: 0.6,  breathe: 0.03, syn: 0.5, scan: 0.15, data: 0.7, streak: 0.8, label: 'Pronto' },
+  listening: { spin: 0.2,  rate: 3,   glow: 0.85, breathe: 0.08, syn: 1,   scan: 0.8,  data: 1.4, streak: 2.2, label: 'In ascolto' },
+  thinking:  { spin: 0.7,  rate: 12,  glow: 1,    breathe: 0.04, syn: 7,   scan: 2.2,  data: 7,   streak: 6,   label: 'Sto pensando' },
+  speaking:  { spin: 0.28, rate: 5,   glow: 0.95, breathe: 0.14, syn: 1.5, scan: 0.35, data: 2,   streak: 3,   label: 'Sto parlando' },
+  off:       { spin: 0.05, rate: 0.3, glow: 0.35, breathe: 0.01, syn: 0,   scan: 0,    data: 0.15, streak: 0,   label: 'Ascolto spento' },
 };
 
 /** Colore [r,g,b] da tonalità (gradi), saturazione e luminosità 0..1. */
@@ -67,26 +73,47 @@ const clampLat = (v) => Math.max(-1.3, Math.min(1.3, v));
 /** Punto sulla sfera di raggio r da latitudine e longitudine. */
 const onSphere = (lat, lon, r = 1) => ({ x: Math.cos(lat) * Math.cos(lon) * r, y: Math.sin(lat) * r, z: Math.cos(lat) * Math.sin(lon) * r });
 
-/** Pista 3D curva che collega due nodi anche a raggi diversi (così i nodi che fuoriescono hanno archi fluidi verso l'esterno). */
-function surfaceTrace(a, b, rA = 1, rB = rA) {
+/** Pista da circuito stampato sulla superficie del guscio: un tratto lungo il parallelo, uno smusso a 45° e un tratto
+ *  lungo il meridiano, come le piste vere di una scheda. via = indice dello smusso (lì si disegna un foro passante). */
+function surfaceTrace(a, b, r = 1) {
   const pts = [];
-  const dLon = wrap(b.lon - a.lon);
-  const total = STEPS * 2;
-  for (let i = 0; i <= STEPS; i++) {
-    const t = i / total;
-    pts.push(onSphere(a.lat, a.lon + dLon * (i / STEPS), rA + (rB - rA) * t));
-  }
-  for (let i = 1; i <= STEPS; i++) {
-    const t = (STEPS + i) / total;
-    pts.push(onSphere(a.lat + (b.lat - a.lat) * (i / STEPS), b.lon, rA + (rB - rA) * t));
-  }
+  const dLon = wrap(b.lon - a.lon), dLat = b.lat - a.lat;
+  const cosA = Math.max(0.3, Math.cos(a.lat));
+  const c = Math.min(Math.abs(dLon) * cosA, Math.abs(dLat)) * 0.45;   // grandezza dello smusso (in radianti di arco)
+  const lon1 = b.lon - Math.sign(dLon) * (c / cosA), lat2 = a.lat + Math.sign(dLat) * c;
+  const d1 = wrap(lon1 - a.lon);
+  for (let i = 0; i <= STEPS; i++) pts.push(onSphere(a.lat, a.lon + d1 * (i / STEPS), r));
+  const via = pts.length - 1;
+  for (let i = 1; i <= 2; i++) pts.push(onSphere(a.lat + (lat2 - a.lat) * (i / 2), lon1 + wrap(b.lon - lon1) * (i / 2), r));
+  for (let i = 1; i <= STEPS; i++) pts.push(onSphere(lat2 + (b.lat - lat2) * (i / STEPS), b.lon, r));
+  pts.via = via;
   return pts;
 }
 
-/** Raggio del guscio di un ramo: livello 0 = vicino a Jarvis, livelli superiori ben distanziati verso l'esterno. */
-const shellOf = (b) => SHELL_MIN + (Number.isFinite(b.level) ? Math.max(0, b.level) : 0.6) * LEVEL_STEP;
-/** Centro di ogni guscio da disegnare: layer ben spaziati tra loro. */
-const ringLevel = (k) => (k === 0 ? 0.16 : k === 1 ? 0.56 : 0.96 + (k - 2) * 0.46);
+/** Trama di un guscio: paralleli e meridiani spezzati in frammenti (alcuni mancano), come una sfera di dati
+ *  smontata. Punti unitari, ogni guscio ne ha una copia sua (seed diverso = frammenti diversi). */
+function shellGeo(seed) {
+  const rnd = (i) => { const x = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453; return x - Math.floor(x); };
+  const arcs = [];
+  let n = 0;
+  for (const deg of [-62, -38, -14, 14, 38, 62]) {
+    const lat = deg * Math.PI / 180;
+    for (let q = 0; q < 18; q++) {
+      if (rnd(n++) < 0.38) continue;
+      const l0 = (q / 18) * Math.PI * 2, span = (Math.PI * 2 / 18) * (0.55 + rnd(n++) * 0.4);
+      arcs.push(Array.from({ length: 4 }, (_, k) => onSphere(lat, l0 + span * (k / 3))));
+    }
+  }
+  for (let m = 0; m < 10; m++) {
+    const lon = (m / 10) * Math.PI * 2 + seed;
+    for (let q = 0; q < 8; q++) {
+      if (rnd(n++) < 0.45) continue;
+      const a0 = -1.35 + (q / 8) * 2.7, span = (2.7 / 8) * (0.5 + rnd(n++) * 0.4);
+      arcs.push(Array.from({ length: 4 }, (_, k) => onSphere(a0 + span * (k / 3), lon)));
+    }
+  }
+  return arcs;
+}
 
 /** Dispone i rami: nodo sulla sfera per ogni argomento, foglie ariose che fuoriescono verso l'esterno e piste 3D. */
 function layoutBranches(list, old) {
@@ -96,8 +123,8 @@ function layoutBranches(list, old) {
     const y = n === 1 ? 0.15 : (1 - ((i + 0.5) / n) * 2) * 0.84;
     const lat = Math.asin(y), lon = golden * i + 0.6;
     const prev = old.get(b.id);
-    // Livelli ben spaziati + leggera variazione radiale per dare profondità ariosa anche sullo stesso layer
-    const r = shellOf(b) * (1 + ((i % 3) - 1) * 0.05);
+    // Ogni anello è un guscio sferico preciso: tutti i suoi nodi (rami, foglie, sotto-foglie) stanno su di lui.
+    const r = shellR(b.ring);
     const base = branchColor(i);
     const hub = { ...onSphere(lat, lon, r), lat, lon, rad: r, heat: prev ? prev.hub.heat : 0, ph: prev ? prev.hub.ph : Math.random() * 6.3 };
     // Dal centro: linea dritta fino al nodo sulla sfera.
@@ -114,11 +141,9 @@ function layoutBranches(list, old) {
       const llat = clampLat(lat + Math.sin(a) * dist);
       const llon = lon + (Math.cos(a) * dist) / Math.max(0.35, Math.cos(llat));
       const before = prev?.leaves.find(l => l.id === c.id);
-      // I nodi figli si distribuiscono anche in profondità e fuoriescono organicamente oltre il proprio guscio
-      const rLeaf = r * (1.06 + (k % 3) * 0.085 + turn * 0.06);
-      const pos = { ...onSphere(llat, llon, rLeaf), lat: llat, lon: llon, rad: rLeaf };
+      const pos = { ...onSphere(llat, llon, r), lat: llat, lon: llon, rad: r };
       const isAuto = !!(c.auto || c.kind === 'flow' || b.auto || b.kind === 'flow');
-      return { id: c.id, label: String(c.label || ''), ...pos, path: surfaceTrace(hub, pos, r, rLeaf), heat: before ? before.heat : 0, auto: isAuto, rgb: leafColor(base, k), ph: before ? before.ph : Math.random() * 6.3 };
+      return { id: c.id, label: String(c.label || ''), ...pos, path: surfaceTrace(hub, pos, r), heat: before ? before.heat : 0, auto: isAuto, rgb: leafColor(base, k), ph: before ? before.ph : Math.random() * 6.3 };
     });
     const count = new Map();
     const pendingSubs = [...subs];
@@ -137,10 +162,9 @@ function layoutBranches(list, old) {
         const llat = clampLat(host.lat + Math.sin(a) * dist);
         const llon = host.lon + (Math.cos(a) * dist) / Math.max(0.35, Math.cos(llat));
         const before = prev?.leaves.find(l => l.id === c.id);
-        const rSub = host.rad * (1.11 + (k % 2) * 0.08);
-        const pos = { ...onSphere(llat, llon, rSub), lat: llat, lon: llon, rad: rSub };
+        const pos = { ...onSphere(llat, llon, host.rad), lat: llat, lon: llon, rad: host.rad };
         const isAuto = !!(c.auto || c.kind === 'flow' || host.auto);
-        leaves.push({ id: c.id, label: String(c.label || ''), ...pos, parent: host.id, path: surfaceTrace(host, pos, host.rad, rSub), heat: before ? before.heat : 0, sub: true, auto: isAuto, rgb: leafColor(base, kids.length + leaves.length), ph: before ? before.ph : Math.random() * 6.3 });
+        leaves.push({ id: c.id, label: String(c.label || ''), ...pos, parent: host.id, path: surfaceTrace(host, pos, host.rad), heat: before ? before.heat : 0, sub: true, auto: isAuto, rgb: leafColor(base, kids.length + leaves.length), ph: before ? before.ph : Math.random() * 6.3 });
       }
     }
     return { id: b.id, label: String(b.label || b.id), kind: b.kind || 'module', auto: !!(b.auto || b.kind === 'flow'), ring: b.ring ?? 1, zone: i, dir: hub, hub, spoke, leaves, fade: prev?.fade ?? 0, rgb: base };
@@ -171,14 +195,19 @@ export function createOrb() {
   // gioia azzurro, confusione arancione rosato (la mappa è in app.js).
   const BASE = [40, 255, 110];
   let tintFrom = BASE, tintTo = BASE, tintA = 0, wave = 9, parts = [];
-  let fit = 1, rings = 3, maxRad = 1;                // la sfera si allontana quando i gusci crescono
+  let fit = 1, rings = 3, maxRad = shellR(1), shellRings = [1];                // la sfera si allontana quando i gusci crescono
   let angle = 0.4, tilt = 0.35, last = 0, spawn = 0, raf = 0, w = 0, hgt = 0, spinRing = 0;
-  // Vita organica: la sfera respira e ondeggia, la voce fa vibrare la rete, i nodi vicini si scambiano sinapsi.
-  let wt = 0, flow = 0, synAcc = 0, synapses = [], ripples = [];
+  // Vita digitale: scansioni che attraversano la sfera, pannelli di dati che si accendono a scatti, scie di luce
+  // sui paralleli, anelli a tacche in 3D e sinapsi tra nodi vicini. Niente onde, niente deformazioni.
+  let flow = 0, synAcc = 0, synapses = [];
+  let scans = [], scanAcc = 0, panels = [], dataAcc = 0, streaks = [], streakAcc = 0, scanDir = 1;
+  const shellCache = new Map();                      // ring -> frammenti della trama di quel guscio
+  const eq = Array.from({ length: 44 }, () => ({ v: 0, to: 0 }));   // barre dell'equalizzatore attorno al nucleo
+  let eqNext = 0;
   let voice = 0, voiceTo = 0, voiceNext = 0, level = 0, levelAt = -1e9; // inviluppo della voce (sillabe e pause)
   let listenAmt = 0, speakAmt = 0, thinkAmt = 0;
-  // Pulviscolo che fluttua attorno alla rete e gira con lei.
-  const motes = Array.from({ length: 34 }, (_, i) => ({ r: 0.35 + Math.random() * 0.95, lat: (Math.random() - 0.5) * 2.6, lon: Math.random() * 6.3, v: 0.04 + Math.random() * 0.12, ph: Math.random() * 6.3, violet: i % 3 === 0 }));
+  // Bit di dati: puntini quadrati appena fuori dal guscio esterno che si accendono e spengono a scatti.
+  const motes = Array.from({ length: 34 }, (_, i) => ({ r: 1.04 + Math.random() * 0.12, lat: (Math.random() - 0.5) * 2.6, lon: Math.random() * 6.3, v: 0.04 + Math.random() * 0.12, ph: Math.random() * 6.3, violet: i % 3 === 0 }));
 
   let auraGrad = null, auraR = 0;
 
@@ -246,7 +275,7 @@ export function createOrb() {
     last = now;
     const target = MODES[mode];
     const ease = 1 - Math.exp(-dt * 4);
-    for (const k of ['spin', 'rate', 'glow', 'breathe', 'wobble', 'wspd', 'syn']) cur[k] += (target[k] - cur[k]) * ease;
+    for (const k of ['spin', 'rate', 'glow', 'breathe', 'syn', 'scan', 'data', 'streak']) cur[k] += (target[k] - cur[k]) * ease;
     // Su Kestra OS (window.KESTRA_CALM) a riposo la sfera va piano e senza pulviscolo; quando ascolta, pensa o parla
     // si accende come sempre (Alessio, 24/11/2026: "riduci i led mobili, la sfera deve attivarsi quando ci parlo").
     const calmIdle = window.KESTRA_CALM && mode === 'idle';
@@ -272,7 +301,6 @@ export function createOrb() {
     listenAmt = toward(listenAmt, mode === 'listening' ? 1 : 0, 3);
     speakAmt = toward(speakAmt, mode === 'speaking' ? 1 : 0, 4);
     thinkAmt = toward(thinkAmt, mode === 'thinking' ? 1 : 0, 3);
-    wt += dt * cur.wspd * slow;
 
     // Voce: se l'app passa il volume vero (setLevel) si usa quello, altrimenti sillabe e pause verosimili.
     if (now - levelAt < 400) voiceTo = level;
@@ -280,11 +308,8 @@ export function createOrb() {
       const pause = Math.random() < 0.16;
       voiceTo = pause ? Math.random() * 0.12 : 0.45 + Math.random() * 0.55;
       voiceNext = time + (pause ? 0.18 + Math.random() * 0.3 : 0.07 + Math.random() * 0.13);
-      if (!pause && voiceTo > 0.8 && ripples.length < 6) ripples.push({ f: 0, out: true, a: voiceTo });
     } else if (mode !== 'speaking') voiceTo = 0;
     voice = toward(voice, voiceTo, voiceTo > voice ? 28 : 11);
-    // Ascolto: onde che arrivano da fuori e si stringono verso il nucleo, come il suono che entra.
-    if (listenAmt > 0.5 && ripples.filter(r => !r.out).length < 3 && Math.random() < dt * 1.6) ripples.push({ f: 0, out: false, a: 0.8 });
 
     // Respiro del nodo centrale: lento in attesa, segue la voce quando parla, onde quando ascolta.
     let pulse;
@@ -292,8 +317,8 @@ export function createOrb() {
     else if (mode === 'listening') pulse = Math.sin(time * 3.2);
     else pulse = Math.sin(time * 1.2);
     const breath = 1 + cur.breathe * pulse * slow;
-    // Tutta la sfera respira piano (più profondo quando ascolta), non solo il nucleo.
-    const lung = 1 + (0.018 + listenAmt * 0.014) * Math.sin(time * (1.1 + listenAmt * 0.9)) * slow;
+    // La sfera resta una sfera: al massimo si avvicina e allontana di pochissimo, tutta insieme.
+    const lung = 1 + 0.008 * Math.sin(time * 1.1) * slow;
 
     // Impulsi spontanei dal centro verso i rami (più fitti quando pensa).
     spawn += cur.rate * dt * slow;
@@ -310,30 +335,24 @@ export function createOrb() {
       for (const l of b.leaves) if (l.rad > m) m = l.rad;
       return m;
     }, 1);
-    fit += (1 / Math.max(1.06, maxNodeRad * 0.96) - fit) * camEase;
+    fit += (Math.min(1.5, 1 / Math.max(0.6, maxNodeRad * 1.16)) - fit) * camEase;
     const R = Math.min(w, hgt) * 0.40 * cur.zoom * fit;
     const cx = w / 2, cy = hgt / 2;
     const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(tilt), st = Math.sin(tilt);
-    // Forma viva: ogni punto si gonfia e ondeggia con un campo morbido che scorre nel tempo, la rete si torce
-    // un poco (più su che giù) e la voce manda onde dal nucleo verso fuori. Le piste seguono i loro nodi.
-    const wob = cur.wobble * slow, va = voice * speakAmt * slow, la = listenAmt * slow;
-    const project = (p) => {
-      let px = p.x, py = p.y, pz = p.z;
-      const rr = Math.hypot(px, py, pz);
-      if (rr > 1e-6) {
-        const nx = px / rr, ny = py / rr, nz = pz / rr;
-        let k = 1 + wob * (Math.sin(nx * 2.7 + wt * 1.1) * Math.sin(ny * 3.1 - wt * 0.8) * 1.3 + Math.sin(nz * 2.3 - nx * 1.7 + wt * 1.4) * 0.7);
-        k += va * 0.075 * Math.sin(rr * 9 - time * 11) + la * 0.022 * Math.sin(rr * 8 + time * 6.5);
-        k *= lung;
-        const tw = wob * 1.6 * Math.sin(ny * 2.2 + wt * 0.7) + thinkAmt * 0.04 * Math.sin(rr * 5 - time * 3);
-        const c2 = Math.cos(tw), s2 = Math.sin(tw);
-        const tx = px * c2 - pz * s2; pz = (px * s2 + pz * c2) * k; px = tx * k; py *= k;
-      }
-      const x = px * ca + pz * sa, z0 = -px * sa + pz * ca;
-      const y = py * ct - z0 * st, z = py * st + z0 * ct;
+    // Proiezione pulita (niente deformazioni). rot = rotazione propria attorno all'asse verticale (i gusci girano
+    // ognuno un po' per conto suo, come gli strati di un meccanismo). vy = altezza sullo schermo, per le scansioni.
+    const toScreen = (p, x, y, z) => {
       const persp = 1 / (2.1 - z * 0.55);
       p.sx = cx + x * R * persp * 2; p.sy = cy + y * R * persp * 2;
       p.d = Math.max(0, Math.min(1, (z + 1) / 2)); // 0 dietro, 1 davanti
+      p.vy = y;
+    };
+    const project = (p, rot = 0) => {
+      let px = p.x * lung, pz = p.z * lung;
+      const py = p.y * lung;
+      if (rot) { const c2 = Math.cos(rot), s2 = Math.sin(rot); const tx = px * c2 - pz * s2; pz = px * s2 + pz * c2; px = tx; }
+      const x = px * ca + pz * sa, z0 = -px * sa + pz * ca;
+      toScreen(p, x, py * ct - z0 * st, py * st + z0 * ct);
     };
     project(center);
     center.heat = Math.max(0, center.heat - dt * 1.5);
@@ -354,38 +373,59 @@ export function createOrb() {
     ctx.fillStyle = halo;
     ctx.fillRect(0, 0, w, hgt);
 
-    // Onde della voce (escono dal nucleo) e dell'ascolto (entrano verso il nucleo), del colore dell'umore.
-    const crBase = Math.min(w, hgt) * (compact ? 0.07 : 0.045);
-    ripples = ripples.filter(rp => (rp.f += dt * (rp.out ? 0.9 : 0.75) * (reduced ? 0.5 : 1)) < 1);
-    for (const rp of ripples) {
-      const f = rp.out ? rp.f : 1 - rp.f;
-      const rad = crBase * 1.3 + f * (R * 1.02 - crBase * 1.3);
-      const al = (rp.out ? (1 - rp.f) : rp.f) * (1 - Math.abs(0.5 - rp.f) * 0.6) * 0.32 * rp.a * cur.glow;
-      ctx.lineWidth = rp.out ? 1.6 * (1 - rp.f) + 0.4 : 1.1;
-      ctx.strokeStyle = `rgba(${mix(tintAt(rad / R), [255, 255, 255], 0.25).map(Math.round).join(',')},${al})`;
-      ctx.beginPath(); ctx.ellipse(center.sx, center.sy, rad, rad * (0.92 + 0.08 * Math.cos(tilt)), 0, 0, Math.PI * 2); ctx.stroke();
-    }
+    // Bit di dati attorno alla sfera: quadratini che si accendono e spengono a scatti (niente fluttuare morbido).
     if (!compact && !calmIdle) {
       for (const m of motes) {
         m.lon += m.v * dt * (1 + thinkAmt * 2.5) * slow;
-        const p = onSphere(m.lat + Math.sin(time * 0.3 + m.ph) * 0.12, m.lon, m.r * (1 + 0.04 * Math.sin(time * 0.7 + m.ph)) * maxRad);
+        const p = onSphere(m.lat, m.lon, m.r * maxRad);
         project(p);
-        const tw = 0.5 + 0.5 * Math.sin(time * 1.3 + m.ph * 3);
-        ctx.fillStyle = m.violet ? `rgba(196,140,255,${(0.08 + p.d * 0.22) * tw * cur.glow})` : `rgba(120,255,160,${(0.06 + p.d * 0.2) * tw * cur.glow})`;
-        ctx.beginPath(); ctx.arc(p.sx, p.sy, 0.7 + p.d * 1.1, 0, Math.PI * 2); ctx.fill();
+        const on = Math.sin(time * (1.3 + thinkAmt * 4) + m.ph * 3) > 0.15 ? 1 : 0.2;
+        ctx.fillStyle = m.violet ? `rgba(196,140,255,${(0.1 + p.d * 0.3) * on * cur.glow})` : `rgba(120,255,200,${(0.08 + p.d * 0.28) * on * cur.glow})`;
+        const sz = 1 + p.d * 1.3;
+        ctx.fillRect(Math.round(p.sx - sz / 2), Math.round(p.sy - sz / 2), sz, sz);
       }
     }
 
-    // Gusci dei livelli: cerchi sottili e ariosi ben spaziati, così si vede chiaramente il respiro tra un layer e l'altro.
-    if (!compact) {
-      ctx.setLineDash([3, 10]); ctx.lineWidth = 0.85;
-      for (let k = 0; k < rings; k++) {
-        const r = SHELL_MIN + ringLevel(k) * LEVEL_STEP;
-        ctx.strokeStyle = k % 2 ? `rgba(74,222,128,${0.12 * cur.glow})` : `rgba(192,132,252,${0.13 * cur.glow})`;
-        ctx.beginPath(); ctx.arc(center.sx, center.sy, R * r * 0.94, 0, Math.PI * 2); ctx.stroke();
+    // Gusci: ogni anello è una sfera fatta di paralleli e meridiani spezzati, staccata dalle altre ("scomposta").
+    // Ognuno gira un poco per conto suo; la parte dietro è più tenue, così la forma sferica si legge subito.
+    {
+      const buckets = [[], [], []];
+      for (const ring of shellRings) {
+        if (!shellCache.has(ring)) shellCache.set(ring, shellGeo(ring + 1).map(arc => arc.map(u => ({ u, x: 0, y: 0, z: 0 }))));
+        const r = shellR(ring), rot = time * 0.05 * (ring % 2 ? -1 : 1) * slow;
+        for (const arc of shellCache.get(ring)) {
+          let d = 0;
+          for (const p of arc) { p.x = p.u.x * r; p.y = p.u.y * r; p.z = p.u.z * r; project(p, rot); d += p.d; }
+          d /= arc.length;
+          buckets[d < 0.38 ? 0 : d < 0.62 ? 1 : 2].push(arc, ring);
+        }
       }
-      ctx.setLineDash([]);
+      // Contorno di ogni guscio: un cerchio sottile che fa leggere subito la forma sferica, a tratti sul guscio esterno.
+      for (const ring of shellRings) {
+        const rim = shellR(ring) * lung * R * 2 / 2.1, outer = ring === shellRings[shellRings.length - 1];
+        ctx.lineWidth = outer ? 1.1 : 0.7;
+        ctx.strokeStyle = ring % 2 ? `rgba(110,231,200,${(outer ? 0.3 : 0.13) * cur.glow})` : `rgba(192,132,252,${(outer ? 0.32 : 0.14) * cur.glow})`;
+        if (outer) ctx.setLineDash([26, 4, 2, 4]);
+        ctx.beginPath(); ctx.arc(cx, cy, rim, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.lineWidth = compact ? 0.6 : 0.8;
+      buckets.forEach((list, k) => {
+        for (const tone of [0, 1]) {
+          ctx.strokeStyle = tone ? `rgba(110,231,200,${[0.07, 0.15, 0.27][k] * cur.glow})` : `rgba(192,132,252,${[0.08, 0.16, 0.3][k] * cur.glow})`;
+          ctx.beginPath();
+          for (let i = 0; i < list.length; i += 2) {
+            if (list[i + 1] % 2 !== tone) continue;
+            const arc = list[i];
+            ctx.moveTo(arc[0].sx, arc[0].sy);
+            for (let j = 1; j < arc.length; j++) ctx.lineTo(arc[j].sx, arc[j].sy);
+          }
+          ctx.stroke();
+        }
+      });
+    }
 
+    if (!compact) {
       // Cornice orbitale HUD morbida e futuristica attorno alla sfera 3D (leggermente più interna così i nodi esterni sporgono oltre)
       const fuiR = Math.min(w, hgt) * 0.415;
       if (fuiR > 72) {
@@ -400,31 +440,36 @@ export function createOrb() {
           ctx.globalAlpha = 1;
         }
 
-        // Due orbite ellittiche inclinate attorno alla sfera (palette personaggio: prugna + petrolio/smeraldo)
-        const orbA = spinRing * 0.18;
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(-0.26);
-        ctx.lineWidth = 1.1;
-        ctx.strokeStyle = `rgba(200,80,192,${0.28 * cur.glow})`;
-        ctx.beginPath(); ctx.ellipse(0, 0, fuiR * 1.08, fuiR * 0.34, 0, 0, Math.PI * 2); ctx.stroke();
-        const nx1 = Math.cos(orbA) * fuiR * 1.08, ny1 = Math.sin(orbA) * fuiR * 0.34;
-        ctx.fillStyle = `rgba(233,184,238,${0.88 * cur.glow})`;
-        ctx.beginPath(); ctx.arc(nx1, ny1, 2.6, 0, Math.PI * 2); ctx.fill();
-        ctx.restore();
-
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(0.28);
-        ctx.lineWidth = 1;
-        ctx.setLineDash([6, 10]);
-        ctx.strokeStyle = `rgba(45,212,191,${0.26 * cur.glow})`;
-        ctx.beginPath(); ctx.ellipse(0, 0, fuiR * 1.02, fuiR * 0.30, 0, 0, Math.PI * 2); ctx.stroke();
-        ctx.setLineDash([]);
-        const nx2 = Math.cos(-orbA * 1.15 + 2.1) * fuiR * 1.02, ny2 = Math.sin(-orbA * 1.15 + 2.1) * fuiR * 0.30;
-        ctx.fillStyle = `rgba(45,212,191,${0.88 * cur.glow})`;
-        ctx.beginPath(); ctx.arc(nx2, ny2, 2.4, 0, Math.PI * 2); ctx.fill();
-        ctx.restore();
+        // Anelli orbitali in 3D attorno alla sfera, con tacche come un goniometro digitale: girano su piani inclinati
+        // diversi e un segnale luminoso li percorre (prugna + petrolio, la palette di Kestra).
+        for (let o = 0; o < 2; o++) {
+          const rr = maxRad * (o ? 1.24 : 1.15), inc = o ? -0.95 : 0.55, yaw = o ? 1.9 : 0.3;
+          const ci = Math.cos(inc), si = Math.sin(inc), cyw = Math.cos(yaw), syw = Math.sin(yaw);
+          const spin = spinRing * (o ? -0.16 : 0.2);
+          const N = 72, pts = [];
+          for (let k = 0; k <= N; k++) {
+            const t = (k / N) * Math.PI * 2 + spin;
+            const x0 = Math.cos(t) * rr, z0 = Math.sin(t) * rr;            // cerchio sul piano orizzontale
+            const y1 = -z0 * si, z1 = z0 * ci;                                // inclinato
+            const p = { x: x0 * cyw - z1 * syw, y: y1, z: x0 * syw + z1 * cyw }; // e ruotato
+            project(p); pts.push(p);
+          }
+          const rgb = o ? '45,212,191' : '200,80,192';
+          ctx.lineWidth = 1;
+          for (let k = 0; k < N; k++) {
+            if (k % 12 === 11) continue;                                     // spazi tra i segmenti dell'anello
+            const p = pts[k], q = pts[k + 1];
+            ctx.strokeStyle = `rgba(${rgb},${(0.1 + p.d * 0.38) * cur.glow})`;
+            ctx.beginPath(); ctx.moveTo(p.sx, p.sy); ctx.lineTo(q.sx, q.sy); ctx.stroke();
+            if (k % 3 === 0) {                                                // tacca verso l'esterno
+              const dx = p.sx - cx, dy = p.sy - cy, dl = Math.hypot(dx, dy) || 1, len = k % 6 === 0 ? 5 : 2.5;
+              ctx.beginPath(); ctx.moveTo(p.sx, p.sy); ctx.lineTo(p.sx + dx / dl * len, p.sy + dy / dl * len); ctx.stroke();
+            }
+          }
+          const m = pts[Math.floor(((time * (o ? 0.11 : 0.08) + o * 0.5) % 1) * N)];
+          ctx.fillStyle = `rgba(${o ? '160,255,235' : '240,190,240'},${(0.35 + m.d * 0.6) * cur.glow})`;
+          ctx.fillRect(m.sx - 2, m.sy - 2, 4, 4);
+        }
 
         // Doppio anello HUD morbido esterno
         ctx.lineWidth = 0.85;
@@ -500,6 +545,12 @@ export function createOrb() {
         const grad = ctx.createLinearGradient(p0.sx, p0.sy, p1.sx, p1.sy);
         grad.addColorStop(0, color(lh, a, from)); grad.addColorStop(1, color(lh, a, l.rgb));
         trace(l.path, grad, 1 + lh * 1.3 + depth * 0.6);
+        // Foro passante sullo smusso della pista, come su una scheda vera.
+        const v = l.path[l.path.via];
+        if (v && depth > 0.3) {
+          ctx.lineWidth = 0.9; ctx.strokeStyle = color(lh, Math.min(1, a * 1.2), from);
+          ctx.beginPath(); ctx.arc(v.sx, v.sy, 1.4 + depth * 0.8, 0, Math.PI * 2); ctx.stroke();
+        }
       }
       // Il raggio dal centro porta l'umore: l'onda di un cambio lo risale dal nucleo al nodo.
       const s0 = b.spoke[0], s1 = b.spoke[1], ra = Math.min(1, ((0.18 + b.hub.d * 0.42) * cur.glow * (0.8 + tintA * 0.4) + hot * 0.5) * b.fade);
@@ -514,6 +565,110 @@ export function createOrb() {
       }
       ctx.setLineDash([]);
     }
+
+    // Scansioni: un piano di luce orizzontale attraversa la sfera dall'alto in basso e taglia ogni guscio in un anello
+    // netto; i nodi che tocca si accendono un attimo. Lente a riposo, continue in ascolto, fitte e alternate quando pensa.
+    scanAcc += cur.scan * dt * slow;
+    if (scanAcc >= 1 && scans.length < 3) {
+      scanAcc = 0;
+      if (mode === 'thinking') scanDir = -scanDir; else scanDir = 1;
+      scans.push({ f: 0, dir: scanDir, sp: mode === 'thinking' ? 1.5 : mode === 'listening' ? 0.75 : 0.45 });
+    }
+    const top = maxRad * 1.02;
+    scans = scans.filter(sc => (sc.f += sc.sp * dt * (reduced ? 0.5 : 1)) < 1);
+    for (const sc of scans) {
+      const y = (sc.dir > 0 ? 1 - 2 * sc.f : -1 + 2 * sc.f) * top;
+      const fade = Math.sin(Math.PI * sc.f);
+      for (const ring of shellRings) {
+        const r = shellR(ring) * lung;
+        if (Math.abs(y) >= r) continue;
+        const cr2 = Math.sqrt(r * r - y * y), N = 40;
+        const pts = [];
+        for (let k = 0; k <= N; k++) { const t = (k / N) * Math.PI * 2, p = {}; toScreen(p, Math.cos(t) * cr2, y, Math.sin(t) * cr2); pts.push(p); }
+        for (const [front, al, lw] of [[0, 0.18, 1], [1, 0.6, 1.4]]) {
+          ctx.lineWidth = lw; ctx.strokeStyle = `rgba(170,255,235,${al * fade * cur.glow})`;
+          ctx.beginPath();
+          for (let k = 0; k < N; k++) {
+            const p = pts[k], q = pts[k + 1];
+            if ((p.d >= 0.5) !== !!front) continue;
+            ctx.moveTo(p.sx, p.sy); ctx.lineTo(q.sx, q.sy);
+          }
+          ctx.stroke();
+        }
+        // alone sottile sotto la linea di scansione (la traccia appena letta)
+        ctx.lineWidth = 5; ctx.strokeStyle = `rgba(110,231,200,${0.05 * fade * cur.glow})`;
+        ctx.beginPath(); for (let k = 0; k <= N; k++) { const p = pts[k]; if (k) ctx.lineTo(p.sx, p.sy); else ctx.moveTo(p.sx, p.sy); } ctx.stroke();
+      }
+      const band = 0.05 * maxRad;
+      for (const b of branches) {
+        if (Math.abs(b.hub.vy - y) < band) b.hub.heat = Math.max(b.hub.heat, 0.35);
+        for (const l of b.leaves) if (Math.abs(l.vy - y) < band) l.heat = Math.max(l.heat, 0.3);
+      }
+    }
+
+    // Pannelli di dati: piccole tessere curve appena fuori dalla sfera, con righe come testo o grafici, che compaiono
+    // e spariscono a scatti (come nel riferimento olografico), nei colori di Kestra.
+    dataAcc += cur.data * dt * slow;
+    const maxPanels = calmIdle || compact ? 5 : 16;
+    while (dataAcc >= 1) {
+      dataAcc -= 1;
+      if (panels.length >= maxPanels) continue;
+      const pal = [[110, 231, 200], [192, 132, 252], [222, 196, 120]];
+      panels.push({ lat: (Math.random() - 0.5) * 2.2, lon: Math.random() * 6.3, w: 0.12 + Math.random() * 0.22, h: 0.05 + Math.random() * 0.12,
+        r: maxRad * (1.05 + Math.random() * 0.07), age: 0, life: 1.2 + Math.random() * 2.2, rows: 1 + Math.floor(Math.random() * 3), rgb: pal[Math.floor(Math.random() * 3)], seed: Math.random() });
+    }
+    panels = panels.filter(pn => (pn.age += dt * slow) < pn.life);
+    for (const pn of panels) {
+      const u = pn.age / pn.life;
+      // accensione e spegnimento a scatti: tre gradini e un tremolio, mai una dissolvenza morbida
+      let on = u < 0.12 ? (Math.floor(pn.age * 28) % 2 ? 0.35 : 0.9) : u > 0.88 ? (Math.floor(pn.age * 28) % 2 ? 0.2 : 0.6) : 1;
+      on = Math.round(on * 4) / 4;
+      const lon = pn.lon;  // i pannelli stanno nello spazio della sfera e girano con lei
+      const c = (fy, fx) => { const p = onSphere(pn.lat + pn.h * fy, lon + pn.w * fx / Math.max(0.3, Math.cos(pn.lat)), pn.r); project(p); return p; };
+      const A = c(-0.5, -0.5), B = c(-0.5, 0.5), C = c(0.5, 0.5), D = c(0.5, -0.5);
+      const dep = (A.d + C.d) / 2;
+      if (dep < 0.3) continue;
+      const al = on * (dep - 0.3) * 1.4 * cur.glow;
+      ctx.fillStyle = `rgba(${pn.rgb.join(',')},${0.06 * al})`;
+      ctx.strokeStyle = `rgba(${pn.rgb.join(',')},${0.55 * al})`;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(A.sx, A.sy); ctx.lineTo(B.sx, B.sy); ctx.lineTo(C.sx, C.sy); ctx.lineTo(D.sx, D.sy); ctx.closePath(); ctx.fill(); ctx.stroke();
+      // righe di "dati" dentro il pannello, di lunghezza diversa
+      ctx.strokeStyle = `rgba(${pn.rgb.join(',')},${0.4 * al})`;
+      ctx.beginPath();
+      for (let k = 0; k < pn.rows; k++) {
+        const fy = -0.25 + (k / Math.max(1, pn.rows)) * 0.6, len = 0.3 + ((pn.seed * 7 + k * 0.37) % 1) * 0.55;
+        const p = c(fy, -0.38), q = c(fy, -0.38 + len);
+        ctx.moveTo(p.sx, p.sy); ctx.lineTo(q.sx, q.sy);
+      }
+      ctx.stroke();
+    }
+
+    // Scie di luce: tratti brillanti e veloci che corrono lungo i paralleli dei gusci, come dati in transito.
+    streakAcc += cur.streak * dt * slow;
+    while (streakAcc >= 1) {
+      streakAcc -= 1;
+      if (streaks.length > 14) continue;
+      const ring = shellRings[Math.floor(Math.random() * shellRings.length)];
+      streaks.push({ lat: (Math.random() - 0.5) * 2, lon: Math.random() * 6.3, len: 0.25 + Math.random() * 0.5, sp: (Math.random() < 0.5 ? -1 : 1) * (1.6 + Math.random() * 2.4), r: shellR(ring) * (1 + Math.random() * 0.02), age: 0, life: 0.6 + Math.random() * 0.8 });
+    }
+    streaks = streaks.filter(st => (st.age += dt * slow) < st.life);
+    ctx.lineCap = 'butt';
+    for (const st of streaks) {
+      const head = st.lon + st.sp * st.age, f = Math.sin(Math.PI * st.age / st.life);
+      let prev = null;
+      for (let k = 0; k <= 6; k++) {
+        const p = onSphere(st.lat, head - Math.sign(st.sp) * st.len * (k / 6) / Math.max(0.3, Math.cos(st.lat)), st.r);
+        project(p);
+        if (prev) {
+          ctx.lineWidth = 1.6 - k * 0.15;
+          ctx.strokeStyle = `rgba(235,255,245,${(1 - k / 7) * f * (0.1 + p.d * 0.6) * cur.glow})`;
+          ctx.beginPath(); ctx.moveTo(prev.sx, prev.sy); ctx.lineTo(p.sx, p.sy); ctx.stroke();
+        }
+        prev = p;
+      }
+    }
+    ctx.lineCap = 'round';
 
     // Sinapsi: due nodi vicini si scambiano un lampo lungo un arco che si gonfia fuori dalla sfera.
     // Poche e lente a riposo, fitte quando pensa: si vede la rete che ragiona.
@@ -555,28 +710,25 @@ export function createOrb() {
       const a = path[i], b = path[i + 1];
       return [a.sx + (b.sx - a.sx) * f, a.sy + (b.sy - a.sy) * f, a.d + (b.d - a.d) * f];
     };
-    const TAIL = 7;
+    // Impulsi come pacchetti di dati: una testa quadrata e tre pacchetti più piccoli dietro, a distanza fissa.
     const nextTrails = [];
     for (const tr of trails) {
       tr.t += tr.speed * dt * slow;
       if (tr.t >= 1) { tr.then?.(); continue; }
       const rgb = tr.col || BASE;
-      const len = Math.min(tr.t, 0.32 / Math.max(1, tr.path.length / 8));
-      let prev = at(tr.path, tr.t);
-      const head = prev;
-      for (let k = 1; k <= TAIL; k++) {
-        const p2 = at(tr.path, tr.t - len * (k / TAIL));
-        const fade = 1 - k / (TAIL + 1);
-        ctx.lineWidth = (0.6 + head[2] * 1.6) * fade + 0.4;
-        ctx.strokeStyle = color(0.6, (0.2 + head[2] * 0.5) * fade, rgb);
-        ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
-        prev = p2;
+      const gap = Math.min(0.09, 0.5 / Math.max(4, tr.path.length));
+      for (let k = 3; k >= 1; k--) {
+        if (tr.t - gap * k < 0) continue;
+        const [x, y, depth] = at(tr.path, tr.t - gap * k), sz = (2.4 - k * 0.5) * (0.6 + depth * 0.6);
+        ctx.fillStyle = color(0.5, (0.18 + depth * 0.4) * (1 - k / 4), rgb);
+        ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
       }
-      const [x, y, depth] = head;
-      ctx.fillStyle = color(0.75, 0.55 + depth * 0.45, rgb);
-      ctx.beginPath(); ctx.arc(x, y, 1.6 + depth * 1.6, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = color(0, 0.14 + depth * 0.14, rgb);
-      ctx.beginPath(); ctx.arc(x, y, 5 + depth * 4, 0, Math.PI * 2); ctx.fill();
+      const [x, y, depth] = at(tr.path, tr.t);
+      ctx.fillStyle = color(0, 0.12 + depth * 0.12, rgb);
+      ctx.beginPath(); ctx.arc(x, y, 4 + depth * 3, 0, Math.PI * 2); ctx.fill();
+      const sz = 2.6 + depth * 2;
+      ctx.fillStyle = color(0.8, 0.6 + depth * 0.4, rgb);
+      ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
       nextTrails.push(tr);
     }
     trails = nextTrails;
@@ -661,6 +813,29 @@ export function createOrb() {
     ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * 1.35, spinRing + Math.PI, spinRing + Math.PI * 1.35); ctx.stroke();
     ctx.fillStyle = `rgba(225,255,220,${(0.75 + heat * 0.25) * fadeCenter})`;
     ctx.beginPath(); ctx.arc(center.sx, center.sy, cr * (0.45 + voice * speakAmt * 0.2), 0, Math.PI * 2); ctx.fill();
+    // Parla / ascolta: equalizzatore digitale attorno al nucleo, barre a gradini (non onde) del colore dell'umore.
+    // Parlando segue la voce; ascoltando resta basso e si muove col volume vero se l'app lo passa (setLevel).
+    const eqAmt = Math.max(speakAmt, listenAmt * 0.6);
+    if (eqAmt > 0.02) {
+      if (time >= eqNext) {
+        eqNext = time + 0.07;
+        const src = speakAmt > listenAmt ? voice : (now - levelAt < 400 ? level : 0.18 + Math.random() * 0.12);
+        for (let k = 0; k < eq.length; k++) eq[k].to = Math.round(Math.min(1, src * (0.35 + Math.random() * 0.9)) * 5) / 5;
+      }
+      const r0 = cr * 1.75, step = cr * 0.28;
+      ctx.lineCap = 'butt'; ctx.lineWidth = Math.max(1.5, (Math.PI * 2 * r0 / eq.length) * 0.5);
+      for (let k = 0; k < eq.length; k++) {
+        const e = eq[k]; e.v += (e.to - e.v) * Math.min(1, dt * 18);
+        const cells = Math.max(1, Math.round(e.v * 5)), a = (k / eq.length) * Math.PI * 2 - Math.PI / 2;
+        const cs = Math.cos(a), sn = Math.sin(a);
+        for (let c = 0; c < cells; c++) {
+          const ra = r0 + c * step, rb = ra + step * 0.6;
+          ctx.strokeStyle = color(c / 6, (0.75 - c * 0.1) * eqAmt * cur.glow * fadeCenter, tintAt(0));
+          ctx.beginPath(); ctx.moveTo(center.sx + cs * ra, center.sy + sn * ra); ctx.lineTo(center.sx + cs * rb, center.sy + sn * rb); ctx.stroke();
+        }
+      }
+      ctx.lineCap = 'round';
+    }
     // Pensa: tre scintille girano attorno al nucleo su orbite inclinate, lasciando una scia.
     if (thinkAmt > 0.02) {
       for (let o = 0; o < 3; o++) {
@@ -731,7 +906,9 @@ export function createOrb() {
       const shown = (Array.isArray(list) ? list : []).filter(b => (b.children || []).length || b.kind !== 'core');
       branches = layoutBranches(shown, old);
       rings = Math.max(3, ...branches.map(b => (Number.isFinite(b.ring) ? b.ring : 1) + 1));
-      maxRad = Math.max(1, ...branches.map(b => b.hub.rad));
+      shellRings = [...new Set(branches.map(b => (Number.isFinite(b.ring) ? Math.max(0, b.ring) : 1)))].sort((a, b) => a - b);
+      if (!shellRings.length) shellRings = [1];
+      maxRad = Math.max(shellR(1), ...branches.map(b => b.hub.rad));
       if (focus && !branches.some(b => b.id === focus)) focus = null;
       setLabel();
     },
