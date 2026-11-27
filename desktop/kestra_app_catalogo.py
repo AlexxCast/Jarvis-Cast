@@ -238,30 +238,57 @@ def chrome_profile(local_state: dict, wanted: str = "") -> str:
     return "Default"
 
 
-def chrome_cmd(wanted_profile: str = "") -> list:
-    exe = chrome_exe()
-    if not exe:
-        return []
-    state = {}
+def chrome_local_state() -> dict:
     try:
         p = os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\User Data\Local State")
         if os.path.exists(p):
             with open(p, encoding="utf-8", errors="ignore") as f:
-                state = json.load(f)
+                return json.load(f)
     except Exception:
-        state = {}
-    return [exe, f"--profile-directory={chrome_profile(state, wanted_profile)}"]
+        pass
+    return {}
 
 
-def launch(app_id: str, chrome_profile_name: str = "") -> None:
-    """Apre un'app dell'elenco: AppID del menu Start oppure percorso di un collegamento."""
+def chrome_cmd(wanted_profile: str = "", profile_dir: str = "") -> list:
+    exe = chrome_exe()
+    if not exe:
+        return []
+    state = chrome_local_state()
+    cache = ((state.get("profile") or {}).get("info_cache") or {})
+    d = profile_dir if profile_dir and (not cache or profile_dir in cache) else chrome_profile(state, wanted_profile)
+    return [exe, f"--profile-directory={d}"]
+
+
+def chrome_profiles(local_state: dict = None) -> list:
+    """Gli account di Chrome per sceglierli all'apertura (Alessio 27/11: "quando apro Google da Start non mi dà la
+    selezione degli account, mi apre direttamente con l'accesso"): [{'dir', 'name', 'email'}], l'ultimo usato per
+    primo. Chrome non ha un comando per aprire la sua finestra "Chi usa Chrome?" se è già aperto, quindi la scelta la
+    fa Kestra OS e poi apre Chrome col profilo scelto."""
+    state = chrome_local_state() if local_state is None else (local_state or {})
+    info = state.get("profile", {}) or {}
+    cache = info.get("info_cache", {}) or {}
+    last = str(info.get("last_used") or "")
+    out = []
+    for d, i in cache.items():
+        i = i or {}
+        if i.get("is_ephemeral") or i.get("is_omitted_from_profile_list"):
+            continue
+        name = str(i.get("gaia_given_name") or i.get("name") or i.get("gaia_name") or d).strip()
+        out.append({"dir": d, "name": name, "email": str(i.get("user_name") or "").strip()})
+    out.sort(key=lambda p: (p["dir"] != last, p["dir"] != "Default", p["name"].lower()))
+    return out
+
+
+def launch(app_id: str, chrome_profile_name: str = "", profile_dir: str = "") -> None:
+    """Apre un'app dell'elenco: AppID del menu Start oppure percorso di un collegamento. profile_dir = cartella del
+    profilo Chrome scelto nel menu (vince su quello del config)."""
     app_id = str(app_id or "")
     if not app_id:
         return
     if os.name != "nt":
         raise RuntimeError("Solo su Windows")
     if is_chrome(app_id):
-        cmd = chrome_cmd(chrome_profile_name)
+        cmd = chrome_cmd(chrome_profile_name, profile_dir)
         if cmd:
             subprocess.Popen(cmd)  # noqa: S603 (chrome.exe installato, col profilo: niente "Chi usa Chrome?")
             return

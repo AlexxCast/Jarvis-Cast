@@ -977,6 +977,8 @@ class StartMenu:
         for w in self.app_frame.winfo_children():
             w.destroy()
         mono = _font_name()
+        if self.search_entry:
+            self.search_entry.bind("<Return>", self._launch_first)  # dopo la scelta dell'account Chrome
         q = self.search_var.get() if self.search_var else ""
         apps = filter_apps(self.bar.folders, q, self.selected_folder)
         if len(q.strip()) >= 2:
@@ -1048,8 +1050,51 @@ class StartMenu:
             self._launch(apps[0].get("id", ""))
 
     def _launch(self, app_id: str):
+        # Chrome con più account: prima si sceglie con quale (Alessio 27/11: "cercando Google da Start non mi dà la
+        # selezione degli account, mi apre direttamente con l'accesso"). A voce invece apre l'ultimo usato, come prima.
+        try:
+            import kestra_app_catalogo as catalogo
+            profiles = catalogo.chrome_profiles() if catalogo.is_chrome(app_id) else []
+        except Exception:
+            profiles = []
+        if self.bar.demo and app_id == "chrome":
+            profiles = [{"dir": "Default", "name": "Alessio", "email": "alessio@example.com"},
+                        {"dir": "Profile 1", "name": "Università", "email": "studente@example.com"}]
+        if len(profiles) >= 2 and self.app_frame:
+            self._choose_profile(app_id, profiles)
+            return
         self.close()
         self.bar.send_action("launch", {"id": app_id})
+
+    def _choose_profile(self, app_id: str, profiles: list):
+        """Al posto dell'elenco delle app: gli account di Chrome, clic = apre Chrome con quello."""
+        self._file_seq = getattr(self, "_file_seq", 0) + 1  # la ricerca file in corso non riempie più l'elenco
+        for w in self.app_frame.winfo_children():
+            w.destroy()
+        mono = _font_name()
+        self.tk.Label(self.app_frame, text="CON QUALE ACCOUNT APRO CHROME?", bg=BG, fg=VIOLA, font=(mono, 8, "bold"),
+                      anchor="w", padx=10, pady=6).pack(fill="x")
+        for i, p in enumerate(profiles[:10]):
+            label = p.get("name") or p.get("dir")
+            if p.get("email"):
+                label += f"  ·  {p['email']}"
+            self.tk.Button(
+                self.app_frame, text=f"{'◉' if i == 0 else '○'}  {label}", anchor="w", bg=BG, fg=TEXT,
+                activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat", font=(mono, 9),
+                padx=10, pady=7, cursor="hand2",
+                command=lambda d=p.get("dir", ""): self._launch_profile(app_id, d)).pack(fill="x", pady=1)
+        self.tk.Button(
+            self.app_frame, text="←  Torna alle app", anchor="w", bg=BG, fg=MUTED, activebackground=BG_BTN_HOVER,
+            activeforeground=NEON, bd=0, relief="flat", font=(mono, 8), padx=10, pady=5, cursor="hand2",
+            command=self._render_apps).pack(fill="x", pady=(8, 1))
+        if self.search_entry:  # Invio = il primo (l'ultimo usato), Esc = chiudi
+            self.search_entry.bind("<Return>", lambda _e: self._launch_profile(app_id, profiles[0].get("dir", "")))
+
+    def _launch_profile(self, app_id: str, profile_dir: str):
+        if self.search_entry:
+            self.search_entry.bind("<Return>", self._launch_first)
+        self.close()
+        self.bar.send_action("launch", {"id": app_id, "profile": profile_dir})
 
     def _act(self, action: str):
         self.close()

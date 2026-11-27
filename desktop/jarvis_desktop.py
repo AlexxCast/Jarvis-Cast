@@ -1760,7 +1760,11 @@ def debug_voice(text: str, woke: bool = True):
     if what == "ask":
         # verbo non capito ("un po' di modalità debug"): mai al modello, che rispondeva "Chiusa" senza chiudere
         if kestra_debug.active():
-            return {"reply": "Il debug è acceso. Per chiuderlo di' ferma debug, o premi Ctrl+Alt+D."}
+            # debug PC 27/11: "Chiudi i debugg" col debug acceso → rispondeva come chiuderlo invece di chiuderlo.
+            # Col debug già acceso, una frase corta col "debug" e il verbo storpiato vuol dire che hai finito.
+            if re.search(r"\b(?:a+v+i|attiv|accend|inizi|parti|part)", comandi.norm(text)):
+                return {"reply": kestra_debug.start(bg_log)[1]}  # "avia debug" col debug acceso: è già acceso
+            return {"reply": kestra_debug.stop()[1]}
         return {"reply": kestra_debug.start(bg_log)[1]}
     return None
 
