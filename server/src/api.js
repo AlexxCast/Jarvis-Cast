@@ -36,6 +36,7 @@ import * as videoSiti from './video_siti.js';
 import * as web from './web.js';
 import * as transcribe from './transcribe.js';
 import * as vocabolario from './vocabolario.js';
+import * as sonno from './sonno.js';
 import { sanitizeModels, DEFAULT_MODELS, PROVIDERS } from './models.js';
 import { today as todayOf, nowIso as nowIsoOf, localToMs } from './clock.js';
 
@@ -83,6 +84,7 @@ function statePayload(db, ms, tz, env = {}) {
     credits: safe(() => jarvisCore.creditsSummary(db, env, ms), null),
     code: coder.enabled(env) ? safe(() => coder.listProposals(db), []).filter(x => ['working', 'ready', 'testing'].includes(x.status)) : null,
     server: serverStatus(),
+    sonno: safe(() => sonno.get(db), { on: false, at: 0, by: '' }),
   };
 }
 
@@ -130,6 +132,12 @@ export async function handleApi(db, env, deps, request) {
       if (teach) {
         vocabolario.addPairs(db, [teach], ms);
         return json({ reply: `Ok, Capo: quando dici "${teach.wrong}" capisco "${teach.right}".`, expectReply: false, card: '', actions: [], device: [], model: 'jarvis-core', touched: [], touchedLeaves: [] });
+      }
+      // "Kestra, vai a dormire" / "Kestra, svegliati" scritto in chat o detto al telefono: vale per tutti i dispositivi.
+      const sleepCmd = !image && !files.length ? sonno.parse(b.text) : null;
+      if (sleepCmd === true || (sleepCmd === false && sonno.get(db).on)) {
+        sonno.set(db, sleepCmd, String(b.deviceId || b.deviceKind || 'chat'), ms);
+        return json({ reply: sleepCmd ? sonno.REPLY_SLEEP : sonno.REPLY_WAKE, expectReply: false, card: '', actions: [], device: [], model: 'jarvis-core', touched: [], touchedLeaves: [], sonno: sonno.get(db) });
       }
       // Errori di ascolto imparati ("abre croma" → "apri chrome"), per il PC e per il telefono.
       const heardText = b.source === 'voice' ? vocabolario.fixText(b.text, vocabolario.getVocab(db)) : b.text;
@@ -186,6 +194,10 @@ export async function handleApi(db, env, deps, request) {
     if (path === '/api/voice/claim' && method === 'POST') {
       const b = await body(request);
       devices.markActive(db, ms);
+      // Kestra dorme: nessun dispositivo risponde al nome (il telefono tace anche con l'APK di adesso).
+      // Si sveglia col pulsante ☀ nell'app o nella Barra Start, o al PC con battimani + "Kestra, svegliati".
+      const zz = sonno.get(db);
+      if (zz.on) return json({ granted: false, winner: null, winnerKind: null, until: 0, remainingMs: 0, reason: 'dorme', sonno: zz });
       return json(devices.claimVoice(db, b, ms));
     }
     if (path === '/api/voice/release' && method === 'POST') {
@@ -358,7 +370,16 @@ export async function handleApi(db, env, deps, request) {
       return json({ skills: next });
     }
     if (path === '/api/devices' && method === 'GET') return json({ devices: devices.listDevices(db, ms), history: devices.listCommandHistory(db) });
-    if (path === '/api/devices/heartbeat' && method === 'POST') return json(devices.heartbeat(db, await body(request), ms));
+    if (path === '/api/devices/heartbeat' && method === 'POST') return json({ ...devices.heartbeat(db, await body(request), ms), sonno: sonno.get(db) });
+    if (path === '/api/sonno' && method === 'GET') return json({ sonno: sonno.get(db) });
+    if (path === '/api/sonno' && method === 'POST') {
+      // Pulsante "Dormi / Sveglia" (app sul telefono, HUD, Barra Start del PC) o voce sul PC.
+      const b = await body(request);
+      if (typeof b.on !== 'boolean') return bad('serve on: true o false');
+      const r = sonno.set(db, b.on, String(b.by || '').slice(0, 60), ms);
+      devices.markActive(db, ms); // il PC torna a chiedere ogni 2 secondi e se ne accorge subito
+      return json({ sonno: sonno.get(db), changed: r.changed });
+    }
     if (path === '/api/devices/result' && method === 'POST') {
       const b = await body(request);
       const r = devices.reportResult(db, b, ms);

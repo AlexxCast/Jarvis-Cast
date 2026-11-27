@@ -399,9 +399,47 @@ async function boot() {
   scrollChat();
 }
 
+/** Modalità sonno condivisa (27/11/2026): ☾ addormenta Kestra su telefono e PC, ☀ la sveglia. Stato sul server. */
+function sleepButton() {
+  const on = !!store.state?.sonno?.on;
+  return h('button', {
+    type: 'button',
+    class: 'hud-pill' + (on ? ' active' : ''),
+    title: on ? 'Kestra dorme: tocca per svegliarla (telefono e PC)' : 'Fai dormire Kestra su telefono e PC: non risponde al nome finché non la svegli',
+    'aria-pressed': on ? 'true' : 'false',
+    disabled: store.sleepBusy ? true : undefined,
+    onclick: () => toggleSleep(),
+  }, on ? '☀ Sveglia' : '☾ Dormi');
+}
+
+async function toggleSleep() {
+  if (store.sleepBusy) return;
+  const want = !store.state?.sonno?.on;
+  store.sleepBusy = true; render();
+  try {
+    const out = await api('POST', '/sonno', { on: want, by: store.deviceKind });
+    if (store.state) store.state.sonno = out.sonno;
+    toast(out.sonno?.on ? 'Kestra dorme su telefono e PC. Tocca ☀ per svegliarla.' : 'Kestra è sveglia.');
+  } catch (e) {
+    toast('Non riesco a cambiare il sonno: ' + (e.message || 'errore'));
+  } finally {
+    store.sleepBusy = false; render();
+  }
+}
+
+/** Il sonno si cambia anche dal PC (voce, battimani, Barra Start): ogni 30 s, ad app aperta, il pulsante si aggiorna. */
+async function pollSleep() {
+  if (!store.token || document.hidden || store.offline || !store.state || store.sleepBusy) return;
+  try {
+    const out = await api('GET', '/sonno');
+    if (!!out.sonno?.on !== !!store.state.sonno?.on) { store.state.sonno = out.sonno; render(); }
+  } catch {}
+}
+
 function startLoops() {
   if (loopsStarted) return;
   loopsStarted = true;
+  setInterval(pollSleep, 30_000);
   // Timer interno di ~1.5 minuti (90s): controlla attività in corso, messaggi in arrivo e stato generale.
   setInterval(async () => {
     if (!store.token || store.sending || store.offline) return;
@@ -497,6 +535,7 @@ async function send(text) {
   try {
     const out = await api('POST', '/chat', { text, image, files, clientId: store.clientId, deviceKind: store.deviceKind });
     store.mind = null; store.memory = null;
+    if (out.sonno && store.state) store.state.sonno = out.sonno; // "Kestra, vai a dormire" scritto in chat
     // Prima la mappa aggiornata (possono essere nati rami e nodi nuovi), poi si accendono.
     loadGraph(false).then(() => orb.highlight(out.touched || [], out.touchedLeaves || []));
     if ((out.device || []).some(d => d.type === 'phone_task')) {
@@ -1552,6 +1591,7 @@ function renderHudStage(lastReply, caption, composer = null) {
   // Dock rapido olografico sopra la sfera: pillole interattive per aprire/chiudere finestre al volo o spazzare via tutto.
   const dock = t ? h('div', { class: 'hud-dock', role: 'toolbar', 'aria-label': 'Controlli rapidi HUD' },
     mobileOS.dockButton(h),
+    sleepButton(),
     h('button', {
       type: 'button',
       class: 'hud-pill kos-dup' + (store.hudOpen.diet && !store.hudSwept ? ' active' : ''),

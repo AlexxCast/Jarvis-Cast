@@ -824,8 +824,11 @@ class Listener:
     """Thread che ascolta il microfono e parla con Kestra. send(text, followup) → risposta del server."""
 
     def __init__(self, send, speak, log, model_size="small", device=None, transcriber=None, stream_factory=None, state=None,
-                 claim=None, release=None, local=None, stop_speak=None, in_call=None, fix=None):
+                 claim=None, release=None, local=None, stop_speak=None, in_call=None, fix=None, on_sleep=None):
         self.send, self.speak, self.log = send, speak, log
+        # on_sleep(dorme) quando Kestra si addormenta o si sveglia qui (voce, battimani, Ctrl+Alt+K): il demone lo dice
+        # al server, così dorme anche sul telefono (modalità sonno condivisa, 27/11/2026).
+        self.on_sleep = on_sleep
         # fix(testo) → testo corretto col vocabolario imparato ("abre croma" → "apri chrome", kestra_vocabolario.py)
         self.fix = fix
         # in_call() → nome dell'app/call se sul PC c'è una chiamata attiva (Meet, Teams, Discord, Zoom, ...), altrimenti "".
@@ -1203,9 +1206,16 @@ class Listener:
         else:
             self.set_session(not self.session)
 
-    def set_sleep(self, on: bool, why: str = ""):
-        """Dorme / si sveglia. Dormendo i gesti di Kestra OS si fermano (file kestra_dorme.flag)."""
+    def set_sleep(self, on: bool, why: str = "", notify: bool = True):
+        """Dorme / si sveglia. Dormendo i gesti di Kestra OS si fermano (file kestra_dorme.flag).
+        notify=False quando il cambio arriva da fuori (pulsante sul telefono, Barra Start): non si rimanda al server."""
+        changed = self.asleep != bool(on)
         self.asleep = bool(on)
+        if notify and changed and self.on_sleep:
+            try:
+                self.on_sleep(self.asleep)
+            except Exception as e:
+                self.log(f"Sonno: non riesco ad avvisare gli altri dispositivi ({e}).")
         self.clap_until = 0.0
         flag = Path(__file__).resolve().parent / "kestra_dorme.flag"
         try:
