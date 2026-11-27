@@ -171,6 +171,15 @@ async function getJson(fetchFn, url) {
 const wikiUrl = (lang, title) => `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(String(title).replace(/ /g, '_'))}`;
 const commonsThumb = (file, w = 330) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(String(file).replace(/ /g, '_'))}?width=${w}`;
 
+/** Le prime frasi dell'introduzione (al massimo ~380 caratteri, tagliate a fine frase). */
+export function shortIntro(t) {
+  const txt = String(t || '').replace(/\s+/g, ' ').trim();
+  if (txt.length <= 380) return txt;
+  const cut = txt.slice(0, 380);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  return end > 120 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '…';
+}
+
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ');
 /** La voce trovata parla davvero del soggetto? ("thunderman" → "The Thundermans" sì; "termo ancora" → "Termodinamica" no). */
 export function relevant(subject, title) {
@@ -195,7 +204,7 @@ async function findPage(fetchFn, subject) {
       return {
         lang, title: page.title, url: wikiUrl(lang, page.title), qid: page.pageprops?.wikibase_item || '',
         image: page.thumbnail?.source || '', full: full.slice(0, 60_000),
-        intro: full.split(/\n{2,}/)[0].slice(0, 700),
+        intro: shortIntro(full.split(/\n{2,}/)[0]),
       };
     }
   }
@@ -212,13 +221,14 @@ const FACT_PROPS = [
 ];
 // Proprietà che diventano sezioni con foto e link (persone o voci collegate).
 const SECTION_PROPS = [
-  ['P161', 'Cast', 'people'], ['P674', 'Personaggi', 'people'], ['P725', 'Doppiatori', 'people'], ['P527', 'Componenti', 'people'],
+  ['P161', 'Cast', 'people'], ['P674', 'Personaggi', 'people'], ['P725', 'Doppiatori', 'people'], ['P527', 'Componenti', 'auto'],
   ['P170', 'Creatori', 'people'], ['P57', 'Regia', 'people'], ['P50', 'Autori', 'people'], ['P86', 'Musiche', 'people'], ['P112', 'Fondatori', 'people'],
   ['P26', 'Coniuge', 'people'], ['P40', 'Figli', 'people'], ['P22', 'Padre', 'people'], ['P25', 'Madre', 'people'], ['P3373', 'Fratelli e sorelle', 'people'],
   ['P54', 'Squadre', 'gallery'], ['P800', 'Opere principali', 'gallery'], ['P1344', 'Ha partecipato a', 'gallery'], ['P166', 'Premi', 'gallery'],
   ['P150', 'Suddivisioni', 'gallery'], ['P1434', 'Universo', 'gallery'], ['P179', 'Serie', 'gallery'], ['P155', 'Precedente', 'gallery'], ['P156', 'Successivo', 'gallery'],
 ];
 
+const HUMAN_DESC = /\b(cantante|attor[ei]|attrice|musicist|chitarrist|bassist|batterist|tastierist|rapper|calciator|giocator|politic|scrittor|regist|produttor|compositor|pittor|scienziat|imprenditor|conduttor|modell|ballerin|singer|actor|actress|musician|guitarist|bassist|drummer|player|politician|writer|director|producer|composer|painter|scientist|businessperson|presenter|model|dancer|born)/i;
 const claimsOf = (ent, p) => (ent?.claims?.[p] || []).filter(c => c?.mainsnak?.snaktype === 'value' && c.rank !== 'deprecated');
 const itemId = (c) => c?.mainsnak?.datavalue?.value?.id || '';
 const label = (ent) => ent?.labels?.it?.value || ent?.labels?.en?.value || '';
@@ -379,7 +389,14 @@ export async function entityPage(fetchFn, intent) {
         url: l ? wikiUrl(l[0], l[1]) : `https://www.wikidata.org/wiki/${it.id}`,
       };
     }).filter(Boolean);
-    if (items.length) v.sections.push({ kind: s.shape, title: s.title, items: items.slice(0, s.p === 'P161' || focusPeople ? 40 : 12) });
+    // "Composto da": in un gruppo musicale sono persone, in una serie sono le stagioni.
+    let kind = s.shape, title = s.title;
+    if (kind === 'auto') {
+      const human = s.items.filter(it => HUMAN_DESC.test(related.get(it.id)?.descriptions?.it?.value || related.get(it.id)?.descriptions?.en?.value || '')).length;
+      if (human * 2 >= s.items.length) kind = 'people';
+      else { kind = 'list'; title = 'Parti'; }
+    }
+    if (items.length) v.sections.push({ kind, title, items: items.slice(0, s.p === 'P161' || focusPeople ? 40 : 12) });
   }
   // Cast dal testo della voce, se Wikidata non lo ha (o per aggiungere chi manca, con il personaggio).
   if (textRoles.length) {

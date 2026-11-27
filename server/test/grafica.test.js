@@ -86,6 +86,8 @@ test('cast dal testo di Wikipedia e controllo che la voce trovata sia quella giu
   assert.ok(grafica.relevant('thunderman', 'The Thundermans'));
   assert.ok(grafica.relevant('bob thunderman', 'The Thundermans'));
   assert.ok(!grafica.relevant('termo ancora', 'Termodinamica'));
+  const long = 'Prima frase lunga abbastanza da contare davvero qualcosa nella sintesi della voce. '.repeat(8);
+  assert.ok(grafica.shortIntro(long).length <= 380 && grafica.shortIntro(long).endsWith('.'));
 });
 
 test('pagina di una serie: foto vere, personaggio, link sotto ogni persona, dati e fonti', async () => {

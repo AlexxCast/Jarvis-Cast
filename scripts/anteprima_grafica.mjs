@@ -39,10 +39,17 @@ window.mostra = (ask, v, tag) => {
 </script>`;
 
 if (mode === 'dati') {
+  // Si vede nel log del workflow quale richiesta a Wikimedia non risponde (limiti, errori).
+  const logged = async (url, init) => {
+    const r = await fetch(url, init).catch(e => { console.log('  errore rete', String(url).slice(0, 90), e.message); throw e; });
+    if (!r.ok) console.log('  HTTP', r.status, String(url).slice(0, 110));
+    return r;
+  };
   for (const [name, q] of ASK) {
     const intent = grafica.visualIntent(q);
     const t0 = Date.now();
-    const v = intent?.type === 'entity' ? cleanVisual(await grafica.entityPage(fetch, intent) || {}) : null;
+    const v = intent?.type === 'entity' ? cleanVisual(await grafica.entityPage(logged, intent) || {}) : null;
+    await new Promise(r => setTimeout(r, 1500));
     console.log(`${name}: "${q}" → ${v ? `${v.kind} "${v.title}" (${(v.sections || []).map(s => `${s.title} ${s.items.length}`).join(', ') || (v.items || []).length + ' foto'})` : 'niente'} in ${Date.now() - t0} ms`);
     if (v) writeFileSync(join(dir, name + '.json'), JSON.stringify({ ask: q, visual: v }, null, 1));
   }
