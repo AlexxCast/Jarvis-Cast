@@ -244,6 +244,8 @@ const KOS = {
   calib(data) { calibFrame(data); },
   zoom() {},
   face(info) { store.face = info || {}; renderFace(); },
+  // dove sei davanti alla webcam: gli occhi del busto di Kestra (nell'app qui dentro) ti seguono
+  gaze(g) { try { $('kapp').contentWindow?.postMessage({ kestraOS: 'gaze', gaze: g || null }, '*'); } catch (e) {} },
   windows(list) { store.wins = list || []; renderWins(); },
   state(s) {
     setState(VOICE[s] || 'idle');

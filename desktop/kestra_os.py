@@ -1338,7 +1338,18 @@ class Shell:
             self._on_hands, self._on_face, log=log, camera=int(self._cfg.get("os_camera") or 0),
             want_hands=bool(self._cfg.get("os_gesti", True)), want_face=bool(self._cfg.get("os_volto", True))
         )
+        self._vision.on_gaze = self._on_gaze
         self._vision.start()
+
+    def _on_gaze(self, g):
+        """Dove sei davanti alla webcam: lo passo all'app, così gli occhi di Kestra ti seguono. Mando solo i
+        cambi veri (o un segno di vita ogni 2 s), per non tenere occupata la pagina."""
+        last, at = getattr(self, "_gaze_last", None), getattr(self, "_gaze_at", 0.0)
+        now = time.time()
+        moved = (g is None) != (last is None) or (g and last and (abs(g["x"] - last["x"]) > 0.015 or abs(g["y"] - last["y"]) > 0.015))
+        if moved or now - at > 2:
+            self._gaze_last, self._gaze_at = g, now
+            self._js("KOS.gaze", g)
 
     # ── ascolto: Kestra sente tutto dal PC ──
     def _ensure_listening(self):
