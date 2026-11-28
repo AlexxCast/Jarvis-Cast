@@ -557,7 +557,11 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // il nome può essere un falso allarme e la frase dopo è ancora la TV.
   // Solo con un video/musica sul telefono (media): senza, la 2.45 scartava anche richieste vere di Alessio
   // ("eccomi" e poi niente, 20/11). Con la TV nella stanza il nome sentito risponde come prima.
-  if ((followup || (afterWake && media)) && !image && !fileList.length) {
+  // Eccezione (28/11, voto a Kestra): senza video sul telefono, una frase LUNGA che non è una richiesta ("sparano alla
+  // famiglia e il testimone chiama ma David ha già avvisato suo padre...") è quasi sempre la TV: decide il modello.
+  // Le frasi corte dopo il nome restano libere come prima (20/11).
+  const tvNarrative = afterWake && !followup && !media && longNarrative(userText);
+  if ((followup || (afterWake && media) || tvNarrative) && !image && !fileList.length) {
     const addressed = await isFollowupAddressed(db, env, deps, userText, sessionId, { afterWake: afterWake && !followup, media, inCall });
     if (!addressed) {
       const heard = kvGet(db, 'ignoredHeard', []);
@@ -1526,7 +1530,7 @@ export async function isAddressed(db, env, deps, text) {
 }
 
 // Frasi chiaramente dette in una call/riunione o rivolte ad altre persone (mai a Kestra senza il suo nome).
-const CALL_OR_OTHERS_RE = /\b(?:mi\s+sentite|non\s+(?:ti|vi)\s+sento|ti\s+sento\s+(?:male|basso|a\s+scatti)|vi\s+sento(?:\s+male|\s+bene)?|sei\s+mut[oa]|sei\s+mutat[oa]|siete\s+mut[ai]|togli\s+il\s+muto|hai\s+il\s+microfono\s+spento|condivid[oei]\s+(?:lo\s+)?schermo|ved(?:i|ete)\s+(?:lo\s+)?schermo|sono\s+in\s+(?:call|chiamata|riunione)|entra(?:te)?\s+in\s+(?:call|chiamata)|su\s+(?:teams|meet|zoom|discord|slack|webex)|ciao\s+(?:ragazzi|ragazze|a\s+tutti)|buongiorno\s+a\s+tutti|buonasera\s+a\s+tutti|ci\s+sentiamo\s+dopo|a\s+dopo\s+ragazzi|ti\s+richiamo|parlavo\s+con|stavo\s+dicendo\s+a|aspetta\s+un\s+(?:secondo|attimo)|scusa\s+un\s+(?:secondo|attimo)|ragazzi|ragazze|colleghi)\b/;
+const CALL_OR_OTHERS_RE = /\b(?:mi\s+sentite|non\s+(?:ti|vi)\s+sento|ti\s+sento\s+(?:male|basso|a\s+scatti)|vi\s+sento(?:\s+male|\s+bene)?|sei\s+mut[oa]|sei\s+mutat[oa]|siete\s+mut[ai]|togli\s+il\s+muto|hai\s+il\s+microfono\s+spento|condivid[oei]\s+(?:lo\s+)?schermo|ved(?:i|ete)\s+(?:lo\s+)?schermo|sono\s+in\s+(?:call|chiamata|riunione)|entra(?:te)?\s+in\s+(?:call|chiamata)|su\s+(?:teams|meet|zoom|discord|slack|webex)|ciao\s+(?:ragazzi|ragazze|a\s+tutti)|buongiorno\s+a\s+tutti|buonasera\s+a\s+tutti|ci\s+sentiamo\s+dopo|a\s+dopo\s+ragazzi|ti\s+richiamo|parlavo\s+con|stavo\s+dicendo\s+a|aspetta\s+un\s+(?:secondo|attimo)|scusa\s+un\s+(?:secondo|attimo)|ragazzi|ragazze|colleghi|grazie\s+a\s+tutti|ci\s+vediamo\s+(?:alla\s+prossima|nel\s+prossimo\s+video)|iscriviti\s+al\s+canale|lasciate?\s+un\s+like|attiva(?:te)?\s+la\s+campanella)\b/;
 const SECOND_PERSON_RE = /\b(?:come\s+ti\s+senti|ti\s+senti\s+(?:bene|meglio|male|ora|oggi|adesso)|come\s+stai|come\s+va|cosa\s+stai\s+facendo|che\s+(?:cosa\s+)?stai\s+facendo|stai\s+(?:facendo|dicendo|pensando)|(?:mi\s+)?hai\s+(?:capito|sentito|fatto|aperto|chiuso)|sei\s+(?:sicura|pronta|ancora\s+l[iì]|sveglia)|mi\s+(?:spieghi|dici|rispondi)|rispondimi|ripetimi|spiegami)\b/;
 const CALL_HINT_RE = /\b(?:voi|tutti|schermo|call|riunione|meet|teams|zoom|discord|microfono|telecamera|muto|mutato|slide)\b/;
 
@@ -1536,6 +1540,14 @@ const CALL_HINT_RE = /\b(?:voi|tutti|schermo|call|riunione|meet|teams|zoom|disco
  */
 // Debug del 25/11 ("risponde troppo", "Hai ragione, mi sono dilungata"): a voce si risponde corto.
 const VOICE_SHORT_RULE = 'RISPOSTA A VOCE: il Capo ti sta parlando, non leggendo. Rispondi in una o due frasi brevi (massimo 25 parole), senza elencare dettagli (durate, visualizzazioni, bitrate, opzioni). Se ti ha chiesto di fare una cosa, dì solo cosa fai. Più lungo solo se ti chiede di spiegare.';
+
+/** Frase lunga (10+ parole) senza segni di richiesta: candidata a essere audio di TV/video. */
+export function longNarrative(text) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  // Il controllo sulle richieste guarda l'inizio della frase (le prime 12 parole): "quanto cioccolato posso..." è una domanda anche se lunga.
+  return words.length >= 10 && followupVerdict(words.slice(0, 12).join(' '), '', { afterWake: true }) === 'ask'
+    && !/\b(?:kestra|posso|puoi|devo|dimmi|fammi|mi\s+(?:dici|serve)|aggiungi|segna|registra|ricordami)\b/i.test(text);
+}
 
 export function followupVerdict(text, lastAssistant = '', { afterWake = false, inCall = false } = {}) {
   const t = String(text || '').toLowerCase().replace(/[^a-z0-9àèéìòóù' ]/g, ' ').replace(/\s+/g, ' ').trim();

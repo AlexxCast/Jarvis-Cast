@@ -1294,3 +1294,10 @@ Diagnosi dal PC del Capo (`/api/models`) e dalle schermate di AI Studio: oggi ri
 - Da fare dopo: il prompt medio è di circa 4.800 token in entrata per 95 in uscita (17,9 M token in 28 giorni). Accorciarlo fa durare di più tutti i provider.
 
 Test: `server/test/limiti_gemini.test.js`.
+
+## Verso l'8: agente del PC, TV e cervello locale (28/11/2026)
+
+Alessio ha chiesto un voto onesto (telefono 6, PC 4,5) e poi "almeno 8, puntando al 10". Primo passo, dalle chat vere:
+- **Agente del PC**: "fammi vedere come lavora la gpu" finiva in "Non ho capito come proseguire su questa finestra". Ora `pc_agent.parseMove` capisce le mosse scritte con altre parole (`action`/`azione`, `press`, `apri`, `element`, JSON dentro ```json```), e prima di arrendersi riprova una volta con un modello più forte e il promemoria del formato; se ancora niente, prima guarda lo schermo (`look`). `ctrl+shift+esc` diventa "apri Gestione attività"; nel prompt c'è come vedere GPU/CPU (scheda Prestazioni). Le risposte illeggibili finiscono negli eventi (`pc.step mossa illeggibile`).
+- **TV**: senza video sul telefono, una frase lunga (10+ parole) che non è una richiesta, detta subito dopo il nome, passa dal filtro TV del modello. Le frasi corte restano libere (decisione del 20/11). Saluti dei video ("grazie a tutti per avermi seguito", "iscriviti al canale") a conversazione aperta = non per Kestra.
+- **Cervello locale**: durante l'addestramento LoRA il supervisore lo riaccendeva subito e si spegneva sulla GPU occupata (log 28/11 11:37). Ora c'è il lucchetto `E:\kestra_data\addestramento.lock` (lo scrivono i .bat e `lora_trainer`): il supervisore aspetta, poi lo riaccende lui; i .bat lo avviano solo se il supervisore non c'è.
