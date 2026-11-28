@@ -97,7 +97,7 @@ test('la sessione sopravvive al cambio di modello: stessa cronologia al nuovo pr
   const f = fakeFetch((url) => (geminiDown && /generativelanguage/.test(url)) ? { status: 429, json: { error: { message: 'quota' } } } : reply({ reply: /groq/.test(url) ? 'da groq' : 'da gemini' }));
   const d = deps(f);
   const first = await handleChat(db, ENV, d, { text: 'mi chiamo Alessio e domani parto per Roma' });
-  assert.equal(first.model, 'gemini:gemini-flash-latest');
+  assert.equal(first.model, 'gemini:gemini-3.8-flash');
   geminiDown = true;
   const second = await handleChat(db, ENV, d, { text: 'dove vado domani?' });
   assert.equal(second.reply, 'Da groq');

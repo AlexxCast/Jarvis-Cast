@@ -895,7 +895,7 @@ export async function handleApi(db, env, deps, request) {
         local: localLlm.localStatus(env, ms),
         models: router.status(db, env, ms), custom: !!sanitizeModels(kvGet(db, 'models', null)).length,
         providers: Object.entries(PROVIDERS).map(([name, p]) => ({ name, env: p.env, configured: !!env[p.env] })),
-        events: db.all('SELECT at, kind, text FROM events ORDER BY id DESC LIMIT 40'),
+        events: db.all('SELECT at, kind, text FROM events ORDER BY id DESC LIMIT 150'),
       });
     }
     if (path === '/api/models' && method === 'PUT') {

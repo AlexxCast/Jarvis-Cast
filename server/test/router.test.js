@@ -134,7 +134,7 @@ test('modelli che pensano: più margine di token e pensiero breve; se il provide
   };
   const res = await router.chat(db, { GEMINI_API_KEY: 'g' }, { tier: 'smart', maxTokens: 300, fetchFn: f, now: () => T0, tz: 'Europe/Rome', build: () => [{ role: 'user', content: 'ciao' }] });
   assert.equal(res.text, 'ok');
-  assert.match(res.key, /^gemini:gemini-(3\.1-pro-preview|2\.5-pro|flash-latest)$/); // per i compiti smart si preferisce il modello più potente
+  assert.match(res.key, /^gemini:gemini-(3\.1-pro-preview|2\.5-pro|flash-latest|3\.8-flash)$/); // per i compiti smart si preferisce il modello più potente
   assert.equal(bodies.length, 2);
   assert.equal(bodies[0].reasoning_effort, 'low');
   assert.equal(bodies[0].max_tokens, 1800);
@@ -163,7 +163,7 @@ test('preferKey non intrappola la chat su gpt-oss-120b quando Gemini o Qwen sono
     preferKey: 'cerebras:gpt-oss-120b',
     ms: T0,
   });
-  assert.equal(ranked[0].key, 'gemini:gemini-flash-latest');
+  assert.equal(ranked[0].key, 'gemini:gemini-3.8-flash');
   const cerOnly = router.rank(db, { CEREBRAS_API_KEY: 'c' }, {
     tier: 'fast',
     preferKey: 'cerebras:gpt-oss-120b',

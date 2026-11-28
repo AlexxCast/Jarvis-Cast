@@ -6,7 +6,7 @@ import { handleChat, projectName } from '../src/brain.js';
 import * as projects from '../src/projects.js';
 import { kvGet } from '../src/db.js';
 import { handleApi } from '../src/api.js';
-import { makeDb, fakeFetch, deps, reply } from './helpers.js';
+import { makeDb, fakeFetch, deps, reply, T0 } from './helpers.js';
 
 const ENV = { GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q', JARVIS_TOKEN: 't' };
 const NOW = '2026-11-20T11:00:00+01:00';
@@ -59,7 +59,8 @@ test('un PDF allegato dentro il progetto resta nei file e i messaggi dopo lo ved
   assert.ok(out.actions.includes('project_file'));
   // Messaggio successivo, senza allegati: il contenuto c'è ancora.
   const g = fakeFetch(() => reply({ reply: 'Partiamo.' }));
-  await handleChat(db, ENV, deps(g), { text: 'iniziamo la lezione' });
+  // Un paio di minuti dopo: i Flash gratis hanno 5 richieste al minuto, e il PDF ne ha appena usate diverse.
+  await handleChat(db, ENV, deps(g, { ms: T0 + 120_000 }), { text: 'iniziamo la lezione' });
   const sys = systemOf(g.calls[0]);
   assert.match(sys, /ISTRUZIONI DEL PROGETTO\nProfilo dello studente/);
   assert.match(sys, /FILE DEL PROGETTO/);

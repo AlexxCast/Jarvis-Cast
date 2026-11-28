@@ -1275,3 +1275,22 @@ Alessio: "il montaggio video, tipo vedo che tu oppure Gemini utilizza un qualsia
 Limiti noti: mai provato sul PC vero; il regista e il revisore visivo sono provati solo con modelli finti (test), l'anteprima del 28/11 è stata fatta senza server (piano automatico, copione al posto della trascrizione). Il caricamento dal browser dipende dalle pagine di TikTok/Instagram/YouTube. Prossimi passi possibili: esportare il piano come progetto per un editor vero (Shotcut/DaVinci) per ritoccarlo a mano, e i brani/b-roll scelti da internet solo con licenza libera.
 
 Test: `server/test/montaggio.test.js`, `desktop/test_montaggio.py` (la prova completa monta davvero due video finti con ffmpeg).
+
+## Modelli che si bloccavano: limiti veri di Gemini e catalogo pulito (28/11/2026)
+
+Diagnosi dal PC del Capo (`/api/models`) e dalle schermate di AI Studio: oggi rispondevano solo Cerebras gpt-oss-120b, Cerebras Qwen e Groq Qwen.
+- **Gemini Flash (3.8 e 3.6) gratis: 5 richieste al minuto e 20 al giorno**, non 10 e 250 come nel catalogo. Kestra li superava ogni giorno (23-32) e prendeva 429 a raffica. Ora il catalogo ha i numeri veri. Il router li lascia a 16 al giorno e poi passa ai Lite (15/min), a Cerebras e a Groq.
+- Quota **del giorno** finita (429 con "PerDay"): il modello resta fermo fino all'azzeramento di Google (mezzanotte del Pacifico ≈ 08:00 UTC), non qualche minuto.
+- Tolti (`RETIRED_MODELS`, spariscono anche da un elenco personalizzato salvato):
+  - gli alias `gemini-flash-latest` e `flash-lite-latest`, che hanno la stessa quota del modello vero;
+  - `gemini-3.1-pro-preview`, che il piano gratis non copre;
+  - Groq muse-spark, che non c'è più per questo account;
+  - SambaNova e DeepSeek, che chiedono un pagamento;
+  - Mistral, che non ha più API gratis.
+- I limiti del catalogo vincono anche sugli elenchi personalizzati salvati.
+- Groq (6-7.500 token al minuto) con prompt da circa 5.000 token dava "Request too large": resta riserva, non prima scelta (penalità di rank, più forte sui ragionamenti).
+- `/api/models` mostra 150 eventi (prima 40), per vedere giorni interi.
+- Da fare dal Capo: nuovo `GITHUB_MODELS_TOKEN` (fine-grained, Account permissions › Models: Read-only).
+- Da fare dopo: il prompt medio è di circa 4.800 token in entrata per 95 in uscita (17,9 M token in 28 giorni). Accorciarlo fa durare di più tutti i provider.
+
+Test: `server/test/limiti_gemini.test.js`.
