@@ -26,16 +26,27 @@ export const PROVIDERS = {
   workersai:  { env: 'AI', url: '', kind: 'cfai' },
 };
 
+// Tolti dal catalogo il 28/11/2026 (diagnosi dal PC del Capo): spariscono anche da un elenco personalizzato salvato.
+// Alias con la stessa quota del modello vero, Pro non coperto dal piano gratis, modelli che chiedono un pagamento o
+// non esistono più per questo account, Mistral senza API gratis.
+export const RETIRED_MODELS = new Set([
+  'gemini:gemini-flash-latest', 'gemini:gemini-flash-lite-latest', 'gemini:gemini-3.1-pro-preview',
+  'groq:meta-models/muse-spark-open', 'sambanova:Meta-Llama-3.3-70B-Instruct',
+  'deepseek:deepseek-chat', 'deepseek:deepseek-reasoner',
+  'mistral:mistral-small-latest', 'mistral:codestral-latest', 'mistral:mistral-large-latest',
+]);
+
 export const DEFAULT_MODELS = [
   // Aggiornato il 23/11/2026: rimossi modelli ritirati/non-free e ribilanciati i prio per tenere i "lite" dietro ai completi.
   // Se un provider ritira un modello risponde 404: il router lo mette in pausa per 24 ore e passa al successivo.
 
   // --- Google Gemini (gratuiti, finestra 1M, visione e ragionamento) ---
-  { provider: 'gemini', model: 'gemini-flash-latest',      tiers: ['fast', 'smart', 'vision'], ctx: 1000000, rpm: 10, rpd: 250,  tpm: 250000, free: true, prio: 10, q: 8 },
-  { provider: 'gemini', model: 'gemini-3.8-flash',         tiers: ['fast', 'smart', 'vision'], ctx: 1000000, rpm: 10, rpd: 250,  tpm: 250000, free: true, prio: 11, q: 8 },
-  { provider: 'gemini', model: 'gemini-3.6-flash',         tiers: ['fast', 'smart', 'vision'], ctx: 1000000, rpm: 10, rpd: 250,  tpm: 250000, free: true, prio: 12, q: 7 },
-  { provider: 'gemini', model: 'gemini-3.1-pro-preview',   tiers: ['smart', 'vision'],         ctx: 1000000, rpm: 5,  rpd: 50,   tpm: 250000, free: true, prio: 14, q: 9 },
-  { provider: 'gemini', model: 'gemini-flash-lite-latest', tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 26, q: 4 },
+  // Limiti VERI del piano gratuito (AI Studio, 28/11/2026): i Flash hanno 5 richieste al minuto e 20 al giorno, non 250.
+  // Con i numeri sbagliati Kestra li usava per tutto e prendeva un 429 dopo l'altro. Ora il router li lascia a
+  // 16 richieste al giorno (80%) e poi passa da solo ai Lite (15/min), a Cerebras e a Groq.
+  // Tolti gli alias "-latest" (stessa quota del modello vero: contavano doppio) e il Pro (il piano gratuito non lo copre).
+  { provider: 'gemini', model: 'gemini-3.8-flash',         tiers: ['fast', 'smart', 'vision'],         ctx: 1000000, rpm: 5,  rpd: 20,   tpm: 250000, free: true, prio: 11, q: 8 },
+  { provider: 'gemini', model: 'gemini-3.6-flash',         tiers: ['fast', 'smart', 'vision'],         ctx: 1000000, rpm: 5,  rpd: 20,   tpm: 250000, free: true, prio: 12, q: 7 },
   { provider: 'gemini', model: 'gemini-3.5-flash-lite',    tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 27, q: 4 },
   { provider: 'gemini', model: 'gemini-3.1-flash-lite',    tiers: ['fast', 'vision'],          ctx: 1000000, rpm: 15, rpd: 1000, tpm: 250000, free: true, prio: 28, q: 3 },
 
@@ -46,12 +57,9 @@ export const DEFAULT_MODELS = [
 
   // --- Groq (velocissimi, gratuiti) ---
   { provider: 'groq', model: 'qwen/qwen3.8-27b',            tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 500000, free: true, prio: 17, q: 7 },
-  { provider: 'groq', model: 'meta-models/muse-spark-open', tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 6000,  tpd: 200000, free: true, prio: 19, q: 6 },
   { provider: 'groq', model: 'openai/gpt-oss-120b',         tiers: ['fast', 'smart'], ctx: 131072, rpm: 30, rpd: 1000, tpm: 7500,  tpd: 200000, free: true, prio: 23, q: 6 },
   { provider: 'groq', model: 'openai/gpt-oss-20b',          tiers: ['fast'],          ctx: 131072, rpm: 30, rpd: 2000, tpm: 7500,  tpd: 300000, free: true, prio: 29, q: 3 },
 
-  // --- SambaNova Cloud (richiede metodo di pagamento su account attuale) ---
-  { provider: 'sambanova', model: 'Meta-Llama-3.3-70B-Instruct', tiers: ['fast', 'smart'], ctx: 128000, rpm: 30, free: false, prio: 39, q: 4 },
 
   // --- NVIDIA NIM (gratuito a crediti: i più grandi per i ragionamenti) ---
   { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b', tiers: ['smart'], ctx: 1000000, rpm: 40, free: true, prio: 35, q: 7 },
@@ -69,10 +77,6 @@ export const DEFAULT_MODELS = [
   { provider: 'openrouter', model: 'google/gemma-4-31b-it:free',             tiers: ['fast', 'smart', 'vision'], ctx: 262000,  rpm: 20, rpd: 50, free: true, prio: 54, q: 5 },
   { provider: 'openrouter', model: 'openrouter/free',                        tiers: ['fast', 'smart', 'vision'], ctx: 64000,   rpm: 20, rpd: 50, free: true, prio: 58, q: 4 },
 
-  // --- Mistral AI ---
-  { provider: 'mistral', model: 'mistral-small-latest', tiers: ['fast', 'vision'], ctx: 128000, rpm: 60, tpm: 500000, free: true, prio: 60, q: 4 },
-  { provider: 'mistral', model: 'codestral-latest',     tiers: ['fast', 'smart'],  ctx: 128000, rpm: 60, tpm: 500000, free: true, prio: 61, q: 5 },
-  { provider: 'mistral', model: 'mistral-large-latest', tiers: ['smart'],          ctx: 128000, rpm: 60, tpm: 500000, free: true, prio: 62, q: 6 },
 
   // --- GitHub Models ---
   { provider: 'github', model: 'openai/gpt-4.1-mini',       tiers: ['fast', 'smart', 'vision'], ctx: 32000, rpm: 15, rpd: 150, free: true, prio: 70, q: 4 },
@@ -85,8 +89,6 @@ export const DEFAULT_MODELS = [
   { provider: 'workersai', model: '@cf/openai/gpt-oss-120b',  tiers: ['fast', 'smart'], ctx: 128000, rpm: 10, rpd: 15, free: true, prio: 67, q: 6, added: 20261119 },
 
   // --- A pagamento (solo se configurati e i gratuiti sono esauriti) ---
-  { provider: 'deepseek',  model: 'deepseek-chat',     tiers: ['fast', 'smart'],   ctx: 64000,  free: false, prio: 80, q: 7 },
-  { provider: 'deepseek',  model: 'deepseek-reasoner', tiers: ['smart'],           ctx: 64000,  free: false, prio: 82, q: 8 },
   { provider: 'anthropic', model: 'claude-haiku-5-5',  tiers: ['fast', 'vision'],  ctx: 200000, free: false, prio: 90, q: 7 },
   { provider: 'anthropic', model: 'claude-sonnet-5-5', tiers: ['smart', 'vision'], ctx: 200000, free: false, prio: 92, q: 10 },
 ];

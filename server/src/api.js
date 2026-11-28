@@ -35,6 +35,7 @@ import * as localLlm from './local_llm.js';
 import * as videoSiti from './video_siti.js';
 import * as web from './web.js';
 import * as transcribe from './transcribe.js';
+import * as montaggio from './montaggio.js';
 import * as vocabolario from './vocabolario.js';
 import * as sonno from './sonno.js';
 import { sanitizeModels, DEFAULT_MODELS, PROVIDERS } from './models.js';
@@ -237,6 +238,18 @@ export async function handleApi(db, env, deps, request) {
       const out = await transcribe.transcribeAudio(env, deps.fetchFn, { bytes, mimeType, language, prompt });
       return out.ok ? json(out) : bad(out.error || 'errore trascrizione', out.status || 502);
     }
+    // Montaggio video con più agenti (montaggio.js + desktop/kestra_montaggio.py): il PC chiede i due agenti col
+    // modello (regista, revisore visivo), le parole con i tempi e dice a che punto è.
+    if (path === '/api/montaggio/agente' && method === 'POST') {
+      try { return json(await montaggio.agente(db, env, deps, await body(request))); } catch (e) { return bad(String(e?.message || e).slice(0, 200), 502); }
+    }
+    if (path === '/api/montaggio/trascrivi' && method === 'POST') {
+      const out = await montaggio.trascrivi(env, deps, await body(request));
+      return out.ok ? json(out) : bad(out.error || 'errore trascrizione', out.status || 502);
+    }
+    if (path === '/api/montaggio/stato' && method === 'POST') return json(montaggio.stato(db, await body(request), ms));
+    if (path === '/api/montaggio/fine' && method === 'POST') return json(montaggio.fine(db, await body(request), ms, tz));
+    if (path === '/api/montaggio' && method === 'GET') return json(montaggio.status(db));
     if (path === '/api/video/search' && method === 'POST') {
       const b = await body(request);
       const vid = await videoSiti.searchVideo(deps.fetchFn, b.query, env);
@@ -882,7 +895,7 @@ export async function handleApi(db, env, deps, request) {
         local: localLlm.localStatus(env, ms),
         models: router.status(db, env, ms), custom: !!sanitizeModels(kvGet(db, 'models', null)).length,
         providers: Object.entries(PROVIDERS).map(([name, p]) => ({ name, env: p.env, configured: !!env[p.env] })),
-        events: db.all('SELECT at, kind, text FROM events ORDER BY id DESC LIMIT 40'),
+        events: db.all('SELECT at, kind, text FROM events ORDER BY id DESC LIMIT 150'),
       });
     }
     if (path === '/api/models' && method === 'PUT') {

@@ -684,6 +684,20 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
             threading.Thread(target=run_task_and_report, args=(cmd, cfg, log_fn), daemon=True).start()
         return
 
+    if kind == "montaggio":
+        # Tavolo di montaggio con più agenti (kestra_montaggio.py): file e render solo su E:/D:.
+        if cfg:
+            threading.Thread(target=run_montaggio, args=(cmd, cfg, log_fn), daemon=True).start()
+        return
+
+    if kind == "montaggio_pubblica" and args:
+        # "Pubblicalo su TikTok": l'agente del PC carica il video dal browser e chiede conferma prima di Pubblica.
+        if cfg:
+            from kestra_montaggio import obiettivo_pubblicazione
+            task = {"id": cmd.get("id"), "kind": "task", "target": obiettivo_pubblicazione(target, args)}
+            threading.Thread(target=run_task_and_report, args=(task, cfg, log_fn), daemon=True).start()
+        return
+
     if kind == "write_project":
         if cfg:
             threading.Thread(target=write_and_run_project, args=(target, args, cfg, log_fn), daemon=True).start()
@@ -863,6 +877,12 @@ def run_task_and_report(cmd: dict, cfg: dict, log_fn) -> None:
         pass
 
 
+def run_montaggio(cmd: dict, cfg: dict, log_fn) -> None:
+    """Monta il video chiesto a Kestra; l'esito vero (video pronto o errore) va al server da kestra_montaggio."""
+    from kestra_montaggio import avvia_da_kestra
+    avvia_da_kestra(cmd, cfg, log_fn, api_call, (lambda t: speak_tts(t)) if cfg.get("speak", True) else None)
+
+
 def run_and_report(cmd: dict, log_fn, cfg: dict) -> None:
     """Esegue il comando e dice al server com'è andata: così Kestra non racconta di aver fatto ciò che è fallito."""
     ok, err = True, ""
@@ -871,7 +891,7 @@ def run_and_report(cmd: dict, log_fn, cfg: dict) -> None:
     except Exception as e:  # il comando è fallito: lo si riporta invece di tacere
         ok, err = False, str(e)[:200]
         log_fn(f"Comando non riuscito [{cmd.get('kind')}]: {err}")
-    if not cmd.get("id") or (ok and (cmd.get("kind") or "").lower() == "task"):
+    if not cmd.get("id") or (ok and (cmd.get("kind") or "").lower() in ("task", "montaggio_pubblica")):
         return  # il compito passo passo riporta da solo l'esito vero quando finisce
     try:
         api_call(cfg, "POST", "/devices/result", {"id": cmd.get("id"), "ok": ok, "error": err,

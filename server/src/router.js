@@ -1,7 +1,7 @@
 // Router dei modelli: sceglie il modello giusto per ogni richiesta e cambia provider
 // PRIMA che i limiti gratuiti finiscano, senza perdere la sessione (che vive nel nostro database).
 
-import { PROVIDERS, DEFAULT_MODELS, modelKey, sanitizeModels } from './models.js';
+import { PROVIDERS, DEFAULT_MODELS, RETIRED_MODELS, modelKey, sanitizeModels } from './models.js';
 import { kvGet, logEvent } from './db.js';
 import { nowIso } from './clock.js';
 import * as local from './local_llm.js';
@@ -22,7 +22,13 @@ export function messagesTokens(messages) {
 }
 
 export function loadModels(db) {
-  const custom = sanitizeModels(kvGet(db, 'models', null));
+  // Un elenco personalizzato salvato prima del 28/11 aveva i limiti sbagliati di Gemini e modelli morti: i limiti
+  // veri del catalogo vincono sempre (sono quelli dei provider, non una preferenza) e i modelli ritirati spariscono.
+  const byKey = new Map(DEFAULT_MODELS.map(m => [modelKey(m), m]));
+  const custom = sanitizeModels(kvGet(db, 'models', null)).filter(m => !RETIRED_MODELS.has(modelKey(m))).map(m => {
+    const d = byKey.get(modelKey(m));
+    return d ? { ...m, rpm: d.rpm, rpd: d.rpd, tpm: d.tpm, tpd: d.tpd } : m;
+  });
   if (!custom.length) return DEFAULT_MODELS;
   // Un elenco personalizzato salvato prima non deve far perdere i modelli aggiunti dopo nel catalogo
   // (quelli con "added"): si aggiungono in coda, a meno che il Capo li abbia tolti di proposito.
@@ -151,6 +157,9 @@ export function rank(db, env, { tier, needsVision = false, promptTokens = 0, pre
   const scoreLive = (c) => (c.key === preferKey && !isLiteModel(c.model) ? -0.4 : 0)
     + (tier === 'smart' && isHeavyModel(c.model) ? -1.2 : 0)
     + ((needsActions || tier === 'smart') && isLiteModel(c.model) ? 4 : 0)
+    // TPM piccolo (Groq gratis: 6-7.500 token al minuto) con prompt da ~5.000 token: due messaggi di fila e scatta
+    // "Request too large"/"limite token" (diagnosi del 28/11). Restano riserve, non prime scelte; sui ragionamenti ancora meno.
+    + (c.model.tpm && c.model.tpm < 10000 ? (tier === 'smart' ? 1.5 : 0.8) : 0)
     + c.model.prio / 10;
   // Tra i modelli sani preferisce quello già in uso nella sessione (coerenza) e i modelli ad alta capacità su smart.
   return out.sort((a, b) => score(a) - score(b));
@@ -252,8 +261,18 @@ function nearLimitFromHeaders(headers) {
   return false;
 }
 
-function blockFor(status, error, fails, headers) {
+/** Millisecondi fino al prossimo azzeramento delle quote giornaliere di Google (mezzanotte del Pacifico ≈ 08:00 UTC). */
+export function untilDailyReset(ms) {
+  const d = new Date(ms);
+  let next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 5);
+  if (next <= ms) next += 86400_000;
+  return next - ms;
+}
+
+function blockFor(status, error, fails, headers, ms = Date.now()) {
   const retryAfter = Number(headers?.get?.('retry-after'));
+  // Quota del GIORNO finita (Gemini: "...PerDay..."): riprovare ogni pochi minuti costa solo tentativi persi.
+  if (status === 429 && /per\s*day|perday|daily|requests?\s+per\s+day/i.test(String(error || ''))) return untilDailyReset(ms);
   if (status === 429) return Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 6 * 3600_000) : Math.min(MINUTE * 2 ** fails, 6 * 3600_000);
   if (status === 401 || status === 403) return 6 * 3600_000;                 // chiave non valida
   if (status === 402) return 12 * 3600_000;                                  // crediti esauriti
@@ -322,7 +341,7 @@ export async function chat(db, env, { tier = 'fast', needsVision = false, prefer
     addUsage(db, c.key, ms, 0);
     st.fails = (st.fails || 0) + 1;
     st.last_error = `${res.status} ${res.error}`;
-    st.blocked_until = ms + blockFor(res.status, res.error, st.fails - 1, res.headers);
+    st.blocked_until = ms + blockFor(res.status, res.error, st.fails - 1, res.headers, ms);
     saveState(db, st, ms);
     tried.push(`${c.key}: ${res.status || 'rete'} ${res.error}`.slice(0, 160));
   }
