@@ -78,5 +78,31 @@ class LaunchChecked(unittest.TestCase):
         self.assertEqual((res, focused, opened), ("gia_aperta", [4], []))
 
 
+class Ricorda(unittest.TestCase):
+    def setUp(self):
+        import tempfile, pathlib
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = cat.ROTTE
+        cat.ROTTE = pathlib.Path(self.tmp.name) / "rotte.json"
+
+    def tearDown(self):
+        cat.ROTTE = self.old
+        self.tmp.cleanup()
+
+    def go(self, calls):
+        opened = []
+        res = cat.launch_checked({"name": "Claude", "id": "Chrome._crx_x"}, log=lambda s: None, wait_s=1,
+                                 windows_fn=lambda: (calls.append(1), [(1, "Esplora")])[1], focus_fn=lambda h: None,
+                                 open_url=lambda u, *a: opened.append(u), sleep=lambda s: None)
+        return res, opened
+
+    def test_la_seconda_volta_va_diretta_al_sito(self):
+        calls = []
+        self.assertEqual(self.go(calls)[0], "sito")
+        n = len(calls)
+        res, opened = self.go(calls)
+        self.assertEqual((res, opened, len(calls)), ("sito", ["https://claude.ai/new"], n))  # nessuna attesa
+
+
 if __name__ == "__main__":
     unittest.main()
