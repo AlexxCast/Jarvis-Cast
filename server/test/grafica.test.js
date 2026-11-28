@@ -34,6 +34,7 @@ function wikiFetch(log = []) {
   return async (url) => {
     const u = decodeURIComponent(String(url));
     log.push(u);
+    if (u.includes('wikipedia.org') && u.includes('titles=') && u.includes('extracts')) return J({ query: { pages: { '-1': { title: 'x', missing: '' } } } });
     if (u.includes('it.wikipedia.org') && u.includes('generator=search')) {
       if (/gsrsearch=thunderman/i.test(u)) return J({ query: { pages: { 5: { title: 'The Thundermans', extract: EXTRACT, pageprops: { wikibase_item: 'Q42' }, thumbnail: { source: 'https://upload.wikimedia.org/thundermans.jpg' } } } } });
       return J({ query: { pages: { 7: { title: 'Termodinamica', extract: 'x', pageprops: {} } } } });
@@ -204,9 +205,21 @@ test('Wikimedia dice "troppe richieste" (429): si aspetta e si riprova una volta
   let n = 0;
   const wf = wikiFetch();
   const fetchFn = async (url) => {
-    if (String(url).includes('generator=search') && n++ === 0) return new Response('', { status: 429, headers: { 'retry-after': '0' } });
+    if (decodeURIComponent(String(url)).includes('generator=search') && n++ === 0) return new Response('', { status: 429, headers: { 'retry-after': '0' } });
     return wf(url);
   };
   const v = await grafica.entityPage(fetchFn, { subject: 'thunderman', people: true });
   assert.equal(v?.title, 'The Thundermans');
+});
+
+test('voce col titolo esatto: niente ricerca (più veloce e meno limiti di Wikimedia)', async () => {
+  const urls = [];
+  const fetchFn = async (url) => {
+    const u = decodeURIComponent(String(url)); urls.push(u);
+    if (u.includes('titles=Måneskin') && u.includes('extracts')) return J({ query: { pages: { 9: { title: 'Måneskin', extract: 'I Måneskin sono un gruppo musicale italiano.', pageprops: {} } } } });
+    return J({});
+  };
+  const v = await grafica.entityPage(fetchFn, { subject: 'måneskin', people: true });
+  assert.equal(v.title, 'Måneskin');
+  assert.ok(!urls.some(u => u.includes('wikipedia.org') && u.includes('generator=search')));
 });

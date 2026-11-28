@@ -203,11 +203,15 @@ export function relevant(subject, title) {
 
 /** La voce di Wikipedia più vicina al soggetto (prima italiano, poi inglese). */
 async function findPage(fetchFn, subject) {
-  for (const lang of ['it', 'en']) {
-    const q = encodeURIComponent(subject);
-    const j = await getJson(fetchFn, `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&generator=search&gsrsearch=${q}&gsrlimit=1&prop=pageimages|extracts|pageprops&piprop=thumbnail&pithumbsize=600&explaintext=1&exsectionformat=plain&ppprop=wikibase_item`);
-    const page = Object.values(j?.query?.pages || {})[0];
-    if (page?.title && !('missing' in page) && relevant(subject, page.title)) {
+  const PROPS = 'prop=pageimages|extracts|pageprops&piprop=thumbnail&pithumbsize=600&explaintext=1&exsectionformat=plain&ppprop=wikibase_item|disambiguation';
+  const title = subject.charAt(0).toUpperCase() + subject.slice(1);
+  // Prima la voce con quel titolo esatto (veloce, e la ricerca di Wikipedia ha limiti più stretti), poi la ricerca.
+  const tries = ['it', 'en'].flatMap(lang => [[lang, `titles=${encodeURIComponent(title)}`], [lang, `generator=search&gsrsearch=${encodeURIComponent(subject)}&gsrlimit=1`]]);
+  tries.sort((a, b) => Number(a[1].startsWith('generator')) - Number(b[1].startsWith('generator')));
+  for (const [lang, what] of tries) {
+    const j = await getJson(fetchFn, `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&${what}&${PROPS}`);
+    const page = Object.values(j?.query?.pages || {}).find(p => !('missing' in p) && !('invalid' in p) && !/\(disambigua\)|\(disambiguation\)/i.test(p.title || '') && !(p.pageprops && 'disambiguation' in p.pageprops));
+    if (page?.title && relevant(subject, page.title)) {
       const full = String(page.extract || '');
       return {
         lang, title: page.title, url: wikiUrl(lang, page.title), qid: page.pageprops?.wikibase_item || '',
