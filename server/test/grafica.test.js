@@ -223,3 +223,16 @@ test('voce col titolo esatto: niente ricerca (più veloce e meno limiti di Wikim
   assert.equal(v.title, 'Måneskin');
   assert.ok(!urls.some(u => u.includes('wikipedia.org') && u.includes('generator=search')));
 });
+
+test('API classica bloccata (429): basta il riassunto REST di Wikipedia', async () => {
+  const fetchFn = async (url) => {
+    const u = decodeURIComponent(String(url));
+    if (u.includes('/api/rest_v1/page/summary/Buco_nero')) return J({ type: 'standard', title: 'Buco nero', extract: 'Un buco nero è una regione dello spaziotempo.', wikibase_item: '', thumbnail: { source: 'https://upload.wikimedia.org/bh.jpg' }, content_urls: { desktop: { page: 'https://it.wikipedia.org/wiki/Buco_nero' } } });
+    if (u.includes('wikipedia.org/w/api.php')) return new Response('', { status: 429, headers: { 'retry-after': '0' } });
+    return J({});
+  };
+  const v = await grafica.entityPage(fetchFn, { subject: 'buco nero' });
+  assert.equal(v.title, 'Buco nero');
+  assert.equal(v.image, 'https://upload.wikimedia.org/bh.jpg');
+  assert.match(v.text, /spaziotempo/);
+});

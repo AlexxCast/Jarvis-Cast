@@ -115,8 +115,10 @@ function photo(src, name, cls) {
 
 function cards(items, shape = 'people') {
   return el('div', { class: `v-cards v-cards-${shape}` }, items.map((it, k) => {
-    const card = el('div', { class: 'v-card', style: `--d:${Math.min(k, 16) * 50}ms` },
-      photo(it.image, it.name || it.label, shape === 'people' ? 'round' : 'square'),
+    // Una voce senza foto in una galleria: niente riquadro vuoto grande, solo il testo.
+    const pic = shape === 'people' || it.image ? photo(it.image, it.name || it.label, shape === 'people' ? 'round' : 'square') : null;
+    const card = el('div', { class: 'v-card' + (pic ? '' : ' nopic'), style: `--d:${Math.min(k, 16) * 50}ms` },
+      pic,
       el('b', { class: 'v-name' }, it.name || it.label),
       it.role ? el('span', { class: 'v-role' }, it.role) : null,
       it.url ? link(it.url) : null);
@@ -281,6 +283,7 @@ export const VISUAL_CSS = `
 .v-cards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
 .v-cards-gallery { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 .v-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 3px; min-width: 0; padding: 6px 4px; background: rgba(57,255,20,.035); border: 1px solid rgba(57,255,20,.18); animation: v-in .4s both; animation-delay: var(--d); }
+.v-card.nopic { justify-content: center; border-style: dashed; border-color: rgba(168,85,247,.4); }
 .v-photo, .v-ph { display: block; flex: none; }
 .v-photo.round, .v-ph.round { width: 70px; height: 70px; border-radius: 50%; object-fit: cover; object-position: 50% 20%; border: 2px solid #39ff14; box-shadow: 0 0 12px rgba(57,255,20,.35); }
 .v-photo.square, .v-ph.square { width: 100%; aspect-ratio: 4/3; object-fit: cover; border: 1px solid #a855f7; }

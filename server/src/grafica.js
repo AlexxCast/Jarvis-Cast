@@ -208,6 +208,15 @@ async function findPage(fetchFn, subject) {
   // Prima la voce con quel titolo esatto (veloce, e la ricerca di Wikipedia ha limiti più stretti), poi la ricerca.
   const tries = ['it', 'en'].flatMap(lang => [[lang, `titles=${encodeURIComponent(title)}`], [lang, `generator=search&gsrsearch=${encodeURIComponent(subject)}&gsrlimit=1`]]);
   tries.sort((a, b) => Number(a[1].startsWith('generator')) - Number(b[1].startsWith('generator')));
+  // 0) Il riassunto REST di Wikipedia: servito dalla cache, regge quando l'API classica dice "troppe richieste".
+  for (const lang of ['it', 'en']) {
+    const sum = await getJson(fetchFn, `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}?redirect=true`);
+    if (!sum?.title || sum.type === 'disambiguation' || !relevant(subject, sum.title)) continue;
+    // Il testo completo serve solo per leggere "X, interpretato da Y": se l'API classica non risponde, si fa senza.
+    const full = await getJson(fetchFn, `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&titles=${encodeURIComponent(sum.title)}&prop=extracts&explaintext=1&exsectionformat=plain`, false);
+    const text = String(Object.values(full?.query?.pages || {})[0]?.extract || sum.extract || '');
+    return { lang, title: sum.title, url: sum.content_urls?.desktop?.page || wikiUrl(lang, sum.title), qid: sum.wikibase_item || '', image: sum.thumbnail?.source || sum.originalimage?.source || '', full: text.slice(0, 60_000), intro: shortIntro(sum.extract || text.split(/\n{2,}/)[0]) };
+  }
   for (const [lang, what] of tries) {
     const j = await getJson(fetchFn, `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&${what}&${PROPS}`);
     const page = Object.values(j?.query?.pages || {}).find(p => !('missing' in p) && !('invalid' in p) && !/\(disambigua\)|\(disambiguation\)/i.test(p.title || '') && !(p.pageprops && 'disambiguation' in p.pageprops));
