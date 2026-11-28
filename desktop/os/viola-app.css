@@ -1,0 +1,92 @@
+/* Tema "Kestra Character Liquid Glass" sulla base a tutto schermo di Kestra OS (prugna/magenta + petrolio/smeraldo).
+   Messo nell'<head> prima di style.css: vince con selettori doppi (:root:root, html body).
+   I controlli dell'app (testata, pillole HUD, chat, barra tab) stanno ordinati nella fascia centrale libera tra le
+   due colonne di widget laterali, mentre lo sfondo e la sfera 3D respirano a tutto schermo senza riquadri. */
+:root:root {
+  --neon: #2DD4BF;
+  --accent: #34D399;
+  --neon-soft: rgba(45, 212, 191, .38);
+  --viola: #A838A8;
+  --lilla: #E9B8EE;
+  --primary: #932B96;
+  --viola-soft: rgba(168, 56, 168, .42);
+  --bg: #09050D;
+  --surface: rgba(24, 11, 32, .56);
+  --surface2: rgba(34, 16, 44, .64);
+  --line: rgba(212, 122, 212, .28);
+  --divider: rgba(212, 122, 212, .14);
+  --text: #F6EEF8;
+  --muted: #B098BA;
+  --radius: 20px;
+  --bg-art:
+    radial-gradient(62% 52% at 50% 42%, rgba(155, 44, 158, .22), transparent 64%),
+    radial-gradient(56% 48% at 8% 8%, rgba(168, 56, 168, .26), transparent 62%),
+    radial-gradient(54% 48% at 92% 92%, rgba(20, 143, 119, .22), transparent 62%),
+    radial-gradient(40% 34% at 78% 18%, rgba(198, 139, 89, .09), transparent 64%);
+}
+html body {
+  background: var(--bg-art), #09050D;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+
+/* Fascia centrale pulita e ordinata tra i widget fluttuanti di sinistra e destra (senza riquadri attorno alla sfera) */
+@media (min-width: 1120px) {
+  html body #app,
+  html body #app.hud-mode {
+    max-width: none;
+    width: 100%;
+    padding: 0 clamp(304px, 22.5vw, 390px) 46px;
+  }
+}
+html body header.top {
+  background: transparent;
+  border-bottom: 0;
+  padding-top: 14px;
+}
+html body header.top::after { display: none; }
+html body .fui-core-frame {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html body .fui-corner-bar { opacity: .65; }
+html .brand-title {
+  color: #F6EEF8;
+  letter-spacing: .10em;
+  text-shadow: 0 0 14px rgba(168, 56, 168, .58), 0 0 8px rgba(45, 212, 191, .28);
+}
+html body .hud-win,
+html body .card {
+  border-radius: 20px;
+  clip-path: none;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .10) 0%, rgba(155, 44, 158, .15) 30%, rgba(16, 8, 22, .58) 66%, rgba(20, 143, 119, .12) 100%),
+    linear-gradient(180deg, rgba(28, 12, 36, .60) 0%, rgba(11, 6, 16, .70) 100%);
+  border-color: rgba(212, 122, 212, .28);
+  border-top-color: rgba(255, 255, 255, .28);
+  box-shadow: 0 12px 28px rgba(5, 2, 10, .46), inset 0 1px 0 rgba(255, 255, 255, .24);
+}
+html body .btn { border-radius: 999px; clip-path: none; }
+html body .btn.primary {
+  background: linear-gradient(135deg, #a838a8 0%, #6d1d6e 68%, #148f77 100%);
+  border-color: rgba(233, 184, 238, .58);
+}
+html body .msg { border-radius: 18px; clip-path: none; }
+html body .msg.assistant {
+  background: linear-gradient(145deg, rgba(255, 255, 255, .08) 0%, rgba(26, 12, 36, .68) 55%, rgba(12, 6, 18, .78) 100%);
+  border-color: rgba(212, 122, 212, .26);
+}
+html body .msg.user {
+  background: linear-gradient(135deg, rgba(168, 56, 168, .38), rgba(109, 29, 110, .28), rgba(20, 143, 119, .16));
+  border: 1px solid rgba(233, 184, 238, .44);
+}
+html body nav.tabs {
+  background: linear-gradient(180deg, rgba(28, 12, 36, .64), rgba(11, 6, 16, .78));
+  border: 1px solid rgba(212, 122, 212, .26);
+  border-radius: 999px;
+  margin: 0 16px 8px;
+  height: 54px;
+  padding: 0 10px;
+  box-shadow: 0 8px 22px rgba(5, 2, 10, .42), inset 0 1px 0 rgba(255, 255, 255, .20);
+}
+html body nav.tabs button[aria-current="page"] { color: #2DD4BF; }

@@ -43,10 +43,11 @@ object Cloud {
         baseUrl: String = Settings.serverUrl,
         token: String = Settings.serverToken,
         readTimeoutMs: Int = 75_000,
+        connectTimeoutMs: Int = 15_000,
     ): JsonObject {
         val conn = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 15_000
+            connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             setRequestProperty("authorization", "Bearer $token")
             setRequestProperty("accept", "application/json")
@@ -76,13 +77,22 @@ object Cloud {
      * [followup] = frase sentita a conversazione aperta senza dire "Kestra": il server decide se era
      * rivolta all'assistente o era la TV / altre persone (in quel caso risponde ignored = true e non dice nulla).
      */
-    suspend fun chat(text: String, followup: Boolean = false): Brain.Reply = withContext(Dispatchers.IO) {
+    suspend fun chat(text: String, followup: Boolean = false, afterWake: Boolean = false, media: Boolean = false): Brain.Reply = withContext(Dispatchers.IO) {
         try {
             val o = request("POST", "/api/chat", buildJsonObject {
                 put("text", text)
                 put("source", "voice")
+                // Ogni frase rinnova il microfono di questo telefono sul server (niente doppie risposte dal PC).
+                put("deviceId", VOICE_ID)
                 if (followup) put("followup", true)
+                // Prima frase dopo il nome sentito dal modello: il server scarta TV/video (falso allarme).
+                if (afterWake) put("afterWake", true)
+                if (afterWake && media) put("media", true)
             })
+            // Lingua e pause per la prossima frase: in inglese con pause lunghe durante la lezione di inglese.
+            (o["listen"] as? JsonObject)?.let { l ->
+                com.jarvisfit.app.voice.ListenMode.update(str(l, "lang"), str(l, "alt"), (l["silenceMs"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L)
+            }
             if ((o["ignored"] as? JsonPrimitive)?.booleanOrNull == true) return@withContext Brain.Reply("", false, null, null, ignored = true)
             Brain.Reply(
                 text = str(o, "reply").ifBlank { "Fatto." },
@@ -96,14 +106,41 @@ object Cloud {
                         "open_url" -> str(a, "url").ifBlank { null }?.let { type to it }
                         "save_place", "call" -> str(a, "name").ifBlank { null }?.let { type to it }
                         "phone_task" -> str(a, "goal").ifBlank { null }?.let { type to it }
+                        // Kestra passa la richiesta a Claude (app di Claude): {project, message, mode} come JSON.
+                        "claude" -> type to a.toString()
                         "visual" -> (a["data"] as? JsonObject)?.let { type to it.toString() }
                         else -> null
                     }
-                } ?: emptyList(),
+                }.orEmpty() + listOfNotNull(
+                    // Un video trovato da Kestra: l'app si porta davanti e il player si apre da solo.
+                    (o["video"] as? JsonObject)?.takeIf { (it["background"] as? JsonPrimitive)?.booleanOrNull != true }?.let { v -> str(v, "videoId").ifBlank { if ((v["open"] as? JsonPrimitive)?.booleanOrNull == true) "open" else "" } }?.ifBlank { null }?.let { "kestra_video" to it },
+                ),
             )
         } catch (e: Exception) {
             Brain.Reply("Non riesco a contattare il server, signore: ${e.message ?: "errore di rete"}.", false, null, null)
         }
+    }
+
+    /** Nome del telefono per l'arbitro del microfono sul server (uno solo tra telefono e PC risponde). */
+    const val VOICE_ID = "android"
+
+    /**
+     * Ha sentito "Kestra": chiede al server se deve rispondere il telefono. false solo se il server dice di no
+     * (stai usando il PC, o un altro dispositivo sta già rispondendo); rete lenta o errore = true.
+     */
+    suspend fun claimVoice(): Boolean = withContext(Dispatchers.IO) {
+        // Tetto di ~1,5 s in tutto: il saluto non deve aspettare la rete.
+        val o = runCatching {
+            request("POST", "/api/voice/claim", buildJsonObject { put("deviceId", VOICE_ID); put("kind", "android"); put("ttlMs", 20_000) },
+                readTimeoutMs = 1000, connectTimeoutMs = 700)
+        }.getOrNull()
+        (o?.get("granted") as? JsonPrimitive)?.booleanOrNull != false
+    }
+
+    /** Fine conversazione: libera il microfono sul server. Silenzioso. */
+    suspend fun releaseVoice() = withContext(Dispatchers.IO) {
+        runCatching { request("POST", "/api/voice/release", buildJsonObject { put("deviceId", VOICE_ID) }, readTimeoutMs = 5000) }
+        Unit
     }
 
     /** "Jarvis" detto in mezzo a una frase: chiede al server se l'utente si sta rivolgendo a lui. */
@@ -151,6 +188,17 @@ object Cloud {
         }.getOrNull()
     }
 
+    /** Risposta di Claude letta dallo schermo: va al server, così Kestra sa cosa ha detto Claude. */
+    suspend fun claudeReply(project: String, question: String, reply: String, files: List<String>): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            request("POST", "/api/claude/reply", buildJsonObject {
+                put("project", project); put("question", question); put("reply", reply.take(12_000))
+                put("files", JsonArray(files.map { JsonPrimitive(it) }))
+            }, readTimeoutMs = 15_000)
+            true
+        }.getOrDefault(false)
+    }
+
     /** Arrivo/uscita da un luogo: il server risponde con i promemoria da mostrare. */
     suspend fun placeEvent(place: String, event: String): List<String> = withContext(Dispatchers.IO) {
         runCatching {
@@ -162,14 +210,22 @@ object Cloud {
     data class PhoneMove(val kind: String, val n: Int?, val text: String, val dir: String, val say: String)
 
     /** Una mossa per il controllo del telefono: mandiamo lo schermo, il server sceglie cosa fare. */
-    suspend fun phoneStep(goal: String, step: Int, history: List<String>, screen: com.jarvisfit.app.device.JarvisAccessibility.Screen): PhoneMove =
+    suspend fun phoneStep(goal: String, step: Int, history: List<String>, screen: com.jarvisfit.app.device.JarvisAccessibility.Screen, confirmed: Boolean = false,
+                          recipe: String = "", expect: String = ""): PhoneMove =
         withContext(Dispatchers.IO) {
-            try {
+            // Una rete che salta per un attimo non deve far fallire tutto il compito: si riprova una volta.
+            var lastError: Exception? = null
+            for (attempt in 0..1) try {
+                if (attempt > 0) kotlinx.coroutines.delay(2_500)
                 val o = request("POST", "/api/phone/step", buildJsonObject {
                     put("goal", goal)
                     put("step", step)
                     // Senza conferma prima di inviare o chiamare solo se il telefono ha appena riconosciuto la voce del Capo.
                     put("voiceTrusted", com.jarvisfit.app.voice.VoiceId.isTrusted())
+                    // Il Capo ha già confermato questo compito con un tocco (es. "Pubblica" su un post di Monomythos).
+                    if (confirmed) put("confirmed", true)
+                    // Pubblicazione di un post: il server usa la ricetta fissa di TikTok/Instagram e controlla il testo incollato.
+                    if (recipe.isNotBlank()) { put("recipe", recipe); put("expect", expect.take(80)) }
                     put("history", JsonArray(history.map { JsonPrimitive(it) }))
                     put("screen", buildJsonObject {
                         put("app", screen.app)
@@ -178,7 +234,7 @@ object Cloud {
                         }))
                     })
                 }, readTimeoutMs = 45_000)
-                PhoneMove(
+                return@withContext PhoneMove(
                     kind = str(o, "do").ifBlank { "ask" },
                     n = (o["n"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull(),
                     text = str(o, "text"),
@@ -186,9 +242,72 @@ object Cloud {
                     say = str(o, "say"),
                 )
             } catch (e: Exception) {
-                PhoneMove("ask", null, "", "", "Non riesco a contattare il server: ${e.message ?: "errore di rete"}.")
+                lastError = e
             }
+            PhoneMove("ask", null, "", "", "Non riesco a contattare il server: ${lastError?.message ?: "errore di rete"}.")
         }
+
+    // ---------------------------------------------------------------- Monomythos (Centro social)
+
+    data class SocialPost(val key: String, val platform: String, val title: String, val video: String, val caption: String, val auto: Boolean, val stats: Boolean)
+
+    /** Dettagli di un post da pubblicare (null se non c'è più o il server non risponde). */
+    suspend fun socialItem(key: String, platform: String): SocialPost? = withContext(Dispatchers.IO) {
+        runCatching {
+            val q = "key=" + java.net.URLEncoder.encode(key, "UTF-8") + "&platform=" + java.net.URLEncoder.encode(platform, "UTF-8")
+            val o = request("GET", "/api/social/item?$q", readTimeoutMs = 30_000)
+            SocialPost(str(o, "key"), str(o, "platform"), str(o, "title"), str(o, "video"), str(o, "caption"),
+                (o["auto"] as? JsonPrimitive)?.booleanOrNull == true, (o["stats"] as? JsonPrimitive)?.booleanOrNull != false)
+        }.getOrNull()
+    }
+
+    /** Esito di un post. [deferred] = non ho potuto provarci (telefono bloccato o occupato): il server riprova senza contarlo. */
+    suspend fun socialDone(key: String, platform: String, ok: Boolean, note: String, deferred: Boolean = false) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("key", key); put("platform", platform); put("ok", ok); put("note", note.take(200))
+            if (deferred) put("deferred", true)
+            if (ok) put("verified", "schermo")
+        }
+        // L'esito non si deve perdere: se la rete salta si riprova.
+        for (attempt in 0..2) {
+            if (runCatching { request("POST", "/api/social/done", body, readTimeoutMs = 30_000) }.isSuccess) break
+            kotlinx.coroutines.delay(5_000L * (attempt + 1))
+        }
+        Unit
+    }
+
+    /** Statistiche non prese: il server riprova più tardi (deferred = telefono bloccato, non conta). */
+    suspend fun socialStatsFailed(why: String, deferred: Boolean) = withContext(Dispatchers.IO) {
+        runCatching { request("POST", "/api/social/stats-failed", buildJsonObject { put("why", why.take(160)); put("deferred", deferred) }, readTimeoutMs = 20_000) }
+        Unit
+    }
+
+    // ---------------------------------------------------------------- compiti ripetuti
+
+    data class Routine(val id: String, val goal: String, val kind: String)
+
+    suspend fun routine(id: String): Routine? = withContext(Dispatchers.IO) {
+        runCatching {
+            val o = request("GET", "/api/routines", readTimeoutMs = 20_000)
+            (o["routines"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.firstOrNull { str(it, "id") == id }
+                ?.let { Routine(str(it, "id"), str(it, "goal"), str(it, "kind")) }
+        }.getOrNull()
+    }
+
+    suspend fun routineDone(id: String, ok: Boolean, say: String, deferred: Boolean = false) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("id", id); put("ok", ok); put("say", say.take(200)); if (deferred) put("deferred", true) }
+        for (attempt in 0..2) {
+            if (runCatching { request("POST", "/api/routines/done", body, readTimeoutMs = 20_000) }.isSuccess) break
+            kotlinx.coroutines.delay(5_000L * (attempt + 1))
+        }
+        Unit
+    }
+
+    /** Carica gli screenshot (PNG in base64) nella sezione statistiche di Centro social. Ritorna l'errore o null. */
+    suspend fun socialStats(images: List<String>): String? = withContext(Dispatchers.IO) {
+        runCatching { request("POST", "/api/social/stats", buildJsonObject { put("images", JsonArray(images.map { JsonPrimitive(it) })) }, readTimeoutMs = 180_000); null }
+            .getOrElse { it.message ?: "errore" }
+    }
 
     /** Elenco delle app installate, così Jarvis capisce anche i nomi detti male. */
     suspend fun sendApps(apps: List<String>) = withContext(Dispatchers.IO) {

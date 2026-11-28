@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="70%">
+      <stop offset="0%" stop-color="#24102e"/>
+      <stop offset="48%" stop-color="#110717"/>
+      <stop offset="100%" stop-color="#07030b"/>
+    </radialGradient>
+    <radialGradient id="auraC" cx="50%" cy="48%" r="40%">
+      <stop offset="0%" stop-color="#a838a8" stop-opacity=".30"/>
+      <stop offset="50%" stop-color="#148f77" stop-opacity=".14"/>
+      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auraL" cx="12%" cy="18%" r="44%">
+      <stop offset="0%" stop-color="#9b2c9e" stop-opacity=".32"/>
+      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auraR" cx="88%" cy="82%" r="44%">
+      <stop offset="0%" stop-color="#148f77" stop-opacity=".26"/>
+      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="56" height="56" patternUnits="userSpaceOnUse">
+      <circle cx="28" cy="28" r="1" fill="#e9b8ee" fill-opacity=".13"/>
+    </pattern>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bg)"/>
+  <rect width="1920" height="1080" fill="url(#dotGrid)"/>
+  <rect width="1920" height="1080" fill="url(#auraL)"/>
+  <rect width="1920" height="1080" fill="url(#auraR)"/>
+  <rect width="1920" height="1080" fill="url(#auraC)"/>
+</svg>

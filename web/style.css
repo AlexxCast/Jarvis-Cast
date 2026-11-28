@@ -18,24 +18,33 @@ p { margin: 0; }
 #app { display: flex; flex-direction: column; height: 100%; max-width: 760px; margin: 0 auto; }
 header.top { display: flex; align-items: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }
 header.top h1 { font-size: 1.2rem; flex: 1; min-width: 0; }
+.offline-banner { display: flex; align-items: center; gap: 10px; margin: 0 16px 6px; padding: 8px 12px; border-radius: 10px; font-size: .86rem; line-height: 1.3; color: #ffe3c2; background: rgba(255,145,60,.12); border: 1px solid rgba(255,145,60,.45); flex: none; }
+.offline-banner span { flex: 1; min-width: 0; }
+.offline-banner .btn { min-height: 30px; padding: 2px 10px; flex: none; }
 .brand-logo { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; flex: none; border: 1px solid rgba(168,85,247,.55); }
 .brand-title { color: #39ff14; letter-spacing: .03em; text-shadow: 0 0 12px rgba(57,255,20,.45); }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
 .dot.on { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
-main { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+main { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; padding: 4px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+main > * { flex-shrink: 0; }
+.subtabs { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 8px; flex: none; padding: 2px 0 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.subtabs::-webkit-scrollbar { display: none; }
+.subtabs > .btn { flex: none; white-space: nowrap; min-height: 38px; padding: 7px 14px; font-size: .88rem; border-radius: 999px; }
 nav.tabs { display: flex; height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--line); flex: none; }
 nav.tabs button { flex: 1; background: none; border: 0; color: var(--muted); font-size: .72rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer; min-width: 0; }
 nav.tabs button svg { width: 22px; height: 22px; }
 nav.tabs button[aria-current="page"] { color: var(--primary); }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; flex: none; max-width: 100%; }
 .row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.row > .grow { flex: 1; min-width: 0; }
+.grow, .row > .grow, .item > .grow { flex: 1 1 0%; min-width: 0; }
 .wrap { flex-wrap: wrap; }
 .muted { color: var(--muted); font-size: .88rem; }
 .small { font-size: .82rem; }
 .big { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .num { font-variant-numeric: tabular-nums; }
-.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.item-desc { white-space: normal; overflow-wrap: anywhere; word-break: break-word; line-height: 1.35; margin-top: 2px; }
+.item-kcal, .list > .item > .num { flex: none; white-space: nowrap; font-weight: 600; color: var(--primary); }
 .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .btn { background: var(--surface2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px; cursor: pointer; min-height: 40px; }
 .btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 650; }
@@ -150,3 +159,724 @@ details > summary { cursor: pointer; color: var(--muted); }
 /* Una punta di verde in più (richiesta del Capo): bordo superiore delle schede e scheda attiva. */
 .card { border-top-color: rgba(57,255,20,.22); }
 nav.tabs { border-top-color: rgba(57,255,20,.18); }
+
+/* ------------------------------------------------------------------ HUD Dinamico Multi-Finestra (Mark III / Kestra) */
+#app.hud-mode { transition: max-width .35s cubic-bezier(0.22, 1, 0.36, 1); }
+@media (min-width: 920px) {
+  /* Sul PC l'HUD prende tutta la larghezza dello schermo: niente bande vuote ai lati. */
+  #app.hud-mode { max-width: none; width: 100%; }
+}
+/* Una colonna con solo finestre spostate non occupa più spazio: la sfera si allarga fino ai bordi. */
+.hud-wing:not(:has(> .hud-win:not(.floating))) { display: contents; }
+.hud-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow-y: auto; overflow-x: hidden; padding: 2px 12px 6px; gap: 8px; }
+.hud-dock { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 2px 4px; flex: none; z-index: 15; }
+.hud-pill { background: rgba(8, 16, 13, .78); border: 1px solid rgba(168, 85, 247, .38); border-top-color: rgba(57, 255, 20, .32); color: var(--text); border-radius: 999px; padding: 5px 12px; font-size: .78rem; font-variant-numeric: tabular-nums; cursor: pointer; backdrop-filter: blur(10px); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease, background .18s ease; display: inline-flex; align-items: center; gap: 5px; }
+.hud-pill:hover { border-color: var(--primary); transform: translateY(-1px); box-shadow: 0 0 12px rgba(168, 85, 247, .28); }
+.hud-pill.active { background: rgba(168, 85, 247, .22); border-color: var(--accent); color: #fff; box-shadow: 0 0 14px rgba(57, 255, 20, .25); }
+.hud-pill.sweep { border-color: rgba(57, 255, 20, .5); color: var(--accent); font-weight: 600; }
+.hud-pill.sweep:hover { background: rgba(57, 255, 20, .14); box-shadow: 0 0 16px rgba(57, 255, 20, .35); }
+
+.hud-workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; position: relative; align-items: stretch; }
+.hud-core { flex: 1; min-height: 220px; display: flex; flex-direction: column; justify-content: center; position: relative; z-index: 5; }
+.hud-wing { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; z-index: 12; align-content: start; }
+
+@media (min-width: 920px) {
+  .hud-workspace { flex-direction: row; align-items: stretch; justify-content: center; gap: 14px; }
+  .hud-wing { display: flex; flex-direction: column; width: 320px; flex: 0 0 320px; max-height: 100%; overflow-y: auto; padding: 2px; scrollbar-width: thin; }
+  .hud-core { flex: 1 1 380px; min-width: 300px; }
+}
+
+@keyframes hudMaterialize {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.hud-win { background: rgba(7, 14, 11, .84); border: 1px solid rgba(168, 85, 247, .42); border-top: 1px solid rgba(57, 255, 20, .48); border-radius: 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55), 0 0 16px rgba(168, 85, 247, .14), inset 0 1px 0 rgba(57, 255, 20, .15); backdrop-filter: blur(14px); display: flex; flex-direction: column; min-width: 0; animation: hudMaterialize .24s cubic-bezier(0.22, 1, 0.36, 1); transition: box-shadow .2s ease, border-color .2s ease; }
+.hud-win:hover { border-color: rgba(168, 85, 247, .72); box-shadow: 0 12px 32px rgba(0, 0, 0, .65), 0 0 20px rgba(57, 255, 20, .18); }
+.hud-win.dragging { transition: none !important; animation: none !important; border-color: var(--accent); box-shadow: 0 18px 42px rgba(0, 0, 0, .8), 0 0 24px rgba(57, 255, 20, .38); cursor: grabbing; user-select: none; }
+.hud-win.floating { position: relative; }
+.hud-win.minimized { border-radius: 999px; }
+
+.hud-win-bar { display: flex; align-items: center; gap: 7px; padding: 8px 11px; border-bottom: 1px solid rgba(168, 85, 247, .18); cursor: grab; user-select: none; touch-action: none; background: linear-gradient(90deg, rgba(168, 85, 247, .12), rgba(57, 255, 20, .06)); border-radius: 13px 13px 0 0; }
+.hud-win.minimized .hud-win-bar { border-bottom: 0; border-radius: 999px; padding: 6px 11px; }
+.hud-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); flex: none; }
+.hud-win-title { font-size: .78rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: #d8fbe2; }
+.hud-ctl { width: 24px; height: 24px; border-radius: 7px; border: 1px solid transparent; background: rgba(255, 255, 255, .04); color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: .92rem; line-height: 1; padding: 0; flex: none; transition: background .15s, color .15s, border-color .15s; }
+.hud-ctl:hover { background: rgba(168, 85, 247, .24); color: #fff; border-color: rgba(168, 85, 247, .5); }
+.hud-ctl.close:hover { background: rgba(248, 113, 113, .22); color: var(--error); border-color: rgba(248, 113, 113, .5); }
+
+.hud-win-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; max-height: 290px; overflow-y: auto; scrollbar-width: thin; }
+.hud-win-body .card.cooking { border: 0; padding: 0; background: transparent; }
+.hud-win-body .visual { margin-top: 0; }
+.hud-list { display: flex; flex-direction: column; gap: 5px; }
+.hud-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; background: rgba(15, 26, 22, .72); border: 1px solid rgba(57, 255, 20, .12); min-width: 0; }
+.hud-check { padding: 4px 6px; border-radius: 8px; background: rgba(15, 26, 22, .55); border: 1px solid rgba(168, 85, 247, .14); transition: background .15s, border-color .15s; }
+.hud-check:hover { background: rgba(168, 85, 247, .14); border-color: rgba(57, 255, 20, .3); }
+.hud-video-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; border: 1px solid rgba(57, 255, 20, .3); background: #000; }
+.hud-video-frame { width: 100%; height: 100%; border: 0; display: block; }
+#video-layer > .hud-video-frame { position: fixed; z-index: 60; width: auto; height: auto; background: #000; }
+.hud-video-wrap.vertical { aspect-ratio: 9 / 16; width: min(100%, 240px, calc(55vh * 9 / 16)); margin: 0 auto; }
+.hud-win-body:has(.hud-video-wrap) { max-height: min(600px, 75vh); }
+.hud-video-noimg { width: 72px; height: 40px; flex: none; display: grid; place-items: center; background: #000; color: var(--neon, #39ff14); }
+.hud-video-results { display: flex; flex-direction: column; gap: 4px; max-height: 210px; overflow-y: auto; }
+.hud-video-result { display: flex; gap: 8px; align-items: center; padding: 4px; background: rgba(57, 255, 20, .04); border: 1px solid rgba(57, 255, 20, .15); color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.hud-video-result.on, .hud-video-result:hover { border-color: rgba(57, 255, 20, .6); background: rgba(57, 255, 20, .1); }
+.hud-video-result img { width: 72px; height: 40px; object-fit: cover; flex: none; background: #000; }
+.hud-video-rtext { display: flex; flex-direction: column; min-width: 0; font-size: .75rem; line-height: 1.25; }
+.hud-video-rtext b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.hud-video-rtext small { opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud-metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.hud-metric-box { background: rgba(15, 26, 22, .75); border: 1px solid rgba(168, 85, 247, .22); border-radius: 9px; padding: 6px 8px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════════════
+   STILE CYBERPUNK (Alessio, 23/11/2026: "ridisegna tutta la grafica di Kestra in stile cyberpunk").
+   Parte dall'HUD del PC (hud.css): angoli tagliati, neon verde e viola, scanline, titoli in font tecnico
+   con leggero glitch, vetro scuro. Solo nero, verde e viola. L'umore colora solo rete e raggi della sfera,
+   mai lo sfondo. Questo blocco viene per ultimo e vince sulle regole sopra.
+   ══════════════════════════════════════════════════════════════════════════════════════════════════════ */
+:root {
+  --neon: #39ff14; --viola: #a855f7; --lilla: #d8b4fe; --neon-soft: rgba(57,255,20,.35); --viola-soft: rgba(168,85,247,.38);
+  --bg: #030204; --surface: rgba(6,10,8,.86); --surface2: rgba(14,22,17,.9); --line: rgba(168,85,247,.34); --divider: rgba(57,255,20,.12);
+  --text: #e9f7ec; --muted: #8fd6a6; --primary: #a855f7; --accent: #39ff14; --error: #ff4fd8; --warn: #d8b4fe;
+  --mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas, 'Roboto Mono', 'Courier New', monospace;
+  --cut: 12px; --cut-s: 8px;
+  /* Sfondo: nero, micro-perforazioni FUI, griglia verde appena visibile e due bagliori (viola in alto, verde in basso). Fisso: l'umore non lo tocca. */
+  --bg-art:
+    radial-gradient(90% 55% at 0% 0%, rgba(168,85,247,.22), transparent 62%),
+    radial-gradient(80% 50% at 100% 100%, rgba(57,255,20,.10), transparent 60%),
+    radial-gradient(70% 45% at 100% 8%, rgba(120,40,200,.14), transparent 65%),
+    radial-gradient(circle, rgba(143,214,166,.16) .65px, transparent .65px) 0 0 / 14px 14px,
+    linear-gradient(rgba(57,255,20,.038) 1px, transparent 1px) 0 0 / 100% 56px,
+    linear-gradient(90deg, rgba(57,255,20,.038) 1px, transparent 1px) 0 0 / 56px 100%;
+}
+html, body { background: var(--bg-art), var(--bg); background-attachment: fixed; }
+/* scanline su tutto lo schermo, leggerissime, non prendono i tocchi */
+body::after { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 9998;
+  background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px); mix-blend-mode: multiply; }
+::selection { background: rgba(168,85,247,.55); color: #fff; }
+* { scrollbar-color: rgba(168,85,247,.5) transparent; scrollbar-width: thin; }
+
+/* Titoli in font tecnico, maiuscoli, con l'alone sfasato verde/viola */
+h1, h2, h3, .hud-win-title, .widget .wt, .live-card .wt, .orb-label, nav.tabs button, .tag, .chip, .live-pill {
+  font-family: var(--mono); letter-spacing: .06em; }
+h2 { font-size: .92rem; text-transform: uppercase; color: var(--lilla); font-weight: 700;
+  text-shadow: 1px 0 rgba(57,255,20,.35), -1px 0 rgba(168,85,247,.7), 0 0 10px rgba(168,85,247,.45); }
+h2::before { content: '▍'; color: var(--neon); margin-right: 6px; text-shadow: 0 0 8px var(--neon); }
+h3 { font-size: .8rem; text-transform: uppercase; color: var(--muted); }
+
+/* Testata: logo nel suo riquadro tagliato, nome con glitch */
+header.top { border-bottom: 1px solid rgba(57,255,20,.14); background: linear-gradient(180deg, rgba(0,0,0,.55), transparent); position: relative; }
+header.top::after { content: ''; position: absolute; left: 16px; bottom: -1px; width: 90px; height: 2px; background: var(--neon); box-shadow: 0 0 10px var(--neon); }
+.brand-logo { border-radius: 0; border: 1px solid var(--viola); background: #000; box-shadow: 0 0 10px rgba(168,85,247,.5);
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px)); }
+.brand-title { font-family: var(--mono); text-transform: uppercase; letter-spacing: .14em; font-size: 1.12rem; color: var(--neon);
+  text-shadow: 2px 0 rgba(168,85,247,.85), -1px 0 rgba(57,255,20,.6), 0 0 14px rgba(57,255,20,.55); animation: kx-glitch 6s steps(1) infinite; }
+.brand-title::after { content: ' //'; color: var(--viola); text-shadow: 0 0 10px var(--viola); }
+@keyframes kx-glitch { 0%, 93%, 100% { transform: none; clip-path: none; } 94% { transform: translateX(-2px); clip-path: inset(0 0 55% 0); } 95% { transform: translateX(2px); clip-path: inset(45% 0 0 0); } 96% { transform: translateX(-1px); } }
+.dot { border-radius: 0; transform: rotate(45deg); width: 8px; height: 8px; }
+
+/* Schede: vetro scuro, angoli tagliati, barra neon a sinistra, filo verde in alto a destra e viola in basso a sinistra */
+.card, .banner, .ws-panel, .hud-win, .live-card, .widget, .msg.assistant, .offline-banner {
+  position: relative; border-radius: 0; border: 1px solid rgba(57,255,20,.2);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+  background:
+    linear-gradient(225deg, transparent 8.1px, var(--neon) 8.1px 9.6px, transparent 9.6px) top right / var(--cut) var(--cut) no-repeat,
+    linear-gradient(45deg, transparent 8.1px, var(--viola) 8.1px 9.6px, transparent 9.6px) bottom left / var(--cut) var(--cut) no-repeat,
+    linear-gradient(180deg, rgba(57,255,20,.035), transparent 40%),
+    var(--surface);
+  box-shadow: inset 2px 0 0 var(--neon), inset 0 0 22px rgba(57,255,20,.05);
+  backdrop-filter: blur(8px);
+}
+.card { border-top-color: rgba(57,255,20,.3); }
+.banner, .ws-panel { border-left: 1px solid rgba(57,255,20,.2); box-shadow: inset 3px 0 0 var(--viola), inset 0 0 22px rgba(168,85,247,.07); }
+.offline-banner { color: var(--lilla); box-shadow: inset 3px 0 0 var(--viola); }
+.login { padding: 22px; }
+.login img { border-radius: 0; background: #000; box-shadow: 0 0 22px rgba(168,85,247,.55);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px)); }
+
+/* Pulsanti: angolo tagliato, maiuscoletto tecnico; il principale è viola pieno con alone */
+.btn { border-radius: 0; background: rgba(10,16,12,.85); border: 1px solid rgba(57,255,20,.28); color: var(--text);
+  clip-path: polygon(0 0, calc(100% - var(--cut-s)) 0, 100% var(--cut-s), 100% 100%, 0 100%); transition: background .15s, border-color .15s, box-shadow .15s, color .15s; }
+.btn:hover:not(:disabled) { border-color: var(--neon); color: #fff; background: rgba(57,255,20,.1); }
+.btn.primary { background: linear-gradient(135deg, #b46bff, #8b2be8); border-color: #c084fc; color: #fff; font-family: var(--mono); letter-spacing: .05em; text-transform: uppercase; font-size: .9em;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), 0 0 16px rgba(168,85,247,.45); text-shadow: 0 0 6px rgba(0,0,0,.5); }
+.btn.primary:hover:not(:disabled) { background: linear-gradient(135deg, #c084fc, #9d3ef0); color: #fff; }
+.btn.ghost { background: none; border-color: transparent; }
+.btn.icon { clip-path: none; }
+.btn.danger { color: var(--error); }
+.btn.danger:not(.ghost):not(.icon) { background: rgba(255,79,216,.14); border-color: var(--error); color: #ffd6f6; }
+.btn.ghost.danger { background: none; border-color: transparent; color: var(--error); }
+
+/* Sotto-schede: barra di "chip" tagliati, quella attiva verde neon */
+.subtabs > .btn { border-radius: 0; font-family: var(--mono); font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); padding: 7px 18px; background: rgba(8,14,10,.8); border-color: rgba(57,255,20,.18); }
+.subtabs > .btn.primary, .subtabs > .btn.primary:hover:not(:disabled) { background: rgba(57,255,20,.14); border-color: var(--neon); color: var(--neon); box-shadow: inset 0 -2px 0 var(--neon); text-shadow: 0 0 8px rgba(57,255,20,.7); }
+
+/* Campi: nero pieno, filo verde, cursore e segnaposto tecnici */
+input, select, textarea { border-radius: 0; background: rgba(0,0,0,.75); border: 1px solid rgba(57,255,20,.22); border-bottom-color: rgba(57,255,20,.55); caret-color: var(--neon); }
+input::placeholder, textarea::placeholder { color: rgba(143,214,166,.55); font-family: var(--mono); font-size: .92em; letter-spacing: .02em; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--neon); box-shadow: 0 0 0 1px rgba(57,255,20,.35), 0 0 14px rgba(57,255,20,.18); }
+.btn:focus-visible, nav.tabs button:focus-visible { outline: 1px solid var(--neon); outline-offset: 2px; }
+label.check input { accent-color: var(--neon); }
+
+/* Barre e numeri: barra a segmenti, numeri in font tecnico */
+.big, .live-big, .stat b, .item-kcal, .list > .item > .num, .widget b, .num { font-family: var(--mono); letter-spacing: .02em; }
+.big { color: #fff; text-shadow: 0 0 14px rgba(57,255,20,.45); }
+.item-kcal, .list > .item > .num, .widget b, .live-big { color: var(--lilla); text-shadow: 0 0 8px rgba(168,85,247,.6); }
+.bar { height: 10px; border-radius: 0; background: rgba(57,255,20,.06); border: 1px solid rgba(57,255,20,.2); }
+.bar > i { border-radius: 0; background: repeating-linear-gradient(90deg, var(--neon) 0 6px, transparent 6px 8px); box-shadow: 0 0 10px rgba(57,255,20,.6); }
+.bar.over > i { background: repeating-linear-gradient(90deg, var(--error) 0 6px, transparent 6px 8px); box-shadow: 0 0 10px rgba(255,79,216,.6); }
+.stat { border-radius: 0; background: rgba(0,0,0,.5); border: 1px solid rgba(57,255,20,.1); border-left: 2px solid var(--viola); }
+.stat { font-size: .8rem; color: var(--muted); }
+.stat b { color: var(--text); letter-spacing: -.02em; font-size: .9rem; white-space: nowrap; }
+.list > .item { border-top: 1px dashed rgba(57,255,20,.14); }
+.tag, .chip, .live-pill { border-radius: 0; background: rgba(168,85,247,.12); border: 1px solid rgba(168,85,247,.35); color: var(--lilla); font-size: .68rem; text-transform: uppercase; }
+.tag.ok { color: var(--neon); border-color: rgba(57,255,20,.4); background: rgba(57,255,20,.08); }
+.tag.warn { color: var(--lilla); } .tag.bad { color: var(--error); border-color: rgba(255,79,216,.45); }
+.block { border-radius: 0; background: rgba(0,0,0,.45); border: 1px solid rgba(57,255,20,.12); border-top: 1px solid rgba(168,85,247,.45);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%); }
+.block b, .block strong { font-family: var(--mono); color: var(--neon); letter-spacing: .03em; }
+.thumb { border-radius: 0; }
+
+/* Chat: messaggi tagliati, tuo in viola, di Kestra col filo verde */
+.msg { border-radius: 0; }
+.msg.user { background: linear-gradient(135deg, rgba(168,85,247,.28), rgba(110,30,180,.22)); border: 1px solid rgba(168,85,247,.5);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); }
+.msg .meta { font-family: var(--mono); letter-spacing: .04em; }
+.composer { border-top: 1px solid rgba(57,255,20,.1); }
+.composer textarea { border-radius: 0; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); background: rgba(0,0,0,.8); }
+.composer > .btn.primary.icon { border-radius: 0; clip-path: polygon(25% 0, 100% 0, 100% 75%, 75% 100%, 0 100%, 0 25%); background: var(--neon); border-color: var(--neon); color: #000; box-shadow: 0 0 18px rgba(57,255,20,.6); }
+.composer > .btn.icon:not(.primary) { color: var(--muted); }
+.composer > .btn.icon:not(.primary):hover, .composer > .btn.icon:not(.primary).on { color: var(--neon); background: none; filter: drop-shadow(0 0 5px var(--neon)); }
+.attach-chip { border-radius: 0; }
+
+/* Sfera: etichetta di stato tecnica con cursore che lampeggia; didascalia con barra viola */
+.orb-label { color: var(--muted); font-size: .7rem; letter-spacing: .3em; }
+.orb-label::before { content: '[ '; color: var(--viola); } .orb-label::after { content: ' ]'; color: var(--viola); }
+.orb[data-state="thinking"] .orb-label, .orb[data-state="speaking"] .orb-label, .orb[data-state="listening"] .orb-label { color: var(--neon); text-shadow: 0 0 8px var(--neon); }
+.caption { text-shadow: 0 1px 2px #000; }
+.caption .you { font-family: var(--mono); font-size: .78rem; color: var(--lilla); }
+.caption .you::before { content: '> '; color: var(--neon); }
+
+/* Barra in basso: linea neon, scheda attiva verde con tacca luminosa */
+nav.tabs { background: linear-gradient(180deg, rgba(4,6,5,.92), #000); border-top: 1px solid rgba(57,255,20,.35); box-shadow: 0 -1px 18px rgba(57,255,20,.08); position: relative; }
+nav.tabs button { font-size: .64rem; text-transform: uppercase; color: rgba(143,214,166,.7); position: relative; }
+nav.tabs button[aria-current="page"] { color: var(--neon); text-shadow: 0 0 8px rgba(57,255,20,.8); }
+nav.tabs button[aria-current="page"] svg { filter: drop-shadow(0 0 6px var(--neon)); }
+nav.tabs button[aria-current="page"]::before { content: ''; position: absolute; top: -1px; left: 28%; right: 28%; height: 3px; background: var(--neon); box-shadow: 0 0 12px var(--neon);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 100%, 3px 100%); }
+
+#toast { border-radius: 0; background: rgba(0,0,0,.92); border: 1px solid var(--neon); font-family: var(--mono); font-size: .85rem; box-shadow: 0 0 18px rgba(57,255,20,.3);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); }
+
+/* HUD della home: pillole tagliate, finestre olografiche coi titoli tecnici */
+.hud-pill { border-radius: 0; font-family: var(--mono); font-size: .72rem; letter-spacing: .03em; background: rgba(0,0,0,.7); border: 1px solid rgba(168,85,247,.4);
+  clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%); padding: 5px 14px; }
+.hud-pill.active { background: rgba(168,85,247,.25); border-color: var(--viola); color: #fff; box-shadow: inset 0 -2px 0 var(--viola); }
+.hud-pill.sweep { color: var(--neon); border-color: var(--neon); background: rgba(57,255,20,.08); }
+.hud-win { animation: hudMaterialize .24s cubic-bezier(.22,1,.36,1), kx-flicker .5s steps(2) 1; }
+.hud-win:hover { border-color: rgba(57,255,20,.45); }
+.hud-win.dragging { border-color: var(--neon); }
+.hud-win.minimized { border-radius: 0; }
+.hud-win-bar { border-radius: 0; background: linear-gradient(90deg, rgba(168,85,247,.22), rgba(57,255,20,.04) 70%); border-bottom: 1px solid rgba(57,255,20,.18); }
+.hud-win.minimized .hud-win-bar { border-radius: 0; }
+.hud-win-title { color: var(--lilla); font-weight: 700; font-size: .74rem; text-shadow: 1px 0 rgba(57,255,20,.35), -1px 0 rgba(168,85,247,.7); }
+.hud-dot { border-radius: 0; transform: rotate(45deg); width: 7px; height: 7px; }
+.hud-ctl { border-radius: 0; background: transparent; border: 1px solid rgba(57,255,20,.2); color: var(--neon); font-family: var(--mono); }
+.hud-ctl:hover { background: rgba(168,85,247,.25); border-color: var(--viola); }
+.hud-ctl.close:hover { background: rgba(255,79,216,.18); color: var(--error); border-color: var(--error); }
+.hud-item, .hud-check, .hud-metric-box, .ws-card { border-radius: 0; background: rgba(0,0,0,.5); border: 1px solid rgba(57,255,20,.12); border-left: 2px solid rgba(168,85,247,.6); }
+.hud-video-wrap, .live-stage, .doc-stage { border-radius: 0; }
+@keyframes kx-flicker { 0% { opacity: .3; } 50% { opacity: 1; } 75% { opacity: .6; } 100% { opacity: 1; } }
+
+/* Schede vive, riquadri e chiamata */
+.live-card { box-shadow: inset 2px 0 0 var(--neon), 0 0 0 transparent; }
+.widget .wx { color: var(--viola); }
+.live-overlay { background: radial-gradient(80% 50% at 50% 0%, rgba(168,85,247,.18), transparent 70%), #000; }
+.live-sub { border-radius: 0; font-family: var(--mono); font-size: .88rem; }
+
+@media (prefers-reduced-motion: reduce) { .brand-title, .hud-win { animation: none; } }
+
+/* ── Fusione FUI / HUD Tecnica (hairline brackets, telemetria sub-pixel, vetro stratificato e topologia rami) ── */
+.hud-win {
+  background:
+    linear-gradient(225deg, transparent 8.1px, var(--neon) 8.1px 9.6px, transparent 9.6px) top right / var(--cut) var(--cut) no-repeat,
+    linear-gradient(45deg, transparent 8.1px, var(--viola) 8.1px 9.6px, transparent 9.6px) bottom left / var(--cut) var(--cut) no-repeat,
+    linear-gradient(180deg, rgba(57,255,20,.045), transparent 42%),
+    rgba(5, 9, 7, .74);
+  backdrop-filter: blur(12px);
+}
+.hud-win:hover {
+  background:
+    linear-gradient(225deg, transparent 8.1px, var(--neon) 8.1px 9.6px, transparent 9.6px) top right / var(--cut) var(--cut) no-repeat,
+    linear-gradient(45deg, transparent 8.1px, var(--viola) 8.1px 9.6px, transparent 9.6px) bottom left / var(--cut) var(--cut) no-repeat,
+    linear-gradient(180deg, rgba(57,255,20,.055), transparent 42%),
+    rgba(5, 10, 8, .9);
+}
+.fui-core-frame {
+  position: relative;
+  border: 1px solid rgba(168, 85, 247, .16);
+  background: radial-gradient(60% 60% at 50% 50%, rgba(57, 255, 20, .03), transparent 75%);
+}
+.fui-core-frame::before,
+.fui-core-frame::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 9px;
+  border-top: 1px solid rgba(57, 255, 20, .42);
+  border-bottom: 1px solid rgba(57, 255, 20, .42);
+  pointer-events: none;
+}
+.fui-core-frame::before { left: 0; border-left: 1px solid rgba(57, 255, 20, .42); }
+.fui-core-frame::after  { right: 0; border-right: 1px solid rgba(57, 255, 20, .42); }
+.fui-corner-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 12px 0;
+  font: 10px/1.2 var(--mono);
+  letter-spacing: .12em;
+  color: rgba(143, 214, 166, .58);
+  pointer-events: none;
+  user-select: none;
+  transition: opacity .22s ease;
+}
+.hud-stage.has-wins .fui-corner-bar { opacity: .4; }
+
+/* Hairline brackets [ ] per moduli cartesiani e ispettore */
+.fui-brackets, .stat, .hud-metric-box {
+  position: relative;
+}
+.fui-brackets::before, .fui-brackets::after,
+.hud-metric-box::before, .hud-metric-box::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 5px;
+  border-top: 1px solid rgba(57, 255, 20, .48);
+  border-bottom: 1px solid rgba(57, 255, 20, .48);
+  pointer-events: none;
+}
+.fui-brackets::before, .hud-metric-box::before { left: 0; border-left: 1px solid rgba(57, 255, 20, .48); }
+.fui-brackets::after,  .hud-metric-box::after  { right: 0; border-right: 1px solid rgba(57, 255, 20, .48); }
+
+.fui-insp {
+  padding: 7px 10px;
+  background: rgba(0, 0, 0, .52);
+  border-top: 1px solid rgba(168, 85, 247, .24);
+  border-bottom: 1px solid rgba(168, 85, 247, .24);
+  font-family: var(--mono);
+  font-size: .75rem;
+}
+.fui-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1.5px 0;
+  font-size: .74rem;
+}
+.fui-topo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: var(--mono);
+}
+.fui-topo-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  background: rgba(0, 0, 0, .45);
+  border: 1px solid rgba(168, 85, 247, .22);
+  border-left: 2px solid rgba(168, 85, 247, .55);
+  color: var(--text);
+  font-size: .75rem;
+  letter-spacing: .05em;
+  cursor: pointer;
+  text-align: left;
+  transition: background .14s, border-color .14s, color .14s;
+}
+.fui-topo-row:hover {
+  background: rgba(168, 85, 247, .16);
+  border-color: rgba(57, 255, 20, .45);
+  border-left-color: var(--neon);
+}
+.fui-topo-row.active {
+  background: rgba(57, 255, 20, .14);
+  border-color: var(--neon);
+  border-left-color: var(--neon);
+  color: #fff;
+  box-shadow: inset 0 0 12px rgba(57, 255, 20, .12);
+}
+.fui-topo-meta { color: var(--muted); font-size: .7rem; flex: none; }
+.fui-topo-meta.auto { color: var(--lilla); }
+.fui-dormant-bar {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 4px 0;
+  border-top: 1px dashed rgba(168, 85, 247, .25);
+  font: 10.5px/1.2 var(--mono);
+  letter-spacing: .05em;
+  color: var(--muted);
+  opacity: .52;
+}
+
+/* ── GRAFICA VIVA (24/11/2026): tutta l'app respira e reagisce a Kestra ──────────────────────────────
+   Stessi colori e forme di prima: si aggiunge solo movimento. body[data-k] = idle | listening | thinking | speaking | off.
+   --kt (da app.js) tiene le animazioni continue allo stesso punto del tempo anche quando la pagina si ridisegna. */
+:root { --kt: 0s; }
+body { background: transparent; }
+/* Niente può allargare la pagina di lato (la barra viola in basso che spostava tutto); la barra verticale
+   dei riquadri che scorrono ha sempre il suo spazio, così non sposta la grafica quando compare. */
+html, body { overflow-x: hidden; }
+main { scrollbar-gutter: stable; }
+html { background: var(--bg-art), var(--bg); background-attachment: fixed; }
+
+/* Fondo: macchie viola e verdi che si spostano piano, come un respiro lungo. Strato fisso, solo transform. */
+body::before { content: ''; position: fixed; inset: -25%; pointer-events: none; z-index: -1;
+  background:
+    radial-gradient(32% 26% at 22% 24%, rgba(168,85,247,.17), transparent 70%),
+    radial-gradient(28% 24% at 78% 72%, rgba(57,255,20,.085), transparent 70%),
+    radial-gradient(24% 20% at 62% 18%, rgba(120,40,200,.13), transparent 70%),
+    radial-gradient(22% 18% at 30% 82%, rgba(57,255,20,.06), transparent 70%);
+  animation: kx-drift 34s ease-in-out infinite alternate; will-change: transform; }
+@keyframes kx-drift {
+  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  50% { transform: translate3d(4%, -3%, 0) scale(1.08) rotate(5deg); }
+  100% { transform: translate3d(-3%, 4%, 0) scale(1.03) rotate(-4deg); } }
+body[data-k="thinking"]::before { animation-duration: 12s; }
+
+/* Velo di stato sopra tutto (non prende i tocchi): ascolta = bordi verdi che respirano verso dentro,
+   pensa = un fascio che scorre giù per lo schermo, parla = luce in basso che vibra come una voce. */
+#kx-aura { position: fixed; inset: 0; pointer-events: none; z-index: 9997; overflow: hidden; }
+#kx-aura i { position: absolute; display: block; opacity: 0; transition: opacity .6s ease; }
+#kx-aura .edge { inset: 0; box-shadow: inset 0 0 0 1px rgba(57,255,20,.25), inset 0 0 60px rgba(57,255,20,.16); }
+#kx-aura .beam { left: 0; right: 0; top: 0; height: 22vh;
+  background: linear-gradient(180deg, transparent, rgba(168,85,247,.07) 60%, rgba(57,255,20,.18) 98%, transparent);
+  transform: translateY(-30vh); }
+body[data-k="listening"] #kx-aura .edge { opacity: 1; animation: kx-listen 1.6s ease-in-out infinite; }
+body[data-k="thinking"] #kx-aura .edge { opacity: .7; box-shadow: inset 0 0 0 1px rgba(168,85,247,.3), inset 0 0 70px rgba(168,85,247,.16); animation: kx-breathe 1.1s ease-in-out infinite; }
+body[data-k="thinking"] #kx-aura .beam { opacity: 1; animation: kx-scan 2.2s cubic-bezier(.45,0,.55,1) infinite; }
+body[data-k="speaking"] #kx-aura .edge { opacity: 1; box-shadow: inset 0 -40px 50px -30px rgba(57,255,20,.35); animation: kx-voice 1.3s linear infinite; }
+@keyframes kx-listen { 0%, 100% { opacity: .35; transform: scale(1.02); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes kx-scan { 0% { transform: translateY(-30vh); } 100% { transform: translateY(110vh); } }
+@keyframes kx-breathe { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+/* ritmo irregolare, come sillabe e pause */
+@keyframes kx-voice { 0% { opacity: .4; } 9% { opacity: 1; } 17% { opacity: .55; } 26% { opacity: .95; } 34% { opacity: .3; }
+  47% { opacity: .85; } 55% { opacity: .5; } 63% { opacity: 1; } 72% { opacity: .2; } 84% { opacity: .75; } 100% { opacity: .4; } }
+
+/* Schede e finestre: la barra neon a sinistra respira, e ogni tanto una scintilla corre sul bordo alto. */
+.card::before, .hud-win::before, .widget::before, .live-card::before, .msg.assistant::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; pointer-events: none;
+  background: var(--neon); box-shadow: 0 0 10px var(--neon); opacity: .3;
+  animation: kx-breathe 4.8s ease-in-out infinite; animation-delay: var(--kt); }
+.card::after, .hud-win::after, .widget::after, .live-card::after, .msg.assistant::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(57,255,20,.95), rgba(220,180,255,.9), transparent) no-repeat -70% 0 / 38% 100%;
+  opacity: 0;
+  animation: kx-sweep 8s ease-in-out infinite; animation-delay: calc(var(--kt) - var(--kd, 0s)); }
+:is(.card, .hud-win, .widget, .live-card, .msg.assistant):nth-child(3n+1) { --kd: 2.7s; }
+:is(.card, .hud-win, .widget, .live-card, .msg.assistant):nth-child(3n+2) { --kd: 5.3s; }
+/* La scintilla si muove spostando lo sfondo dentro il bordo, mai fuori: niente barre di scorrimento che compaiono. */
+@keyframes kx-sweep { 0%, 60% { background-position: -70% 0; opacity: 0; } 64% { opacity: 1; }
+  90% { background-position: 170% 0; opacity: .9; } 100% { background-position: 170% 0; opacity: 0; } }
+/* Lo stato di Kestra arriva a tutte le schede: ascolta = respiro verde veloce, pensa = scintille viola fitte, parla = voce. */
+body[data-k="listening"] :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before { animation-duration: 1.6s; }
+body[data-k="thinking"] :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before { background: var(--viola); box-shadow: 0 0 12px var(--viola); animation-duration: 1s; }
+body[data-k="thinking"] :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::after { animation-duration: 2.4s; }
+body[data-k="speaking"] :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before { animation: kx-voice 1.3s linear infinite; animation-delay: var(--kt); }
+body[data-k="off"] :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::after { animation: none; }
+
+/* Cambiando scheda, i riquadri salgono uno dopo l'altro. */
+#app.kx-enter main > * { animation: kx-rise .5s cubic-bezier(.22,1,.36,1) both; }
+#app.kx-enter main > *:nth-child(2) { animation-delay: .05s; } #app.kx-enter main > *:nth-child(3) { animation-delay: .1s; }
+#app.kx-enter main > *:nth-child(4) { animation-delay: .15s; } #app.kx-enter main > *:nth-child(5) { animation-delay: .2s; }
+#app.kx-enter main > *:nth-child(n+6) { animation-delay: .25s; }
+@keyframes kx-rise { from { opacity: 0; transform: scale(.985); } to { opacity: 1; transform: none; } }
+
+/* Testata: il trattino neon sotto il titolo scorre avanti e indietro; il puntino "in ascolto" pulsa. */
+header.top::after { animation: kx-header 6s ease-in-out infinite alternate; animation-delay: var(--kt); }
+@keyframes kx-header { from { left: 16px; } to { left: calc(100% - 106px); } }
+body[data-k="thinking"] header.top::after { animation-duration: 1.2s; background: var(--viola); box-shadow: 0 0 10px var(--viola); }
+.dot.on { animation: kx-breathe 2.4s ease-in-out infinite; animation-delay: var(--kt); }
+body[data-k="listening"] .dot.on { animation-duration: .9s; }
+
+/* Pulsanti: il principale respira di luce; ogni pulsante cede un poco sotto il dito. */
+.btn, nav.tabs button, .hud-pill, .hud-ctl { transition: background .15s, border-color .15s, box-shadow .15s, color .15s, transform .12s ease; }
+.btn:active:not(:disabled), nav.tabs button:active, .hud-pill:active { transform: scale(.95); }
+.btn.primary, .composer > .btn.primary.icon { animation: kx-glow 3.6s ease-in-out infinite; animation-delay: var(--kt); }
+@keyframes kx-glow { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.22) saturate(1.1); } }
+body[data-k="speaking"] .composer > .btn.primary.icon, body[data-k="listening"] .composer > .btn.primary.icon { animation-duration: .9s; }
+
+/* Barra in basso: la tacca della scheda attiva respira; una luce corre sulla linea neon (veloce quando pensa, a voce quando parla). */
+nav.tabs button[aria-current="page"]::before { animation: kx-breathe 3s ease-in-out infinite; animation-delay: var(--kt); }
+nav.tabs::after { content: ''; position: absolute; top: -1px; left: 0; right: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, #fff, var(--neon), transparent) no-repeat -40% 0 / 22% 100%;
+  animation: kx-run 7s linear infinite; animation-delay: var(--kt); }
+@keyframes kx-run { 0% { background-position: -40% 0; } 100% { background-position: 140% 0; } }
+body[data-k="thinking"] nav.tabs::after { animation-duration: 1.4s; background-image: linear-gradient(90deg, transparent, #fff, var(--viola), transparent); }
+body[data-k="listening"] nav.tabs::after { animation-direction: reverse; animation-duration: 2.6s; }
+body[data-k="speaking"] nav.tabs { animation: kx-navvoice 1.3s linear infinite; }
+@keyframes kx-navvoice { 0%, 34%, 72% { box-shadow: 0 -1px 10px rgba(57,255,20,.08); } 9%, 26%, 63% { box-shadow: 0 -2px 24px rgba(57,255,20,.4); } 47%, 84% { box-shadow: 0 -2px 18px rgba(57,255,20,.28); } }
+
+/* Barre a segmenti: i segmenti scorrono come energia. */
+.bar > i { animation: kx-flow 1.6s linear infinite; }
+@keyframes kx-flow { from { background-position: 0 0; } to { background-position: 16px 0; } }
+
+/* Campo per scrivere: quando Kestra ascolta, il bordo respira. */
+body[data-k="listening"] .composer textarea { animation: kx-field 1.6s ease-in-out infinite; }
+@keyframes kx-field { 0%, 100% { border-color: rgba(57,255,20,.3); } 50% { border-color: var(--neon); box-shadow: 0 0 14px rgba(57,255,20,.25); } }
+
+@media (prefers-reduced-motion: reduce) {
+  body::before, #kx-aura i, .bar > i, .dot.on, .btn.primary, .composer > .btn.primary.icon, header.top::after, nav.tabs::after, nav.tabs,
+  :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::before, :is(.card, .hud-win, .widget, .live-card, .msg.assistant)::after,
+  #app.kx-enter main > *, nav.tabs button[aria-current="page"]::before, .composer textarea { animation: none !important; }
+}
+
+/* Finestre HUD ingrandibili e ridimensionabili (Alessio, 24/11/2026: "se voglio ingrandire una di queste finestre devo
+   poterlo fare, anche sul telefono"; "il video lo devo poter vedere a tutto schermo"). */
+.hud-win.maximized { position: fixed !important; inset: calc(env(safe-area-inset-top, 0px) + 8px) 8px calc(env(safe-area-inset-bottom, 0px) + 8px) 8px;
+  width: auto !important; height: auto !important; z-index: 55 !important; animation: none; }
+.hud-win.maximized .hud-win-body, .hud-win.sized .hud-win-body { max-height: none; flex: 1 1 auto; min-height: 0; }
+.hud-win.maximized .hud-win-body > div:first-child, .hud-win.sized .hud-win-body > div:first-child { flex: 1 1 auto; min-height: 0; }
+.hud-win.maximized .hud-video-wrap, .hud-win.sized .hud-video-wrap { aspect-ratio: auto; flex: 1 1 auto; min-height: 160px; }
+.hud-win.maximized .hud-video-results { max-height: 30vh; overflow-y: auto; }
+/* schermo intero col video: resta solo il video (e la barra per uscire) */
+.hud-win.video-only { inset: 0 !important; border: 0; background: #000; }
+.hud-win.video-only .hud-win-body { padding: 0; }
+.hud-win.video-only .hud-win-body > div:first-child > :not(.hud-video-wrap) { display: none; }
+.hud-win.video-only .hud-video-wrap { border: 0; border-radius: 0; height: 100%; }
+.hud-win.video-only .hud-video-wrap.vertical { width: auto; aspect-ratio: 9 / 16; margin: 0 auto; }
+.hud-resize { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; touch-action: none; z-index: 2;
+  background: linear-gradient(135deg, transparent 50%, rgba(57,255,20,.55) 50%, rgba(57,255,20,.55) 58%, transparent 58%, transparent 70%, rgba(57,255,20,.55) 70%, rgba(57,255,20,.55) 78%, transparent 78%); }
+.hud-win { position: relative; }
+.hud-win.floating, .hud-win.sized { overflow: hidden; }
+/* la colonna che contiene la finestra ingrandita passa sopra barra e pulsanti (resta sotto il video, z 60) */
+.hud-wing:has(.hud-win.maximized) { z-index: 50; }
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════════════
+   STILE SOFT FUTURISTICO VIOLA & VERDE (26/11/2026): mantiene la palette viola/verde di Kestra ma
+   sostituisce gli angoli tagliati cyberpunk e le scanline con vetri morbidi arrotondati, bagliori diffusi,
+   pillole a capsula e superfici olografiche pulite per app e assistente.
+   ══════════════════════════════════════════════════════════════════════════════════════════════════════ */
+:root {
+  --neon: #2DD4BF;
+  --viola: #A838A8;
+  --lilla: #E9B8EE;
+  --neon-soft: rgba(45, 212, 191, .38);
+  --viola-soft: rgba(168, 56, 168, .42);
+  --bg: #09050D;
+  --surface: rgba(24, 11, 32, .56);
+  --surface2: rgba(34, 16, 44, .64);
+  --line: rgba(212, 122, 212, .28);
+  --divider: rgba(212, 122, 212, .14);
+  --text: #F6EEF8;
+  --muted: #B098BA;
+  --primary: #932B96;
+  --accent: #34D399;
+  --error: #FB7185;
+  --warn: #D4A373;
+  --radius: 20px;
+  --bg-art:
+    radial-gradient(64% 52% at 12% 4%, rgba(155, 44, 158, .30), transparent 62%),
+    radial-gradient(54% 48% at 90% 94%, rgba(20, 143, 119, .24), transparent 64%),
+    radial-gradient(48% 42% at 50% 42%, rgba(168, 56, 168, .16), transparent 66%),
+    radial-gradient(38% 32% at 78% 18%, rgba(198, 139, 89, .09), transparent 64%),
+    radial-gradient(circle, rgba(233, 184, 238, .10) 1px, transparent 1px) 0 0 / 42px 42px;
+}
+
+/* Niente scanline CRT: sfondo pulito e morbido */
+body::after { display: none; }
+html, body { font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+
+/* Testata morbida con logo arrotondato e titolo luminoso senza glitch */
+header.top { border-bottom: 1px solid rgba(168, 85, 247, .20); background: linear-gradient(180deg, rgba(12, 8, 26, .82), rgba(8, 6, 18, .25)); }
+header.top::after { height: 2px; border-radius: 99px; background: linear-gradient(90deg, var(--viola), var(--neon)); box-shadow: 0 0 12px rgba(74, 222, 128, .45); }
+.brand-logo { border-radius: 12px; clip-path: none; border: 1px solid rgba(192, 132, 252, .45); box-shadow: 0 4px 16px rgba(168, 85, 247, .32); }
+.brand-title { animation: none; color: #F2EEFF; letter-spacing: .10em; text-shadow: 0 0 16px rgba(168, 85, 247, .55), 0 0 6px rgba(74, 222, 128, .28); }
+.brand-title::after { content: ''; }
+.dot { border-radius: 50%; transform: none; width: 9px; height: 9px; }
+
+/* Schede, finestre HUD e pannelli: Liquid Glass lucido/trasparente viola-verde con riflesso superiore */
+.card, .banner, .ws-panel, .hud-win, .live-card, .widget, .msg.assistant, .offline-banner {
+  border-radius: 20px;
+  clip-path: none;
+  border: 1px solid rgba(216, 180, 254, .28);
+  border-top-color: rgba(255, 255, 255, .30);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .11) 0%, rgba(168, 85, 247, .13) 28%, rgba(14, 9, 32, .54) 66%, rgba(74, 222, 128, .08) 100%),
+    linear-gradient(180deg, rgba(28, 17, 58, .56) 0%, rgba(10, 7, 22, .68) 100%);
+  box-shadow:
+    0 16px 40px rgba(4, 2, 12, .50),
+    0 0 24px rgba(168, 85, 247, .12),
+    inset 0 1px 0 rgba(255, 255, 255, .26),
+    inset 1px 0 0 rgba(232, 213, 255, .12),
+    inset 0 -1px 0 rgba(74, 222, 128, .12);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+}
+.card::before, .hud-win::before, .widget::before, .live-card::before, .msg.assistant::before { display: none; }
+.card::after, .hud-win::after, .widget::after, .live-card::after, .msg.assistant::after { opacity: 0; }
+.card:hover, .hud-win:hover {
+  border-color: rgba(216, 180, 254, .46);
+  border-top-color: rgba(255, 255, 255, .42);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .14) 0%, rgba(168, 85, 247, .16) 28%, rgba(16, 10, 36, .58) 66%, rgba(74, 222, 128, .10) 100%),
+    linear-gradient(180deg, rgba(32, 20, 66, .60) 0%, rgba(12, 8, 26, .72) 100%);
+  box-shadow:
+    0 20px 44px rgba(4, 2, 12, .56),
+    0 0 30px rgba(74, 222, 128, .14),
+    inset 0 1px 0 rgba(255, 255, 255, .34),
+    inset 0 -1px 0 rgba(74, 222, 128, .22);
+}
+.banner, .ws-panel { border-left: 3px solid var(--neon); }
+.login img { border-radius: 22px; clip-path: none; border: 1px solid rgba(233, 213, 255, .50); box-shadow: 0 10px 30px rgba(168, 85, 247, .40), inset 0 1px 0 rgba(255, 255, 255, .30); }
+
+/* Titoli puliti e futuristici */
+h2 { color: #F5F1FF; text-shadow: 0 0 12px rgba(168, 85, 247, .42); letter-spacing: .08em; }
+h2::before { content: '●'; font-size: .58em; vertical-align: middle; color: var(--neon); margin-right: 8px; text-shadow: 0 0 10px var(--neon); }
+
+/* Pulsanti, pillole e sotto-schede a capsula Liquid Glass lucida */
+.btn {
+  border-radius: 999px;
+  clip-path: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .13) 0%, rgba(139, 92, 246, .18) 50%, rgba(16, 10, 36, .64) 100%);
+  border: 1px solid rgba(216, 180, 254, .30);
+  border-top-color: rgba(255, 255, 255, .30);
+  color: var(--text);
+  box-shadow: 0 4px 14px rgba(4, 2, 12, .28), inset 0 1px 0 rgba(255, 255, 255, .24);
+}
+.btn:hover:not(:disabled) { border-color: var(--neon); background: linear-gradient(180deg, rgba(220, 252, 231, .16), rgba(34, 197, 94, .22), rgba(14, 34, 26, .64)); box-shadow: 0 0 18px rgba(74, 222, 128, .24), inset 0 1px 0 rgba(255, 255, 255, .32); }
+.btn.primary {
+  background: linear-gradient(135deg, rgba(168, 85, 247, .92) 0%, rgba(109, 40, 217, .92) 72%, rgba(34, 197, 94, .65) 100%);
+  border-color: rgba(233, 213, 255, .62);
+  box-shadow: 0 8px 24px rgba(139, 92, 246, .42), inset 0 1px 0 rgba(255, 255, 255, .38);
+}
+.btn.primary:hover:not(:disabled) { background: linear-gradient(135deg, #b46bff 0%, #7c3aed 70%, #22c55e 100%); box-shadow: 0 10px 28px rgba(168, 85, 247, .52), 0 0 16px rgba(74, 222, 128, .22); }
+.subtabs > .btn {
+  border-radius: 999px;
+  clip-path: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(22, 14, 46, .62));
+  border: 1px solid rgba(216, 180, 254, .26);
+  padding: 7px 16px;
+}
+.subtabs > .btn.primary, .subtabs > .btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(74, 222, 128, .24), rgba(16, 40, 28, .78));
+  border-color: var(--neon);
+  color: var(--neon);
+  box-shadow: 0 0 18px rgba(74, 222, 128, .24), inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+
+/* Campi input e composer morbidi */
+input, select, textarea {
+  border-radius: 14px;
+  clip-path: none;
+  background: rgba(10, 6, 22, .72);
+  border: 1px solid rgba(168, 85, 247, .30);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, .35);
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--neon);
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, .15), inset 0 2px 6px rgba(0, 0, 0, .35);
+}
+.composer { border-top: 1px solid rgba(168, 85, 247, .16); }
+.composer textarea { border-radius: 22px; clip-path: none; background: rgba(12, 8, 28, .82); }
+.composer > .btn.primary.icon {
+  border-radius: 50%;
+  clip-path: none;
+  background: linear-gradient(135deg, #4ade80, #22c55e);
+  border-color: rgba(187, 247, 208, .7);
+  color: #05160c;
+  box-shadow: 0 6px 20px rgba(74, 222, 128, .42);
+}
+
+/* Chat, barre di progresso, metriche, tag e blocchi morbidi */
+.msg { border-radius: 18px; clip-path: none; }
+.msg.user {
+  border-radius: 18px 18px 6px 18px;
+  clip-path: none;
+  background: linear-gradient(135deg, rgba(139, 92, 246, .34), rgba(109, 40, 217, .24));
+  border: 1px solid rgba(192, 132, 252, .45);
+}
+.msg.assistant { border-radius: 18px 18px 18px 6px; border-left: 2px solid rgba(74, 222, 128, .55); }
+.bar { height: 9px; border-radius: 999px; background: rgba(168, 85, 247, .14); border: 1px solid rgba(168, 85, 247, .22); }
+.bar > i { border-radius: 999px; background: linear-gradient(90deg, #8b5cf6, #4ade80); box-shadow: 0 0 12px rgba(74, 222, 128, .45); animation: none; }
+.bar.over > i { background: linear-gradient(90deg, #a855f7, #f472b6); box-shadow: 0 0 12px rgba(244, 114, 182, .45); }
+.stat, .block, .hud-item, .hud-check, .hud-metric-box, .ws-card {
+  border-radius: 12px;
+  clip-path: none;
+  background: rgba(14, 9, 32, .68);
+  border: 1px solid rgba(168, 85, 247, .20);
+}
+.fui-brackets::before, .fui-brackets::after, .hud-metric-box::before, .hud-metric-box::after { display: none; }
+.tag, .chip, .live-pill, .attach-chip { border-radius: 999px; clip-path: none; padding: 3px 10px; }
+.thumb { border-radius: 10px; }
+
+/* Assistente: la sfera respira direttamente sullo sfondo senza riquadro */
+.fui-core-frame {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.fui-core-frame::before, .fui-core-frame::after { display: none; }
+.orb-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(20, 13, 42, .75);
+  border: 1px solid rgba(168, 85, 247, .30);
+  color: var(--lilla);
+  letter-spacing: .18em;
+}
+.orb-label::before, .orb-label::after { content: ''; }
+.orb[data-state="thinking"] .orb-label,
+.orb[data-state="speaking"] .orb-label,
+.orb[data-state="listening"] .orb-label {
+  border-color: rgba(74, 222, 128, .55);
+  color: var(--neon);
+  box-shadow: 0 0 16px rgba(74, 222, 128, .22);
+}
+
+/* HUD interno, modali, live overlay, barra tab e toast */
+.hud-pill {
+  border-radius: 999px;
+  clip-path: none;
+  background: linear-gradient(180deg, rgba(32, 20, 64, .72), rgba(14, 9, 30, .82));
+  border: 1px solid rgba(168, 85, 247, .34);
+  padding: 5px 14px;
+}
+.hud-pill.active { background: rgba(168, 85, 247, .26); border-color: var(--neon); box-shadow: 0 0 14px rgba(74, 222, 128, .22); }
+.hud-win { animation: hudMaterialize .24s cubic-bezier(.22, 1, .36, 1); }
+.hud-win-bar { border-radius: 18px 18px 0 0; background: linear-gradient(90deg, rgba(168, 85, 247, .16), rgba(74, 222, 128, .05) 70%, transparent); border-bottom: 1px solid rgba(168, 85, 247, .18); }
+.hud-win-title { color: #EFE7FF; text-shadow: 0 0 10px rgba(168, 85, 247, .4); }
+.hud-dot { border-radius: 50%; transform: none; width: 8px; height: 8px; }
+.hud-ctl { border-radius: 999px; }
+.hud-video-wrap, .live-stage, .doc-stage, .live-sub { border-radius: 16px; }
+nav.tabs {
+  background: linear-gradient(180deg, rgba(14, 9, 30, .92), rgba(8, 6, 18, .98));
+  border-top: 1px solid rgba(168, 85, 247, .28);
+  box-shadow: 0 -6px 24px rgba(4, 2, 12, .5);
+}
+nav.tabs button[aria-current="page"]::before { border-radius: 999px; clip-path: none; height: 3px; }
+#toast {
+  border-radius: 999px;
+  clip-path: none;
+  background: rgba(16, 10, 34, .94);
+  border: 1px solid rgba(74, 222, 128, .52);
+  box-shadow: 0 12px 30px rgba(4, 2, 12, .65), 0 0 20px rgba(168, 85, 247, .24);
+}
+
+
+/* VOLTO DI KESTRA: pulsante per passare dal busto alla sfera (in alto sulla scena) */
+.hud-core .face-switch {
+  position: absolute; top: 26px; left: 50%; transform: translateX(-50%); z-index: 3;
+  cursor: pointer; font: inherit; font-size: .66rem; letter-spacing: .2em; color: var(--neon, #39ff14);
+  background: rgba(5, 2, 10, .6); border: 1px solid rgba(168, 85, 247, .55);
+  padding: 3px 9px; clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+.hud-core .face-switch:active { background: rgba(168, 85, 247, .25); }
+.orb.busto canvas { touch-action: pan-y; }

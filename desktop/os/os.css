@@ -1,0 +1,164 @@
+/* Kestra OS: SOLO l'impaginazione del desktop. Colori, font, finestre (.hud-win), pillole (.hud-pill), pulsanti,
+   barra per scrivere (.composer), sfondo vivo e scanline vengono da web/style.css: è la stessa estetica dell'app. */
+html, body { height: 100%; overflow: hidden; user-select: none; }
+textarea { user-select: text; }
+
+/* barra in alto: come la testata dell'app, con orologio e stato del PC */
+header.top#bar { height: 60px; padding: 0 22px; gap: 12px; }
+header.top#bar h1 { flex: none; }
+.os-tag { font-family: var(--mono); font-size: .7rem; letter-spacing: .2em; color: var(--lilla); border: 1px solid var(--viola-soft); padding: 1px 7px;
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); }
+#pc { font-family: var(--mono); color: var(--muted); font-size: .72rem; letter-spacing: .08em; opacity: .8; }
+/* l'ora al centro esatto dello schermo, qualunque sia la larghezza di logo e pillole ai lati */
+header.top#bar { position: relative; }
+#chips { margin-left: auto; }
+#clock { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; display: flex; flex-direction: column; align-items: center; line-height: 1.05; font-family: var(--mono); }
+#clock b { font-size: 1.45rem; color: var(--neon); letter-spacing: .12em; text-shadow: 0 0 14px rgba(57,255,20,.5); }
+#clock span { font-size: .68rem; color: var(--muted); letter-spacing: .22em; text-transform: uppercase; }
+#chips { flex-wrap: nowrap; }
+.hud-pill.hot { border-color: var(--error); color: var(--error); }
+#eye.on { border-color: var(--neon); color: var(--neon); }
+#eye.owner { background: rgba(57,255,20,.16); border-color: var(--neon); color: var(--neon); box-shadow: inset 0 -2px 0 var(--neon); }
+#eye.stranger { background: rgba(255,79,216,.18); border-color: var(--error); color: #fff; }
+#dbg.rec { background: rgba(255,79,216,.24); border-color: var(--error); color: #fff; box-shadow: 0 0 12px rgba(255,79,216,.45); }
+
+/* tre colonne */
+/* simmetrico (Alessio, 24/11/2026: "tutto un po' più simmetrico e centrato"): colonne laterali uguali, app al centro */
+#grid { height: calc(100% - 60px); display: grid; grid-template-columns: minmax(270px, 21%) 1fr minmax(270px, 21%); gap: 22px; padding: 16px 22px 18px; }
+#grid > section { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.col-title { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: .72rem; letter-spacing: .24em; color: var(--neon); }
+.col-title::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--neon-soft), transparent); }
+.col-title i { order: 2; font-style: normal; color: var(--muted); letter-spacing: .1em; }
+.hud-win-bar .count { margin-left: auto; font-style: normal; font-family: var(--mono); font-size: .72rem; color: var(--muted); }
+.hud-win-bar { cursor: default; }
+
+/* cartelle: finestrelle dell'HUD */
+#folders { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; overflow-y: auto; padding: 2px 4px 2px 0; align-content: start; contain: layout style; }
+.fold { cursor: pointer; transition: transform .15s ease, border-color .15s ease; contain: layout style paint; }
+.fold:hover, .fold.hover { transform: translateY(-2px); border-color: rgba(57,255,20,.6); }
+.fold.drop { border-color: var(--neon); box-shadow: inset 0 0 22px rgba(57,255,20,.22); }
+.fold .hud-win-bar .fi { font-size: 1rem; }
+.fold .mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; padding: 10px 12px 12px; }
+.tile-ic { width: 100%; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; font-family: var(--mono); font-weight: 700; font-size: .85rem;
+  color: var(--lilla); background: rgba(0,0,0,.5); border: 1px solid rgba(57,255,20,.14); border-left: 2px solid rgba(168,85,247,.6); }
+.tile-ic img { width: 62%; height: 62%; object-fit: contain; }
+
+/* centro: la web app vera di Kestra */
+#center { min-width: 0; }
+#kapp { flex: 1; width: 100%; min-height: 0; border: 1px solid rgba(168,85,247,.34); border-top-color: rgba(57,255,20,.48); background: #030204;
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px); box-shadow: 0 0 24px rgba(168,85,247,.12); }
+
+/* cerca un'app (colonna sinistra) */
+#askwrap { position: relative; flex: none; }
+#ask { min-height: 42px; padding: 10px 14px; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+#results { position: absolute; left: 0; right: 0; top: calc(100% + 6px); padding: 6px; gap: 2px; z-index: 5; }
+#results button { display: flex; align-items: center; gap: 10px; background: none; border: 0; text-align: left; padding: 6px 8px; cursor: pointer; color: var(--text); }
+#results button .tile-ic { width: 30px; }
+#results button.sel, #results button:hover { background: rgba(57,255,20,.1); color: var(--neon); }
+#results small { margin-left: auto; color: var(--muted); font-family: var(--mono); font-size: .7rem; }
+
+/* colonne di widget (sinistra e destra): li sceglie Alessio con "Personalizza", Kestra li riorganizza */
+.wcol { overflow-y: auto; overflow-x: hidden; padding-right: 2px; scrollbar-width: thin; }
+.wcol > .wg { flex: none; min-height: 0; }
+.wcol > .wg[data-w="app"] { flex: 1 1 auto; min-height: 220px; }
+.wcol > .wg[data-w="gesti"] .hud-win-body, .wcol > .wg[data-w="finestre"] .hud-win-body { max-height: 300px; overflow-y: auto; }
+.wg-app { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; flex: 1 1 auto; max-height: none !important; }
+.wg-app #folders { overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.wcol .hud-win-body { max-height: none; }
+.wg-mix label { margin: 0; }
+.wg .wx { display: none; margin-left: 6px; width: 22px; height: 22px; border-radius: 6px; border: 1px solid rgba(255,79,216,.6); background: none; color: #f9a8d4; cursor: pointer; line-height: 1; }
+body.editing .wg .wx { display: grid; place-items: center; }
+body.editing .wcol > .wg { outline: 1px dashed var(--neon); outline-offset: 2px; cursor: grab; }
+body.editing .wcol > .wg.drag { opacity: .45; }
+.wcol .addslot { display: none; flex: none; padding: 12px; text-align: center; font-family: var(--mono); font-size: .72rem; letter-spacing: .14em; color: var(--neon);
+  border: 1px dashed var(--neon-soft); background: rgba(57,255,20,.05); cursor: pointer; }
+body.editing .wcol .addslot { display: block; }
+body.editing .wcol { min-height: 120px; }
+.wg-eye { padding: 8px 11px 0; }
+.wg.used { box-shadow: 0 0 0 1px var(--neon-soft); }
+.wg-media { display: flex; gap: 8px; justify-content: center; }
+.wg-media .hud-pill { min-width: 46px; justify-content: center; font-size: 1rem; cursor: pointer; }
+.wg-media .hud-pill.big { min-width: 64px; }
+.wg-mix { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.wg-mix label { display: grid; grid-template-columns: 1fr 2fr 38px; align-items: center; gap: 8px; font-size: .78rem; }
+.wg-mix input[type=range] { width: 100%; accent-color: var(--neon); min-height: 0; height: 18px; padding: 0; border: 0; background: none; }
+.wg-mix b { font-family: var(--mono); font-weight: 500; font-size: .72rem; text-align: right; }
+.kv { display: flex; flex-direction: column; }
+.kv > div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 2px; border-bottom: 1px solid var(--divider); font-size: .84rem; }
+.kv > div:last-child { border-bottom: 0; }
+.kv b { font-family: var(--mono); font-weight: 500; color: var(--neon); white-space: nowrap; }
+.kv span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wg-ring { display: flex; align-items: center; gap: 14px; }
+.wg-ring svg { width: 76px; height: 76px; flex: none; }
+.wg-ring .kv { flex: 1; min-width: 0; }
+.wg-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 10px; justify-items: center; }
+.hud-gauge svg { width: 76px; height: 76px; display: block; }
+.wg-meteo { display: flex; align-items: center; gap: 14px; }
+.wg-meteo-ring { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; flex: none; border: 2px solid var(--neon-soft); }
+.wg-meteo-ring b { font-family: var(--mono); font-size: 1.35rem; font-weight: 500; }
+.wg-meteo .ic { font-size: 1.4rem; margin-right: 4px; }
+.wg-meteo span { font-size: .78rem; color: var(--muted); line-height: 1.5; }
+.wg-gal { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.wg-gal button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; text-align: left; cursor: pointer; background: rgba(0,0,0,.25); border: 1px solid var(--line); color: var(--text); }
+.wg-gal button:hover, .wg-gal button.hover { border-color: var(--neon); }
+.wg-gal button em { font-style: normal; font-size: .72rem; color: var(--muted); }
+.wg-gal button:disabled { opacity: .35; cursor: default; }
+#editbtn { position: fixed; right: 22px; bottom: 14px; z-index: 15; cursor: pointer; }
+body.editing #editbtn { background: var(--neon); color: #05020a; border-color: var(--neon); font-weight: 700; }
+#sugg { position: fixed; right: 22px; bottom: 56px; z-index: 40; width: min(420px, 90vw); display: flex; gap: 12px; padding: 12px 14px;
+  background: rgba(8,24,14,.94); border: 1px solid var(--neon); box-shadow: 0 0 26px rgba(57,255,20,.22); }
+#sugg[hidden] { display: none; }
+#sugg img { width: 30px; height: 30px; flex: none; }
+#sugg b { display: block; font-family: var(--mono); font-size: .66rem; letter-spacing: .16em; color: var(--neon); margin-bottom: 4px; }
+#sugg p { font-size: .84rem; line-height: 1.4; }
+#sugg .btn { font-size: .76rem; padding: 6px 12px; min-height: 0; }
+.win { cursor: pointer; padding: 7px 10px; font-size: .86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win::before { content: "▸ "; color: var(--neon); }
+.win:hover, .win.hover { color: var(--neon); border-color: rgba(57,255,20,.45); }
+.empty { color: var(--muted); font-size: .84rem; opacity: .8; }
+#gestures .hud-win-body { max-height: none; }
+#gestures .hud-item { display: grid; grid-template-columns: 52px 1fr; align-items: center; padding: 5px 8px; font-size: .8rem; }
+#gestures em { display: block; font-style: normal; color: var(--muted); }
+body.nohands #gestures { opacity: .45; }
+
+/* cartella aperta e impostazioni: finestre dell'HUD in primo piano */
+.os-layer { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0,0,0,.55); backdrop-filter: blur(5px); }
+.os-layer[hidden], #results[hidden] { display: none; }
+.os-layer .hud-win.big { width: min(1100px, 86vw); max-height: 80vh; }
+.os-layer .hud-win.small { width: min(580px, 92vw); }
+.os-layer .hud-win-body { max-height: none; overflow-y: auto; gap: 12px; padding: 14px 16px 16px; }
+.os-layer .hint { font-family: var(--mono); font-size: .7rem; color: var(--muted); margin-left: 12px; flex: 1; }
+.os-layer .hud-ctl { margin-left: auto; }
+#fdrop { justify-content: flex-start; padding: 0; }
+#fdrop .hud-pill.drop { background: rgba(57,255,20,.2); border-color: var(--neon); color: var(--neon); }
+#fapps { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 12px; }
+.app { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 10px 6px; cursor: pointer; background: none; border: 1px solid transparent; text-align: center; font-size: .8rem; color: var(--text); }
+.app .tile-ic { width: 64px; font-size: 1.2rem; }
+.app:hover, .app.hover { border-color: rgba(57,255,20,.4); background: rgba(57,255,20,.06); }
+.app span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.srow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.note { color: var(--muted); font-size: .78rem; }
+
+/* puntatore della mano (verde come il neon dell'app, viola quando tiene una finestra) */
+#hand { position: fixed; left: 0; top: 0; z-index: 50; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; pointer-events: none; will-change: transform;
+  border: 2px solid var(--neon); box-shadow: 0 0 14px rgba(57,255,20,.6); transition: width .1s, height .1s, margin .1s, background .1s; }
+#hand::after { content: ""; position: absolute; inset: 40%; border-radius: 50%; background: var(--neon); }
+#hand.pinch { width: 30px; height: 30px; margin: -15px 0 0 -15px; background: rgba(57,255,20,.35); border-color: #fff; }
+#hand.grab { border-color: var(--viola); box-shadow: 0 0 22px rgba(168,85,247,.9); background: rgba(168,85,247,.3); }
+#hand.palm { width: 70px; height: 70px; margin: -35px 0 0 -35px; border-style: dashed; }
+#hand[hidden] { display: none; }
+#toast { top: 76px; bottom: auto; z-index: 60; }
+#hand.snap { border-color: #fff; box-shadow: 0 0 0 3px rgba(57,255,20,.35), 0 0 22px rgba(57,255,20,.8); }
+
+/* calibra visione */
+.calib-body { display: grid !important; grid-template-columns: 1.6fr 1fr; align-items: start; }
+#ccam { width: 100%; aspect-ratio: 16 / 9; background: #000; border: 1px solid rgba(57,255,20,.3); }
+.calib-side { display: flex; flex-direction: column; gap: 12px; }
+.calib-side input[type=range] { width: 100%; accent-color: var(--neon); }
+.calib-side .hud-pill.on { background: rgba(57,255,20,.2); border-color: var(--neon); color: var(--neon); }
+.calib-side .btn { font-size: .78rem; padding: 8px 12px; flex: 1; min-height: 0; line-height: 1.2; }
+.calib-side .srow { align-items: center; flex-wrap: nowrap; }
+.calib-side label.note { display: flex; flex-direction: column; gap: 6px; }
+/* risultati: file trovati (26/11) */
+#results .ficon { width: 30px; text-align: center; font-size: 1.1rem; }
+#results button.file small { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }

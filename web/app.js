@@ -2,9 +2,12 @@
 // (dove window.JarvisNative dà accesso a microfono, voce, contapassi e ai dati della vecchia app).
 
 import { createOrb } from './orb.js';
+import { createBusto } from './busto.js';
 import { renderVisual, VISUAL_CSS } from './visual.js';
+import { cacheGet, cacheSet, queue, enqueue, dequeue, pendingMessages, REPLAYABLE, localAnswer, OFFLINE_HELP } from './offline.js';
+import { createMobileOS, OS_MOBILE_CSS } from './os_mobile.js';
 
-document.head.append(Object.assign(document.createElement('style'), { textContent: VISUAL_CSS }));
+document.head.append(Object.assign(document.createElement('style'), { textContent: VISUAL_CSS + '\n' + OS_MOBILE_CSS }));
 // Ogni grafica si costruisce una volta sola: ridisegnare la pagina non fa ripartire l'animazione.
 const visuals = new WeakMap();
 const visualOf = (m) => { if (!m?.visual) return null; if (!visuals.has(m)) visuals.set(m, renderVisual(m.visual)); return visuals.get(m); };
@@ -12,16 +15,42 @@ const visualOf = (m) => { if (!m?.visual) return null; if (!visuals.has(m)) visu
 const native = window.JarvisNative || null;
 const nativeCall = (name, ...args) => { try { return native && typeof native[name] === 'function' ? native[name](...args) : null; } catch { return null; } };
 const nativeJson = (name, ...args) => { try { return JSON.parse(nativeCall(name, ...args) || 'null'); } catch { return null; } };
+// I link sotto le foto delle schede (visual.js): nel browser del telefono, oppure in una nuova scheda.
+window.kestraOpenLink = (url) => { if (native && nativeCall('openUrl', url) !== null) return; window.open(url, '_blank', 'noopener'); };
+const mobileOS = createMobileOS({ native, nativeCall, nativeJson, toast: (m) => toast(m), onRender: () => render(), ask: (q) => send(q) });
+
+const CLIENT_ID = (() => {
+  try {
+    let id = localStorage.getItem('kestra_client_id');
+    if (!id) { id = 'dev-' + Math.random().toString(36).slice(2, 10); localStorage.setItem('kestra_client_id', id); }
+    return id;
+  } catch { return 'dev-local'; }
+})();
 
 const store = {
   token: (nativeJson('getConfig') || {}).token || localStorage.getItem('jarvis_token') || '',
-  tab: 'chat', sub: 'storico', state: null, messages: [], sending: false, pendingImage: null, pendingFiles: [],
+  clientId: CLIENT_ID, deviceKind: native ? 'phone' : 'pc',
+  tab: 'chat', sub: 'storico', oggiSub: 'diario', state: null, messages: [], sending: false, pendingImage: null, pendingFiles: [],
   memory: null, models: null, inbox: [], openJob: null, error: '', chatOpen: false,
   voice: (nativeJson('getConfig') || {}).status || 'OFF', speakingUntil: 0,
+  webSpeak: (() => { try { return localStorage.getItem('kestra_web_speak') !== '0'; } catch { return true; } })(),
+  hudPos: {}, hudMin: {}, hudMax: {}, hudOpen: { diet: false, sport: false, devices: false, visual: true, video: false, analysis: false, topo: false },
+  videos: [], videoSeq: 0, localAnalysis: null, localVisual: null, hudSwept: false, hudZ: 20,
 };
 
 // La sfera vive fuori dal ridisegno della pagina, così l'animazione non riparte a ogni aggiornamento.
 const orb = createOrb();
+// Il volto di Kestra: il busto (stile del video scelto da Alessio, con le fattezze di Kestra) o la sfera dei ricordi.
+// Si sceglie in Impostazioni o col pulsante in alto sulla scena; entrambi ricevono sempre stato e umore.
+const busto = createBusto();
+const FACES = { busto: 'Kestra', sfera: 'Sfera' };
+store.face = (() => { try { const v = localStorage.getItem('kestra_volto'); return FACES[v] ? v : 'busto'; } catch { return 'busto'; } })();
+const faceEl = () => (store.face === 'sfera' ? orb.el : busto.el);
+function setFace(v) {
+  store.face = FACES[v] ? v : 'busto';
+  try { localStorage.setItem('kestra_volto', store.face); } catch {}
+  render();
+}
 let speakTimer = 0;
 function orbState() {
   if (store.sending || store.voice === 'THINKING') return 'thinking';
@@ -30,7 +59,14 @@ function orbState() {
   if (native && store.voice === 'OFF') return 'off';
   return 'idle';
 }
-function updateOrb() { orb.setState(orbState()); }
+// Tutta l'app respira con Kestra: lo stato (ascolta, pensa, parla) arriva anche al body, così schede, barra e sfondo reagiscono.
+// Il velo #kx-aura resta fuori dal ridisegno della pagina, come la sfera.
+const aura = Object.assign(document.createElement('div'), { id: 'kx-aura' });
+aura.setAttribute('aria-hidden', 'true');
+aura.append(Object.assign(document.createElement('i'), { className: 'beam' }), Object.assign(document.createElement('i'), { className: 'edge' }));
+document.body.append(aura);
+function updateOrb() { const s = orbState(); orb.setState(s); busto.setState(s); if (document.body.dataset.k !== s) document.body.dataset.k = s; }
+let lastTabDrawn = '';
 
 // Umore di Kestra: colora solo i raggi che partono dal centro (i nodi hanno ognuno il suo colore).
 // Tranquilla -> verde, gioia (stato intermedio) -> azzurro, tensione/rabbia -> rosso magenta, confusione -> arancione rosato.
@@ -51,6 +87,7 @@ function applyMood(m) {
   const strength = Math.min(1, Math.max(...Object.keys(MOOD_RGB).map(k => Math.abs((Number(m[k]) || MOOD_BASE[k]) - MOOD_BASE[k]))) * 2.5 + 0.15);
   const parts = Object.keys(w).sort((a, b) => w[b] - w[a]).filter(k => w[k] > 0.01).map(k => ({ rgb: MOOD_RGB[k], w: w[k] }));
   orb.setTint(rgb, strength, parts);
+  busto.setTint(rgb, strength, parts);
 }
 
 // I rami della sfera sono i moduli di memoria di Jarvis (più dieta, agenda e compiti).
@@ -63,7 +100,10 @@ async function loadGraph(lightUp = false) {
     const at = g.last?.at || '';
     if (lightUp && at && at !== lastLit) orb.highlight(g.last.touched || [], g.last.leaves || []);
     lastLit = at;
-  } catch { /* la sfera resta com'era */ }
+  } catch (e) {
+    // La sfera resta com'era; se è vuota si dice perché, così il motivo si vede.
+    if (!(store.graph || []).length) toast('Sfera non caricata: ' + (e.message || 'errore'));
+  }
 }
 /** Accende subito i rami di cui sembra parlare il messaggio, senza aspettare il server. */
 const TOPIC_HINTS = {
@@ -81,9 +121,11 @@ function syncCompact() {
   // Chat chiusa: la sfera occupa lo schermo. Chat aperta: la sfera si rimpicciolisce (se non c'è un ramo aperto).
   orb.el.classList.toggle('full', !store.chatOpen || !!orb.focused);
   orb.el.classList.toggle('compact', store.chatOpen && !orb.focused);
+  busto.el.classList.toggle('full', !store.chatOpen);
+  busto.el.classList.toggle('compact', store.chatOpen);
 }
 // Toccare un ramo lo apre (zoom); toccarlo di nuovo, o toccare altrove, torna alla vista intera.
-orb.onPick((id) => { orb.focus(id && id !== orb.focused ? id : null); syncCompact(); });
+orb.onPick((id) => { orb.focus(id && id !== orb.focused ? id : null); syncCompact(); if (store.hudOpen.topo && !store.chatOpen) render(); });
 /** Tiene la sfera in "sto parlando" per la durata stimata della risposta. */
 function markSpeaking(text) {
   store.speakingUntil = Date.now() + Math.min(20000, 900 + String(text || '').length * 60);
@@ -99,6 +141,14 @@ window.jarvisVoiceEnroll = (done, msg) => {
   render();
 };
 window.jarvisStatus = (status) => { store.voice = String(status || 'OFF'); updateOrb(); };
+// Per la diagnostica e le prove: il busto (stato, qualità, apparizione).
+window.kestraBusto = busto;
+// Su Kestra OS (PC) la pagina madre ci dice dove sei davanti alla webcam: gli occhi di Kestra ti seguono.
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window.parent || window.parent === window || !d || d.kestraOS !== 'gaze') return;
+  if (d.gaze && Number.isFinite(+d.gaze.x)) busto.look(+d.gaze.x, +d.gaze.y);
+});
 
 /** Azioni che solo il telefono può eseguire (aprire un'app o un indirizzo). */
 function runDeviceActions(list) {
@@ -119,6 +169,13 @@ function runDeviceActions(list) {
     else if (a.type === 'phone_task') {
       if (!native) { toast('Per usare il telefono serve l\'app Android di Kestra.'); continue; }
       if (nativeCall('runPhoneTask', a.goal) === 'spento') toast('Attiva "Kestra: usa il telefono" in Accessibilità (sezione Altro).');
+    } else if (a.type === 'claude') {
+      // Kestra passa la richiesta a Claude: lo fa il telefono con l'app di Claude, la risposta torna qui.
+      if (!native) { toast('Per parlare con Claude serve l\'app Android di Kestra.'); continue; }
+      const r = nativeCall('claudeTask', JSON.stringify(a));
+      if (r === 'spento') toast('Attiva "Kestra: usa il telefono" in Accessibilità (sezione Altro).');
+      else if (r === null) toast('Per passare le richieste a Claude aggiorna l\'app Android di Kestra.');
+      else toast('Ho chiesto anche a Claude: se non risponde entro 10 minuti lo faccio io nel progetto.');
     } else if (a.type === 'start_live_call') {
       openLiveCall();
     }
@@ -194,15 +251,46 @@ function toast(text) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
 }
 
+// Senza server l'app non si ferma: ogni lettura riuscita resta copiata sul telefono e, se il server non risponde
+// (rete assente, Cloudflare giù, scritture finite), si mostra l'ultima copia. store.offline dice perché.
+function setOffline(reason) {
+  const was = store.offline?.reason || '';
+  store.offline = reason ? { reason, since: store.offline?.since || Date.now() } : null;
+  if (was !== (reason || '')) queueMicrotask(() => { if (store.state) render(); });
+}
 async function api(method, path, body) {
-  const res = await fetch('/api' + path, {
-    method, headers: { authorization: 'Bearer ' + store.token, ...(body ? { 'content-type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const ctrl = new AbortController();
+  // Le letture non aspettano all'infinito un server bloccato: dopo 9 secondi vale la copia sul telefono.
+  const timer = method === 'GET' ? setTimeout(() => ctrl.abort(), 9000) : 0;
+  let res;
+  try {
+    res = await fetch('/api' + path, {
+      method, signal: ctrl.signal, headers: { authorization: 'Bearer ' + store.token, ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    clearTimeout(timer);
+    const hit = method === 'GET' ? cacheGet(path) : null;
+    setOffline(navigator.onLine === false ? 'rete' : 'server');
+    if (hit) return hit.data;
+    throw Object.assign(new Error(navigator.onLine === false ? 'sei senza connessione' : 'il server non risponde'), { offline: true });
+  }
+  clearTimeout(timer);
   let data = null;
   try { data = await res.json(); } catch { /* corpo vuoto */ }
   if (res.status === 401) { logout(false); throw new Error('Token non valido'); }
-  if (!res.ok) throw new Error(data?.error || `Errore ${res.status}`);
+  if (!res.ok) {
+    // 502/503/504 o scritture finite: il server è bloccato, non è un errore della richiesta.
+    const down = [502, 503, 504].includes(res.status) || !!data?.writesBlocked;
+    if (down) setOffline(data?.writesBlocked ? 'scritture' : 'server');
+    const hit = res.status >= 500 && method === 'GET' ? cacheGet(path) : null;
+    if (hit) return hit.data;
+    throw Object.assign(new Error(data?.error || `Errore ${res.status}`), { offline: down, writesBlocked: !!data?.writesBlocked });
+  }
+  if (method === 'GET') cacheSet(path, data);
+  // Lo stato dice anche se le scritture sono finite; le altre risposte riuscite tolgono solo "senza rete/server".
+  if (data?.server) setOffline(data.server.writesBlocked ? 'scritture' : null);
+  else if (store.offline?.reason !== 'scritture') setOffline(null);
   return data;
 }
 const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message || 'Errore'); } };
@@ -216,41 +304,201 @@ function logout(clear = true) {
 
 async function refresh() {
   store.state = await api('GET', '/state');
+  openNewVideo(store.state.latestVideo);
   applyMood(store.state.mood);
-  syncPlaces(store.state.places);
+  // Ai luoghi salvati si aggiungono i supermercati vicini: passandoci accanto il telefono tira fuori la lista della spesa.
+  syncPlaces([...(store.state.places || []), ...(store.state.shops || [])]);
   store.error = '';
 }
+/**
+ * Un video nuovo (chiesto a voce, dal PC o collegato a notizie/studio) apre da solo il player:
+ * il Capo non deve andarlo a cercare. Al primo avvio si apre solo se è appena arrivato (< 60 s).
+ */
+function openNewVideo(v) {
+  const at = Number(v?.updatedAt || 0);
+  if (!(v?.videoId || v?.open) || !at) return;
+  const seen = store.videoSeenAt;
+  store.videoSeenAt = Math.max(at, seen || 0);
+  if (seen === undefined ? Date.now() - at > 60000 : at <= seen) return;
+  addVideo(v);
+}
+/**
+ * Ogni video chiesto apre una sua finestra del player (Alessio, 24/11: "più finestre video, non solo una").
+ * Lo stesso video già aperto non si raddoppia; oltre 4 finestre si chiude la più vecchia.
+ */
+const MAX_VIDEO_WINDOWS = 4;
+function addVideo(v) {
+  if (!v) return;
+  store.videoSeenAt = Math.max(Number(v.updatedAt || 0), store.videoSeenAt || 0);
+  // Lo stesso video già aperto: si riporta su. Un player vuoto: si riempie. Altrimenti una finestra nuova.
+  let w = (v.videoId && store.videos.find(x => x.v?.videoId === v.videoId)) || store.videos.find(x => !x.v?.videoId);
+  if (w) w.v = v;
+  else {
+    w = { key: String(++store.videoSeq), v };
+    store.videos.push(w);
+    while (store.videos.length > MAX_VIDEO_WINDOWS) store.videos.shift();
+  }
+  delete store.hudMin['hud-video-' + w.key];
+  store.hudOpen.video = true; store.hudSwept = false;
+}
 async function loadHistory() {
-  store.messages = (await api('GET', '/history')).messages;
+  // In fondo, quello che è ancora solo sul telefono (detto mentre il server era bloccato).
+  store.messages = [...((await api('GET', '/history')).messages || []), ...pendingMessages()];
 }
 async function act(...actions) {
-  store.state = (await api('POST', '/actions', { actions })).state;
+  try {
+    store.state = (await api('POST', '/actions', { actions })).state;
+  } catch (e) {
+    const keep = actions.filter(a => REPLAYABLE.has(a.type));
+    if (!e.offline || !keep.length) throw e;
+    enqueue({ kind: 'actions', actions: keep });
+    toast('Salvato sul telefono: lo mando al server appena torna.');
+  }
   render();
 }
 
+/** Manda al server quello che è rimasto in coda. Si ferma al primo errore: riprova al giro dopo. */
+let flushing = false;
+async function flushQueue() {
+  const ops = queue();
+  if (!ops.length || flushing || store.offline || store.state?.server?.writesBlocked) return;
+  flushing = true;
+  try {
+    const out = await api('POST', '/sync', { ops: ops.slice(0, 20) });
+    dequeue(out.done || []);
+    if (out.state) store.state = out.state;
+    if ((out.done || []).length) {
+      toast(`Ho salvato sul server ${out.done.length === 1 ? 'una cosa rimasta' : out.done.length + ' cose rimaste'} in attesa.`);
+      await loadHistory();
+      render();
+    }
+  } catch { /* server ancora giù: resta tutto in coda */ }
+  flushing = false;
+}
+
+/** Promemoria e timer che il telefono suona da solo quando il server non può avvisare. */
+const localTimers = new Map();
+function ring(text) {
+  toast(text);
+  try { navigator.vibrate?.([300, 150, 300]); } catch {}
+  nativeCall('speak', text);
+}
+function startTimer(ms, label) {
+  const id = 'timer:' + Date.now();
+  localTimers.set(id, setTimeout(() => { localTimers.delete(id); ring(`${label}: tempo scaduto.`); }, ms));
+}
+function armLocalReminders() {
+  if (!store.offline) return;
+  const now = Date.now();
+  for (const r of store.state?.reminders || []) {
+    const id = 'rem:' + r.id;
+    if (r.place || !r.dueMs || localTimers.has(id) || r.dueMs < now - 60_000 || r.dueMs > now + 12 * 3_600_000) continue;
+    localTimers.set(id, setTimeout(() => ring('Promemoria: ' + r.text), Math.max(0, r.dueMs - now)));
+  }
+}
+
+let loopsStarted = false;
 async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (!store.token) return render();
+  // Subito l'ultima copia salvata sul telefono: l'app si apre anche se il server è lento o bloccato.
+  const cached = cacheGet('/state');
+  if (cached && !store.state) {
+    store.state = cached.data;
+    applyMood(store.state.mood);
+    store.messages = [...(cacheGet('/history')?.data?.messages || []), ...pendingMessages()];
+    const g = cacheGet('/graph');
+    if (g?.data?.branches) { store.graph = g.data.branches; orb.setGraph(store.graph); }
+    render(); scrollChat();
+  }
   try {
     await Promise.all([refresh(), loadHistory(), loadGraph(false)]);
-    await importLegacyIfNeeded();
-    syncSteps();
-    // Timer interno di ~1.5 minuti (90s): controlla attività in corso, messaggi in arrivo e stato generale.
-    setInterval(async () => {
-      if (!store.token || store.sending) return;
-      try {
-        const inb = await api('POST', '/inbox/consume');
-        for (const it of (inb.items || [])) {
-          const txt = String(it.text || '').replace(/\[(?:PHONE_TASK|OPEN_APP):[^\]]+\]\s*/g, '').trim();
-          if (txt) { toast(txt); if ((nativeJson('getConfig') || {}).speakReplies) nativeCall('speak', txt); }
-        }
-        await refresh();
-        await loadGraph(true);
-      } catch {}
-    }, 90_000);
-  } catch (e) { store.error = e.message; }
+    if (!store.offline) {
+      await importLegacyIfNeeded(); syncSteps(); flushQueue();
+      api('GET', '/projects').catch(() => {}); // copia dei progetti sul telefono, per vederli anche col server giù
+    }
+  } catch (e) { if (!store.state) store.error = e.message; }
+  armLocalReminders();
+  startLoops();
   render();
   scrollChat();
+}
+
+/** Modalità sonno condivisa (27/11/2026): ☾ addormenta Kestra su telefono e PC, ☀ la sveglia. Stato sul server. */
+function sleepButton() {
+  const on = !!store.state?.sonno?.on;
+  return h('button', {
+    type: 'button',
+    class: 'hud-pill' + (on ? ' active' : ''),
+    title: on ? 'Kestra dorme: tocca per svegliarla (telefono e PC)' : 'Fai dormire Kestra su telefono e PC: non risponde al nome finché non la svegli',
+    'aria-pressed': on ? 'true' : 'false',
+    disabled: store.sleepBusy ? true : undefined,
+    onclick: () => toggleSleep(),
+  }, on ? '☀ Sveglia' : '☾ Dormi');
+}
+
+async function toggleSleep() {
+  if (store.sleepBusy) return;
+  const want = !store.state?.sonno?.on;
+  store.sleepBusy = true; render();
+  try {
+    const out = await api('POST', '/sonno', { on: want, by: store.deviceKind });
+    if (store.state) store.state.sonno = out.sonno;
+    toast(out.sonno?.on ? 'Kestra dorme su telefono e PC. Tocca ☀ per svegliarla.' : 'Kestra è sveglia.');
+  } catch (e) {
+    toast('Non riesco a cambiare il sonno: ' + (e.message || 'errore'));
+  } finally {
+    store.sleepBusy = false; render();
+  }
+}
+
+/** Il sonno si cambia anche dal PC (voce, battimani, Barra Start): ogni 30 s, ad app aperta, il pulsante si aggiorna. */
+async function pollSleep() {
+  if (!store.token || document.hidden || store.offline || !store.state || store.sleepBusy) return;
+  try {
+    const out = await api('GET', '/sonno');
+    if (!!out.sonno?.on !== !!store.state.sonno?.on) { store.state.sonno = out.sonno; render(); }
+  } catch {}
+}
+
+function startLoops() {
+  if (loopsStarted) return;
+  loopsStarted = true;
+  setInterval(pollSleep, 30_000);
+  // Timer interno di ~1.5 minuti (90s): controlla attività in corso, messaggi in arrivo e stato generale.
+  setInterval(async () => {
+    if (!store.token || store.sending || store.offline) return;
+    try {
+      const inb = await api('POST', '/inbox/consume');
+      for (const it of (inb.items || [])) {
+        const social = /\[SOCIAL_POST:([^|\]]+)\|(\w+)\]/.exec(String(it.text || ''));
+        if (social) nativeCall('socialOffer', social[1], social[2]); // il post di Monomythos lo pubblica il telefono
+        if (/\[SOCIAL_STATS:[^\]]+\]/.test(String(it.text || ''))) nativeCall('socialStats');
+        const routine = /\[ROUTINE:([\w-]+)\|(\w+)\]/.exec(String(it.text || ''));
+        if (routine) nativeCall('routineRun', routine[1], routine[2]); // compito ripetuto: lo esegue il telefono
+        const txt = String(it.text || '').replace(/\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST|SOCIAL_STATS|ROUTINE):[^\]]+\]\s*/g, '').trim();
+        if (txt) { toast(txt); if ((nativeJson('getConfig') || {}).speakReplies) nativeCall('speak', txt); }
+      }
+      await refresh();
+      await loadGraph(true);
+      flushQueue();
+    } catch {}
+  }, 90_000);
+  // Senza server: ogni 20 secondi si riprova; appena risponde si ricarica tutto e si svuota la coda.
+  setInterval(async () => {
+    if (!store.token || store.sending || (!store.offline && store.state)) return;
+    try {
+      await refresh();
+      if (store.offline && store.offline.reason !== 'scritture') return;
+      await Promise.all([loadHistory(), loadGraph(false)]);
+      store.error = '';
+      flushQueue();
+      render();
+    } catch {}
+    armLocalReminders();
+  }, 20_000);
+  window.addEventListener('online', () => { setOffline(null); window.jarvisRefresh?.(); flushQueue(); });
+  window.addEventListener('offline', () => setOffline('rete'));
 }
 
 /** Primo avvio dentro l'app Android: porta nel cloud i dati salvati sul telefono, senza cancellarli. */
@@ -310,8 +558,9 @@ async function send(text) {
   render(); scrollChat();
   orb.highlight(guessTopics(text));
   try {
-    const out = await api('POST', '/chat', { text, image, files });
+    const out = await api('POST', '/chat', { text, image, files, clientId: store.clientId, deviceKind: store.deviceKind });
     store.mind = null; store.memory = null;
+    if (out.sonno && store.state) store.state.sonno = out.sonno; // "Kestra, vai a dormire" scritto in chat
     // Prima la mappa aggiornata (possono essere nati rami e nodi nuovi), poi si accendono.
     loadGraph(false).then(() => orb.highlight(out.touched || [], out.touchedLeaves || []));
     if ((out.device || []).some(d => d.type === 'phone_task')) {
@@ -319,18 +568,46 @@ async function send(text) {
       setTimeout(() => loadGraph(true), 6000);
     }
     store.messages.push({ role: 'assistant', text: out.reply, card: out.card, model: out.model, visual: out.visual || null });
+    const acts = out.actions || [];
+    if (out.visual) { store.localVisual = out.visual; store.hudOpen.visual = true; store.hudSwept = false; delete store.hudMin['hud-visual']; }
+    if (out.video) addVideo(out.video);
+    if (out.analysis) { store.localAnalysis = out.analysis; store.hudOpen.analysis = true; store.hudSwept = false; delete store.hudMin['hud-analysis']; }
+    if (acts.includes('live_card')) store.hudSwept = false;
+    if (acts.some(a => a === 'add_meal' || a === 'update_meal' || a === 'delete_meal')) { store.hudOpen.diet = true; store.hudSwept = false; delete store.hudMin['hud-diet']; }
+    if (acts.some(a => a === 'add_activity' || a === 'update_activity' || a === 'delete_activity')) { store.hudOpen.sport = true; store.hudSwept = false; delete store.hudMin['hud-sport']; }
+    if (acts.some(a => String(a).startsWith('recipe_'))) { store.hudSwept = false; delete store.hudMin['hud-cooking']; }
+    if (out.unsaved) {
+      // Scritture finite: la risposta c'è, ma il server non l'ha salvata. La tiene il telefono e la rimanda dopo.
+      setOffline('scritture');
+      if ((out.pendingActions || []).length) enqueue({ kind: 'actions', actions: out.pendingActions });
+      enqueue({ kind: 'history', messages: [{ role: 'user', text: labelText, at: Date.now() }, { role: 'assistant', text: out.reply, at: Date.now() }] });
+    }
     if ((out.actions || []).some(a => String(a).startsWith('project_'))) { store.projects = null; store.projectDetail = null; await refresh(); await loadHistory(); }
     if (out.photoRequest) toast('Kestra chiede una foto: ' + out.photoRequest);
     if ((nativeJson('getConfig') || {}).speakReplies) nativeCall('speak', out.reply);
+    else if (!native && store.webSpeak && out.reply) speakBilingual(out.reply);
     markSpeaking(out.reply);
     runDeviceActions(out.device);
     await refresh();
   } catch (e) {
-    store.messages.push({ role: 'assistant', text: 'Non riesco a contattare il server: ' + e.message });
+    store.messages.push({ role: 'assistant', text: e.offline ? offlineReply(text) : 'Non riesco a contattare il server: ' + e.message });
   }
   store.sending = false;
   render(); scrollChat();
   document.querySelector('.composer textarea')?.focus();
+}
+
+/** Senza server: quello che Kestra sa fare da sola sul telefono, il resto si segna e si registra dopo. */
+function offlineReply(text) {
+  const nat = native ? { openApp: (n) => nativeCall('openApp', n), callContact: (w) => nativeCall('callContact', w) } : null;
+  const ans = text ? localAnswer(text, { state: store.state, native: nat, startTimer }) : null;
+  const now = Date.now();
+  if (ans?.queue) enqueue({ kind: 'chat', text, at: now });
+  else if (ans?.reply) enqueue({ kind: 'history', messages: [{ role: 'user', text, at: now }, { role: 'assistant', text: ans.reply, at: now }] });
+  const reply = ans?.reply || OFFLINE_HELP;
+  if ((nativeJson('getConfig') || {}).speakReplies) nativeCall('speak', reply);
+  markSpeaking(reply);
+  return reply;
 }
 
 async function extractPdfContent(file) {
@@ -522,6 +799,56 @@ if (!window.__jarvisLiveTick) {
   }, 1000);
 }
 
+/** Sessione di cucina: la ricetta resta a schermo con dosi e passaggi, uno alla volta, finché la chiudi. */
+function renderCooking() {
+  const c = store.state?.cooking;
+  if (!c) return null;
+  const have = new Set(c.have || []);
+  const steps = c.steps || [];
+  const info = [c.servings ? `${c.servings} ${c.servings === 1 ? 'porzione' : 'porzioni'}` : '', c.kcal ? `${c.kcal} kcal${c.kcalServing ? ` (${c.kcalServing} a porzione)` : ''}` : '', c.minutes ? `${c.minutes} min` : ''].filter(Boolean).join(' · ');
+  const n1 = (v) => (v == null ? '' : String(Math.round(v * 10) / 10).replace('.', ','));
+  const dose = (it) => it.qty || (it.grams ? `${it.grams} g` : '');
+  const kcalOf = (it) => (it.kcal == null ? '? kcal' : `${it.est ? '~' : ''}${it.kcal} kcal`);
+  return h('div', { class: 'card cooking', role: 'region', 'aria-label': 'Sessione di cucina' },
+    h('div', {}, h('h2', { style: 'margin:0' }, '🍳 ' + c.title), info ? h('span', { class: 'muted small' }, info) : null),
+    h('div', { class: 'row', style: 'gap:8px;justify-content:flex-end' },
+      c.saved ? h('span', { class: 'tag ok' }, 'Salvata') : h('button', { class: 'btn primary', onclick: guard(() => act({ type: 'recipe_save' })) }, 'Salva ricetta'),
+      h('button', { class: 'btn ghost', 'aria-label': 'Chiudi la sessione di cucina', onclick: guard(() => act({ type: 'recipe_close' })) }, 'Chiudi')),
+    (c.ingredients || []).length ? h('div', { class: 'cook-ing' },
+      h('b', { class: 'small' }, 'Ingredienti'),
+      (c.ingredients || []).map((it, i) => h('label', { class: 'check small', style: 'cursor:pointer' },
+        h('input', { type: 'checkbox', checked: have.has(i), onchange: guard(() => act({ type: 'recipe_toggle', index: i })) }),
+        h('span', { class: 'grow', style: have.has(i) ? 'text-decoration:line-through;color:var(--muted)' : '' }, it.name, dose(it) ? h('b', { class: 'num' }, ' ' + dose(it)) : null),
+        h('span', { class: 'num muted', style: 'margin-left:auto;white-space:nowrap' + (it.kcal == null ? ';color:var(--warn,#f5a524)' : ''), title: it.est ? 'Stima dalla tabella dei cibi comuni' : '' },
+          kcalOf(it) + (it.protein != null ? ` · P ${n1(it.protein)} g` : ''))))) : null,
+    c.kcal ? h('div', { class: 'small', style: 'display:flex;flex-wrap:wrap;gap:4px 12px;border-top:1px solid rgba(255,255,255,.08);padding-top:6px' },
+      h('b', {}, `Totale ${c.kcal} kcal`),
+      c.protein != null ? h('span', { class: 'num' }, `Proteine ${n1(c.protein)} g · Carboidrati ${n1(c.carbs)} g · Grassi ${n1(c.fat)} g`) : null,
+      (c.missing || []).length ? h('span', { style: 'color:var(--warn,#f5a524)' }, `Senza calorie: ${c.missing.join(', ')}`) : null,
+      (c.ingredients || []).some(it => it.est) ? h('span', { class: 'muted' }, '~ = stima dai valori medi') : null) : null,
+    steps.length ? h('div', { class: 'cook-steps' },
+      h('b', { class: 'small' }, `Passaggi · ${c.step + 1} di ${steps.length}`),
+      h('ol', { style: 'margin:4px 0;padding-left:22px;display:flex;flex-direction:column;gap:6px' }, steps.map((st, i) => h('li', {
+        style: i === c.step ? 'font-weight:600;color:var(--text);background:rgba(57,255,20,.08);border-radius:6px;padding:4px 6px' : (i < c.step ? 'color:var(--muted);text-decoration:line-through;padding:0 6px' : 'color:var(--muted);padding:0 6px'),
+        onclick: guard(() => act({ type: 'recipe_step', op: 'goto', index: i })),
+      }, st))),
+      h('div', { class: 'row', style: 'gap:8px' },
+        h('button', { class: 'btn', disabled: c.step <= 0, onclick: guard(() => act({ type: 'recipe_step', op: 'prev' })) }, 'Indietro'),
+        h('button', { class: 'btn primary grow', disabled: c.step >= steps.length - 1, onclick: guard(() => act({ type: 'recipe_step', op: 'next' })) }, 'Passo successivo')),
+      h('span', { class: 'muted small' }, 'A voce: "avanti", "indietro", "ripeti".')) : null);
+}
+
+/** Ricette salvate: si riaprono come sessione di cucina. */
+function viewRecipesCard() {
+  const list = store.state?.recipes || [];
+  if (!list.length) return null;
+  return h('div', { class: 'card' }, h('h2', {}, 'Ricette salvate'),
+    h('div', { class: 'list' }, list.map(r => h('div', { class: 'item' },
+      h('div', { class: 'grow' }, h('div', {}, r.title), h('div', { class: 'muted small' }, [r.kcal ? `${r.kcal} kcal` : '', r.minutes ? `${r.minutes} min` : ''].filter(Boolean).join(' · '))),
+      h('button', { class: 'btn', onclick: guard(() => act({ type: 'recipe_open', id: r.id })) }, 'Cucina'),
+      h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina ricetta ' + r.title, onclick: guard(() => act({ type: 'recipe_delete', id: r.id })) }, icon(ICONS.trash))))));
+}
+
 /** Renderer modulare per tutte le attività vive (timer, cronometri, contatori, barre, checklist, dispositivi). */
 function renderLiveCards(compact = false) {
   const cards = store.state?.liveCards || [];
@@ -576,7 +903,7 @@ function codeBanner() {
   const items = store.state?.code || [];
   if (!items.length) return null;
   // Mentre Jarvis lavora, ricontrolla ogni 10 secondi finché l'anteprima è pronta.
-  if (items.some(c => c.status === 'working') && !store.codePoll) {
+  if (items.some(c => c.status === 'working' || c.status === 'testing') && !store.codePoll) {
     store.codePoll = setTimeout(async () => { store.codePoll = 0; try { await refresh(); render(); } catch { /* riprova al prossimo giro */ } }, 10000);
   }
   const op = (id, what) => guard(async () => {
@@ -584,13 +911,826 @@ function codeBanner() {
     render();
     toast(what === 'approve' ? 'Approvata: sarà online tra un paio di minuti.' : 'Modifica scartata.');
   });
+  // Modifiche al server: niente anteprima visiva, si vedono i file cambiati e l'esito dei test.
+  const server = (c) => c.area === 'server';
   return h('div', { class: 'codebar' }, items.map(c => c.status === 'working'
     ? h('div', { class: 'banner' }, h('b', {}, 'Sto preparando la modifica'), h('p', { class: 'muted small' }, c.request))
-    : h('div', { class: 'banner' }, h('b', {}, 'Modifica pronta'), h('p', { class: 'small' }, c.summary || c.request),
+    : c.status === 'testing'
+      ? h('div', { class: 'banner' }, h('b', {}, 'Sto provando la modifica con i test'), h('p', { class: 'small' }, c.summary || c.request),
+        h('p', { class: 'muted small' }, `Cambia: ${(c.files || []).join(', ')}${c.attempts ? ` · ${c.attempts} correzioni dopo i test` : ''}`),
+        h('div', { class: 'row wrap' }, h('button', { class: 'btn ghost danger', onclick: op(c.id, 'discard') }, 'Scarta')))
+    : h('div', { class: 'banner' }, h('b', {}, server(c) ? 'Modifica pronta: test superati' : 'Modifica pronta'), h('p', { class: 'small' }, c.summary || c.request),
+      server(c) ? h('p', { class: 'muted small' }, `Cambia come lavora Kestra: ${(c.files || []).join(', ')}`) : null,
       h('div', { class: 'row wrap' },
-        h('button', { class: 'btn primary', onclick: () => { location.href = `/preview/${c.id}/`; } }, 'Anteprima'),
+        server(c)
+          ? h('button', { class: 'btn', onclick: () => window.open(`https://github.com/${store.state?.repo || 'AlexxCast/Jarvis-Cast'}/pull/${c.pr}/files`, '_blank') }, 'Vedi le modifiche')
+          : h('button', { class: 'btn primary', onclick: () => { location.href = `/preview/${c.id}/`; } }, 'Anteprima'),
         h('button', { class: 'btn', onclick: op(c.id, 'approve') }, 'Approva'),
         h('button', { class: 'btn ghost danger', onclick: op(c.id, 'discard') }, 'Scarta')))));
+}
+
+/** Crea una finestra olografica HUD trascinabile, riducibile a pillola e chiudibile liberamente. */
+function createHudWindow({ id, title, badge, badgeKind = 'ok', wing = 'left', body, subtitle, onClose, video = false }) {
+  // Una finestra spostata vive sopra tutta la pagina (position: fixed, coordinate dello schermo): si può portare
+  // ovunque, anche fuori dalla colonna e sopra la sfera, ma la sua barra resta sempre dentro lo schermo.
+  const pos = store.hudPos[id] || {};
+  const isMin = !!store.hudMin[id];
+  // Ingrandita (Alessio, 24/11/2026: "se voglio ingrandire una di queste finestre devo poterlo fare, anche sul
+  // telefono"): occupa tutto lo schermo dell'app. 'video' = schermo intero solo col video.
+  const max = isMin ? null : store.hudMax[id] || null;
+  const hasMoved = !!pos.fixed;
+  const place = (x, y, w) => {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    return [Math.round(Math.max(60 - w, Math.min(vw - 60, x))), Math.round(Math.max(0, Math.min(vh - 40, y)))];
+  };
+  if (hasMoved) [pos.x, pos.y] = place(pos.x, pos.y, pos.w || 300);
+
+  const win = h('section', {
+    class: `hud-win hud-${wing}` + (isMin ? ' minimized' : '') + (hasMoved && !max ? ' floating' : '')
+      + (max ? ' maximized' + (max === 'video' ? ' video-only' : '') : '') + (!isMin && !max && pos.h ? ' sized' : ''),
+    'data-hud-id': id,
+    style: max ? '' : hasMoved ? `position:fixed;left:${pos.x}px;top:${pos.y}px;${isMin ? '' : `width:${pos.w}px;${pos.h ? `height:${pos.h}px;` : ''}`}z-index:${pos.z || 20}` : '',
+    onpointerdown: () => {
+      store.hudZ = (store.hudZ || 20) + 1;
+      if (store.hudPos[id]) store.hudPos[id].z = store.hudZ;
+      win.style.zIndex = String(store.hudZ);
+    },
+  });
+
+  const bar = h('header', {
+    class: 'hud-win-bar',
+    title: 'Trascina per spostare la finestra · Doppio tocco per ridurre',
+    ondblclick: (e) => {
+      if (e.target.closest('button')) return;
+      store.hudMin[id] = !store.hudMin[id];
+      render();
+    },
+    onpointerdown: (e) => {
+      if (e.target.closest('button') || max) return;
+      e.preventDefault();
+      bar.setPointerCapture?.(e.pointerId);
+      const startX = e.clientX, startY = e.clientY;
+      const r = win.getBoundingClientRect();
+      const z = store.hudPos[id]?.z || (store.hudZ = (store.hudZ || 20) + 1);
+      const base = { x: r.left, y: r.top, w: store.hudPos[id]?.w || Math.round(r.width), h: store.hudPos[id]?.h };
+      win.classList.add('dragging', 'floating');
+      Object.assign(win.style, { position: 'fixed', left: base.x + 'px', top: base.y + 'px', zIndex: String(z), transform: 'none' });
+      if (!isMin) win.style.width = base.w + 'px';
+      const onMove = (ev) => {
+        const [nx, ny] = place(base.x + (ev.clientX - startX), base.y + (ev.clientY - startY), base.w);
+        store.hudPos[id] = { fixed: true, x: nx, y: ny, w: base.w, h: base.h, z };
+        win.style.left = nx + 'px'; win.style.top = ny + 'px';
+      };
+      const onUp = (ev) => {
+        bar.releasePointerCapture?.(ev.pointerId);
+        win.classList.remove('dragging');
+        bar.removeEventListener('pointermove', onMove);
+        bar.removeEventListener('pointerup', onUp);
+        bar.removeEventListener('pointercancel', onUp);
+      };
+      bar.addEventListener('pointermove', onMove);
+      bar.addEventListener('pointerup', onUp);
+      bar.addEventListener('pointercancel', onUp);
+    },
+  },
+  h('span', { class: 'hud-dot' }),
+  h('span', { class: 'hud-win-title grow clip' }, title),
+  badge ? h('span', { class: `tag ${badgeKind}` }, badge) : null,
+  video && !isMin ? h('button', {
+    type: 'button', class: 'hud-ctl', title: max === 'video' ? 'Esci da schermo intero' : 'Video a schermo intero',
+    onclick: (e) => { e.stopPropagation(); toggleMax(id, max === 'video' ? null : 'video'); },
+  }, max === 'video' ? '🗗' : '⛶') : null,
+  !isMin ? h('button', {
+    type: 'button', class: 'hud-ctl', title: max ? 'Rimpicciolisci' : 'Ingrandisci finestra',
+    onclick: (e) => { e.stopPropagation(); toggleMax(id, max ? null : 'win'); },
+  }, max ? '❐' : '⤢') : null,
+  hasMoved && !max ? h('button', {
+    type: 'button', class: 'hud-ctl', title: 'Riporta in posizione',
+    onclick: (e) => { e.stopPropagation(); delete store.hudPos[id]; render(); },
+  }, '⌖') : null,
+  h('button', {
+    type: 'button', class: 'hud-ctl', title: isMin ? 'Espandi finestra' : 'Riduci finestra',
+    'aria-label': isMin ? 'Espandi ' + title : 'Riduci ' + title,
+    onclick: (e) => { e.stopPropagation(); store.hudMin[id] = !store.hudMin[id]; render(); },
+  }, isMin ? '+' : '−'),
+  onClose ? h('button', {
+    type: 'button', class: 'hud-ctl close', title: 'Chiudi finestra',
+    'aria-label': 'Chiudi ' + title,
+    onclick: (e) => { e.stopPropagation(); onClose(); },
+  }, '×') : null);
+
+  win.append(bar);
+  if (!isMin) {
+    win.append(h('div', { class: 'hud-win-body' }, body, subtitle ? h('div', { class: 'muted small clip', style: 'margin-top:4px' }, subtitle) : null));
+    if (!max) win.append(resizeHandle(win, id));
+  }
+  return win;
+}
+
+/** Ingrandisce una finestra HUD a tutto lo schermo dell'app (e, per il video, anche a schermo intero vero se si può). */
+function toggleMax(id, mode) {
+  if (mode) store.hudMax[id] = mode; else delete store.hudMax[id];
+  try {
+    if (mode === 'video' && !native && document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else if (!mode && document.fullscreenElement) document.exitFullscreen?.();
+  } catch { /* lo schermo intero vero è un di più: la finestra resta comunque ingrandita */ }
+  render();
+}
+
+/** Angolo in basso a destra: trascinandolo (mouse o dito) la finestra si allarga o si stringe. */
+function resizeHandle(win, id) {
+  const grip = h('div', { class: 'hud-resize', title: 'Trascina per ridimensionare', 'aria-hidden': 'true' });
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    grip.setPointerCapture?.(e.pointerId);
+    const r = win.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+    const z = store.hudPos[id]?.z || (store.hudZ = (store.hudZ || 20) + 1);
+    win.classList.add('dragging', 'floating', 'sized');
+    Object.assign(win.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', zIndex: String(z) });
+    const onMove = (ev) => {
+      const w = Math.round(Math.max(220, Math.min(innerWidth - r.left - 4, r.width + ev.clientX - sx)));
+      const hh = Math.round(Math.max(140, Math.min(innerHeight - r.top - 4, r.height + ev.clientY - sy)));
+      win.style.width = w + 'px'; win.style.height = hh + 'px';
+      store.hudPos[id] = { fixed: true, x: Math.round(r.left), y: Math.round(r.top), w, h: hh, z };
+    };
+    const onUp = (ev) => {
+      grip.releasePointerCapture?.(ev.pointerId);
+      win.classList.remove('dragging');
+      grip.removeEventListener('pointermove', onMove);
+      grip.removeEventListener('pointerup', onUp);
+      grip.removeEventListener('pointercancel', onUp);
+    };
+    grip.addEventListener('pointermove', onMove);
+    grip.addEventListener('pointerup', onUp);
+    grip.addEventListener('pointercancel', onUp);
+  });
+  return grip;
+}
+
+/** Costruisce il corpo di una singola scheda viva dentro una finestra HUD. */
+function buildLiveCardBody(c, now = Date.now()) {
+  if (c.kind === 'countdown' && c.targetMs) {
+    return h('b', { class: 'num live-big', 'data-countdown': String(c.targetMs) }, fmtClock(c.targetMs - now));
+  }
+  if (c.kind === 'stopwatch' && c.startMs) {
+    return h('b', { class: 'num live-big', 'data-stopwatch': String(c.startMs) }, fmtClock(now - c.startMs));
+  }
+  if (c.kind === 'progress') {
+    const pct = c.max ? Math.min(100, Math.max(0, Math.round((Number(c.value || 0) / c.max) * 100))) : 0;
+    return h('div', { style: 'display:flex;flex-direction:column;gap:4px' },
+      h('div', { class: 'row' }, h('b', { class: 'num' }, `${c.value ?? 0}${c.unit ? ' ' + c.unit : ''}`), c.max ? h('span', { class: 'muted small grow', style: 'text-align:right' }, `/ ${c.max}`) : null),
+      h('div', { class: 'bar' }, h('i', { style: `width:${pct}%` })));
+  }
+  if (c.kind === 'counter') {
+    return h('div', { class: 'row', style: 'gap:6px' },
+      h('button', { class: 'btn', style: 'min-height:30px;padding:2px 10px', onclick: guard(() => act({ type: 'live_card', op: 'bump', id: c.id, delta: -1 })) }, '−'),
+      h('b', { class: 'num live-big grow', style: 'text-align:center' }, `${c.value ?? 0}${c.unit ? ' ' + c.unit : ''}`),
+      h('button', { class: 'btn primary', style: 'min-height:30px;padding:2px 10px', onclick: guard(() => act({ type: 'live_card', op: 'bump', id: c.id, delta: 1 })) }, '+'));
+  }
+  if (c.kind === 'checklist' && Array.isArray(c.items)) {
+    const doneCnt = c.items.filter(it => it.done).length;
+    const pct = c.items.length ? Math.round((doneCnt / c.items.length) * 100) : 0;
+    return h('div', { style: 'display:flex;flex-direction:column;gap:5px' },
+      c.items.length > 1 ? h('div', { class: 'bar', style: 'height:5px;margin-bottom:2px' }, h('i', { style: `width:${pct}%` })) : null,
+      c.items.map((it, idx) =>
+        h('label', { class: 'check small hud-check', style: 'cursor:pointer' },
+          h('input', { type: 'checkbox', checked: !!it.done, onchange: guard(() => act({ type: 'live_card', op: 'toggle', id: c.id, index: idx })) }),
+          h('span', { style: it.done ? 'text-decoration:line-through;color:var(--muted)' : '' }, it.label))));
+  }
+  return h('b', { class: 'num live-big' }, `${c.value ?? '—'}${c.unit ? ' ' + c.unit : ''}`);
+}
+
+/** Finestra HUD flottante per il Diario Alimentare e i Pasti di oggi. */
+function renderHudDietWindow() {
+  const s = store.state;
+  if (!s?.today) return null;
+  const t = s.today, d = s.diary || { meals: [] };
+  const pct = Math.min(100, Math.round((t.eaten / Math.max(t.target || 1, 1)) * 100));
+  const meals = (d.meals || []).filter(m => m.date === t.date);
+  const kcalOf = (m) => Math.round((m.items || []).reduce((x, i) => x + (Number(i.kcal) || 0), 0));
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+    h('div', { class: 'row' },
+      h('b', { class: 'num', style: 'font-size:1.05rem;color:var(--primary)' }, `${fmt(t.eaten)} / ${fmt(t.target)} kcal`),
+      h('span', { class: 'muted small grow', style: 'text-align:right' }, t.remaining >= 0 ? `-${fmt(t.remaining)} kcal` : `+${fmt(-t.remaining)} oltre`)),
+    h('div', { class: 'bar' + (t.remaining < 0 ? ' over' : ''), style: 'height:6px' }, h('i', { style: `width:${pct}%` })),
+    h('div', { class: 'row small muted num', style: 'justify-content:space-between' },
+      h('span', {}, `P ${t.protein}/${t.proteinTarget}g`),
+      h('span', {}, `C ${t.carbs}g`),
+      h('span', {}, `G ${t.fat}g`)),
+    meals.length ? h('div', { class: 'hud-list' }, meals.map(m =>
+      h('div', { class: 'hud-item' },
+        h('div', { class: 'grow', style: 'min-width:0' },
+          h('div', { class: 'row' }, h('b', { class: 'small' }, m.meal || 'Pasto'), h('span', { class: 'num small', style: 'margin-left:auto;color:var(--primary)' }, `${kcalOf(m)} kcal`)),
+          h('div', { class: 'muted small clip' }, (m.items || []).map(i => `${i.name}${i.grams ? ` ${i.grams}g` : ''}`).join(', '))),
+        h('button', { type: 'button', class: 'hud-ctl close', title: 'Elimina pasto', onclick: guard(() => act({ type: 'delete_meal', id: m.id })) }, '×'))))
+      : h('div', { class: 'muted small' }, 'Nessun pasto registrato oggi.'),
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:2px' },
+      h('button', { type: 'button', class: 'btn ghost', style: 'min-height:26px;padding:2px 8px;font-size:.76rem', onclick: () => go('oggi') }, 'Apri Diario completo →')));
+  return createHudWindow({
+    id: 'hud-diet',
+    title: '🍽️ Dieta & Pasti Oggi',
+    badge: `${fmt(t.eaten)} kcal`,
+    badgeKind: t.remaining < 0 ? 'warn' : 'ok',
+    wing: 'left',
+    body,
+    onClose: () => { store.hudOpen.diet = false; render(); },
+  });
+}
+
+/** Finestra HUD flottante per Allenamento, Calorie Bruciate e Passi di oggi. */
+function renderHudSportWindow() {
+  const s = store.state;
+  if (!s?.today) return null;
+  const t = s.today, d = s.diary || { activities: [] };
+  const acts = (d.activities || []).filter(a => a.date === t.date);
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+    h('div', { class: 'row small num', style: 'justify-content:space-between' },
+      h('b', { style: 'color:var(--primary)' }, `🔥 ${fmt(t.burned || 0)} kcal bruciate`),
+      h('span', { class: 'muted' }, `👟 ${fmt(t.steps || 0)} passi`)),
+    acts.length ? h('div', { class: 'hud-list' }, acts.map(a =>
+      h('div', { class: 'hud-item' },
+        h('div', { class: 'grow', style: 'min-width:0' },
+          h('div', { class: 'row' },
+            h('b', { class: 'small clip' }, a.type || 'Allenamento'),
+            h('span', { class: 'num small', style: 'margin-left:auto;color:var(--primary)' }, `${a.kcal_burned || 0} kcal`)),
+          h('div', { class: 'muted small clip' }, [a.duration_min ? `${a.duration_min} min` : '', a.notes || ''].filter(Boolean).join(' · '))),
+        h('button', { type: 'button', class: 'hud-ctl close', title: 'Elimina attività', onclick: guard(() => act({ type: 'delete_activity', id: a.id })) }, '×'))))
+      : h('div', { class: 'muted small' }, 'Nessun allenamento registrato oggi.'),
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:2px' },
+      h('button', { type: 'button', class: 'btn ghost', style: 'min-height:26px;padding:2px 8px;font-size:.76rem', onclick: () => send('Dimmi la scheda di oggi e aprimi la finestra con tutti gli esercizi') }, 'Chiedi Scheda'),
+      h('button', { type: 'button', class: 'btn ghost', style: 'min-height:26px;padding:2px 8px;font-size:.76rem', onclick: () => go('oggi') }, 'Diario →')));
+  return createHudWindow({
+    id: 'hud-sport',
+    title: '🏋️ Allenamento & Calorie',
+    badge: `${fmt(t.burned || 0)} kcal`,
+    wing: 'right',
+    body,
+    onClose: () => { store.hudOpen.sport = false; render(); },
+  });
+}
+
+/** Finestre HUD flottanti con il Player Video dentro Kestra (zero navigazione, più video insieme). */
+function renderHudVideoWindows() {
+  const s = store.state;
+  // Aperto dal dock senza video: una finestra con l'ultimo video (o vuota, per cercare).
+  if (!store.videos.length) store.videos.push({ key: String(++store.videoSeq), v: s?.latestVideo || null });
+  return store.videos.map((w, i) => renderHudVideoWindow(w, i));
+}
+
+function renderHudVideoWindow(w, i) {
+  const v = w.v;
+  const qInput = h('input', {
+    placeholder: 'Cerca video o musica in Kestra…',
+    value: v?.query && !/^https?:/.test(v.query) ? v.query : '',
+    style: 'min-height:32px;padding:4px 10px;font-size:.82rem',
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } },
+  });
+  if (!v?.videoId && v?.open) setTimeout(() => qInput.isConnected && qInput.focus(), 50);
+  const doSearch = guard(async () => {
+    const q = qInput.value.trim();
+    if (!q) return;
+    toast(`Cerco video "${q}"…`);
+    const res = await api('POST', '/video/search', { query: q, clientId: store.clientId });
+    w.v = res.video;
+    store.hudOpen.video = true;
+    render();
+  });
+  const embedSrc = v?.embedUrl || (v?.videoId ? `https://www.youtube-nocookie.com/embed/${v.videoId}?autoplay=1&playsinline=1&rel=0` : '');
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+    h('div', { class: 'row', style: 'gap:6px' },
+      qInput,
+      h('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 12px;font-size:.82rem', onclick: doSearch }, '▶'),
+      h('button', {
+        type: 'button', class: 'btn', title: 'Apri un altro player accanto', style: 'min-height:32px;padding:4px 10px;font-size:.82rem',
+        onclick: () => { addVideo({ open: true }); render(); },
+      }, '＋')),
+    // Il player vero sta in uno strato fisso sopra la pagina (syncVideoFrames): così non riparte a ogni aggiornamento.
+    embedSrc ? h('div', { class: 'hud-video-wrap' + (v?.vertical ? ' vertical' : ''), 'data-vkey': w.key, 'data-src': embedSrc, title: v?.title || 'Player Video Kestra' })
+      : h('div', { class: 'muted small' }, v?.notFound ? `Nessun video trovato per "${v.query || ''}".${v.why ? ' Dettagli: ' + v.why : ' Prova con altre parole.'}` : 'Scrivi qui sopra cosa vuoi vedere, o di\' "Kestra, fammi vedere un video di…".'),
+    v?.videoId ? h('div', { class: 'muted small clip' }, `${v.related ? 'Video collegato · ' : ''}${v.title || v.query}${v.channel ? ' · ' + v.channel : ''}`) : null,
+    // Risultati della ricerca dentro Kestra: si sceglie qui, senza aprire YouTube o altri siti.
+    (v?.results || []).length > 1 ? h('div', { class: 'hud-video-results' },
+      ...v.results.map(r => h('button', {
+        type: 'button', class: 'hud-video-result' + (r.videoId === v.videoId ? ' on' : ''),
+        onclick: () => { w.v = { ...r, query: v.query, results: v.results, related: v.related }; render(); },
+      },
+      r.thumb || !String(r.videoId).includes(':') ? h('img', { src: r.thumb || `https://i.ytimg.com/vi/${r.videoId}/mqdefault.jpg`, alt: '', loading: 'lazy' }) : h('span', { class: 'hud-video-noimg' }, '▶'),
+      h('span', { class: 'hud-video-rtext' }, h('b', {}, r.title || v.query), r.channel ? h('small', {}, r.channel) : null)))) : null);
+
+  return createHudWindow({
+    id: 'hud-video-' + w.key,
+    title: store.videos.length > 1 ? `🎬 Player Video ${i + 1}` : '🎬 Player Video Kestra',
+    badge: v?.videoId ? 'In Riproduzione' : 'Video',
+    wing: 'left',
+    video: !!embedSrc,
+    body,
+    onClose: () => {
+      store.videos = store.videos.filter(x => x !== w);
+      if (!store.videos.length) store.hudOpen.video = false;
+      render();
+    },
+  });
+}
+
+/**
+ * I player video vivono in uno strato fisso fuori dalla pagina: la pagina si ridisegna spesso
+ * (replaceChildren) e un iframe ricreato farebbe ripartire il video da capo. Qui ogni player resta
+ * lo stesso e si sposta sopra il suo riquadro; si toglie solo quando chiudi la sua finestra.
+ */
+const videoFrames = new Map();
+let videoFramesLoop = 0;
+function syncVideoFrames() {
+  let layer = document.getElementById('video-layer');
+  if (!layer) { layer = document.createElement('div'); layer.id = 'video-layer'; document.body.append(layer); }
+  const open = new Set(store.hudOpen.video ? store.videos.map(w => w.key) : []);
+  for (const ph of document.querySelectorAll('.hud-video-wrap[data-vkey]')) {
+    const key = ph.dataset.vkey, src = ph.dataset.src;
+    let f = videoFrames.get(key);
+    if (!f || f.src !== src) {
+      f?.iframe.remove();
+      const iframe = document.createElement('iframe');
+      iframe.className = 'hud-video-frame';
+      iframe.src = src;
+      iframe.title = ph.title || 'Player Video Kestra';
+      iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+      iframe.allowFullscreen = true;
+      layer.append(iframe);
+      f = { iframe, src };
+      videoFrames.set(key, f);
+    }
+    f.ph = ph;
+    // I contenitori che tagliano (colonne che scorrono): il player non deve uscire sopra la barra della chat.
+    f.clips = [];
+    for (let el = ph.parentElement; el && el !== document.body; el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      if (cs.overflowY !== 'visible' || cs.overflowX !== 'visible') f.clips.push(el);
+    }
+  }
+  for (const [key, f] of videoFrames) if (!open.has(key)) { f.iframe.remove(); videoFrames.delete(key); }
+  placeVideoFrames(true);
+  if (videoFrames.size && !videoFramesLoop) {
+    let n = 0;
+    const tick = () => {
+      if (!videoFrames.size) { videoFramesLoop = 0; return; }
+      placeVideoFrames(++n % 15 === 0);
+      videoFramesLoop = requestAnimationFrame(tick);
+    };
+    videoFramesLoop = requestAnimationFrame(tick);
+  }
+}
+function placeVideoFrames(checkCover) {
+  for (const f of videoFrames.values()) {
+    const ph = f.ph, st = f.iframe.style;
+    const win = ph?.closest('.hud-win');
+    const r = ph?.isConnected ? ph.getBoundingClientRect() : null;
+    if (!r || !r.width || !r.height || win?.classList.contains('minimized')) { st.display = 'none'; continue; }
+    let top = 0, left = 0, bottom = innerHeight, right = innerWidth;
+    // Una finestra spostata o ingrandita sta sopra tutto (position: fixed): la colonna da cui viene non la taglia più.
+    // Prima il video spariva quando si spostava la finestra fuori dalla colonna (Alessio, 24/11/2026).
+    const free = win && /\b(floating|maximized)\b/.test(win.className);
+    for (const el of free ? [] : f.clips || []) {
+      const c = el.getBoundingClientRect();
+      top = Math.max(top, c.top); left = Math.max(left, c.left); bottom = Math.min(bottom, c.bottom); right = Math.min(right, c.right);
+    }
+    const vt = Math.max(top, r.top), vb = Math.min(bottom, r.bottom), vl = Math.max(left, r.left), vr = Math.min(right, r.right);
+    if (vb - vt < 20 || vr - vl < 20) { st.display = 'none'; continue; }
+    // Coperto da altro (chat aperta, un'altra finestra davanti): il player non deve stare sopra.
+    if (checkCover) {
+      const hit = document.elementsFromPoint((vl + vr) / 2, (vt + vb) / 2).find(el => !el.closest('#video-layer'));
+      f.covered = !!hit && !(win ? win.contains(hit) : ph.contains(hit));
+    }
+    if (f.covered) { st.display = 'none'; continue; }
+    st.display = 'block';
+    st.left = r.left + 'px'; st.top = r.top + 'px'; st.width = r.width + 'px'; st.height = r.height + 'px';
+    st.clipPath = `inset(${vt - r.top}px ${r.right - vr}px ${r.bottom - vb}px ${vl - r.left}px)`;
+  }
+}
+
+/**
+ * Finestra HUD dinamica di Analisi a 360° (Profilo, Dieta, Sport, Progressi) + Ponte Diretto Claude:
+ * invia il dossier a Claude e trasforma la risposta di Claude direttamente in grafica + voce (zero altri modelli per riformulare).
+ */
+function renderHudAnalysisWindow() {
+  const s = store.state;
+  const cr = s?.credits;
+  const a = store.localAnalysis || (s?.latestAnalysis?.clientId === store.clientId ? s.latestAnalysis : null) || s?.latestAnalysis || null;
+  const refreshAnalysis = guard(async () => {
+    toast('Analizzo profilo, dieta e allenamenti…');
+    const res = await api('POST', '/analysis/profile', { clientId: store.clientId });
+    store.state = res.state;
+    store.localAnalysis = res.analysis;
+    if (res.visual) { store.localVisual = res.visual; store.hudOpen.visual = true; }
+    store.hudOpen.analysis = true;
+    render();
+    speakBilingual(res.reply);
+  });
+  const srcSelect = h('select', { style: 'min-height:30px;padding:3px 8px;font-size:.78rem;width:auto' },
+    h('option', { value: 'claude' }, '🧠 Claude'),
+    h('option', { value: 'antigravity' }, '🚀 Antigravity'));
+  const claudeInput = h('textarea', {
+    rows: 3,
+    placeholder: 'Incolla qui la risposta di Claude o Antigravity: Kestra la leggerà a voce così com\'è (0 crediti LLM) e la trasformerà subito in grafica e checklist…',
+    style: 'font-size:.8rem;min-height:68px',
+  });
+  const ingestExternal = guard(async () => {
+    const txt = claudeInput.value.trim();
+    if (!txt) return toast('Incolla prima la risposta di Claude o Antigravity.');
+    const source = srcSelect.value || 'claude';
+    const title = source === 'antigravity' ? 'Analisi di Antigravity' : 'Analisi di Claude';
+    const res = await api('POST', '/ai/ingest', { text: txt, source, title, clientId: store.clientId });
+    store.state = res.state;
+    store.localAnalysis = res.analysis;
+    if (res.visual) { store.localVisual = res.visual; store.hudOpen.visual = true; }
+    store.messages.push({ role: 'assistant', text: res.reply, model: `${source}-bridge`, visual: res.visual || null });
+    claudeInput.value = '';
+    render();
+    speakBilingual(res.reply);
+    toast(`${title} trasformata in grafica e letta a voce (0 crediti)!`);
+  });
+  const ensurePrompt = async () => {
+    let promptTxt = a?.claudePrompt || '';
+    if (!promptTxt) {
+      const res = await api('POST', '/analysis/profile', { clientId: store.clientId });
+      store.state = res.state;
+      store.localAnalysis = res.analysis;
+      promptTxt = res.analysis?.claudePrompt || '';
+    }
+    return promptTxt;
+  };
+  const sendToClaude = async () => {
+    const promptTxt = await ensurePrompt();
+    try { await navigator.clipboard.writeText(promptTxt); toast('Dossier copiato negli appunti per Claude!'); } catch { toast('Dossier pronto per Claude.'); }
+    if (native) {
+      if (nativeCall('openApp', 'Claude') !== true) nativeCall('openUrl', 'https://claude.ai/new');
+    } else {
+      window.open('https://claude.ai/new', '_blank', 'noopener');
+    }
+    render();
+  };
+  const sendToAntigravity = async () => {
+    const promptTxt = await ensurePrompt();
+    try { await navigator.clipboard.writeText(promptTxt); } catch {}
+    const res = await api('POST', '/antigravity/send', { project: 'Jarvis-Cast', prompt: promptTxt, clientId: store.clientId });
+    toast(res.pcOnline
+      ? 'Dossier inviato ad Antigravity sul PC e copiato negli appunti!'
+      : 'Dossier copiato negli appunti (PC offline: verrà eseguito su Antigravity appena online).');
+    render();
+  };
+
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+    cr ? h('div', { class: 'hud-item small', style: 'justify-content:space-between' },
+      h('span', { class: 'muted' }, `⚡ Modelli gratis: ${cr.healthy}/${cr.total} (${cr.remainingPct}% libero)`),
+      h('span', { class: 'tag ' + (cr.recommendExternal ? 'warn' : 'ok') }, cr.recommendExternal ? 'Usa Claude / Antigravity' : 'Crediti OK')) : null,
+    h('div', { class: 'row wrap', style: 'gap:6px' },
+      h('button', { type: 'button', class: 'btn primary', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: refreshAnalysis }, '🔄 Analizza 360°'),
+      h('button', { type: 'button', class: 'btn', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: guard(sendToClaude) }, '🧠 Manda a Claude'),
+      h('button', { type: 'button', class: 'btn', style: 'min-height:30px;padding:4px 10px;font-size:.78rem', onclick: guard(sendToAntigravity) }, '🚀 Manda ad Antigravity')),
+    a ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+      (a.metrics || []).length ? h('div', { class: 'hud-metrics-grid' }, a.metrics.map(m =>
+        h('div', { class: 'hud-metric-box' },
+          h('span', { class: 'muted small' }, m.label),
+          h('b', { class: 'num', style: 'color:var(--accent);font-size:.92rem' }, m.value),
+          m.sub ? h('span', { class: 'muted', style: 'font-size:.72rem' }, m.sub) : null))) : null,
+      (a.notes || []).length ? h('div', { class: 'hud-list' }, a.notes.map(n =>
+        h('div', { class: 'hud-item small' }, h('span', { style: 'color:var(--accent)' }, '▸'), h('span', { class: 'grow item-desc' }, n)))) : null)
+      : h('div', { class: 'muted small' }, 'Premi "Analizza 360°" o chiedi a voce "Kestra, analizza il mio profilo".'),
+    h('details', { style: 'border-top:1px solid rgba(168,85,247,.2);padding-top:6px' },
+      h('summary', { class: 'small', style: 'color:var(--accent);font-weight:600' }, '📥 Ricevi da Claude / Antigravity → Grafica + Voce (0 crediti)'),
+      h('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:6px' },
+        h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'muted small' }, 'Fonte:'), srcSelect),
+        claudeInput,
+        h('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 10px;font-size:.8rem', onclick: ingestExternal }, '⚡ Trasforma in Grafica e Leggi a Voce'))));
+
+  return createHudWindow({
+    id: 'hud-analysis',
+    title: a?.title || '📈 Analisi 360° • Claude & Antigravity',
+    badge: a?.source === 'antigravity' ? 'Antigravity' : (a?.source === 'claude' ? 'Claude' : '360°'),
+    wing: 'right',
+    body,
+    onClose: () => { store.hudOpen.analysis = false; render(); },
+  });
+}
+
+/** Finestra FUI Topologia & Ispettore Rami della Sfera 3D: cliccando un ramo fa zoom sulla sfera in tempo reale. */
+function renderHudTopoWindow() {
+  const list = (store.graph || []).filter(b => (b.children || []).length || b.kind !== 'core');
+  const focusedId = orb.focused;
+  const focused = focusedId ? list.find(b => b.id === focusedId) : null;
+  const totalLeaves = list.reduce((n, b) => n + (b.children?.length || 0), 0);
+  const lvl = focused ? (Number.isFinite(focused.level) ? focused.level.toFixed(2) : '0.60') : '0.00';
+
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+    h('div', { class: 'fui-brackets fui-insp' },
+      h('div', { class: 'row small', style: 'justify-content:space-between;border-bottom:1px solid rgba(57,255,20,.18);padding-bottom:4px;margin-bottom:4px' },
+        h('b', { class: 'num', style: 'color:var(--accent);letter-spacing:.06em' }, focused ? focused.label.toUpperCase() : 'KESTRA // CORE'),
+        h('span', { class: 'tag ' + (focused?.auto ? 'warn' : 'ok') }, focused ? (focused.auto ? 'AUTO' : 'ATTIVO') : 'PARENT')),
+      h('div', { class: 'fui-kv' }, h('span', { class: 'muted' }, 'GUSCIO'), h('span', { class: 'num' }, lvl)),
+      h('div', { class: 'fui-kv' }, h('span', { class: 'muted' }, 'NODI'), h('span', { class: 'num' }, focused ? `${focused.children?.length || 0} FOGLIE` : `${list.length} RAMI · ${totalLeaves} FOGLIE`)),
+      h('div', { class: 'fui-kv' }, h('span', { class: 'muted' }, 'PISTA'), h('span', { class: 'num' }, focused ? 'PCB 3D' : 'RADIALE'))),
+    list.length ? h('div', { class: 'fui-topo-list' },
+      list.map(b => {
+        const isFoc = b.id === focusedId;
+        const isAuto = !!(b.auto || b.kind === 'flow');
+        const cnt = b.children?.length || 0;
+        return h('button', {
+          type: 'button',
+          class: 'fui-topo-row' + (isFoc ? ' active' : ''),
+          onclick: () => {
+            const next = isFoc ? null : b.id;
+            orb.focus(next);
+            if (next) orb.highlight([next]);
+            syncCompact();
+            render();
+          },
+        },
+        h('span', { class: 'clip' }, `${isAuto ? '◎' : '◉'} ${String(b.label || b.id).toUpperCase()}`),
+        h('span', { class: 'num fui-topo-meta' + (isAuto ? ' auto' : '') }, isAuto ? `AUTO · ${cnt}` : String(cnt)));
+      })) : h('div', { class: 'muted small' }, 'Nessun ramo caricato.'),
+    h('div', { class: 'fui-dormant-bar' },
+      h('span', {}, `◌ SYNC.D1: ${store.offline ? 'CACHE' : 'OK'}`),
+      h('span', {}, '◌ HEARTBEAT: 90s')),
+    focused ? h('button', {
+      type: 'button',
+      class: 'btn',
+      style: 'min-height:28px;padding:3px 10px;font-size:.74rem;font-family:var(--mono);letter-spacing:.08em',
+      onclick: () => { orb.focus(null); syncCompact(); render(); },
+    }, '[ VISTA INTERA ]') : null);
+
+  return createHudWindow({
+    id: 'hud-topo',
+    title: '🕸️ Topologia & Rami Sfera',
+    badge: focused ? 'ZOOM' : `${list.length} rami`,
+    wing: 'right',
+    body,
+    onClose: () => { store.hudOpen.topo = false; render(); },
+  });
+}
+
+// Scorciatoia da tastiera su PC: Esc pulisce o ripristina le finestre HUD.
+if (!window.__kestraHudKeys) {
+  window.__kestraHudKeys = true;
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && store.tab === 'chat' && !store.chatOpen && document.activeElement?.tagName !== 'TEXTAREA' && document.activeElement?.tagName !== 'INPUT') {
+      store.hudSwept = !store.hudSwept;
+      render();
+    }
+  });
+}
+
+/** Palcoscenico HUD dinamico intorno alla sfera 3D di Kestra: finestre flottanti, dock rapido e gesto "Pulisci HUD". */
+function renderHudStage(lastReply, caption, composer = null) {
+  const s = store.state;
+  const t = s?.today;
+  const now = Date.now();
+  const allLive = s?.liveCards || [];
+  const userLive = allLive.filter(c => !c.system);
+  const sysLive = allLive.filter(c => c.system);
+  const activeProj = (s?.jobs || []).find(j => j.status === 'planning' || j.status === 'running');
+  const nextRem = (s?.reminders || [])[0];
+  const nextTimed = (s?.timedActions || [])[0];
+  const nextItem = nextTimed
+    ? { title: nextTimed.command, when: new Date(nextTimed.dueMs).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) }
+    : (nextRem && (!nextRem.dueMs || (nextRem.dueMs - now) < 36 * 3600_000) ? { title: nextRem.text, when: reminderWhen(nextRem) } : null);
+  const pinnedWidgets = (s?.layout?.jarvis || []).map(w => [w, widgetData(w)]).filter(([, d]) => d);
+
+  const leftWins = [];
+  const rightWins = [];
+
+  if (!store.hudSwept) {
+    // 1. Finestra Dieta (se aperta dal dock o appena aggiornata)
+    if (store.hudOpen.diet) {
+      const w = renderHudDietWindow();
+      if (w) leftWins.push(w);
+    }
+    // 2. Finestra Sport (se aperta dal dock o appena aggiornata)
+    if (store.hudOpen.sport) {
+      const w = renderHudSportWindow();
+      if (w) rightWins.push(w);
+    }
+    // 3. Schede Vive dell'utente (checklist esercizi Scheda A/B/C, timer, cronometri, contatori)
+    userLive.forEach((c, idx) => {
+      const wing = idx % 2 === 0 ? 'left' : 'right';
+      const w = createHudWindow({
+        id: `live-${c.id}`,
+        title: c.title,
+        badge: c.badge || (c.kind === 'checklist' && Array.isArray(c.items) ? `${c.items.filter(i => i.done).length}/${c.items.length}` : ''),
+        wing,
+        body: buildLiveCardBody(c, now),
+        subtitle: c.subtitle,
+        onClose: () => guard(() => act({ type: 'live_card', op: 'remove', id: c.id }))(),
+      });
+      (wing === 'left' ? leftWins : rightWins).push(w);
+    });
+    // 4. Sessione di Cucina attiva
+    if (s?.cooking) {
+      const cookEl = renderCooking();
+      if (cookEl) {
+        leftWins.push(createHudWindow({
+          id: 'hud-cooking',
+          title: `🍳 ${s.cooking.title}`,
+          badge: s.cooking.kcal ? `${s.cooking.kcal} kcal` : 'Cucina',
+          wing: 'left',
+          body: cookEl,
+          onClose: () => guard(() => act({ type: 'recipe_close' }))(),
+        }));
+      }
+    }
+    // 4b. Finestra Player Video in-app (aperta sul dispositivo corrente o dal dock)
+    if (store.hudOpen.video) {
+      leftWins.push(...renderHudVideoWindows());
+    }
+    // 4c. Finestra Dinamica di Analisi 360° & Ponte Claude (aperta sul dispositivo corrente o dal dock)
+    if (store.hudOpen.analysis) {
+      rightWins.push(renderHudAnalysisWindow());
+    }
+    // 4d. Finestra FUI Topologia & Ispettore Rami della Sfera 3D
+    if (store.hudOpen.topo) {
+      rightWins.push(renderHudTopoWindow());
+    }
+    // 5. Grafica / Visual in sovraimpressione (isolata sul dispositivo esatto in cui è stata fatta la richiesta)
+    const activeVisualOwner = store.localVisual ? { visual: store.localVisual } : lastReply;
+    const visNode = activeVisualOwner?.visual && store.hudOpen.visual ? visualOf(activeVisualOwner) : null;
+    if (visNode) {
+      rightWins.push(createHudWindow({
+        id: 'hud-visual',
+        title: activeVisualOwner.visual.title || '📊 Analisi in Sovraimpressione',
+        badge: 'Live',
+        wing: 'right',
+        body: visNode,
+        onClose: () => { store.hudOpen.visual = false; render(); },
+      }));
+    }
+    // 6. Compito in background o promemoria imminente
+    if (activeProj) {
+      rightWins.push(createHudWindow({
+        id: `job-${activeProj.id}`,
+        title: `⚙️ ${activeProj.title}`,
+        badge: `${activeProj.stats?.pct || 0}%`,
+        badgeKind: 'warn',
+        wing: 'right',
+        body: h('div', { style: 'cursor:pointer', onclick: () => go('attivita') },
+          h('div', { class: 'bar' }, h('i', { style: `width:${activeProj.stats?.pct || 8}%` })),
+          h('span', { class: 'muted small' }, `${activeProj.stats?.done || 0}/${activeProj.stats?.total || '?'} nodi completati · tocca per aprire`)),
+      }));
+    } else if (nextItem) {
+      rightWins.push(createHudWindow({
+        id: 'hud-upcoming',
+        title: `⏰ ${nextItem.title}`,
+        badge: nextItem.when,
+        wing: 'right',
+        body: h('span', { class: 'muted small', style: 'cursor:pointer', onclick: () => go('attivita') }, 'Tocca per gestire promemoria e timer'),
+      }));
+    }
+    // 7. Dispositivi online (PC Ghideon, ecc.) se abilitati dal dock
+    if (store.hudOpen.devices && sysLive.length) {
+      sysLive.forEach((c) => {
+        rightWins.push(createHudWindow({
+          id: `sys-${c.id}`,
+          title: `🖥️ ${c.title}`,
+          badge: c.badge || 'Online',
+          wing: 'right',
+          body: buildLiveCardBody(c, now),
+          subtitle: c.subtitle,
+          onClose: () => { store.hudOpen.devices = false; render(); },
+        }));
+      });
+    }
+    // 8. Riquadri fissati dall'utente (widgets 'jarvis') convertiti in finestrella HUD compatta
+    if (pinnedWidgets.length) {
+      leftWins.push(createHudWindow({
+        id: 'hud-widgets',
+        title: '📌 Metriche Fissate',
+        badge: String(pinnedWidgets.length),
+        wing: 'left',
+        body: h('div', { class: 'hud-list' }, pinnedWidgets.map(([w, [wTitle, val, line]]) =>
+          h('div', { class: 'hud-item' },
+            h('div', { class: 'grow' }, h('span', { class: 'muted small' }, wTitle), val ? h('b', { class: 'num', style: 'display:block' }, val) : null, line ? h('span', { class: 'muted small' }, line) : null),
+            h('button', { type: 'button', class: 'hud-ctl close', onclick: guard(() => act({ type: 'ui_unpin', widget: w.type === 'nota' ? w.id : w.type, where: 'jarvis' })) }, '×')))),
+      }));
+    }
+  }
+
+  const totalOpenWins = leftWins.length + rightWins.length;
+  const hasAnyRestorable = userLive.length > 0 || !!s?.cooking || !!(store.localVisual || lastReply?.visual) || store.hudOpen.diet || store.hudOpen.sport || store.hudOpen.video || store.hudOpen.analysis || store.hudOpen.topo || store.hudOpen.devices || pinnedWidgets.length > 0;
+
+  // Dock rapido olografico sopra la sfera: pillole interattive per aprire/chiudere finestre al volo o spazzare via tutto.
+  const dock = t ? h('div', { class: 'hud-dock', role: 'toolbar', 'aria-label': 'Controlli rapidi HUD' },
+    mobileOS.dockButton(h),
+    sleepButton(),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill kos-dup' + (store.hudOpen.diet && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi finestra Dieta e Pasti di oggi',
+      onclick: () => { store.hudSwept = false; store.hudOpen.diet = !store.hudOpen.diet; delete store.hudMin['hud-diet']; render(); },
+    }, `🍽️ ${fmt(t.eaten)}/${fmt(t.target)} kcal`),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill kos-dup' + (store.hudOpen.sport && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi finestra Allenamento e Calorie bruciate',
+      onclick: () => { store.hudSwept = false; store.hudOpen.sport = !store.hudOpen.sport; delete store.hudMin['hud-sport']; render(); },
+    }, `🏋️ ${fmt(t.burned || 0)} kcal · ${fmt(t.steps || 0)} passi`),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.video && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi Player Video dentro Kestra',
+      onclick: () => { store.hudSwept = false; store.hudOpen.video = !store.hudOpen.video; for (const w of store.videos) delete store.hudMin['hud-video-' + w.key]; render(); },
+    }, '🎬 Video'),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.analysis && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi Finestra Analisi 360° & Ponte Claude',
+      onclick: () => { store.hudSwept = false; store.hudOpen.analysis = !store.hudOpen.analysis; delete store.hudMin['hud-analysis']; render(); },
+    }, '📈 Analisi'),
+    h('button', {
+      type: 'button',
+      class: 'hud-pill kos-dup' + (store.hudOpen.topo && !store.hudSwept ? ' active' : ''),
+      title: 'Apri/chiudi Topologia & Rami della Sfera 3D',
+      onclick: () => { store.hudSwept = false; store.hudOpen.topo = !store.hudOpen.topo; delete store.hudMin['hud-topo']; render(); },
+    }, '🕸️ Rami'),
+    sysLive.length ? h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.devices && !store.hudSwept ? ' active' : ''),
+      title: 'Mostra/nascondi stato PC e dispositivi',
+      onclick: () => { store.hudSwept = false; store.hudOpen.devices = !store.hudOpen.devices; render(); },
+    }, `🖥️ ${sysLive[0].title.split(' ')[0]}`) : null,
+    (store.localVisual || lastReply?.visual) ? h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.hudOpen.visual && !store.hudSwept ? ' active' : ''),
+      title: 'Mostra/nascondi grafica in sovraimpressione',
+      onclick: () => { store.hudSwept = false; store.hudOpen.visual = !store.hudOpen.visual; delete store.hudMin['hud-visual']; render(); },
+    }, '📊 Grafica') : null,
+    !native ? h('button', {
+      type: 'button',
+      class: 'hud-pill' + (store.webSpeak ? ' active' : ''),
+      title: store.webSpeak ? 'Voce web attiva: clicca per silenziare' : 'Voce web spenta: clicca per attivare',
+      onclick: () => {
+        store.webSpeak = !store.webSpeak;
+        try { localStorage.setItem('kestra_web_speak', store.webSpeak ? '1' : '0'); } catch {}
+        if (!store.webSpeak && window.speechSynthesis) try { window.speechSynthesis.cancel(); } catch {}
+        render();
+      },
+    }, store.webSpeak ? '🔊 Voce' : '🔇 Muto') : null,
+    !native && document.fullscreenEnabled ? h('button', {
+      type: 'button',
+      class: 'hud-pill',
+      title: 'Schermo intero HUD su PC',
+      onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); },
+    }, '⛶') : null,
+    (totalOpenWins > 0 || (store.hudSwept && hasAnyRestorable)) ? h('button', {
+      type: 'button',
+      class: 'hud-pill sweep' + (store.hudSwept ? ' active' : ''),
+      title: store.hudSwept ? 'Ripristina le finestre HUD sullo schermo (Esc)' : 'Spazza via tutte le finestre per lasciare solo la sfera 3D (oppure premi Esc o fai doppio tocco sullo sfondo)',
+      onclick: () => {
+        store.hudSwept = !store.hudSwept;
+        if (!store.hudSwept) store.hudPos = {};
+        render();
+      },
+    }, store.hudSwept ? '✦ Mostra HUD' : '✦ Pulisci HUD') : null,
+  ) : null;
+
+  // Kestra OS Mobile come Home di Android (Alessio, 26/11/2026): cervello in alto con le informazioni agli angoli,
+  // riga per scrivere, poi la griglia delle app; le schede chieste ("fammi vedere…") entrano nella griglia e le app si spostano.
+  if (composer && mobileOS.homeMode()) {
+    const toggle = (k, id) => () => { store.hudSwept = false; store.hudOpen[k] = !store.hudOpen[k]; delete store.hudMin[id]; render(); };
+    const nextDue = nextTimed ? nextTimed.dueMs : nextRem?.dueMs;
+    const brain = h('div', { class: 'kos-brain2' }, h('div', { class: 'hud-core fui-core-frame' }, orb.el));
+    return mobileOS.home(h, {
+      brain, caption, composer, banner: codeBanner(),
+      // Il prossimo impegno ha già il suo cerchio: niente finestra doppia.
+      widgets: store.hudSwept ? [] : [...leftWins, ...rightWins].filter(w => w?.dataset?.hudId !== 'hud-upcoming'),
+      dash: {
+        t: t || {}, days: s?.days || [], listening: !!nativeJson('getConfig')?.listening,
+        nextItem: nextItem ? { ...nextItem, inMs: nextDue ? nextDue - now : null } : null,
+        onCal: toggle('diet', 'hud-diet'), onAct: toggle('sport', 'hud-sport'),
+        onNext: () => { store.tab = 'oggi'; render(); }, onWeek: toggle('analysis', 'hud-analysis'),
+      },
+    });
+  }
+
+  return h('div', {
+    class: 'hud-stage' + (totalOpenWins > 0 ? ' has-wins' : ''),
+    ondblclick: (e) => {
+      // Doppio tocco sullo sfondo libero intorno alla sfera: spazza via o richiama tutte le finestre HUD.
+      if (e.target.closest('.hud-win, .hud-dock, .caption, button, input, label, a')) return;
+      if (totalOpenWins > 0 || store.hudSwept) {
+        store.hudSwept = !store.hudSwept;
+        render();
+      }
+    },
+  },
+  dock || (mobileOS.supported ? h('div', { class: 'hud-dock', role: 'toolbar', 'aria-label': 'Kestra OS' }, mobileOS.dockButton(h)) : null),
+  codeBanner(),
+  h('div', { class: 'hud-workspace' },
+    leftWins.length ? h('div', { class: 'hud-wing left' }, leftWins) : null,
+    h('div', { class: 'hud-core fui-core-frame' },
+      h('div', { class: 'fui-corner-bar top', 'aria-hidden': 'true' },
+        h('span', {}, `SYS // ${store.offline ? 'CACHE' : 'ONLINE'}`),
+        h('span', {}, `CH:${store.deviceKind.toUpperCase()}`)),
+      h('button', { class: 'face-switch', title: 'Cambia volto di Kestra', 'aria-label': store.face === 'sfera' ? 'Mostra Kestra' : 'Mostra la sfera dei ricordi',
+        onclick: () => setFace(store.face === 'sfera' ? 'busto' : 'sfera') }, store.face === 'sfera' ? '◇ KESTRA' : '◎ SFERA'),
+      faceEl(),
+      caption),
+    rightWins.length ? h('div', { class: 'hud-wing right' }, rightWins) : null));
 }
 
 function viewChat() {
@@ -601,8 +1741,7 @@ function viewChat() {
   const caption = store.sending
     ? h('div', { class: 'caption pending' }, lastUser ? h('span', { class: 'you' }, lastUser.text) : null, 'Sto pensando…')
     : h('div', { class: 'caption', 'aria-live': 'polite' }, lastReply ? lastReply.text : (native ? 'Di\' "Kestra" oppure scrivi qui sotto.' : 'Scrivi a Kestra qui sotto.'),
-      lastReply?.card ? h('span', { class: 'cardline' }, lastReply.card) : null,
-      visualOf(lastReply));
+      lastReply?.card ? h('span', { class: 'cardline' }, lastReply.card) : null);
   const list = h('div', { class: 'chat' },
     store.messages.length ? null : h('p', { class: 'empty' }, 'Scrivi o parla a Kestra: pasti, allenamenti, promemoria, progetti, cose da ricordare.'),
     store.messages.map(m => h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'assistant') },
@@ -663,22 +1802,15 @@ function viewChat() {
     h('button', { class: 'btn icon' + (store.chatOpen ? ' on' : ''), 'aria-label': store.chatOpen ? 'Chiudi la chat' : 'Apri la chat', 'aria-pressed': store.chatOpen ? 'true' : 'false', onclick: () => { store.chatOpen = !store.chatOpen; render(); if (store.chatOpen) scrollChat(); } }, icon(ICONS.chat)),
     ta,
     h('button', { class: 'btn primary icon', 'aria-label': 'Invia', disabled: store.sending, onclick: () => { if (store.recording) stopDraftRecording(); const v = ta.value || store.draftText || ''; ta.value = ''; store.draftText = ''; send(v); } }, icon(ICONS.send)));
-  const activeProj = (store.state?.jobs || []).find(j => j.status === 'planning' || j.status === 'running');
-  const nextRem = (store.state?.reminders || [])[0];
-  const nextTimed = (store.state?.timedActions || [])[0];
-  const nextItem = nextTimed ? { title: nextTimed.command, when: new Date(nextTimed.dueMs).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) }
-    : (nextRem && (!nextRem.dueMs || (nextRem.dueMs - Date.now()) < 36 * 3600_000) ? { title: nextRem.text, when: reminderWhen(nextRem) } : null);
-  const upcomingBanner = nextItem && !store.chatOpen ? h('div', { class: 'codebar' }, h('div', { class: 'banner', style: 'cursor:pointer', onclick: () => go('attivita') },
-    h('div', { class: 'row' }, h('b', { class: 'grow clip' }, `In arrivo: ${nextItem.title}`), h('span', { class: 'tag ok' }, nextItem.when)))) : null;
-  const projBanner = activeProj && !store.chatOpen ? h('div', { class: 'codebar' }, h('div', { class: 'banner', style: 'cursor:pointer', onclick: () => go('attivita') },
-    h('div', { class: 'row' }, h('b', { class: 'grow clip' }, `Compito in corso: ${activeProj.title}`), h('span', { class: 'tag warn num' }, `${activeProj.stats?.pct || 0}%`)),
-    h('div', { class: 'bar' }, h('i', { style: `width:${activeProj.stats?.pct || 8}%` })),
-    h('span', { class: 'muted small' }, `${activeProj.stats?.done || 0}/${activeProj.stats?.total || '?'} nodi completati · tocca per dettagli`))) : null;
   const ws = store.state?.activeWorkspace;
   const wsPanel = ws ? renderAdaptiveWorkspace(ws) : null;
+  document.getElementById('app')?.classList.toggle('hud-mode', !store.chatOpen);
+  document.getElementById('app')?.classList.toggle('kos-home-on', !store.chatOpen && mobileOS.homeMode());
   return store.chatOpen
-    ? [wsPanel, orb.el, list, attachBar, recBar, composer]
-    : [wsPanel, codeBanner(), upcomingBanner, projBanner, renderLiveCards(true), widgets('jarvis'), orb.el, caption, attachBar, recBar, composer];
+    ? [wsPanel, faceEl(), list, attachBar, recBar, composer]
+    : mobileOS.homeMode()
+      ? [wsPanel, attachBar, recBar, renderHudStage(lastReply, caption, composer)]
+      : [wsPanel, renderHudStage(lastReply, caption), mobileOS.favStrip(h), attachBar, recBar, composer];
 }
 
 // ------------------------------------------------------------------ Sintesi bilingue IT/EN & Registrazione bozza vocale manuale
@@ -851,8 +1983,16 @@ function renderAdaptiveWorkspace(ws) {
 
 function viewOggi() {
   const s = store.state, t = s.today, d = s.diary;
+  const subBar = h('div', { class: 'subtabs' },
+    [['diario', '📋 Diario Oggi'], ['cucina', '🍳 Cucina & Dispensa'], ['attivita', '⏰ Attività & Timer']].map(([id, label]) =>
+      h('button', {
+        class: 'btn' + ((store.oggiSub || 'diario') === id ? ' primary' : ''),
+        onclick: () => { store.oggiSub = id; render(); },
+      }, label)));
+  if (store.oggiSub === 'cucina') return [subBar, ...viewCucina()];
+  if (store.oggiSub === 'attivita') return [subBar, ...viewAttivita()];
   if (!t.profileComplete) {
-    return [h('div', { class: 'card' }, h('h2', {}, 'Completa il profilo'), h('p', { class: 'muted' }, 'Servono data di nascita, altezza e peso per calcolare il target calorico.'),
+    return [subBar, h('div', { class: 'card' }, h('h2', {}, 'Completa il profilo'), h('p', { class: 'muted' }, 'Servono data di nascita, altezza e peso per calcolare il target calorico.'),
       h('button', { class: 'btn primary', onclick: () => go('altro', 'profilo') }, 'Apri il profilo'))];
   }
   const pct = Math.min(100, Math.round((t.eaten / Math.max(t.target, 1)) * 100));
@@ -860,8 +2000,10 @@ function viewOggi() {
   const acts = d.activities.filter(a => a.date === t.date);
   const kcalOf = (m) => (m.items || []).reduce((x, i) => x + (Number(i.kcal) || 0), 0);
   return [
+    subBar,
     widgets('oggi'),
-    d.activeRecipeSession ? h('div', { class: 'banner' }, h('h2', {}, '🍳 In cucina: ' + d.activeRecipeSession.title),
+    renderCooking(),
+    !store.state.cooking && d.activeRecipeSession ? h('div', { class: 'banner' }, h('h2', {}, '🍳 In cucina: ' + d.activeRecipeSession.title),
       h('p', { class: 'pre' }, d.activeRecipeSession.currentStep || d.activeRecipeSession.ingredientsNeeded),
       h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: guard(() => act({ type: 'clear_recipe_session' })) }, 'Ho finito'))) : null,
     h('div', { class: 'card' },
@@ -877,13 +2019,17 @@ function viewOggi() {
         h('div', { class: 'stat' }, h('span', { class: 'muted small' }, 'Allenamenti'), h('b', {}, `${fmt(t.burned)} kcal`)))),
     h('div', { class: 'card' }, h('h2', {}, 'Pasti di oggi'),
       meals.length ? h('div', { class: 'list' }, meals.map(m => h('div', { class: 'item' },
-        h('div', { class: 'grow' }, h('div', {}, m.meal), h('div', { class: 'muted clip' }, (m.items || []).map(i => i.name).join(', ') || m.description)),
-        h('span', { class: 'num' }, fmt(kcalOf(m)) + ' kcal'),
+        h('div', { class: 'grow' },
+          h('div', { style: 'font-weight:600;text-transform:capitalize' }, m.meal),
+          h('div', { class: 'muted small item-desc' }, (m.items || []).map(i => `${i.name}${i.grams ? ` (${i.grams}g)` : ''}`).join(', ') || m.description)),
+        h('span', { class: 'num item-kcal' }, fmt(kcalOf(m)) + ' kcal'),
         h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina ' + m.meal, onclick: guard(() => act({ type: 'delete_meal', id: m.id })) }, icon(ICONS.trash)))))
         : h('p', { class: 'empty' }, 'Nessun pasto registrato. Di\' a Kestra cosa hai mangiato.')),
     acts.length ? h('div', { class: 'card' }, h('h2', {}, 'Attività di oggi'), h('div', { class: 'list' }, acts.map(a => h('div', { class: 'item' },
-      h('div', { class: 'grow' }, h('div', {}, a.type), h('div', { class: 'muted clip' }, `${fmt(a.durationMin)} min · ${a.description}`)),
-      h('span', { class: 'num' }, fmt(a.kcalBurned) + ' kcal'),
+      h('div', { class: 'grow' },
+        h('div', { style: 'font-weight:600' }, a.type),
+        h('div', { class: 'muted small item-desc' }, `${fmt(a.durationMin)} min · ${a.description}`)),
+      h('span', { class: 'num item-kcal' }, fmt(a.kcalBurned) + ' kcal'),
       h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina attività', onclick: guard(() => act({ type: 'delete_activity', id: a.id })) }, icon(ICONS.trash)))))) : null,
     weightCard(),
   ];
@@ -1026,14 +2172,77 @@ function viewManualAutomationCard(s) {
       : h('p', { class: 'empty' }, 'Nessun automatismo modulare salvato ancora. Quando confermi "ha funzionato", apparirà qui.'));
 }
 
+/** Calendario di Kestra: gli impegni che hai detto a voce o in chat, segnati da sola. */
+function viewCalendario(s) {
+  const list = s.calendar || [];
+  const title = h('input', { placeholder: 'Es. Dentista', 'aria-label': 'Impegno' });
+  const when = h('input', { type: 'datetime-local', 'aria-label': 'Data e ora', value: s.now, style: 'max-width:220px' });
+  const day = (e) => {
+    const d = new Date(e.date + 'T12:00:00');
+    return d.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }) + (e.time ? ' · ' + e.time : '');
+  };
+  return h('div', { class: 'card' }, h('h2', {}, '📅 Calendario'),
+    h('p', { class: 'muted small' }, 'Si riempie da solo: basta dire "domani alle 10 ho il dentista". Ogni impegno ha il suo promemoria.'),
+    list.length ? h('div', { class: 'list' }, list.map(e => h('div', { class: 'item' },
+      h('div', { class: 'grow' }, h('div', {}, e.title), h('div', { class: 'muted num small' }, day(e) + (e.source === 'riflesso' || e.source === 'pensiero' ? ' · segnato da Kestra' : ''))),
+      h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina impegno', onclick: guard(async () => { const r = await api('DELETE', '/calendario/' + e.id); s.calendar = r.calendar; s.reminders = r.reminders; render(); }) }, icon(ICONS.trash)))))
+      : h('p', { class: 'empty' }, 'Nessun impegno nei prossimi giorni.'),
+    h('details', {}, h('summary', { class: 'small' }, 'Aggiungi a mano'),
+      h('div', { class: 'row wrap' }, title, when, h('button', { class: 'btn', onclick: guard(async () => {
+        if (!title.value.trim() || !when.value) return toast('Servono impegno e data.');
+        const [date, time] = when.value.split('T');
+        const r = await api('POST', '/calendario', { title: title.value, date, time });
+        s.calendar = r.calendar; s.reminders = r.reminders; title.value = ''; render();
+      }) }, 'Aggiungi'))));
+}
+
+/** Lista della spesa: "mi manca il latte" la riempie, vicino a un supermercato esce da sola. */
+function viewSpesa(s) {
+  const list = s.shopping || [];
+  const item = h('input', { placeholder: 'Es. latte, uova', 'aria-label': 'Cosa comprare' });
+  const add = guard(async () => {
+    const items = item.value.split(/,|\se\s/).map(x => x.trim()).filter(Boolean);
+    if (!items.length) return;
+    s.shopping = (await api('POST', '/spesa', { add: items })).shopping; item.value = ''; render();
+  });
+  return h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('h2', { class: 'grow' }, '🛒 Lista della spesa'), list.length ? h('span', { class: 'tag' }, String(list.length)) : null),
+    h('p', { class: 'muted small' }, (s.shops || []).length
+      ? `Te la tiro fuori quando passi vicino a uno dei ${s.shops.length} supermercati attorno a casa.`
+      : 'Salva "casa" nei Luoghi e cercherò i supermercati vicini: passandoci accanto la lista esce da sola.'),
+    list.length ? h('div', { class: 'list' }, list.map(x => h('div', { class: 'item' },
+      h('div', { class: 'grow' }, x.name),
+      h('button', { class: 'btn icon ghost', 'aria-label': 'Comprato', title: 'Comprato', onclick: guard(async () => { s.shopping = (await api('POST', '/spesa', { done: [x.name] })).shopping; render(); }) }, '✓'))))
+      : h('p', { class: 'empty' }, 'Vuota. Dimmi pure "è finito il latte" o "devo comprare le uova".'),
+    h('div', { class: 'row wrap' }, item, h('button', { class: 'btn', onclick: add }, 'Aggiungi')));
+}
+
+/** Pensiero di fondo: le domande che Kestra si è fatta da sola e cosa ha deciso. */
+function viewPensieri() {
+  const list = store.state?.thoughts || [];
+  return h('div', { class: 'card' }, h('h2', {}, '💭 Cosa sta pensando'),
+    h('p', { class: 'muted small' }, 'Ogni 15 minuti, e un paio di minuti dopo ogni conversazione, Kestra si guarda attorno e si fa domande da sola: prima con regole a costo zero, poi con un modello piccolo di Cloudflare (senza i tuoi crediti). I modelli grandi restano per le domande vere.'),
+    list.length ? h('div', { class: 'list' }, list.map(t => h('div', { class: 'item small', style: 'display:block' },
+      h('div', { class: 'muted num' }, ago(t.at) + (t.modello ? ' · ' + t.modello.split('/').pop() : ' · regole')),
+      ...(t.domande || []).map(q => h('div', {}, '❓ ', q.d, q.r ? h('span', { class: 'muted' }, ' → ' + q.r) : null)),
+      ...(t.segnati || []).map(x => h('div', {}, '✓ Segnato: ', x)),
+      ...(t.proposte || []).filter(x => x !== 'segnati').map(x => h('div', {}, '💬 ', x)))))
+      : h('p', { class: 'empty' }, 'Ancora nessun pensiero registrato: compare qui quando Kestra decide qualcosa da sola.'),
+    h('button', { class: 'btn ghost', onclick: guard(async () => { const r = await api('POST', '/pensiero'); store.state.thoughts = r.thoughts; render(); toast(r.result?.domande?.length ? 'Ci ho pensato.' : 'Niente di nuovo da pensare.'); }) }, 'Pensaci adesso'));
+}
+
 function viewAttivita() {
   const s = store.state;
   const text = h('input', { placeholder: 'Cosa devo ricordarti?', 'aria-label': 'Testo del promemoria' });
   const due = h('input', { type: 'datetime-local', 'aria-label': 'Data e ora', value: s.now, style: 'max-width:220px' });
   const goal = h('textarea', { rows: 2, placeholder: 'Es. Pianifica i pasti della settimana con lista della spesa', 'aria-label': 'Compito' });
   return [
+    viewCalendario(s),
+    viewSpesa(s),
     viewUpcomingCard(s),
     viewManualAutomationCard(s),
+    renderCooking(),
+    viewRecipesCard(),
     (store.state?.liveCards || []).length ? h('div', { class: 'card' }, h('h2', {}, 'Attività vive in diretta'), renderLiveCards(false)) : null,
     h('div', { class: 'card' }, h('h2', {}, 'Promemoria'),
       h('div', { class: 'row wrap' }, text, due, h('button', { class: 'btn primary', onclick: guard(async () => {
@@ -1101,8 +2310,12 @@ const jobTag = (j) => h('span', { class: 'tag ' + ({ done: 'ok', failed: 'bad' }
 
 const ago = (iso) => (iso || '').slice(0, 16).replace('T', ' ');
 
-function readFileForProject(file) {
+async function readFileForProject(file) {
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+    // Prima si legge il testo sul telefono (come per gli allegati in chat): niente quota Gemini, niente attese.
+    // Solo un PDF scansionato o illeggibile qui va al server, che lo fa leggere a Gemini.
+    const pdf = await extractPdfContent(file).catch(() => ({}));
+    if (pdf.text) return { name: file.name, content: pdf.text };
     return new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok({ name: file.name, encoding: 'base64', content: String(r.result).replace(/^data:[^,]+,/, '') }); r.onerror = () => ko(new Error('Lettura del file non riuscita')); r.readAsDataURL(file); });
   }
   return file.text().then(content => ({ name: file.name, content }));
@@ -1115,8 +2328,30 @@ async function enterProject(id, body = {}) {
   go('chat');
 }
 
+/**
+ * Scheda "Progetti": i progetti vivono in Kestra e funzionano sempre (telefono bloccato, PC, un domani il robot).
+ * L'app di Claude sul telefono è un aiuto in più: la modalità Claude e "Apri Claude" restano in fondo.
+ */
 function viewProgetti() {
   if (store.projectOpen) return viewProgetto(store.projectOpen);
+  return [...viewProgettiKestra(), viewClaudeExtra()];
+}
+
+function viewClaudeExtra() {
+  const name = h('input', { placeholder: 'Progetto su Claude (facoltativo, es. Monomitos)', 'aria-label': 'Progetto di Claude' });
+  const can = native && typeof native.claudeMode === 'function';
+  return h('details', { class: 'card' }, h('summary', {}, 'Anche su Claude (facoltativo)'),
+    h('p', { class: 'muted small' }, 'Kestra non ha bisogno dell\'app di Claude: i progetti qui sopra lavorano da soli. Se nomini Claude ("chiedilo a Claude"), Kestra prova anche l\'app sul telefono; se non risponde entro 10 minuti fa lei. "Kestra, informati sul progetto X su Claude" copia quello che vede nel progetto di Kestra.'),
+    name,
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: () => {
+        if (can) { native.claudeMode(name.value || ''); toast('Modalità Claude attiva.'); }
+        else toast('Serve l\'app Kestra 2.48 o più recente.');
+      } }, 'Modalità Claude'),
+      h('button', { class: 'btn ghost', onclick: () => { if (!native?.openApp?.('Claude')) toast('Non trovo l\'app di Claude.'); } }, 'Apri Claude')));
+}
+
+function viewProgettiKestra() {
   if (!store.projects) { api('GET', '/projects').then(r => { store.projects = r.projects; render(); }).catch(e => toast(e.message)); return [h('p', { class: 'empty' }, 'Carico i progetti…')]; }
   const name = h('input', { placeholder: 'Nome del progetto (es. Tesi, Inglese B2, Viaggio)', 'aria-label': 'Nome del progetto' });
   const instr = h('textarea', { rows: 3, placeholder: 'Istruzioni per Kestra in questo progetto: ruolo, tono, regole, obiettivo. Puoi cambiarle quando vuoi.', 'aria-label': 'Istruzioni' });
@@ -1135,6 +2370,31 @@ function viewProgetti() {
       h('div', { class: 'muted small' }, `${p.chats} chat · ${p.files} file · ${p.memories} ricordi · aggiornato ${ago(p.updated)}`)))
       : [h('p', { class: 'empty' }, 'Nessun progetto ancora.')]),
   ];
+}
+
+/** Registro dei progressi del progetto: livello, lezioni, media dei quiz, errori che tornano, ultime voci. */
+function viewProgressi(id, pr, set) {
+  if (!pr) return h('div', { class: 'card' }, h('h2', {}, 'Progressi'),
+    h('p', { class: 'muted small' }, 'Kestra scrive qui lezioni, esercizi, quiz ed errori mentre lavorate nel progetto, e riparte da qui ogni volta.'),
+    h('p', { class: 'empty' }, 'Ancora niente: apri il progetto in chat e di\' "iniziamo".'));
+  const stat = (label, value) => h('div', { class: 'stat' }, h('div', { class: 'num', style: 'font-size:1.3em;color:var(--text)' }, value), h('div', { class: 'muted small' }, label));
+  const del = store.confirmProgress === id;
+  return h('div', { class: 'card' },
+    h('h2', {}, 'Progressi'),
+    h('div', { class: 'row wrap', style: 'gap:18px' },
+      stat('livello', pr.level || '—'), stat('lezioni', String(pr.lessons)), stat('esercizi e quiz', String(pr.exercises)), stat('media', pr.avg != null ? pr.avg + '%' : '—')),
+    pr.next ? h('p', {}, h('strong', {}, 'Prossimo passo: '), pr.next) : null,
+    pr.recurring.length ? h('div', {}, h('p', { class: 'muted small' }, 'Errori da ripassare'),
+      h('div', { class: 'row wrap' }, pr.recurring.map(r => h('span', { class: 'tag' }, `${r.text} ×${r.n}`)))) : null,
+    pr.recent.length ? h('div', { class: 'list' }, [...pr.recent].reverse().map(x => h('div', { class: 'item' },
+      h('span', { class: 'muted small num' }, String(x.at).slice(5, 10).split('-').reverse().join('/')),
+      h('span', { class: 'tag' }, x.kind),
+      h('span', { class: 'grow' }, [x.topic, x.text].filter(Boolean).join(': ')),
+      x.score != null && x.max ? h('span', { class: 'num' }, `${x.score}/${x.max}`) : null))) : null,
+    h('button', { class: 'btn ' + (del ? 'danger' : 'ghost danger'), onclick: guard(async () => {
+      if (!del) { store.confirmProgress = id; render(); return; }
+      store.confirmProgress = null; set(await api('DELETE', `/projects/${id}/progress`)); toast('Registro azzerato.');
+    }) }, del ? 'Conferma: azzera il registro' : 'Azzera registro'));
 }
 
 function viewProgetto(id) {
@@ -1166,11 +2426,13 @@ function viewProgetto(id) {
     h('div', { class: 'card' }, h('h2', {}, 'Istruzioni'),
       h('p', { class: 'muted small' }, 'Valgono in ogni chat del progetto, come le istruzioni di un progetto Claude.'),
       instr, h('button', { class: 'btn primary', onclick: guard(async () => { set(await api('POST', '/projects/' + id, { instructions: instr.value })); toast('Istruzioni salvate.'); }) }, 'Salva istruzioni')),
+    viewProgressi(id, d.progress, set),
     h('div', { class: 'card' },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'File'), h('button', { class: 'btn', onclick: () => fileInput.click() }, '+ Aggiungi file'), fileInput),
       h('p', { class: 'muted small' }, 'Kestra li consulta da sola: interi se sono piccoli, altrimenti solo le parti che servono alla domanda. I PDF vengono letti una volta e salvati come testo.'),
       d.files.length ? h('div', { class: 'list' }, d.files.map(f => h('div', { class: 'item' },
         h('span', { class: 'grow clip' }, f.name), h('span', { class: 'muted small num' }, `${Math.max(1, Math.round(f.size / 1024))} KB`),
+        h('button', { class: 'btn ghost small', title: 'Il file diventa le istruzioni del progetto', onclick: guard(async () => { toast('Leggo il file…'); set(await api('POST', `/projects/${id}/files/${f.id}`)); toast('Istruzioni prese dal file.'); }) }, 'Usa come istruzioni'),
         h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina ' + f.name, onclick: guard(async () => set(await api('DELETE', `/projects/${id}/files/${f.id}`))) }, icon(ICONS.trash)))))
         : h('p', { class: 'empty' }, 'Nessun file.')),
     h('div', { class: 'card' },
@@ -1205,7 +2467,7 @@ function viewProgetto(id) {
 const SUBS = [['storico', 'Storico'], ['mente', 'Mente'], ['dispositivi', 'Dispositivi'], ['memoria', 'Memoria'], ['modelli', 'Modelli'], ['profilo', 'Profilo'], ['impostazioni', 'Impostazioni']];
 
 function viewAltro() {
-  const bar = h('div', { class: 'row wrap' }, SUBS.map(([id, label]) => h('button', { class: 'btn' + (store.sub === id ? ' primary' : ''), 'aria-pressed': String(store.sub === id), onclick: () => go('altro', id) }, label)));
+  const bar = h('div', { class: 'subtabs' }, SUBS.map(([id, label]) => h('button', { class: 'btn' + (store.sub === id ? ' primary' : ''), 'aria-pressed': String(store.sub === id), onclick: () => go('altro', id) }, label)));
   const body = { storico: viewStorico, mente: viewMente, dispositivi: viewDispositivi, memoria: viewMemoria, modelli: viewModelli, profilo: viewProfilo, impostazioni: viewImpostazioni }[store.sub]();
   return [bar, ...body];
 }
@@ -1293,6 +2555,7 @@ function viewMente() {
     }));
   };
   return [
+    viewPensieri(),
     h('div', { class: 'card' }, h('h2', {}, 'Come lavora'),
       h('div', { class: 'blocks' },
         h('div', { class: 'block' }, h('b', {}, 'Nucleo'), h('span', { class: 'muted small' }, 'Personalità, umore e il tuo profilo: sempre presenti.')),
@@ -1379,14 +2642,23 @@ function viewModelli() {
   const m = store.models;
   const reload = async () => { store.models = await api('GET', '/models'); render(); };
   const editor = h('textarea', { rows: 8, 'aria-label': 'Elenco modelli in JSON', spellcheck: 'false', style: 'font-family:ui-monospace,monospace;font-size:.8rem' });
-  editor.value = JSON.stringify(m.models.map(x => ({ provider: x.provider, model: x.model, tiers: x.tiers, ctx: x.ctx, ...x.limits, free: x.free, prio: x.prio })), null, 1);
+  editor.value = JSON.stringify(m.models.map(x => ({ provider: x.provider, model: x.model, tiers: x.tiers, ctx: x.ctx, ...x.limits, free: x.free, prio: x.prio, ...(x.q ? { q: x.q } : {}) })), null, 1);
+  const L = m.local || {};
+  const localCard = h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Server locale'),
+      h('span', { class: 'tag ' + (L.up ? 'ok' : (L.configured ? 'warn' : '')) }, L.up ? '● acceso' : (L.configured ? '○ spento' : '○ non configurato'))),
+    h('p', { class: 'muted' }, !L.configured
+      ? 'Aggiungi su Cloudflare il segreto LOCAL_BRAIN_URL (indirizzo https del tunnel verso il tuo PC): quando il server locale è acceso, risponde solo lui.'
+      : L.up ? `Risponde SOLO il modello locale (${L.model}${L.mode ? ' · ' + L.mode : ''}). I modelli cloud qui sotto restano di riserva.`
+        : `Server locale non raggiungibile${L.lastError ? ' (' + L.lastError + ')' : ''}: per ora rispondono i modelli cloud.`));
   return [
+    localCard,
     h('div', { class: 'card' }, h('h2', {}, 'Provider'),
       h('p', { class: 'muted' }, 'Le chiavi si impostano come segreti su Cloudflare. Kestra usa solo i provider con la chiave e cambia modello all\'80% del limite.'),
       h('div', { class: 'row wrap' }, m.providers.map(p => h('span', { class: 'tag ' + (p.configured ? 'ok' : '') , title: p.env }, (p.configured ? '● ' : '○ ') + p.name)))),
     h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Modelli'), h('button', { class: 'btn', onclick: guard(async () => { await api('POST', '/models/unblock'); await reload(); toast('Pause azzerate.'); }) }, 'Riattiva tutti')),
       h('div', { class: 'list' }, m.models.filter(x => x.configured).map(x => h('div', { class: 'item' },
-        h('div', { class: 'grow' }, h('div', { class: 'clip' }, x.model), h('div', { class: 'muted small' }, `${x.provider} · ${x.tiers.join(', ')} · oggi ${x.requestsToday} richieste${x.lastError ? ' · ' + x.lastError.slice(0, 60) : ''}`)),
+        h('div', { class: 'grow' }, h('div', { class: 'clip' }, x.model), h('div', { class: 'muted small' }, `${x.provider} · ${x.tiers.map(t => t === 'deep' ? 'deep (solo compiti)' : t).join(', ')}${x.q ? ' · qualità ' + x.q : ''} · oggi ${x.requestsToday} richieste${x.lastError ? ' · ' + x.lastError.slice(0, 60) : ''}`)),
         x.blockedForSec ? h('span', { class: 'tag bad' }, 'in pausa ' + (x.blockedForSec > 3600 ? Math.round(x.blockedForSec / 3600) + ' h' : Math.ceil(x.blockedForSec / 60) + ' min'))
           : h('span', { class: 'tag ' + (x.load >= 80 ? 'warn' : 'ok') }, x.load + '%'))),
         m.models.some(x => x.configured) ? null : h('p', { class: 'empty' }, 'Nessuna chiave API configurata sul server.'))),
@@ -1419,6 +2691,38 @@ function viewProfilo() {
     }) }, 'Salva'))];
 }
 
+/** Prova completa con i modelli veri, in un database a parte: come si comporta Kestra su progetti, lezioni, memoria, ricerca. */
+function viewAutotest() {
+  const t = store.autotest || (store.autotest = { running: false, results: [], step: 0, total: 0, loaded: false });
+  if (!t.loaded) {
+    t.loaded = true;
+    api('GET', '/autotest').then(r => { if (!t.running && r.report) { t.results = r.report.results || []; t.at = r.report.at; } t.total = (r.scenarios || []).length; render(); }).catch(() => {});
+  }
+  const run = guard(async () => {
+    t.running = true; t.results = []; t.at = new Date().toISOString(); render();
+    try {
+      for (let i = 0; ; i++) {
+        t.step = i; render();
+        const r = await api('POST', '/autotest', { step: i });
+        t.total = r.total;
+        if (r.done || !r.result) break;
+        t.results.push(r.result); render();
+      }
+    } finally { t.running = false; render(); }
+  });
+  const passed = t.results.reduce((n, r) => n + r.passed, 0), total = t.results.reduce((n, r) => n + r.total, 0);
+  return h('div', { class: 'card' }, h('h2', {}, '🧪 Prova Kestra'),
+    h('p', { class: 'muted small' }, 'Prova completa con i modelli veri: calendario e spesa dalla conversazione, impegni detti in mezzo a un discorso, un progetto complesso, una lezione di inglese B2, memoria tra le chat, ricerca su internet, onestà e pensiero di fondo. Gira in un database a parte: i tuoi dati non si toccano. Ci vogliono 2-4 minuti e qualche richiesta ai modelli gratuiti.'),
+    h('button', { class: 'btn primary', disabled: t.running, onclick: run }, t.running ? `Prova ${t.step + 1} di ${t.total || '…'} in corso…` : 'Avvia la prova'),
+    t.results.length ? h('p', {}, h('b', {}, `${passed} controlli su ${total} superati`), t.at ? h('span', { class: 'muted small' }, ' · ' + ago(t.at)) : null) : null,
+    ...t.results.map(r => h('details', { open: r.passed < r.total },
+      h('summary', {}, `${r.passed === r.total ? '✅' : '⚠️'} ${r.title} (${r.passed}/${r.total}, ${Math.round(r.ms / 1000)} s)`),
+      h('div', { class: 'list' }, r.checks.map(c => h('div', { class: 'item small', style: 'display:block' }, (c.ok ? '✅ ' : '❌ ') + c.label, c.detail ? h('div', { class: 'muted' }, c.detail) : null))),
+      h('details', {}, h('summary', { class: 'small muted' }, 'Conversazione'),
+        h('div', { class: 'list' }, r.turns.map(x => h('div', { class: 'item small', style: 'display:block' },
+          h('div', {}, '👤 ', x.user), h('div', {}, '🤖 ', x.reply), h('div', { class: 'muted' }, `${x.model || '—'} · ${(x.ms / 1000).toFixed(1)} s${x.actions?.length ? ' · ' + x.actions.join(', ') : ''}`))))))));
+}
+
 /** Iniziativa: quanto Kestra può avvisarti da sola, ore di silenzio, notifiche del telefono. */
 function viewIniziativa() {
   if (!store.initiative) { api('GET', '/initiative').then(r => { store.initiative = r; render(); }).catch(() => {}); return h('div', { class: 'card' }, h('h2', {}, 'Iniziativa'), h('p', { class: 'empty' }, 'Carico…')); }
@@ -1439,6 +2743,59 @@ function viewIniziativa() {
       notifOk ? null : h('button', { class: 'btn', onclick: () => { nativeCall('openNotificationAccess'); setTimeout(render, 4000); } }, 'Attiva')) : null,
     (store.initiative.history || []).length ? h('details', {}, h('summary', { class: 'small' }, 'Ultimi avvisi'),
       h('div', { class: 'list' }, store.initiative.history.map(x => h('div', { class: 'item small' }, h('span', { class: 'muted num' }, ago(x.at).slice(5)), ' ', x.text)))) : null);
+}
+
+/** Monomythos: i post che Centro social non pubblica da solo li pubblica Kestra sul telefono. */
+function viewMonomythos() {
+  if (!store.social) { api('GET', '/social').then(r => { store.social = r; render(); }).catch(() => {}); return h('div', { class: 'card' }, h('h2', {}, 'Monomythos'), h('p', { class: 'empty' }, 'Carico…')); }
+  const st = store.social.settings;
+  const save = guard(async (patch) => { store.social.settings = (await api('POST', '/social/settings', patch)).settings; render(); });
+  const check = guard(async () => { const r = await api('POST', '/social/check'); store.social = r.status; render(); toast(r.error ? 'Non riesco a leggere Centro social: ' + r.error : r.found ? `Post da pubblicare: ${r.found}.` : 'Nessun post nuovo nelle ultime 6 ore.'); });
+  const name = { tiktok: 'TikTok', instagram: 'Instagram' };
+  const lc = store.social.lastCheck;
+  return h('div', { class: 'card' }, h('h2', {}, 'Monomythos'),
+    h('p', { class: 'muted small' }, 'Quando Centro social prepara un post che non riesce a pubblicare da solo (TikTok nella posta, Instagram), Kestra lo pubblica dal telefono: video in galleria, testo giusto copiato e incollato, poi gli screenshot delle statistiche di Instagram in Centro social. Controlla alla notifica di Centro social e ogni ora, guardando le ultime 6 ore.'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.enabled, onchange: (e) => save({ enabled: e.target.checked }) }), 'Controlla i post di Centro social'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.auto, onchange: (e) => save({ auto: e.target.checked }) }), 'Pubblica senza chiedere (altrimenti una notifica con "Pubblica")'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.stats, onchange: (e) => save({ stats: e.target.checked }) }), 'Dopo Instagram carica gli screenshot delle statistiche'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.statsDaily !== false, disabled: !st.stats, onchange: (e) => save({ statsDaily: e.target.checked }) }), 'Screenshot delle statistiche anche ogni giorno, alle'),
+    h('input', { type: 'time', value: st.statsAt || '21:30', disabled: !st.stats || st.statsDaily === false, 'aria-label': 'Ora delle statistiche', onchange: (e) => save({ statsAt: e.target.value }) }),
+    store.social.stats?.today ? h('div', { class: 'muted small' }, `Statistiche di oggi caricate${store.social.stats.last ? ` (${store.social.stats.last.files} screenshot)` : ''}.`) : null,
+    store.social.api ? h('p', { class: 'small' },
+      `API ufficiali di Centro social: Instagram ${store.social.api.instagram === 'ok' ? 'collegata (pubblica da sola, Kestra non serve)' : 'non collegata (pubblica Kestra dal telefono)'} · TikTok ${store.social.api.tiktok === 'ok' ? 'collegata (il video arriva in bozza, lo finisce Kestra)' : 'non collegata'}.`) : null,
+    h('p', { class: 'muted small' }, 'Se non riesce riprova da sola dopo 20 minuti, al massimo 3 volte; col telefono bloccato aspetta. Dopo la pubblicazione controlla nelle statistiche ufficiali che il video sia davvero online e ti avvisa se non lo trova.'),
+    store.social.token ? null : h('p', { class: 'small' }, 'Per segnare i post come fatti e caricare le statistiche serve il Secret MONOMYTOS_TOKEN nel Worker Cloudflare (la stessa chiave GitHub di Centro social).'),
+    h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: check }, 'Controlla ora'),
+      h('span', { class: 'muted small grow' }, lc ? `Ultimo controllo: ${new Date(lc.ms).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : '')),
+    (store.social.pending || []).length ? h('div', { class: 'list' }, store.social.pending.map(p => h('div', { class: 'item small' }, `${name[p.platform] || p.platform}: «${p.title}»${p.tries ? ` · tentativi ${p.tries}/${store.social.maxTries || 3}${p.why ? ` (${p.why})` : ''}` : ''}`))) : null,
+    (store.social.log || []).length ? h('details', {}, h('summary', { class: 'small' }, 'Ultime pubblicazioni'),
+      h('div', { class: 'list' }, store.social.log.map(x => h('div', { class: 'item small' }, h('span', { class: 'muted num' }, x.at.slice(5, 16).replace('T', ' ')), ' ', x.text)))) : null);
+}
+
+/** Compiti ripetuti: Kestra li fa da sola sul telefono all'ora scelta, riprova se non riesce e dice sempre com'è andata. */
+function viewRoutines() {
+  if (!store.routines) { api('GET', '/routines').then(r => { store.routines = r.routines || []; render(); }).catch(() => {}); return h('div', { class: 'card' }, h('h2', {}, 'Compiti ripetuti'), h('p', { class: 'empty' }, 'Carico…')); }
+  const set = (r) => { store.routines = r.routines || []; render(); };
+  const form = { goal: '', time: '21:00', repeat: 'giorno', kind: 'telefono' };
+  const add = guard(async () => {
+    if (form.kind === 'telefono' && !form.goal.trim()) { toast('Scrivi cosa deve fare.'); return; }
+    set(await api('POST', '/routines', form)); toast('Compito programmato.');
+  });
+  const rep = { giorno: 'ogni giorno', feriali: 'lun–ven', settimana: 'ogni settimana' };
+  return h('div', { class: 'card' }, h('h2', {}, 'Compiti ripetuti'),
+    h('p', { class: 'muted small' }, 'Kestra li fa da sola sul telefono all\'ora scelta (anche "ogni giorno alle 21 fai…" a voce). Se non riesce riprova fino a 3 volte e ti dice sempre com\'è andata.'),
+    store.routines.length ? h('div', { class: 'list' }, store.routines.map(r => h('div', { class: 'item small row wrap' },
+      h('span', { class: 'grow' }, `${rep[r.repeat] || r.repeat} alle ${r.time} — ${r.kind === 'statistiche_instagram' ? 'statistiche di Instagram in Centro social' : r.goal}`,
+        r.last ? h('div', { class: 'muted' }, `Ultima volta: ${r.last.ok ? 'riuscito' : 'non riuscito'}${r.last.say ? ' · ' + r.last.say : ''}`) : null),
+      h('button', { class: 'btn', onclick: guard(async () => set(await api('PATCH', '/routines/' + r.id, { enabled: !r.enabled }))) }, r.enabled ? 'Pausa' : 'Riprendi'),
+      h('button', { class: 'btn', onclick: guard(async () => set(await api('DELETE', '/routines/' + r.id))) }, 'Togli')))) : h('p', { class: 'empty' }, 'Nessun compito ripetuto.'),
+    h('div', { class: 'row wrap', style: 'margin-top:8px' },
+      h('select', { 'aria-label': 'Tipo di compito', onchange: (e) => { form.kind = e.target.value; } },
+        h('option', { value: 'telefono' }, 'Sul telefono'), h('option', { value: 'statistiche_instagram' }, 'Statistiche Instagram')),
+      h('input', { class: 'grow', placeholder: 'Cosa deve fare (es. apri Joytify e metti la playlist Relax)', oninput: (e) => { form.goal = e.target.value; } }),
+      h('input', { type: 'time', value: form.time, 'aria-label': 'Ora', onchange: (e) => { form.time = e.target.value; } }),
+      h('select', { 'aria-label': 'Quando', onchange: (e) => { form.repeat = e.target.value; } }, Object.entries(rep).map(([v, l]) => h('option', { value: v }, l))),
+      h('button', { class: 'btn primary', onclick: add }, 'Aggiungi')));
 }
 
 /** Account collegati: Gmail, agenda Google (anche quella di famiglia), Outlook delle università, documenti. */
@@ -1502,6 +2859,7 @@ function viewImpostazioni() {
           : h('div', { class: 'row wrap' },
             h('p', { class: 'grow' }, 'Per vedere Kestra e le sue grafiche sopra le altre app, senza aprire l\'app, attiva "Mostra sopra altre app".'),
             h('button', { class: 'btn', onclick: () => { nativeCall('openOverlaySettings'); setTimeout(render, 3000); } }, 'Attiva'))) : null,
+      mobileOS.settingsBlock(h),
       typeof native.setPhonePassword === 'function' || typeof native.enrollVoice === 'function' ? h('div', {},
         h('div', { class: 'small' }, 'Parola d\'ordine opzionale ("niente più fili")'),
         toggle('Attiva richiesta parola d\'ordine ("niente più fili") per le attività sul telefono (disattivata di default)', 'voiceLock', 'setVoiceLock'),
@@ -1524,12 +2882,31 @@ function viewImpostazioni() {
         h('button', { class: 'btn ghost danger', onclick: () => nativeCall('disconnectCloud') }, 'Torna all\'app classica'))) : null,
     viewAccounts(),
     viewIniziativa(),
+    viewAutotest(),
+    viewMonomythos(),
+    h('div', { class: 'card' }, h('h2', {}, 'Volto di Kestra'),
+      h('div', { class: 'row wrap' }, Object.entries(FACES).map(([id, label]) =>
+        h('button', { class: 'btn' + (store.face === id ? ' primary' : ''), onclick: () => setFace(id) }, label))),
+      h('div', { class: 'muted small' }, store.face === 'sfera'
+        ? 'Sfera: la rete dei tuoi argomenti e ricordi. Tocca un ramo per aprirlo.'
+        : 'Kestra: il disegno di Alessio a mezzo busto, reso con linee di luce, col volto che si accende da dentro. Respira, sbatte le palpebre e ti segue con gli occhi (sul PC con la webcam di Kestra OS, altrove il dito o il mouse), inclina appena la testa quando ascolta, i capelli si agitano quando pensa, muove la bocca quando parla e prende il colore del suo umore. Toccala per farti salutare; resta sempre frontale.')),
+    viewRoutines(),
     h('div', { class: 'card' }, h('h2', {}, 'Dati'),
       h('p', { class: 'muted' }, store.state.legacyImported ? `Dati della vecchia app importati il ${store.state.legacyImported.replace('T', ' alle ')}.` : 'I dati vivono sul tuo server Cloudflare.'),
+      store.writes ? h('p', { class: 'small' }, `Scritture di oggi su Cloudflare: ${store.writes.total.toLocaleString('it-IT')} su ${store.writes.limit.toLocaleString('it-IT')}` +
+        (store.writes.sources?.length ? ` (di più: ${store.writes.sources.slice(0, 3).map(x => `${x.name} ${x.rows}`).join(', ')})` : '') + '.') :
+        h('button', { class: 'btn ghost small', onclick: guard(async () => { store.writes = await api('GET', '/writes'); render(); }) }, 'Quante scritture oggi?'),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn', onclick: guard(async () => {
           const data = await api('GET', '/export');
-          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })), download: `jarvis-backup-${data.exportedAt.slice(0, 10)}.json` });
+          const name = `jarvis-backup-${data.exportedAt.slice(0, 10)}.json`;
+          // Dentro l'app Android il download del browser non parte: il file lo salva l'app nella cartella Download.
+          if (native?.saveDownload) {
+            const where = native.saveDownload(name, JSON.stringify(data, null, 1));
+            toast(where ? `Backup salvato in ${where}` : 'Non sono riuscita a salvare il backup sul telefono.');
+            return;
+          }
+          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })), download: name });
           a.click(); URL.revokeObjectURL(a.href);
         }) }, 'Scarica un backup'),
         h('button', { class: 'btn', onclick: importBackupFile }, 'Importa un backup'),
@@ -1553,32 +2930,81 @@ function viewLogin() {
     h('p', { class: 'muted', style: 'text-align:center' }, 'Inserisci il token scelto durante l\'installazione (JARVIS_TOKEN).'), input, h('button', { class: 'btn primary', onclick: submit }, 'Entra'));
 }
 
-const TABS = [['chat', 'Kestra'], ['progetti', 'Progetti'], ['oggi', 'Oggi'], ['cucina', 'Cucina'], ['attivita', 'Attività'], ['altro', 'Altro']];
-function go(tab, sub) { store.tab = tab; if (sub) { if (sub !== store.sub) { store.mind = null; store.memory = null; } store.sub = sub; } render(); if (tab === 'chat') scrollChat(); }
+const TABS = [['chat', 'Kestra'], ['oggi', 'Oggi'], ['progetti', 'Progetti'], ['altro', 'Altro']];
+function go(tab, sub) {
+  if (tab === 'cucina' || tab === 'attivita') {
+    store.tab = 'oggi';
+    store.oggiSub = tab;
+  } else {
+    store.tab = tab;
+    if (tab === 'oggi' && !sub) store.oggiSub = 'diario';
+    else if (tab === 'oggi' && sub) store.oggiSub = sub;
+  }
+  if (sub && tab !== 'oggi') {
+    if (sub !== store.sub) { store.mind = null; store.memory = null; }
+    store.sub = sub;
+  }
+  render();
+  if (store.tab === 'chat') scrollChat();
+}
 
 function render() {
   const app = document.getElementById('app');
   const keep = document.querySelector('.composer textarea')?.value;
   const scroll = document.querySelector('main')?.scrollTop;
   app.replaceChildren();
+  app.classList.remove('kos-home-on');
+  // Le animazioni che girano sempre ripartono dallo stesso punto del tempo a ogni ridisegno: niente scatti.
+  document.documentElement.style.setProperty('--kt', -(performance.now() / 1000).toFixed(2) + 's');
+  // Cambiando scheda i riquadri entrano uno dopo l'altro; nei ridisegni normali restano fermi.
+  app.classList.toggle('kx-enter', store.tab !== lastTabDrawn);
+  lastTabDrawn = store.tab;
   if (!store.token) return app.append(viewLogin());
   if (!store.state) {
     return app.append(h('div', { class: 'card login' }, h('p', { class: 'empty' }, store.error ? 'Non riesco a contattare il server: ' + store.error : 'Carico…'),
       store.error ? h('button', { class: 'btn primary', onclick: boot }, 'Riprova') : null));
+  }
+  if (window.parent && window.parent !== window && store.state !== render._lastState) {
+    render._lastState = store.state;
+    try { window.parent.postMessage({ kestraOS: 'state', state: store.state }, '*'); } catch (e) {}
   }
   const listening = !!(nativeJson('getConfig') || {}).listening;
   const title = { chat: 'Kestra', progetti: 'Progetti', oggi: 'Oggi', cucina: 'Cucina', attivita: 'Attività', altro: 'Altro' }[store.tab];
   app.append(h('header', { class: 'top' },
     h('img', { src: '/logo.png', alt: '', class: 'brand-logo' }),
     h('h1', { class: 'brand-title' }, title),
+    mobileOS.headerMeta(h),
     native ? h('span', { class: 'muted small' }, listening ? 'in ascolto' : 'ascolto spento') : null, native ? h('span', { class: 'dot' + (listening ? ' on' : '') }) : null));
+  const banner = offlineBanner();
+  if (banner) app.append(banner);
+  app.classList.toggle('hud-mode', store.tab === 'chat' && !store.chatOpen);
   if (store.tab === 'chat') app.append(...viewChat().filter(Boolean));
   else app.append(h('main', {}, { progetti: viewProgetti, oggi: viewOggi, cucina: viewCucina, attivita: viewAttivita, altro: viewAltro }[store.tab]()));
   app.append(h('nav', { class: 'tabs', 'aria-label': 'Sezioni' }, TABS.map(([id, label]) =>
     h('button', { 'aria-current': store.tab === id ? 'page' : null, onclick: () => go(id) }, icon(ICONS[id]), label))));
   if (keep) { const ta = document.querySelector('.composer textarea'); if (ta) ta.value = keep; }
   if (scroll) { const m = document.querySelector('main'); if (m) m.scrollTop = scroll; }
-  updateOrb(); orb.sync();
+  updateOrb(); orb.sync(); busto.sync();
+  syncVideoFrames();
+}
+
+/** Striscia in alto quando il server è bloccato: cosa succede e quante modifiche aspettano sul telefono. */
+function offlineBanner() {
+  const reason = store.offline?.reason || (store.state?.server?.writesBlocked ? 'scritture' : '');
+  const waiting = queue().length;
+  if (!reason && !waiting) return null;
+  const saved = cacheGet('/state')?.at;
+  const when = saved ? new Date(saved).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const until = store.state?.server?.until ? new Date(store.state.server.until).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '';
+  const text = {
+    rete: `Sei senza connessione: vedi i dati salvati sul telefono${when ? ` (${when})` : ''}.`,
+    server: `Il server non risponde: vedi i dati salvati sul telefono${when ? ` (${when})` : ''}.`,
+    scritture: `Scritture gratuite di Cloudflare finite${until ? ` fino alle ${until}` : ''}: leggo tutto, le modifiche le tiene il telefono.`,
+  }[reason] || 'Server di nuovo raggiungibile.';
+  return h('div', { class: 'offline-banner', role: 'status' },
+    h('span', {}, text, waiting ? ` ${waiting === 1 ? 'Una modifica' : waiting + ' modifiche'} in attesa.` : ''),
+    reason && reason !== 'scritture' ? h('button', { class: 'btn ghost', onclick: guard(async () => { await window.jarvisRefresh(); flushQueue(); }) }, 'Riprova') : null,
+    !reason && waiting ? h('button', { class: 'btn ghost', onclick: () => flushQueue() }, 'Invia ora') : null);
 }
 
 // ------------------------------------------------------------------ Video Call Live (Visione dal vivo)

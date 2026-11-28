@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="it" class="kx-calm kx-viola">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kestra OS</title>
+  <!-- Stessa estetica dell'app (Alessio, 24/11/2026: "mantieni l'estetica dell'app"): prima il foglio dell'app,
+       poi solo l'impaginazione del desktop. -->
+  <link rel="stylesheet" href="/web/style.css">
+  <link rel="stylesheet" href="/os/os.css">
+  <link rel="stylesheet" href="/os/calma.css">
+  <!-- tema Viola Lab (Impostazioni › Tema): solo colori e forme, sotto .kx-viola -->
+  <link rel="stylesheet" href="/os/viola.css">
+</head>
+<body data-k="idle">
+  <div id="lab" aria-hidden="true"></div>
+  <script>
+    // errori della pagina nel registro di Kestra OS (kestra_os.log)
+    window.onerror = (m, src, line) => { try { window.pywebview?.api?.log(`${m} @ ${src}:${line}`); } catch (e) {} };
+    window.addEventListener('unhandledrejection', (e) => { try { window.pywebview?.api?.log('promise: ' + (e.reason?.stack || e.reason)); } catch (x) {} });
+  </script>
+  <header class="top" id="bar">
+    <img class="brand-logo" src="/web/logo.png" alt="">
+    <h1 class="brand-title">Kestra</h1>
+    <span class="os-tag">OS</span><small id="pc"></small>
+    <div id="clock"><b id="time">--:--</b><span id="date"></span></div>
+    <div class="hud-dock" id="chips">
+      <span class="hud-pill" id="cpu" title="Processore">CPU --</span>
+      <span class="hud-pill" id="ram" title="Memoria">RAM --</span>
+      <span class="hud-pill" id="bat" hidden>BAT --</span>
+      <span class="hud-pill" id="eye" title="Webcam">◉ webcam spenta</span>
+      <button class="hud-pill" id="dbg" title="Modalità debug: registra schermo e trascrizione (Ctrl+Alt+D)">● Debug</button>
+      <button class="hud-pill" id="desk" title="Riduci tutte le finestre">▭ Desktop</button>
+      <button class="hud-pill sweep" id="gear" title="Impostazioni di Kestra OS">⚙</button>
+    </div>
+  </header>
+
+  <div id="grid">
+    <!-- Colonne di widget (Viola Lab, 26/11/2026): li scegli tu con "Personalizza" e Kestra li riorganizza
+         imparando cosa ti serve (kestra_abitudini.py). I widget non usati aspettano nascosti in #wpool. -->
+    <section id="left" class="wcol" data-col="L" aria-label="Widget a sinistra"></section>
+
+    <section id="center">
+      <!-- La Kestra VERA (stessa web app del telefono e del PC): grafo, chat, dieta, video, progetti, tutto. -->
+      <iframe id="kapp" title="Kestra" src="about:blank" allow="autoplay; fullscreen; microphone; camera; clipboard-read; clipboard-write; geolocation"></iframe>
+    </section>
+
+    <section id="right" class="wcol" data-col="R" aria-label="Widget a destra"></section>
+  </div>
+
+  <div id="wpool" hidden>
+      <div class="hud-win wg" data-w="app">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">App</span><i class="count" id="appcount"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body wg-app">
+          <div id="askwrap">
+            <input id="ask" placeholder="Cerca app e file…" aria-label="Cerca app e file" autocomplete="off">
+            <div id="results" class="hud-win" hidden></div>
+          </div>
+          <div id="folders"></div>
+        </div>
+      </div>
+      <div class="hud-win wg" data-w="oggi">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Oggi</span><i class="count" id="w-oggi-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-oggi"><p class="empty">Leggo il diario…</p></div>
+      </div>
+      <div class="hud-win wg" data-w="agenda">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Agenda</span><i class="count" id="w-agenda-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-agenda"><p class="empty">Leggo gli impegni…</p></div>
+      </div>
+      <div class="hud-win wg" data-w="spesa">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Spesa</span><i class="count" id="w-spesa-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-spesa"><p class="empty">Leggo la lista…</p></div>
+      </div>
+      <div class="hud-win wg" data-w="musica">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Musica</span><i class="count" id="w-musica-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-musica"><div class="wg-media"><button class="hud-pill" data-media="prev" title="Indietro">⏮</button><button class="hud-pill big" data-media="play" title="Play / pausa">⏯</button><button class="hud-pill" data-media="next" title="Avanti">⏭</button></div>
+          <div id="w-musica-mix" class="wg-mix"></div></div>
+      </div>
+      <div class="hud-win wg" data-w="meteo">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Meteo</span><i class="count" id="w-meteo-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-meteo"><p class="empty">Chiedo il meteo…</p></div>
+      </div>
+      <div class="hud-win wg" data-w="finestre">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Finestre aperte</span><i class="count" id="wincount"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="wins"></div>
+      </div>
+      <div class="hud-win wg" data-w="gesti" id="gestures">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Gesti</span><i class="count" id="gstate"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="wg-eye"><span class="hud-pill" id="eye2">◉ webcam</span></div>
+        <div class="hud-win-body">
+          <div class="hud-item"><b>✋</b><span>alza la mano e tienila ferma un attimo<em>poi comanda; se gesticoli parlando non succede nulla</em></span></div>
+          <div class="hud-item"><b>☝</b><span>mano dominante<em>muove il puntatore, si aggancia alle icone</em></span></div>
+          <div class="hud-item"><b>☝➜👇</b><span>punta col dito, poi piega l'indice e tieni<em>l'anello si riempie: mezzo secondo = seleziona, ancora un po' = apri. Se ti muovi o riapri prima, niente</em></span></div>
+          <div class="hud-item"><b>🗣</b><span>"seleziona quello", "apri quello"<em>anche a voce, dove indichi</em></span></div>
+          <div class="hud-item"><b>✋➜✊</b><span>dalla mano aperta chiudi il pugno<em>prendi la finestra (contorno verde) e muovila; apri la mano per lasciarla</em></span></div>
+          <div class="hud-item"><b>✊💨</b><span>lasciala mentre muovi<em>scivola e rallenta; lancio forte fuori dallo schermo = chiusa; al bordo = mezzo schermo, in alto = tutto schermo</em></span></div>
+          <div class="hud-item"><b>✌↕</b><span>due dita alzate (indice e medio) e muovi su o giù<em>la pagina scorre mentre muovi e si ferma quando ti fermi: mano giù = giù, su = su. Per scorrere tanto: abbassa le dita, rialza la mano e ripeti</em></span></div>
+          <div class="hud-item"><b>✋💨</b><span>scatto veloce di lato a mano aperta<em>pulizia: chiude la finestra o la cartella che avevi sotto la mano</em></span></div>
+          <div class="hud-item"><b>👀</b><span>le mani comandano solo se guardi lo schermo<em>se ti giri a parlare o guardi altrove, le mani non muovono niente</em></span></div>
+          <div class="hud-item"><b>✊↔✊</b><span>due mani chiuse<em>allarga = ingrandisci (i video tengono le proporzioni), stringi fino a toccarle = accartocciata</em></span></div>
+          <div class="hud-item"><b>🗣</b><span>a voce, anche senza "Kestra"<em>"apri Steam", "apri Prime Video", "cartella giochi", "passa a WhatsApp", "chiudi la finestra", "finestra successiva", "calibra visione"</em></span></div>
+        </div>
+      </div>
+      <div class="hud-win wg" data-w="sistema">
+        <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Sistema</span><i class="count" id="w-sistema-n"></i><button class="wx" title="Togli">✕</button></div>
+        <div class="hud-win-body" id="w-sistema"><p class="empty">…</p></div>
+      </div>
+  </div>
+
+  <button id="editbtn" class="hud-pill" title="Scegli i widget del desktop">✎ Personalizza</button>
+
+  <div class="os-layer" id="wgal" hidden>
+    <div class="hud-win small">
+      <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Aggiungi un widget</span>
+        <span class="hint">Poi trascinalo dove vuoi</span>
+        <button class="hud-ctl close" id="wgclose" aria-label="Chiudi">×</button></div>
+      <div class="hud-win-body"><div id="wglist" class="wg-gal"></div></div>
+    </div>
+  </div>
+
+  <div id="sugg" hidden>
+    <img src="/web/logo.png" alt="">
+    <div><b>KESTRA PROPONE</b><p id="suggt"></p>
+      <div class="srow"><button class="btn primary" id="sugy">Sì</button><button class="btn" id="sugn">No</button><button class="btn" id="suga">Sempre da sola</button></div></div>
+  </div>
+
+  <div class="os-layer" id="folder" hidden>
+    <div class="hud-win big">
+      <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title" id="ftitle"></span>
+        <span class="hint">Trascina un'app su un'altra cartella per spostarla</span>
+        <button class="hud-ctl close" id="fclose" aria-label="Chiudi">×</button></div>
+      <div class="hud-win-body">
+        <div id="fdrop" class="hud-dock"></div>
+        <div id="fapps"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="os-layer" id="settings" hidden>
+    <div class="hud-win small">
+      <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Impostazioni Kestra OS</span>
+        <button class="hud-ctl close" id="sclose" aria-label="Chiudi">×</button></div>
+      <div class="hud-win-body">
+        <label class="check"><input type="checkbox" data-k="os_ascolto"> Kestra ascolta sempre dal microfono del PC</label>
+        <label class="check"><input type="checkbox" data-k="os_gesti"> Gesti delle mani dalla webcam</label>
+        <label class="check"><input type="checkbox" data-k="os_volto"> Riconosci il mio volto</label>
+        <label class="check"><input type="checkbox" data-k="os_solo_capo"> Gesti solo quando vede me</label>
+        <label class="check"><input type="checkbox" data-k="os_sonno_mani"> Mani attive anche quando Kestra dorme</label>
+        <label class="check"><input type="checkbox" data-k="os_sonno_comandi"> Apri app e file a voce anche quando Kestra dorme (in silenzio)</label>
+        <label class="check"><input type="checkbox" data-k="os_blocca_assente"> Blocca il PC se vado via e c'è un altro volto</label>
+        <label class="check"><input type="checkbox" id="tema"> Tema Viola Lab (spento = nero e verde neon di prima)</label>
+        <label class="check"><input type="checkbox" data-k="os_widget_auto"> Kestra riorganizza i widget da sola (senza chiedere)</label>
+        <label class="check"><input type="checkbox" data-k="os_taskbar"> Mostra barra di Windows (spento = Barra Start di Kestra sempre sopra)</label>
+        <div class="srow">
+          <button class="btn primary" id="enroll">Registra il mio volto</button>
+          <button class="btn" id="calibbtn">Calibra visione</button>
+          <button class="btn" id="dbgbtn">Avvia debug</button>
+          <button class="btn" id="refresh">Rileggi le app</button>
+          <button class="btn danger" id="quit">Esci da Kestra OS</button>
+        </div>
+        <h4 class="note">Parole che Kestra sbaglia</h4>
+        <p class="note">Se capisce male un nome, scrivi cosa sente e cosa intendi (o dillo: «quando dico cloud intendo Claude»). Impara anche da sola quando ripeti giusto.</p>
+        <div class="srow"><input id="vwrong" placeholder="sente (es. cloud)" maxlength="40"> → <input id="vright" placeholder="intendo (es. Claude)" maxlength="40">
+          <button class="btn" id="vadd">Aggiungi</button></div>
+        <div id="vlist" class="vlist"></div>
+        <p class="note">Il volto resta solo su questo PC. Uscita di sicurezza: Ctrl+Alt+Fine.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="os-layer" id="calib" hidden>
+    <div class="hud-win big">
+      <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Calibra visione</span>
+        <span class="hint" id="calibinfo">Metti la mano davanti alla webcam</span>
+        <button class="hud-ctl close" id="cclose" aria-label="Chiudi">×</button></div>
+      <div class="hud-win-body calib-body">
+        <canvas id="ccam" width="960" height="540"></canvas>
+        <div class="calib-side">
+          <div class="srow"><span class="note">Mano dominante</span>
+            <button class="hud-pill" data-mano="destra">✋ Destrorso</button><button class="hud-pill" data-mano="sinistra">🤚 Mancino</button></div>
+          <p class="note">Area di lavoro: il riquadro tratteggiato copre tutto lo schermo. Premi, poi in 3 secondi porta la nocca dell'indice nell'angolo.</p>
+          <div class="srow"><button class="btn" id="corner1">Segna alto a sinistra</button><button class="btn" id="corner2">Segna basso a destra</button></div>
+          <label class="note">Pizzico: chiude quando pollice e indice sono a <b id="pzv"></b> <input type="range" id="pz" min="0.2" max="0.5" step="0.01"></label>
+          <p class="note">Pizzico adesso: <b id="pznow">–</b></p>
+          <label class="note">Fluidità (basso = più fermo, alto = più pronto) <b id="flv"></b> <input type="range" id="fl" min="0.4" max="4" step="0.1"></label>
+          <div class="srow"><button class="btn primary" id="csave">Salva</button><button class="btn" id="creset">Valori di base</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="hand" hidden></div>
+  <div id="toast" role="status"></div>
+  <script type="module" src="/os/os.js"></script>
+</body>
+</html>

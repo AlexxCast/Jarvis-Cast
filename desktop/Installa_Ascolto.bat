@@ -13,7 +13,7 @@ if not defined PY (
 )
 if not defined PY set "PY=py"
 
-"%PY%" -m pip install --upgrade faster-whisper sounddevice numpy
+"%PY%" -m pip install --upgrade faster-whisper sounddevice numpy certifi edge-tts
 if %errorlevel% neq 0 (
     echo.
     echo Installazione non riuscita. Controlla la connessione e riprova.

@@ -6,7 +6,8 @@
 // 3. Controllo autonomo di Antigravity / VS Code su progetti del PC con cattura e invio dello schermo PC in sovraimpressione;
 // 4. Esecuzione procedurale istantanea e orchestrazione multi-dispositivo (PC Ghideon + Smartphone).
 
-import { kvGet, kvSet, pushInbox } from './db.js';
+import * as hud from './hud.js';
+import { kvGet, kvSet, pushInbox, memGet, memSet } from './db.js';
 import * as flows from './flows.js';
 import * as devices from './devices.js';
 import * as memory from './memory.js';
@@ -14,10 +15,14 @@ import * as router from './router.js';
 import * as agents from './agents.js';
 import * as selfHeal from './self_heal.js';
 import * as initiative from './initiative.js';
-import { nowIso as nowIsoOf } from './clock.js';
+import { loadDiary } from './diet.js';
+import * as N from './nutrition.js';
+import { today as todayOf, nowIso as nowIsoOf } from './clock.js';
 
-const BASE_PC_RE = /\b(pc|computer|desktop|portatile|windows|gh?ideon|antigravit\w*|chrome|profilo\s+chrome|account\s+chrome)\b/i;
+const BASE_PC_RE = /\b(pc|computer|desktop|portatile|laptop|notebook|(?:sul|al|nel|dal)\s+fisso|windows|gh?ideon|antigravit\w*|chrome|profilo\s+chrome|account\s+chrome)\b/i;
 const DIAGNOSTIC_RE = /\b(diagnostic\w*|stato\s+del\s+(?:pc|computer|sistema|gh?ideon|jarvis)|dispositiv[io]\s+conness\w*|come\s+sta\s+il\s+(?:pc|sistema)|quanta\s+ram|cpu\s+del\s+pc|controllo\s+sistema|report\s+sistema)\b/i;
+const PROFILE_ANALYSIS_RE = /\b(?:analizz\w*|fammi\s+un['’]?analisi|analisi\s+completa|valuta\w*|bilancio\s+completo|punto\s+della\s+situazione)\s+(?:il\s+mio\s+|la\s+mia\s+|i\s+miei\s+|del\s+mio\s+|della\s+mia\s+|dei\s+miei\s+|su\s+|di\s+)?(?:profilo|dieta|alimentazione|allenament\w*|palestra|progress\w*|fisico|salute|tutto)\b/i;
+const CLAUDE_INGEST_RE = /^(?:\[(CLAUDE|ANTIGRAVITY)[^\]]*\]|(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+(claude|antigravity)\s*[:\-–—])\s*([\s\S]{15,})$/i;
 const PC_SCREEN_RE = /\b(mostra(?:mi)?\s+lo\s+schermo|fa(?:mmi|i)\s+vedere\s+lo\s+schermo|screenshot\s+(?:del\s+)?(?:pc|computer|gh?ideon)|schermo\s+del\s+(?:pc|computer|gh?ideon)|cosa\s+c'[eè]\s+sullo\s+schermo)\b/i;
 const SELF_HEAL_RE = /\b(auto[\s-]*(?:diagnos\w*|corregg\w*|ripar\w*|heal\w*)|sistema\s+i\s+problemi|impara\s+dagli\s+errori|analizza\s+(?:i\s+)?fix\s+latenti|stato\s+apprendimento)\b/i;
 const LIVE_CALL_RE = /\b(video\s*chiamat\w*|video\s*call|modalit[aà]\s+live|live\s+vision|in\s+diretta|dal\s+vivo|ti\s+devo\s+far\s+vedere|devo\s+farti\s+vedere|guarda\s+con\s+la\s+(?:tele)?camera)\b/i;
@@ -35,6 +40,12 @@ const WEB_SERVICES = {
   instagram: 'https://www.instagram.com',
   whatsapp: 'https://web.whatsapp.com',
   netflix: 'https://www.netflix.com',
+  disney: 'https://www.disneyplus.com',
+  'disney plus': 'https://www.disneyplus.com',
+  'disney+': 'https://www.disneyplus.com',
+  crunchyroll: 'https://www.crunchyroll.com',
+  raiplay: 'https://www.raiplay.it',
+  'rai play': 'https://www.raiplay.it',
   twitch: 'https://www.twitch.com',
   github: 'https://github.com',
   chatgpt: 'https://chatgpt.com',
@@ -198,6 +209,10 @@ export function applyLiveCard(db, a = {}, nowMs = Date.now()) {
   const list = kvGet(db, LIVE_CARDS_KEY, []).filter(c => !c.expiresAt || Number(c.expiresAt) > nowMs);
   const id = String(a.id || '').trim().slice(0, 60) || `card-${nowMs}`;
 
+  if (op === 'clear' || ((op === 'remove' || op === 'delete') && id === 'all')) {
+    kvSet(db, LIVE_CARDS_KEY, []);
+    return true;
+  }
   if (op === 'remove' || op === 'delete') {
     kvSet(db, LIVE_CARDS_KEY, list.filter(c => c.id !== id));
     return true;
@@ -316,9 +331,10 @@ export function fireDueTimedActions(db, env = {}, nowMs = Date.now(), tz = 'Euro
  */
 export function selfInterrogate(db, env = {}, nowMs = Date.now(), tz = 'Europe/Rome') {
   const nextTimed = fireDueTimedActions(db, env, nowMs, tz);
-  const lastRun = Number(kvGet(db, 'lastSelfInterrogateMs', 0));
+  // In memoria, non nel database: era una riga scritta a ogni battito.
+  const lastRun = Number(memGet(db, 'lastSelfInterrogateMs', 0));
   if (nowMs - lastRun < 45_000) return { ran: false, nextTimed };
-  kvSet(db, 'lastSelfInterrogateMs', nowMs);
+  memSet(db, 'lastSelfInterrogateMs', nowMs);
 
   const actionsTaken = [];
   const atIso = nowIsoOf(nowMs, tz);
@@ -391,9 +407,9 @@ export function selfInterrogate(db, env = {}, nowMs = Date.now(), tz = 'Europe/R
   }
 
   // 3. Igiene periodica del grafo e delle automazioni (ogni 10 minuti, zero crediti):
-  const lastTidy = Number(kvGet(db, 'lastAutoTidyMs', 0));
+  const lastTidy = Number(memGet(db, 'lastAutoTidyMs', 0));
   if (nowMs - lastTidy > 10 * 60_000) {
-    kvSet(db, 'lastAutoTidyMs', nowMs);
+    memSet(db, 'lastAutoTidyMs', nowMs);
     const merged = memory.tidyTopics(db);
     const pruned = agents.FlowAgent.prune(db);
     if (merged > 0 || pruned > 0) actionsTaken.push(`grafo ottimizzato (${merged} uniti, ${pruned} flow potati)`);
@@ -450,6 +466,235 @@ export function buildDiagnosticReport(db, env = {}, nowMs = Date.now()) {
   };
 }
 
+/**
+ * Costruisce un'analisi a 360° del profilo dell'utente (metabolismo, dieta, deficit, allenamenti, memoria)
+ * con finestra grafica dinamica sull'HUD e dossier già pronto per l'analisi profonda con Claude.
+ */
+export function buildFullProfileAnalysis(db, nowMs = Date.now(), tz = 'Europe/Rome') {
+  const today = todayOf(nowMs, tz);
+  const diary = loadDiary(db);
+  const p = diary.profile || {};
+  const t = N.todaySummary(diary, today);
+  const b = N.cumulativeBalance(diary, today);
+  const recentDays = Array.from({ length: 7 }, (_, i) => {
+    const date = N.addDays(today, -i);
+    return { date, ...N.totals(diary, date) };
+  });
+  const loggedDays = recentDays.filter(d => d.kcal > 0 || d.burned > 0 || d.steps > 0);
+  const avg7Kcal = loggedDays.length ? Math.round(loggedDays.reduce((s, d) => s + d.kcal, 0) / loggedDays.length) : t.eaten;
+  const avg7Prot = loggedDays.length ? Math.round(loggedDays.reduce((s, d) => s + d.protein, 0) / loggedDays.length) : t.protein;
+  const weekActs = (diary.activities || []).filter(a => a.date >= (recentDays[recentDays.length - 1]?.date || today));
+  const weekBurned = weekActs.reduce((s, a) => s + (Number(a.kcalBurned) || 0), 0);
+  const sportMems = db.all("SELECT text FROM memories WHERE module IN ('sport','palestra','allenamento','dieta','salute') ORDER BY id DESC LIMIT 10").map(r => r.text);
+
+  const kcalPct = Math.min(100, Math.round((t.eaten / Math.max(1, t.target || 1800)) * 100));
+  const protPct = Math.min(100, Math.round((t.protein / Math.max(1, t.proteinTarget || 140)) * 100));
+  const stepPct = Math.min(100, Math.round(((t.steps || 0) / 10000) * 100));
+  const workoutPct = Math.min(100, Math.round((weekActs.length / 4) * 100));
+
+  const items = [
+    { label: `Calorie oggi (${t.eaten}/${t.target} kcal)`, value: kcalPct },
+    { label: `Proteine oggi (${t.protein}/${t.proteinTarget} g)`, value: protPct },
+    { label: `Passi oggi (${t.steps || 0} / 10.000)`, value: stepPct },
+    { label: `Allenamenti 7gg (${weekActs.length} sessioni · ${weekBurned} kcal)`, value: workoutPct },
+  ];
+
+  const notes = [];
+  if (t.protein < (t.proteinTarget || 140) * 0.75) {
+    notes.push(`Proteine sotto obiettivo: mancano ${Math.max(0, (t.proteinTarget || 140) - t.protein)} g di proteine oggi.`);
+  } else {
+    notes.push(`Ottima quota proteica oggi (${t.protein}/${t.proteinTarget} g).`);
+  }
+  if (b) {
+    notes.push(`Deficit cumulativo dal ${b.startDate}: ${Math.round(b.cumulativeDeficitVsMaintenance)} kcal (perdita teorica ${b.estimatedWeightLossKg.toFixed(2)} kg${b.actualWeightLossKg != null ? `, bilancia ${b.actualWeightLossKg >= 0 ? '-' : '+'}${Math.abs(b.actualWeightLossKg).toFixed(1)} kg` : ''}).`);
+  }
+  if (weekActs.length) {
+    notes.push(`Ultimi 7 giorni: ${weekActs.length} esercizi registrati (${weekBurned} kcal bruciate), media ${avg7Kcal} kcal/giorno e ${avg7Prot} g proteine.`);
+  } else {
+    notes.push('Nessun allenamento registrato negli ultimi 7 giorni.');
+  }
+
+  const claudePrompt = [
+    `Analizza in profondità il mio profilo e dammi indicazioni operative precise (con numeri e punti elenco chiari):`,
+    `- Profilo: ${p.name || 'Utente'}, peso attuale ${t.weightKg || p.weightKg || '?'} kg, obiettivo ${p.targetWeightKg || '?'} kg (${p.goal || 'dimagrire'}), altezza ${p.heightCm || '?'} cm.`,
+    `- Oggi (${today}): mangiate ${t.eaten} / ${t.target} kcal (restano ${t.remaining} kcal), P ${t.protein}/${t.proteinTarget}g, C ${t.carbs}g, G ${t.fat}g, passi ${t.steps || 0} (+${t.stepBonus || 0} kcal), allenamenti oggi ${t.burned || 0} kcal.`,
+    b ? `- Bilancio storico dal ${b.startDate} (${b.totalDays} gg): deficit cumulativo ${Math.round(b.cumulativeDeficitVsMaintenance)} kcal, perdita stimata ${b.estimatedWeightLossKg.toFixed(2)} kg, media netta ${Math.round(b.avgNetKcalPerDay)} kcal/g, passi medi ${Math.round(b.avgStepsPerDay)}.` : '',
+    `- Ultimi 7 giorni: media ${avg7Kcal} kcal/g, proteine medie ${avg7Prot}g/g, ${weekActs.length} attività sportive (${weekBurned} kcal): ${weekActs.slice(-6).map(a => `${a.description || a.type} (${a.kcalBurned} kcal)`).join('; ') || 'nessuna'}.`,
+    sportMems.length ? `- Schede e note in memoria:\n  ${sportMems.join('\n  ')}` : '',
+  ].filter(Boolean).join('\n');
+
+  const analysis = {
+    id: `analysis-${nowMs}`,
+    title: `Analisi Profilo • ${p.name || 'Capo'}`,
+    source: 'kestra',
+    updatedAt: nowMs,
+    metrics: [
+      { label: 'Target Oggi', value: `${t.eaten} / ${t.target} kcal`, sub: t.remaining >= 0 ? `Restano ${t.remaining} kcal` : `Oltre di ${-t.remaining} kcal` },
+      { label: 'Macro Oggi', value: `P ${t.protein}g · C ${t.carbs}g · G ${t.fat}g`, sub: `Target P: ${t.proteinTarget} g` },
+      { label: 'Sport & Passi', value: `${t.burned || 0} kcal · ${t.steps || 0} passi`, sub: `${weekActs.length} sessioni negli ultimi 7gg` },
+      b ? { label: 'Deficit Totale', value: `${Math.round(b.cumulativeDeficitVsMaintenance)} kcal`, sub: `≈ -${b.estimatedWeightLossKg.toFixed(2)} kg dal ${b.startDate}` } : { label: 'Peso', value: `${t.weightKg || p.weightKg || '—'} kg`, sub: `Obiettivo ${p.targetWeightKg || '—'} kg` },
+    ],
+    notes,
+    claudePrompt,
+  };
+  kvSet(db, 'latestAnalysis', analysis);
+
+  const visual = {
+    kind: 'bars',
+    title: analysis.title,
+    unit: '%',
+    seconds: 25,
+    items,
+    text: notes.join(' · '),
+  };
+
+  const reply = `Ecco l'analisi del tuo profilo, Capo: oggi sei a ${t.eaten} su ${t.target} kcal con ${t.protein} g di proteine su ${t.proteinTarget} g e ${t.burned || 0} kcal bruciate. ${notes.join(' ')} Ho aperto la finestra dinamica sull'HUD, da cui puoi anche inviare il dossier completo a Claude con un tocco.`;
+  return {
+    reply,
+    visual,
+    analysis,
+    device: [{ type: 'visual', data: visual }],
+    actions: ['profile_analysis', 'show'],
+    touched: ['dieta', 'sport'],
+    touchedLeaves: [],
+  };
+}
+
+/**
+ * Riceve un'analisi testuale direttamente da Claude (o incollata dall'utente / ponte PC),
+ * NON chiama nessun altro modello LLM per riformulare la frase (così Kestra la legge a voce così com'è)
+ * e la trasforma deterministicamente in grafica + finestra dinamica + checklist sull'HUD.
+ */
+export function ingestExternalAnalysis(db, rawText, { title = 'Analisi di Claude', source = 'claude', nowMs = Date.now() } = {}) {
+  const clean = String(rawText || '')
+    .replace(/^\s*\[(?:CLAUDE|ANTIGRAVITY)[^\]]*\]\s*/i, '')
+    .replace(/^(?:ecco\s+)?(?:l['’]?analisi|la\s+risposta)\s+di\s+(?:claude|antigravity)\s*[:\-–—]\s*/i, '')
+    .trim();
+  const lines = clean.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const metrics = [];
+  const barItems = [];
+  const bullets = [];
+
+  for (const line of lines) {
+    const plain = line.replace(/^[-*•\d.)+\s]+/, '').replace(/\*\*/g, '').trim();
+    if (!plain) continue;
+    const mNum = /^([^:–—]{3,38})\s*[:–—]\s*(\d+(?:[.,]\d+)?)\s*(%|kcal|g|kg|min|passi)?\b(.*)$/i.exec(plain);
+    if (mNum && metrics.length < 8) {
+      const numVal = Number(mNum[2].replace(',', '.'));
+      const unit = (mNum[3] || '').trim();
+      metrics.push({ label: mNum[1].trim(), value: `${mNum[2]}${unit ? ' ' + unit : ''}`, sub: (mNum[4] || '').replace(/^[·\-–—,\s]+/, '').trim().slice(0, 60) });
+      const pct = unit === '%' ? Math.min(100, numVal) : unit.toLowerCase() === 'kcal' ? Math.min(100, Math.round((numVal / 2200) * 100)) : Math.min(100, Math.round(numVal));
+      barItems.push({ label: `${mNum[1].trim()} (${mNum[2]}${unit})`.slice(0, 42), value: Math.max(5, pct) });
+      continue;
+    }
+    if (/^[-*•]|\d+[.)]\s/.test(line) && plain.length >= 6 && plain.length <= 160) {
+      bullets.push(plain);
+    }
+  }
+
+  if (!bullets.length) {
+    for (const s of clean.split(/(?<=[.!?])\s+/)) {
+      const st = s.replace(/\*\*/g, '').trim();
+      if (st.length >= 12 && st.length <= 160 && bullets.length < 6) bullets.push(st);
+    }
+  }
+
+  const visual = barItems.length >= 2
+    ? { kind: 'bars', title: `🧠 ${title}`, unit: '%', seconds: 30, items: barItems.slice(0, 6), text: bullets.slice(0, 3).join(' · ').slice(0, 300) }
+    : { kind: 'list', title: `🧠 ${title}`, seconds: 30, items: bullets.slice(0, 6).map(b => ({ label: b.slice(0, 48), value: '' })), text: clean.slice(0, 320) };
+
+  const analysis = {
+    id: `claude-${nowMs}`,
+    title: `🧠 ${title}`,
+    source,
+    updatedAt: nowMs,
+    metrics: metrics.slice(0, 6),
+    notes: bullets.slice(0, 8),
+    rawText: clean.slice(0, 6000),
+  };
+  kvSet(db, 'latestAnalysis', analysis);
+
+  const badgeLabel = source === 'antigravity' ? 'Antigravity' : 'Claude';
+  if (bullets.length) {
+    applyLiveCard(db, {
+      op: 'set',
+      id: `${source === 'antigravity' ? 'antigravity' : 'claude'}-plan`,
+      kind: 'checklist',
+      title: `🧠 Piano ${title}`,
+      subtitle: `Estratto da ${badgeLabel} senza riformulazione (0 crediti)`,
+      badge: badgeLabel,
+      items: bullets.slice(0, 10).map(b => ({ label: b.slice(0, 80), done: false })),
+    }, nowMs);
+  }
+
+  const spoken = clean.replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim();
+  return {
+    reply: spoken,
+    visual,
+    analysis,
+    device: [{ type: 'visual', data: visual }],
+    actions: [source === 'antigravity' ? 'antigravity_analysis' : 'claude_analysis', 'show', ...(bullets.length ? ['live_card'] : [])],
+    touched: ['progetti', 'dieta'],
+    touchedLeaves: [],
+  };
+}
+
+/** Riepilogo rapido dei crediti/quote modelli gratuiti per scegliere quando delegare a Claude o Antigravity. */
+export function creditsSummary(db, env = {}, nowMs = Date.now()) {
+  const mStatus = router.status(db, env, nowMs).filter(m => m.configured);
+  const healthy = mStatus.filter(m => m.blockedForSec === 0 && !/^(404|410)\b/.test(m.lastError || ''));
+  const primaryLoad = healthy[0]?.load ?? 0;
+  const pcOnline = devices.listDevices(db, nowMs).some(d => d.kind === 'desktop' && d.online);
+  return {
+    healthy: healthy.length,
+    total: mStatus.length,
+    primaryProvider: healthy[0]?.provider || 'nessuno',
+    remainingPct: Math.max(0, 100 - primaryLoad),
+    pcOnline,
+    recommendExternal: healthy.length === 0 || primaryLoad >= 75,
+  };
+}
+
+// ── Film e serie sulle piattaforme (Prime Video, Netflix, Disney+, Crunchyroll) ─────────────────────────────
+// Chat reali: "apri prime video su helluva boss", "apri prime video e vai su helluvaBoss" aprivano solo la home;
+// il microfono capisce "l'uva boss" invece di "Helluva Boss".
+const STREAM_SVC = '(prime\\s+video|prime|netflix|disney\\s*(?:\\+|plus)?|crunchyroll)';
+const STREAM_NAME = { prime: 'Prime Video', netflix: 'Netflix', disney: 'Disney+', crunchyroll: 'Crunchyroll' };
+const svcKey = (s) => /^prime/i.test(s) ? 'prime' : /^disney/i.test(s) ? 'disney' : String(s).toLowerCase().replace(/\s+/g, '');
+
+// Titoli che il riconoscimento vocale storpia spesso: forma sentita → titolo vero.
+const SPOKEN_TITLES = [
+  [/^(?:e\s+)?(?:l['’]\s*|el\s+|il\s+|hel\s*)?l?uva\s*-?\s*bo(?:ss|s|sh)$|^helluva\s*boss$/i, 'Helluva Boss'],
+  [/^(?:as|has|hass|haz)\s*bin\s+(?:hotel|otel)$|^hazbin\s*hotel$/i, 'Hazbin Hotel'],
+];
+
+/** Titolo detto a voce → titolo vero quando è una storpiatura nota; altrimenti com'è. */
+export function fixSpokenTitle(title) {
+  const t = String(title || '').replace(/[.!?"“”]+/g, '').replace(/\s+/g, ' ').trim();
+  for (const [re, real] of SPOKEN_TITLES) if (re.test(t)) return real;
+  return t;
+}
+
+/** "apri X su prime video", "apri prime video su X", "apri prime video e vai su X", "metti X su netflix". */
+export function parseStreamingAsk(text) {
+  const t = String(text || '').replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim();
+  const VERB = '(?:apri(?:mi)?|metti(?:mi)?|guarda|cerca(?:mi)?|fammi\\s+vedere|vai\\s+su|voglio\\s+vedere)';
+  const KIND = '(?:(?:il\\s+film|la\\s+serie|la\\s+puntata|l[\'’]\\s*episodio|il\\s+cartone)\\s+(?:di\\s+)?)?';
+  let m = new RegExp(`^${VERB}\\s+${KIND}(.{2,80}?)\\s+(?:su|sul|in|da)\\s+${STREAM_SVC}$`, 'i').exec(t);
+  if (m) return { svc: svcKey(m[2]), title: m[1] };
+  m = new RegExp(`^${VERB}\\s+${STREAM_SVC}\\s+(?:e\\s+)?(?:(?:vai|andiamo)\\s+su|cerca(?:mi)?|metti(?:mi)?|apri(?:mi)?|guarda|fai\\s+partire|su|per|con)\\s+${KIND}(.{2,80})$`, 'i').exec(t);
+  if (m) return { svc: svcKey(m[1]), title: m[2] };
+  return null;
+}
+
+export function streamSearchUrl(svc, title) {
+  const q = encodeURIComponent(title);
+  if (svc === 'netflix') return `https://www.netflix.com/search?q=${q}`;
+  if (svc === 'disney') return `https://www.disneyplus.com/search?q=${q}`;
+  if (svc === 'crunchyroll') return `https://www.crunchyroll.com/search?q=${q}`;
+  return `https://www.primevideo.com/search/ref=atv_nb_sbox?phrase=${q}`;
+}
+
 /** Verifica se il testo si riferisce al PC Desktop (qualsiasi preposizione: "sul pc", "da pc", "al pc", "gideon", "ghideon", "antigravity"). */
 export function isPcTarget(db, text) {
   const s = String(text || '');
@@ -464,9 +709,14 @@ export function isPcTarget(db, text) {
   return false;
 }
 
+/** Il PC è nominato come dispositivo (non basta "chrome", che c'è anche sul telefono). */
+export function isPcNamed(db, text) {
+  return isPcTarget(db, String(text || '').replace(/\b(?:(?:profilo|account)\s+)?(?:google\s+)?chrome\b/gi, ' '));
+}
+
 function stripPcWords(db, text) {
   let out = String(text || '')
-    .replace(/\b(?:su|sul|sullo|in|nel|da|dal|al|il|lo|col|con\s+il)?\s*(?:pc|computer|desktop|portatile|windows|gh?ideon)(?:\s+(?:gh?ideon|pc|computer|desktop))?\b/gi, ' ');
+    .replace(/\b(?:su|sul|sullo|in|nel|da|dal|al|il|lo|col|con\s+il)?\s*(?:pc|computer|desktop|portatile|laptop|notebook|fisso|windows|gh?ideon)(?:\s+(?:gh?ideon|pc|computer|desktop|fisso|portatile))?\b/gi, ' ');
   for (const d of devices.listDevices(db)) {
     if (d.kind === 'desktop' && d.name) {
       const cleanName = d.name.replace(/^PC\s+/i, '').trim();
@@ -484,6 +734,27 @@ export function dispatchPcOpen(db, rawTarget, nowMs = Date.now()) {
   const clean = String(rawTarget || '').replace(/[.!?]+$/, '').trim();
   if (!clean) return null;
   const low = clean.toLowerCase();
+  // "helluva boss su prime video": un titolo dentro un servizio → pagina di ricerca del servizio, non un'app inesistente.
+  const inSvc = /^(.{2,80}?)\s+(?:su|sul|in|da)\s+(prime(?:\s+video)?|youtube|netflix)$/i.exec(clean);
+  if (inSvc) {
+    const q = encodeURIComponent(fixSpokenTitle(inSvc[1]));
+    const svc = inSvc[2].toLowerCase();
+    const url = svc.startsWith('prime') ? `https://www.primevideo.com/search/ref=atv_nb_sbox?phrase=${q}`
+      : svc === 'youtube' ? `https://www.youtube.com/results?search_query=${q}` : `https://www.netflix.com/search?q=${q}`;
+    devices.enqueueCommand(db, 'desktop', { kind: 'open_url', target: url }, nowMs);
+    return {
+      reply: `Cerco ${fixSpokenTitle(inSvc[1])} su ${inSvc[2]} sul PC, Capo.`,
+      device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [],
+    };
+  }
+  // "apri YouTube": niente pagina di YouTube, si apre il player di Kestra sull'HUD per cercare (Alessio, 24/11).
+  if (/^you\s*tube$/i.test(clean)) {
+    devices.videoToPc(db, '', nowMs);
+    return {
+      reply: 'Ti apro il player di Kestra sul PC, Capo: dimmi cosa vuoi vedere.', expectReply: true,
+      device: [], actions: ['pc_action'], touched: ['intrattenimento'], touchedLeaves: [],
+    };
+  }
   const webUrl = WEB_SERVICES[low];
   const reg = flows.registerAutoGoal(db, `PC: apri ${clean}`, nowMs);
   if (webUrl) {
@@ -530,14 +801,13 @@ export function dispatchPcPlayYoutube(db, rawQuery, nowMs = Date.now()) {
   if (!q || /^(?:un\s+video|qualcosa|un\s+film|una\s+musica|musica|video|film(?:\s+su)?)$/i.test(q)) {
     q = /film/i.test(q) ? 'film completo ita' : 'musica rilassante mix';
   }
-  const reg = flows.registerAutoGoal(db, `PC YouTube: ${q}`, nowMs);
-  devices.enqueueCommand(db, 'desktop', { kind: 'play_youtube', target: q }, nowMs);
+  // Musica e video sul PC partono SEMPRE nel lettore di Kestra (HUD), mai in una pagina di YouTube in Chrome.
+  devices.videoToPc(db, q, nowMs, hud.MUSIC_RE.test(rawQuery));
   memory.touchTopics(db, [{ area: 'intrattenimento', topic: q, parent: 'YouTube' }], new Date(nowMs).toISOString());
+  const hudOn = !!hud.pcFeed(db, nowMs);
   return {
-    reply: `Faccio partire "${q}" su YouTube sul PC, signore.`,
-    device: [], actions: ['pc_action'],
-    touched: ['automazioni', 'intrattenimento'],
-    touchedLeaves: reg ? ['f:' + reg.id] : [],
+    reply: hudOn ? `Metto "${q}" nel player di Kestra sul PC, Capo.` : `Metto "${q}" nel player di Kestra sul PC, Capo: compare appena l'HUD di Kestra è acceso.`,
+    device: [], actions: ['pc_action'], touched: ['intrattenimento'], touchedLeaves: [],
   };
 }
 
@@ -597,7 +867,7 @@ export function dispatchPcScreenView(db, nowMs = Date.now()) {
  * Riconosce comandi diretti al PC Desktop, Antigravity, diagnostica, cattura schermo o parola d'ordine
  * e li esegue localmente tramite il nucleo proprietario Jarvis Core (zero chiamate a modelli esterni).
  */
-export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, sessionId = 'main', tz = 'Europe/Rome') {
+export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, sessionId = 'main', tz = 'Europe/Rome', origin = '') {
   const raw = String(userText || '').trim();
   if (!raw) return null;
 
@@ -723,6 +993,29 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       touchedLeaves: reg ? ['f:' + reg.id] : [],
       scheduleAt: dueMs,
     };
+  }
+
+  // 1d. Pulizia rapida finestre HUD / schede vive ("pulisci l'HUD", "chiudi tutte le finestre", "spazza via le schede")
+  if (/\b(?:pulisci|svuota|libera|spazza(?:\s+via)?|chiudi\s+tutte)\s+(?:l['’]?hud|lo\s+schermo|l['’]?interfaccia|le\s+finestre|le\s+schede|i\s+riquadri)\b/i.test(clean)) {
+    applyLiveCard(db, { op: 'clear' }, nowMs);
+    return {
+      reply: 'HUD pulito, signore. Tutte le finestre in sovraimpressione sono state chiuse.',
+      device: [], actions: ['live_card'], touched: ['automazioni'], touchedLeaves: [],
+    };
+  }
+
+  // 1e. Ingestione diretta di una risposta di Claude o Antigravity senza riformulazione LLM (0 crediti):
+  // Kestra la legge a voce così com'è e apre la finestra grafica + checklist sull'HUD.
+  const claudeM = CLAUDE_INGEST_RE.exec(userText);
+  if (claudeM && claudeM[3]) {
+    const src = /antigravity/i.test(claudeM[1] || claudeM[2] || '') ? 'antigravity' : 'claude';
+    const title = src === 'antigravity' ? 'Analisi di Antigravity' : 'Analisi di Claude';
+    return ingestExternalAnalysis(db, claudeM[3], { title, source: src, nowMs });
+  }
+
+  // 1f. Analisi completa a 360° del profilo, dieta, allenamenti e progressi ("analizza il mio profilo", "fammi un'analisi della dieta")
+  if (PROFILE_ANALYSIS_RE.test(clean)) {
+    return buildFullProfileAnalysis(db, nowMs, tz);
   }
 
   // 2. Diagnostica completa del sistema / stato PC / stato modelli (con grafica in sovraimpressione!)
@@ -863,11 +1156,12 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
   }
 
   // 5. Comandi verso il PC Desktop (espliciti oppure ereditati dal contesto attivo "dispositivo(pc(...))")
-  const PC_CONTINUATION_RE = /^(?:per\s+favore\s+)?(?:(?:ok|no|s[iì]|ora|adesso|poi|invece|dai)\s+){0,3}(?:apri|aprire|aprilo|aprila|avvia|avviare|lancia|chiudi|chiudere|chiudilo|chiudila|termina|cerca|cercare|trova|vai\s+su|scrivi|digita|nuova\s+scheda|chiudi\s+(?:la\s+)?(?:scheda|pagina)|ricarica|aggiorna|schermo\s+intero|scorri|cambia\s+finestra|mostra\s+desktop|minimizza|alza\s+il\s+volume|abbassa\s+il\s+volume|muto|pausa|play|prossim[ao]|precedente|blocca|fallo|falla|seleziona\s+(?:il\s+)?(?:profilo|account)|usa\s+(?:il\s+|l')?(?:profilo|account))\b/i;
+  const PC_CONTINUATION_RE = /^(?:per\s+favore\s+)?(?:(?:ok|no|s[iì]|ora|adesso|poi|invece|dai)\s+){0,3}(?:apri|aprire|aprilo|aprila|avvia|avviare|lancia|chiudi|chiudere|chiudilo|chiudila|termina|cerca|cercare|trova|vai\s+su|scrivi|digita|nuova\s+scheda|chiudi\s+(?:la\s+)?(?:scheda|pagina)|ricarica|aggiorna|schermo\s+intero|scorri|cambia\s+finestra|mostra\s+desktop|minimizza|alza\s+il\s+volume|abbassa\s+il\s+volume|muto|pausa|play|prossim[ao]|precedente|blocca|fallo|falla|clicca|cliccami|premi|scegli|seleziona|fai\s+partire|seleziona\s+(?:il\s+)?(?:profilo|account)|usa\s+(?:il\s+|l')?(?:profilo|account))\b/i;
   const PC_EXPLICIT_APP_RE = /^(?:per\s+favore\s+)?(?:(?:ok|no|s[iì]|ora|adesso|poi|invece|dai)\s+){0,3}(?:chiudi|chiudere|termina|apri|aprire|avvia)\s+(?:google\s+chrome|chrome|prime\s+video|prime|vscode|vs\s+code|esplora\s+file|blocco\s+note|task\s+manager)\b/i;
-  const inheritPc = !isPcTarget(db, clean) && !PHONE_REF_RE.test(clean) && ((focus?.domain === 'dispositivo' && focus?.device === 'pc' && PC_CONTINUATION_RE.test(clean)) || PC_EXPLICIT_APP_RE.test(clean));
+  // Detto al telefono senza nominare il PC: "apri chrome" si apre sul telefono, non sul PC (dispositivo in uso).
+  const inheritPc = origin !== 'phone' && !isPcTarget(db, clean) && !PHONE_REF_RE.test(clean) && ((focus?.domain === 'dispositivo' && focus?.device === 'pc' && PC_CONTINUATION_RE.test(clean)) || PC_EXPLICIT_APP_RE.test(clean));
 
-  if (isPcTarget(db, clean) || inheritPc) {
+  if ((origin === 'phone' ? isPcNamed(db, clean) : isPcTarget(db, clean)) || inheritPc) {
     const withoutPc = stripPcWords(db, clean);
 
     // Anafora contestuale ("aprilo", "sì aprila", "chiudilo", "fallo") usando focus.target o l'ultimo servizio citato nella chat
@@ -974,6 +1268,24 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       const cmd = devices.enqueueCommand(db, 'desktop', { kind: 'system', target: 'play_pause', say: 'Play/Pausa sul PC.' }, nowMs);
       return { reply: 'Invio il comando multimediale al PC, signore.', device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: ['f:' + cmd.id] };
     }
+    // Film o serie su una piattaforma, in qualunque ordine: con l'agente del PC la apre davvero (cerca e clicca),
+    // altrimenti apre la pagina di ricerca della piattaforma. Il titolo detto a voce viene corretto.
+    const stream = parseStreamingAsk(withoutPc);
+    if (stream) {
+      const title = fixSpokenTitle(stream.title);
+      const name = STREAM_NAME[stream.svc] || 'Prime Video';
+      const url = streamSearchUrl(stream.svc, title);
+      setFocus(db, sessionId, { domain: 'dispositivo', device: 'pc', target: name, action: 'guarda' }, nowMs);
+      if (devices.pcAgentReady(db, nowMs)) {
+        const goal = `Apri ${url} nel browser, trova "${title}" tra i risultati di ${name} e aprilo (la pagina della serie o del film, pronta da guardare). `
+          + `Il titolo è stato detto a voce e può essere storpiato ("${stream.title}"): se somiglia a un titolo vero, usa quello vero.`;
+        devices.enqueueCommand(db, 'desktop', { kind: 'task', target: goal }, nowMs);
+        setNavMode(db, sessionId, true, 'pc', nowMs);
+        return { reply: `Apro ${title} su ${name} sul PC, Capo.`, device: [], actions: ['pc_action'], touched: ['automazioni', 'intrattenimento'], touchedLeaves: [] };
+      }
+      devices.enqueueCommand(db, 'desktop', { kind: 'open_url', target: url }, nowMs);
+      return { reply: `Cerco ${title} su ${name} sul PC, Capo.`, device: [], actions: ['pc_action'], touched: ['automazioni', 'intrattenimento'], touchedLeaves: [] };
+    }
     if (/^(?:play|apri)\s+(google\s+chrome|chrome|prime\s+video|prime|youtube|spotify|netflix|vscode|google)\b/i.test(withoutPc)) {
       const mPlayApp = /^(?:play|apri)\s+(google\s+chrome|chrome|prime\s+video|prime|youtube|spotify|netflix|vscode|google)\b/i.exec(withoutPc);
       const tgt = /chrome/i.test(mPlayApp[1]) ? 'chrome' : mPlayApp[1];
@@ -1038,6 +1350,19 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       setNavMode(db, sessionId, true, 'pc', nowMs);
       return { reply: 'Passo al prossimo elemento, signore.', expectReply: true, device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [] };
     }
+    // Navigazione DENTRO la pagina o la finestra ("clicca sul primo video", "apri il secondo risultato", "vai sul link
+    // delle offerte"): se il PC ha l'agente passo passo, lo fa lui guardando la finestra vera (elenco + screenshot),
+    // invece di Ctrl+F e Invio alla cieca che spesso non aprivano niente.
+    const IN_PAGE_RE = /^(?:per\s+favore\s+)?(?:(?:ok|ora|adesso|poi|dai)\s+)?(?:clicca(?:mi)?|premi|seleziona|scegli|apri(?:mi)?|fai\s+partire|guarda|vai\s+(?:sul|sulla|sullo|nel|nella|al|alla|all'))\b.*\b(?:prim[oa]|second[oa]|terz[oa]|quart[oa]|ultim[oa]|risultat\w*|link|video|voce|pulsante|bottone|tasto|titolo|scheda|canale|post|articolo|immagine|miniatura|quest[oa]|quell[oa])\b/i;
+    const pageAsk = IN_PAGE_RE.test(withoutPc) || /^(?:cerca\s+nella\s+pagina|clicca(?:\s+su)?|seleziona(?:\s+su)?|su\s+questa\s+pagina\s+(?:cerca|clicca|apri))\s+\S/i.test(withoutPc);
+    if (pageAsk && devices.pcAgentReady(db, nowMs)) {
+      const where = focus?.device === 'pc' && focus?.target ? ` (stavamo usando ${String(focus.target).slice(0, 40)})` : '';
+      const goal = `Nella finestra già aperta sul PC${where}: ${withoutPc.replace(/[.!]+$/, '').trim()}`;
+      devices.enqueueCommand(db, 'desktop', { kind: 'task', target: goal }, nowMs);
+      setFocus(db, sessionId, { domain: 'dispositivo', device: 'pc', target: focus?.target || withoutPc.slice(0, 40), action: 'naviga' }, nowMs);
+      setNavMode(db, sessionId, true, 'pc', nowMs);
+      return { reply: 'Ci guardo e lo faccio sul PC, Capo.', expectReply: false, device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [] };
+    }
     const findPageMatch = /^(?:cerca\s+nella\s+pagina|clicca(?:\s+su)?|apri\s+(?:il\s+link|la\s+voce|il\s+risultato)|vai\s+sul\s+titolo|seleziona(?:\s+su)?|su\s+questa\s+pagina\s+(?:cerca|clicca|apri))\s+(.+)$/i.exec(withoutPc);
     if (findPageMatch) {
       const q = findPageMatch[1].replace(/[.!?]+$/, '').trim();
@@ -1059,6 +1384,16 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       devices.enqueueCommand(db, 'desktop', { kind: 'close_app', target: norm }, nowMs);
       setFocus(db, sessionId, { domain: 'dispositivo', device: 'pc', target, action: 'chiudi' }, nowMs);
       return { reply: `Chiudo ${target} sul PC, signore.`, device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [] };
+    }
+
+    // Lavoro DENTRO un programma ("scrivi in Word una lista", "manda una mail su Outlook a Marco", "compila il modulo"):
+    // non è testo da battere così com'è, è un compito per l'agente del PC che legge la finestra e agisce passo passo.
+    const inProgram = /\b(?:in|su|nel|nella|con|dentro)\s+(?:word|excel|powerpoint|outlook|teams|blocco\s+note|notepad|chrome|edge|antigravity|vs\s*code|esplora\s+file|whatsapp(?:\s+web)?|telegram|gmail|discord)\b|\b(?:una\s+)?e?-?mail\b|\bcompila\b|\bmodulo\b|\bleggimi\s+(?:lo\s+)?schermo\b|\bcosa\s+c'è\s+sullo\s+schermo\b/i;
+    if (/^(?:per\s+favore\s+)?(?:scrivi|manda|invia|compila|leggimi|leggi|rispondi|rinomina|sposta|salva|cosa)\b/i.test(withoutPc) && inProgram.test(withoutPc)) {
+      const goal = withoutPc.replace(/[.!]+$/, '').trim();
+      devices.enqueueCommand(db, 'desktop', { kind: 'task', target: goal }, nowMs);
+      setFocus(db, sessionId, { domain: 'dispositivo', device: 'pc', target: goal.slice(0, 50), action: 'compito' }, nowMs);
+      return { reply: `Ci penso io sul PC, Capo: ${goal.slice(0, 80)}. Ti dico quando ho finito.`, device: [], actions: ['pc_action'], touched: ['automazioni'], touchedLeaves: [] };
     }
 
     // Scrittura / incolla testo sul PC ("scrivi ciao a tutti sul pc")
@@ -1112,7 +1447,7 @@ export function handleCoreIntent(db, userText, nowMs = Date.now(), env = {}, ses
       const lowT = targetName.toLowerCase();
       const webUrl = WEB_SERVICES[lowT];
       const accounts = flows.listAccounts(db);
-      if ((lowT === 'chrome' || webUrl) && accounts.length >= 2) {
+      if ((lowT === 'chrome' || webUrl) && lowT !== 'youtube' && accounts.length >= 2) {
         flows.setPendingAccountPrompt(db, sessionId, {
           mode: 'choose',
           service: lowT,

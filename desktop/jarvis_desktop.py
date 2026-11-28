@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import re
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -181,22 +182,150 @@ def get_pc_metrics() -> dict:
                 active_win = buf.value.strip()[:100]
         except Exception:
             pass
-    return {"cpu": 12, "ram": ram_pct, "activeWindow": active_win}
+    return {"cpu": 12, "ram": ram_pct, "activeWindow": active_win, "idle": idle_seconds()}
+
+
+def idle_seconds() -> int:
+    """Secondi dall'ultimo tasto o movimento del mouse: dice al server quale PC stai usando adesso."""
+    if os.name != "nt":
+        return 0
+    try:
+        class LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+        info = LASTINPUTINFO()
+        info.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info))
+        return max(0, int((ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 1000))
+    except Exception:
+        return 0
+
+
+def pc_id() -> str:
+    """Identità fissa di questo PC per il server (più PC = più dispositivi distinti)."""
+    return f"desktop-{socket.gethostname().lower()}"[:60]
+
+
+def pc_form() -> str:
+    """'portatile' se il PC ha una batteria, altrimenti 'fisso' (così "sul portatile" trova il PC giusto)."""
+    if os.name != "nt":
+        return ""
+    try:
+        class SYSTEM_POWER_STATUS(ctypes.Structure):
+            _fields_ = [("ACLineStatus", ctypes.c_byte), ("BatteryFlag", ctypes.c_byte), ("BatteryLifePercent", ctypes.c_byte),
+                        ("SystemStatusFlag", ctypes.c_byte), ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+        st = SYSTEM_POWER_STATUS()
+        ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st))
+        return "fisso" if (st.BatteryFlag & 0xFF) == 128 else "portatile"
+    except Exception:
+        return ""
+
+
+def pc_label(cfg: dict) -> str:
+    """Nome del PC mostrato e usato da Kestra: config "pc_name" (es. "portatile", "fisso di casa"), altrimenti PC + nome di Windows."""
+    return (str(cfg.get("pc_name") or "").strip() or f"PC {socket.gethostname()}")[:80]
+
+
+_TTS = {"proc": None, "stopped": 0.0}
+
+
+def _run_voice(args, wait: bool) -> None:
+    """Fa partire la voce tenendo il processo, così stop_tts() la può zittire a metà frase."""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    p = subprocess.Popen(args, creationflags=flags)
+    _TTS["proc"] = p
+    if wait:
+        try:
+            p.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
+def stop_tts() -> None:
+    """Zittisce Kestra subito (interruzione a voce: "Kestra, …" mentre parla)."""
+    _TTS["stopped"] = time.time()
+    p = _TTS.get("proc")
+    if p and p.poll() is None:
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=5)
+            else:
+                p.kill()
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+
+def _play_mp3_windows(path: Path, wait: bool = True) -> bool:
+    """Riproduce un file MP3 silenziosamente in background su Windows tramite WPF MediaPlayer (zero finestre, zero dipendenze)."""
+    ps = (
+        "Add-Type -AssemblyName PresentationCore; "
+        "$p = New-Object System.Windows.Media.MediaPlayer; "
+        f"$p.Open([Uri]::new('{str(path).replace(chr(39), chr(39)*2)}')); "
+        "$p.Volume = 1.0; $p.Play(); "
+        "$t0 = Get-Date; "
+        "while (-not $p.NaturalDuration.HasTimeSpan -and ((Get-Date) - $t0).TotalSeconds -lt 4) { Start-Sleep -Milliseconds 60 }; "
+        "$dur = if ($p.NaturalDuration.HasTimeSpan) { $p.NaturalDuration.TimeSpan.TotalMilliseconds } else { 3000 }; "
+        "Start-Sleep -Milliseconds ([int]$dur + 180); $p.Close()"
+    )
+    args = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps]
+    try:
+        _run_voice(args, wait)
+        return True
+    except Exception:
+        return False
+
+
+def _speak_edge_neural(clean: str, wait: bool = False, asked: float = 0.0) -> bool:
+    """Voce neurale italiana naturale (Microsoft Edge TTS it-IT-ElsaNeural, gratis e senza chiavi) con cache per frasi brevi."""
+    try:
+        import asyncio
+        import hashlib
+        import tempfile
+        import edge_tts
+    except Exception:
+        return False
+    try:
+        cache_dir = Path(tempfile.gettempdir()) / "kestra_tts_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        key = hashlib.md5(clean.encode("utf-8")).hexdigest()[:16]
+        mp3_path = cache_dir / f"{key}.mp3"
+        if not mp3_path.exists() or mp3_path.stat().st_size < 200:
+            async def _gen():
+                comm = edge_tts.Communicate(clean, voice="it-IT-ElsaNeural", rate="+4%")
+                await comm.save(str(mp3_path))
+            asyncio.run(_gen())
+        if asked and _TTS["stopped"] >= asked:
+            return True  # interrotta mentre preparava la voce: non parla
+        if mp3_path.exists() and mp3_path.stat().st_size >= 200:
+            return _play_mp3_windows(mp3_path, wait=wait)
+    except Exception:
+        return False
+    return False
 
 
 def speak_tts(text: str, wait: bool = False) -> None:
-    """Legge ad alta voce sul PC tramite il sintetizzatore vocale nativo di Windows (wait: aspetta che finisca)."""
+    """Legge ad alta voce sul PC: prima con voce neurale naturale (edge-tts ElsaNeural), poi ripiego SAPI femminile."""
     if not text or os.name != "nt":
         return
-    clean = text.replace('"', " ").replace("'", " ").replace("\n", " ").strip()[:400]
-    cmd = f'Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak("{clean}")'
+    clean = re.sub(r"[*_`#>]+", " ", str(text)).replace('"', " ").replace("'", " ").replace("\n", " ").strip()[:500]
+    if not clean:
+        return
+    asked = time.time()
+    if _speak_edge_neural(clean, wait=wait, asked=asked):
+        return
+    if _TTS["stopped"] >= asked:
+        return  # interrotta mentre preparava la voce
+    cmd = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female, [System.Speech.Synthesis.VoiceAge]::Adult, 0, (New-Object System.Globalization.CultureInfo('it-IT'))) } catch {}; "
+        f'$s.Rate = 1; $s.Speak("{clean}")'
+    )
     try:
-        args = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd]
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        if wait:
-            subprocess.run(args, creationflags=flags, timeout=90)
-        else:
-            subprocess.Popen(args, creationflags=flags)
+        _run_voice(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd], wait)
     except Exception:
         pass
 
@@ -378,7 +507,32 @@ def open_in_chrome(url: str, cfg: dict, log_fn, profile_hint: str = "") -> bool:
         return False
 
 
+def open_stream_window(url: str, cfg: dict, log_fn) -> bool:
+    """Prime Video, Netflix & co. in una finestra di Kestra a sé (senza schede), una per richiesta."""
+    try:
+        import kestra_stream as ks
+    except Exception:
+        return False
+    if not ks.is_stream_url(url):
+        return False
+    chrome = find_chrome_exe()
+    browser = chrome or ks.find_edge_exe()
+    if not browser:
+        return False
+    hint = ((cfg or {}).get("chrome_profile") or "").strip()
+    prof_dir = find_chrome_profile(hint) if (chrome and hint) else ""
+    try:
+        subprocess.Popen(ks.stream_window_cmd(url, browser, prof_dir))
+        log_fn(f"Finestra streaming di Kestra: {url}")
+        return True
+    except Exception as e:
+        log_fn(f"Errore finestra streaming: {e}")
+        return False
+
+
 def open_url_smart(url: str, cfg: dict, log_fn) -> None:
+    if open_stream_window(url, cfg, log_fn):
+        return
     if (cfg or {}).get("chrome_profile") and open_in_chrome(url, cfg, log_fn):
         return
     webbrowser.open(url)
@@ -396,7 +550,7 @@ def play_youtube_first_video(query: str, log_fn, cfg: dict = None) -> None:
                 "Accept-Language": "it-IT,it;q=0.9",
             },
         )
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with urllib.request.urlopen(req, timeout=8, context=ssl_context()) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
         m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
         if m:
@@ -523,6 +677,12 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
     target = (cmd.get("target") or "").strip()
     args = (cmd.get("args") or "").strip()
     log_fn(f"Eseguo comando [{kind}]: {target}")
+
+    if kind == "task" and target:
+        # Kestra usa il PC passo passo (legge la finestra, clicca, scrive) come fa col telefono.
+        if cfg:
+            threading.Thread(target=run_task_and_report, args=(cmd, cfg, log_fn), daemon=True).start()
+        return
 
     if kind == "write_project":
         if cfg:
@@ -677,6 +837,94 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
             log_fn(f"Impossibile aprire '{target}': {e}")
 
 
+def pc_agent_ready() -> bool:
+    """Il server lo usa per scegliere: clic veri nella finestra (agente passo passo) o scorciatoie alla cieca."""
+    try:
+        from kestra_pc_agent import agent_ready
+        return agent_ready() or os.name == "nt"  # su Windows l'agente si installa da solo al primo compito
+    except Exception:
+        return False
+
+
+def run_task_and_report(cmd: dict, cfg: dict, log_fn) -> None:
+    """Compito passo passo sul PC; l'esito vero (fatto, domanda, errore) torna al server."""
+    from kestra_pc_agent import run_pc_task
+    res = run_pc_task(cmd.get("target", ""), cfg, log_fn, api_call, execute_pc_command,
+                      lambda t: speak_tts(t) if cfg.get("speak", True) else None,
+                      confirmed=(cmd.get("args") == "confirmed"))
+    if not cmd.get("id"):
+        return
+    try:
+        api_call(cfg, "POST", "/devices/result", {"id": cmd.get("id"), "ok": res.get("end") != "errore",
+                                                   "error": "" if res.get("end") != "errore" else res.get("say", "")[:200],
+                                                   "say": res.get("say", "")[:300], "end": res.get("end", ""),
+                                                   "activeWindow": (get_pc_metrics() or {}).get("activeWindow", "")}, timeout=6)
+    except Exception:
+        pass
+
+
+def run_and_report(cmd: dict, log_fn, cfg: dict) -> None:
+    """Esegue il comando e dice al server com'è andata: così Kestra non racconta di aver fatto ciò che è fallito."""
+    ok, err = True, ""
+    try:
+        execute_pc_command(cmd, log_fn, cfg)
+    except Exception as e:  # il comando è fallito: lo si riporta invece di tacere
+        ok, err = False, str(e)[:200]
+        log_fn(f"Comando non riuscito [{cmd.get('kind')}]: {err}")
+    if not cmd.get("id") or (ok and (cmd.get("kind") or "").lower() == "task"):
+        return  # il compito passo passo riporta da solo l'esito vero quando finisce
+    try:
+        api_call(cfg, "POST", "/devices/result", {"id": cmd.get("id"), "ok": ok, "error": err,
+                                                   "activeWindow": (get_pc_metrics() or {}).get("activeWindow", "")}, timeout=6)
+    except Exception:
+        pass  # server non raggiungibile: il comando resta "consegnato"
+
+
+# Certificati HTTPS. Su alcuni Windows 10 (es. un portatile poco aggiornato) Python legge dal sistema un
+# certificato radice scaduto e ogni chiamata al server fallisce con "CERTIFICATE_VERIFY_FAILED: certificate has
+# expired", mentre il browser funziona (Windows scarica da solo le radici nuove solo per il browser).
+# Rimedio: l'elenco aggiornato di certifi; se manca, lo installa da solo una volta.
+_SSL = {"ctx": None, "tried_install": False}
+
+
+def ssl_context():
+    if _SSL["ctx"] is None:
+        try:
+            import certifi  # elenco di certificati aggiornato, indipendente da Windows
+            _SSL["ctx"] = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            _SSL["ctx"] = ssl.create_default_context()
+    return _SSL["ctx"]
+
+
+def is_cert_error(e) -> bool:
+    return "CERTIFICATE_VERIFY_FAILED" in str(getattr(e, "reason", "")) or "CERTIFICATE_VERIFY_FAILED" in str(e)
+
+
+def fix_certificates() -> bool:
+    """Installa certifi (una volta) e rifà il contesto. True se adesso c'è qualcosa di nuovo da riprovare."""
+    try:
+        import certifi  # noqa: F401  già presente: il problema è altrove (data e ora del PC?)
+        return False
+    except Exception:
+        pass
+    if _SSL["tried_install"]:
+        return False
+    _SSL["tried_install"] = True
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        py = Path(sys.executable).with_name("python.exe")
+        subprocess.run([str(py) if py.exists() else sys.executable, "-m", "pip", "install", "--user", "--quiet", "certifi"],
+                       creationflags=flags, timeout=120)
+        import importlib
+        importlib.invalidate_caches()
+        import certifi  # noqa: F401
+    except Exception:
+        return False
+    _SSL["ctx"] = None
+    return True
+
+
 def api_call(cfg: dict, method: str, path: str, payload: dict = None, timeout: float = 15) -> dict:
     base = cfg.get("server_url", "").strip().rstrip("/")
     token = cfg.get("server_token", "").strip()
@@ -695,8 +943,14 @@ def api_call(cfg: dict, method: str, path: str, payload: dict = None, timeout: f
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.URLError as e:
+            if isinstance(e, urllib.error.HTTPError) or not is_cert_error(e) or not fix_certificates():
+                raise
+            with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
+                return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body_txt = ""
         try:
@@ -728,6 +982,52 @@ def open_jarvis_webapp(cfg: dict) -> None:
     webbrowser.open(base)
 
 
+# ── Stile cyberpunk (come la web app e l'HUD): solo nero, verde neon e viola, font tecnico ──
+CY_BG = "#030204"
+CY_PANEL = "#06090a"
+CY_NEON = "#39ff14"
+CY_VIOLA = "#a855f7"
+CY_LILLA = "#d8b4fe"
+CY_TEXT = "#e9f7ec"
+CY_MUTED = "#8fd6a6"
+CY_ERR = "#ff4fd8"
+CY_MONO = "Consolas"  # diventa "Cascadia Code" se è installato (vedi JarvisDesktopApp.__init__)
+
+
+def cy_panel(root, title: str) -> tk.Frame:
+    """Riquadro con barra neon a sinistra, filo verde e titolo tecnico; ritorna l'area interna."""
+    outer = tk.Frame(root, bg=CY_BG, padx=14)
+    outer.pack(fill="x", pady=(0, 10))
+    tk.Label(outer, text=f"▍ {title}", font=(CY_MONO, 8, "bold"), fg=CY_LILLA, bg=CY_BG, anchor="w").pack(fill="x")
+    box = tk.Frame(outer, bg=CY_PANEL, highlightbackground="#1d5c12", highlightthickness=1)
+    box.pack(fill="x")
+    tk.Frame(box, bg=CY_NEON, width=3).pack(side="left", fill="y")
+    inner = tk.Frame(box, bg=CY_PANEL, padx=10, pady=8)
+    inner.pack(side="left", fill="both", expand=True)
+    return inner
+
+
+def cy_button(parent, text: str, command, primary: bool = True, neon: bool = False) -> tk.Button:
+    if neon:
+        bg, fg, abg, afg = CY_NEON, "#000000", "#7dff5a", "#000000"
+    elif primary:
+        bg, fg, abg, afg = CY_VIOLA, "#ffffff", "#c084fc", "#000000"
+    else:
+        bg, fg, abg, afg = "#000000", CY_NEON, CY_NEON, "#000000"
+    return tk.Button(parent, text=text, command=command, font=(CY_MONO, 9, "bold"), bg=bg, fg=fg, activebackground=abg,
+                     activeforeground=afg, relief="flat", bd=0, padx=12, pady=5, cursor="hand2",
+                     highlightthickness=1, highlightbackground=CY_NEON if not primary or neon else CY_LILLA)
+
+
+def cy_entry(parent, var, width=None, show=None, font=None) -> tk.Entry:
+    kw = {"width": width} if width else {}
+    if show:
+        kw["show"] = show
+    return tk.Entry(parent, textvariable=var, bg="#000000", fg=CY_NEON, insertbackground=CY_NEON, relief="flat", bd=0,
+                    highlightthickness=1, highlightbackground="#1d5c12", highlightcolor=CY_NEON,
+                    selectbackground=CY_VIOLA, font=font or (CY_MONO, 9), **kw)
+
+
 class JarvisDesktopApp:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -735,80 +1035,162 @@ class JarvisDesktopApp:
         self.running = True
         self.online = False
 
-        self.root.title("KESTRA • Desktop System Manager")
-        self.root.geometry("650x520")
-        self.root.configure(bg="#05020a")
+        global CY_MONO
+        try:
+            from tkinter import font as tkfont
+            if "Cascadia Code" in tkfont.families(root):
+                CY_MONO = "Cascadia Code"
+        except Exception:
+            pass
+        self.root.title("KESTRA // Desktop")
+        self.root.geometry("680x560")
+        self.root.configure(bg=CY_BG)
 
-        # Header
-        hdr = tk.Frame(root, bg="#05020a", pady=10, padx=14)
+        # Testata: nome in font tecnico con l'ombra sfasata viola (glitch), filo neon sotto, stato a destra
+        hdr = tk.Canvas(root, height=50, bg=CY_BG, highlightthickness=0)
         hdr.pack(fill="x")
-        tk.Label(hdr, text="◉ KESTRA CORE • DESKTOP", font=("Consolas", 14, "bold"), fg="#a855f7", bg="#05020a").pack(side="left")
-        self.status_lbl = tk.Label(hdr, text="○ In attesa di connessione", font=("Segoe UI", 9, "bold"), fg="#39ff14", bg="#05020a")
-        self.status_lbl.pack(side="right")
+        self.hdr = hdr
+        self.status_lbl = tk.Label(hdr, text="○ IN ATTESA DI CONNESSIONE", font=(CY_MONO, 8, "bold"), fg=CY_NEON, bg=CY_BG)
+        hdr.bind("<Configure>", lambda e: self._draw_header())
+        self._draw_header()
 
         # Telemetria
-        tele = tk.Frame(root, bg="#000000", pady=8, padx=14, highlightbackground="#39ff14", highlightthickness=1)
-        tele.pack(fill="x", padx=14, pady=(0, 10))
-        self.tele_lbl = tk.Label(tele, text=f"PC: {socket.gethostname()} ({platform.system()} {platform.release()}) • RAM: --%", font=("Consolas", 9), fg="#39ff14", bg="#000000")
+        tele = cy_panel(root, "SISTEMA")
+        self.tele_lbl = tk.Label(tele, text=f"PC: {socket.gethostname()} ({platform.system()} {platform.release()}) • RAM: --%", font=(CY_MONO, 9), fg=CY_NEON, bg=CY_PANEL)
         self.tele_lbl.pack(side="left")
-        tk.Button(
-            tele, text="Apri Sfera 3D / Web App", font=("Segoe UI", 9, "bold"),
-            bg="#000000", fg="#39ff14", activebackground="#39ff14", activeforeground="#000000", highlightbackground="#39ff14", highlightthickness=1, relief="solid", bd=1, padx=10, pady=3,
-            command=lambda: open_jarvis_webapp(self.cfg),
-        ).pack(side="right")
+        cy_button(tele, "APRI SFERA / WEB APP", lambda: open_jarvis_webapp(self.cfg), primary=False).pack(side="right")
+        self.debug_btn = cy_button(tele, "● DEBUG", self.toggle_debug, primary=False)
+        self.debug_btn.pack(side="right", padx=(0, 6))
 
         # Configurazione Server
-        cfg_frame = tk.LabelFrame(root, text=" Connessione Jarvis Cloud ", font=("Segoe UI", 9, "bold"), fg="#39ff14", bg="#000000", padx=10, pady=8)
-        cfg_frame.pack(fill="x", padx=14, pady=(0, 10))
-
-        tk.Label(cfg_frame, text="Indirizzo Server:", fg="#39ff14", bg="#000000", font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+        cfg_frame = cy_panel(root, "CONNESSIONE KESTRA CLOUD")
+        tk.Label(cfg_frame, text="SERVER", fg=CY_MUTED, bg=CY_PANEL, font=(CY_MONO, 8, "bold")).grid(row=0, column=0, sticky="w")
         self.url_var = tk.StringVar(value=self.cfg.get("server_url", ""))
-        tk.Entry(cfg_frame, textvariable=self.url_var, bg="#000000", fg="#39ff14", insertbackground="#39ff14", relief="solid", bd=1, width=42).grid(row=0, column=1, padx=6, pady=3, sticky="ew")
+        cy_entry(cfg_frame, self.url_var, width=42).grid(row=0, column=1, padx=6, pady=3, sticky="ew", ipady=3)
 
-        tk.Label(cfg_frame, text="Token (JARVIS_TOKEN):", fg="#39ff14", bg="#000000", font=("Segoe UI", 9)).grid(row=1, column=0, sticky="w")
+        tk.Label(cfg_frame, text="TOKEN", fg=CY_MUTED, bg=CY_PANEL, font=(CY_MONO, 8, "bold")).grid(row=1, column=0, sticky="w")
         self.tok_var = tk.StringVar(value=self.cfg.get("server_token", ""))
-        tk.Entry(cfg_frame, textvariable=self.tok_var, show="*", bg="#000000", fg="#39ff14", insertbackground="#39ff14", relief="solid", bd=1, width=42).grid(row=1, column=1, padx=6, pady=3, sticky="ew")
+        cy_entry(cfg_frame, self.tok_var, width=42, show="*").grid(row=1, column=1, padx=6, pady=3, sticky="ew", ipady=3)
 
-        tk.Button(
-            cfg_frame, text="Salva e Connetti", font=("Segoe UI", 9, "bold"),
-            bg="#39ff14", fg="#000000", relief="flat", padx=8, pady=4, command=self.save_and_connect,
-        ).grid(row=0, column=2, rowspan=2, padx=4)
+        cy_button(cfg_frame, "SALVA E CONNETTI", self.save_and_connect).grid(row=0, column=2, rowspan=2, padx=4, sticky="ns", pady=3)
         cfg_frame.columnconfigure(1, weight=1)
 
         # Ascolto dal microfono del PC
         self.listen_var = tk.BooleanVar(value=bool(self.cfg.get("listen")))
         tk.Checkbutton(
             cfg_frame, text='Ascolta "Kestra" dal microfono del PC', variable=self.listen_var, command=self.toggle_listen,
-            fg="#39ff14", bg="#000000", selectcolor="#000000", activebackground="#000000", activeforeground="#39ff14",
-            font=("Segoe UI", 9),
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+            fg=CY_TEXT, bg=CY_PANEL, selectcolor="#000000", activebackground=CY_PANEL, activeforeground=CY_NEON,
+            font=(CY_MONO, 9), highlightthickness=0, bd=0,
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
-        # Chat / Barra di comando diretta
-        cmd_frame = tk.Frame(root, bg="#000000", padx=14)
+        # Barra di comando diretta
+        cmd_frame = tk.Frame(root, bg=CY_BG, padx=14)
         cmd_frame.pack(fill="x", pady=(0, 8))
+        tk.Label(cmd_frame, text=">", font=(CY_MONO, 12, "bold"), fg=CY_NEON, bg=CY_BG).pack(side="left", padx=(0, 6))
         self.cmd_var = tk.StringVar()
-        entry = tk.Entry(cmd_frame, textvariable=self.cmd_var, font=("Segoe UI", 10), bg="#000000", fg="#39ff14", insertbackground="#39ff14", relief="solid", bd=1)
+        entry = cy_entry(cmd_frame, self.cmd_var, font=(CY_MONO, 10))
         entry.pack(side="left", fill="x", expand=True, ipady=6, padx=(0, 8))
         entry.bind("<Return>", lambda e: self.send_command())
-        tk.Button(
-            cmd_frame, text="Invia a Jarvis →", font=("Segoe UI", 9, "bold"),
-            bg="#39ff14", fg="#000000", relief="flat", padx=12, pady=5, command=self.send_command,
-        ).pack(side="right")
+        cy_button(cmd_frame, "INVIA ▸", self.send_command, neon=True).pack(side="right")
 
-        # HUD Futuristico a Celle Curve + Log attività
-        mid = tk.Frame(root, bg="#000000", padx=14)
+        # Logo animato di Kestra + registro attività
+        mid = tk.Frame(root, bg=CY_BG, padx=14)
         mid.pack(fill="both", expand=True, pady=(0, 12))
-        self.hud = tk.Canvas(mid, width=180, height=180, bg="#000000", highlightthickness=1, highlightbackground="#1a4d1a")
+        self.hud = tk.Canvas(mid, width=180, height=180, bg="#000000", highlightthickness=0)
         self.hud.pack(side="left", padx=(0, 10), anchor="n")
         self.hud_speed = 0.75
-        self.log_box = tk.Text(mid, bg="#000000", fg="#39ff14", font=("Consolas", 9), relief="solid", bd=1, height=14, wrap="word")
-        self.log_box.pack(side="right", fill="both", expand=True)
-        self.log("Jarvis Desktop pronto. Chiudendo questa finestra il servizio continua in background.")
+        logf = tk.Frame(mid, bg=CY_VIOLA, padx=1, pady=1)
+        logf.pack(side="right", fill="both", expand=True)
+        tk.Label(logf, text=" ▍ REGISTRO ", font=(CY_MONO, 8, "bold"), fg=CY_LILLA, bg="#120a1c", anchor="w").pack(fill="x")
+        self.log_box = tk.Text(logf, bg="#000000", fg=CY_NEON, font=(CY_MONO, 9), relief="flat", bd=0, height=14, wrap="word",
+                               insertbackground=CY_NEON, selectbackground=CY_VIOLA, padx=8, pady=6)
+        self.log_box.pack(fill="both", expand=True)
+        self.log("Kestra Desktop pronto. Chiudendo questa finestra il servizio continua in background.")
 
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.draw_hud()
         self.thread = threading.Thread(target=self.heartbeat_loop, daemon=True)
         self.thread.start()
+        # Il demone in background (ascolto dal microfono, HUD, comandi) scrive in jarvis_bg.log: le righe nuove
+        # compaiono anche qui, così un errore dell'ascolto non resta invisibile.
+        try:
+            self.bg_pos = LOG_PATH.stat().st_size
+        except Exception:
+            self.bg_pos = 0
+        self.root.after(2000, self.tail_bg_log)
+
+    def tail_bg_log(self) -> None:
+        if not self.running:
+            return
+        try:
+            size = LOG_PATH.stat().st_size
+            if size < self.bg_pos:
+                self.bg_pos = 0
+            if size > self.bg_pos:
+                with open(LOG_PATH, "r", encoding="utf-8", errors="ignore") as f:
+                    f.seek(self.bg_pos)
+                    chunk = f.read()
+                    self.bg_pos = f.tell()
+                for line in chunk.splitlines()[-20:]:
+                    line = line.strip()
+                    if line:
+                        msg = line.split("] ", 1)[-1]
+                        self.log_box.insert("end", f"[sfondo] {msg}\n")
+                self.log_box.see("end")
+        except Exception:
+            pass
+        self._refresh_debug_btn()
+        self.root.after(2000, self.tail_bg_log)
+
+    def _apply_debug_btn(self, st: dict) -> None:
+        if not self.running:
+            return
+        on = bool((st or {}).get("active"))
+        sec = int((st or {}).get("elapsed") or 0)
+        if on:
+            mm, ss = divmod(sec, 60)
+            self.debug_btn.configure(text=f"■ STOP DEBUG {mm}:{ss:02d}", bg=CY_ERR, fg="#ffffff", activebackground="#ff7be2", highlightbackground="#ffffff")
+        else:
+            self.debug_btn.configure(text="● DEBUG", bg="#000000", fg=CY_NEON, activebackground=CY_NEON, highlightbackground=CY_NEON)
+
+    def _refresh_debug_btn(self) -> None:
+        def work():
+            try:
+                import kestra_debug
+                st = kestra_debug.daemon_call("status", port=DAEMON_PORT, timeout=0.6) or kestra_debug.status()
+            except Exception:
+                st = {"active": False, "elapsed": 0}
+            self.root.after(0, lambda s=st: self._apply_debug_btn(s))
+        threading.Thread(target=work, daemon=True).start()
+
+    def toggle_debug(self) -> None:
+        self.debug_btn.configure(text="… DEBUG")
+        def work():
+            try:
+                import kestra_debug
+                res = kestra_debug.daemon_call("toggle", port=DAEMON_PORT, timeout=8.0)
+                if not res:
+                    msg = kestra_debug.toggle(self.log)
+                    res = {**kestra_debug.status(), "msg": msg}
+                if res.get("msg"):
+                    self.log(res["msg"])
+                self.root.after(0, lambda s=res: self._apply_debug_btn(s))
+            except Exception as e:
+                self.log(f"Debug non disponibile: {e}")
+                self.root.after(0, lambda: self._apply_debug_btn({"active": False, "elapsed": 0}))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _draw_header(self) -> None:
+        c = self.hdr
+        c.delete("all")
+        w = max(c.winfo_width(), 680)
+        # titolo con l'alone sfasato (viola dietro, verde davanti), come il "glitch" della web app
+        c.create_text(16, 25, text="KESTRA // DESKTOP", anchor="w", font=(CY_MONO, 15, "bold"), fill=CY_VIOLA)
+        c.create_text(14, 24, text="KESTRA // DESKTOP", anchor="w", font=(CY_MONO, 15, "bold"), fill=CY_NEON)
+        c.create_line(0, 48, w, 48, fill="#123d12")
+        c.create_line(14, 48, 120, 48, fill=CY_NEON, width=2)
+        c.create_polygon(w - 30, 48, w - 14, 48, w - 14, 32, fill="", outline=CY_VIOLA)
+        c.create_window(w - 36, 24, window=self.status_lbl, anchor="e")
 
     def draw_hud(self) -> None:
         if not self.running:
@@ -816,6 +1198,12 @@ class JarvisDesktopApp:
         c = self.hud
         c.delete("all")
         cx, cy = 90, 90
+        # cornice ad angoli tagliati e scanline (stile cyberpunk), sotto al logo
+        c.create_polygon(1, 1, 165, 1, 179, 15, 179, 179, 15, 179, 1, 165, outline="#1d5c12", fill="#000000")
+        c.create_line(165, 1, 179, 15, fill=CY_NEON, width=2)
+        c.create_line(1, 165, 15, 179, fill=CY_VIOLA, width=2)
+        for yy in range(3, 178, 4):
+            c.create_line(2, yy, 178, yy, fill="#050d05")
         t = time.time() * self.hud_speed
 
         def stepped(val, step_deg=22):
@@ -834,7 +1222,7 @@ class JarvisDesktopApp:
             rot = stepped(t * mult, 20) * d
             r_mid = (r_in + r_out) / 2
             col = "#39ff14" if idx_r % 2 == 0 else "#a855f7"
-            fill_c = "#072207" if idx_r % 2 == 0 else "#1a082e"
+            fill_c = "#061a06" if idx_r % 2 == 0 else "#160628"
             for start, span, kids in arcs:
                 a0 = math.radians(start + rot)
                 a1 = math.radians(start + span + rot)
@@ -853,7 +1241,7 @@ class JarvisDesktopApp:
                     ky = cy + math.sin(ka) * r_mid
                     c.create_rectangle(kx - 3, ky - 3, kx + 3, ky + 3, outline="#39ff14", fill="#4c1d95")
 
-        c.create_oval(cx - 26, cy - 26, cx + 26, cy + 26, outline="#a855f7", fill="#040806", width=2)
+        c.create_oval(cx - 26, cy - 26, cx + 26, cy + 26, outline=CY_VIOLA, fill="#030204", width=2)
         # Simbolo pulito di Kestra a 3 punte
         c.create_line(cx - 12, cy - 3, cx, cy - 17, cx + 12, cy - 3, fill="#c084fc", width=1.8)
         c.create_line(cx - 12, cy - 3, cx - 8, cy + 4, cx - 8, cy + 16, fill="#c084fc", width=1.6)
@@ -907,31 +1295,33 @@ class JarvisDesktopApp:
 
     def ping_once(self) -> None:
         try:
-            pc_name = f"PC {socket.gethostname()}"
+            pc_name = pc_label(self.cfg)
             plat = f"{platform.system()} {platform.release()}"
             res = api_call(
                 self.cfg,
                 "POST",
                 "/devices/heartbeat",
                 {
-                    "id": f"desktop-{socket.gethostname().lower()}",
+                    "id": pc_id(),
+                    "form": pc_form(),
                     "kind": "desktop",
                     "name": pc_name,
                     "platform": plat,
                     "poll": not is_bg_running(),
                     "metrics": get_pc_metrics(),
                     "profiles": list_chrome_profiles(),
+                    "agent": pc_agent_ready(),
                     "apps": ["Chrome", "Edge", "VS Code", "Esplora File", "PowerShell", "Blocco Note", "Calcolatrice", "Spotify"],
                 },
             )
             self.online = True
-            self.root.after(0, lambda: self.status_lbl.configure(text="● CONNESSO A JARVIS CLOUD", fg="#39ff14"))
+            self.root.after(0, lambda: self.status_lbl.configure(text="● CONNESSO A KESTRA CLOUD", fg=CY_NEON))
             self.log("Connesso con successo a Jarvis Cloud! Il PC è online.")
             for cmd in res.get("commands") or []:
-                execute_pc_command(cmd, self.log, self.cfg)
+                run_and_report(cmd, self.log, self.cfg)
         except Exception as e:
             self.online = False
-            self.root.after(0, lambda: self.status_lbl.configure(text="○ Errore connessione", fg="#ef4444"))
+            self.root.after(0, lambda: self.status_lbl.configure(text="○ ERRORE DI CONNESSIONE", fg=CY_ERR))
             self.log(f"Connessione non riuscita: {e}")
 
     def send_command(self) -> None:
@@ -943,7 +1333,7 @@ class JarvisDesktopApp:
 
         def work():
             try:
-                out = api_call(self.cfg, "POST", "/chat", {"text": text, "session": "main", "source": "app"})
+                out = api_call(self.cfg, "POST", "/chat", {"text": text, "session": "main", "source": "app", "deviceKind": "pc", "clientId": "desktop-app", "deviceId": pc_id()})
                 reply = out.get("reply", "")
                 model = out.get("model", "")
                 self.log(f"Jarvis ({model}): {reply}")
@@ -955,9 +1345,10 @@ class JarvisDesktopApp:
         threading.Thread(target=work, daemon=True).start()
 
     def heartbeat_loop(self) -> None:
-        pc_name = f"PC {socket.gethostname()}"
+        pc_name = pc_label(self.cfg)
         plat = f"{platform.system()} {platform.release()}"
         apps = ["Chrome", "Edge", "VS Code", "Esplora File", "PowerShell", "Blocco Note", "Calcolatrice", "Spotify"]
+        last_err = None
         while self.running:
             metrics = get_pc_metrics()
             self.root.after(
@@ -973,30 +1364,41 @@ class JarvisDesktopApp:
                         "POST",
                         "/devices/heartbeat",
                         {
-                            "id": f"desktop-{socket.gethostname().lower()}",
+                            "id": pc_id(),
+                            "form": pc_form(),
                             "kind": "desktop",
                             "name": pc_name,
                             "platform": plat,
                             "poll": not is_bg_running(),
                             "metrics": metrics,
                             "profiles": list_chrome_profiles(),
+                            "agent": pc_agent_ready(),
                             "apps": apps,
                         },
                     )
                     if not self.online:
                         self.online = True
-                        self.root.after(0, lambda: self.status_lbl.configure(text="● CONNESSO A JARVIS CLOUD", fg="#39ff14"))
+                        self.root.after(0, lambda: self.status_lbl.configure(text="● CONNESSO A KESTRA CLOUD", fg=CY_NEON))
                         self.log("PC registrato e connesso al sistema multi-dispositivo di Jarvis.")
                     for cmd in res.get("commands") or []:
-                        execute_pc_command(cmd, self.log, self.cfg)
+                        run_and_report(cmd, self.log, self.cfg)
                     wait = poll_wait(res)
-                except Exception:
+                    last_err = ""
+                except Exception as e:
                     wait = 10
-                    if self.online:
-                        self.online = False
-                        self.root.after(0, lambda: self.status_lbl.configure(text="○ Disconnesso (riprovo...)", fg="#f59e0b"))
+                    self.online = False
+                    # Mai fermi in silenzio su "In attesa di connessione": il motivo si vede e finisce nel registro.
+                    err = str(e)[:140] or e.__class__.__name__
+                    if err != last_err:
+                        last_err = err
+                        self.log(f"Connessione al server non riuscita: {err}")
+                        self.root.after(0, lambda m=err: self.status_lbl.configure(text=f"○ Errore: {m[:60]} (riprovo…)", fg=CY_LILLA))
             else:
                 wait = 5
+                if last_err != "token":
+                    last_err = "token"
+                    self.log("Manca l'indirizzo del server o il token: incollali e premi Salva e Connetti.")
+                    self.root.after(0, lambda: self.status_lbl.configure(text="○ Manca il token: incollalo e premi Salva e Connetti", fg=CY_LILLA))
             time.sleep(wait)
 
 
@@ -1009,31 +1411,51 @@ def poll_wait(res) -> float:
 
 
 DAEMON_PORT = 47621
+HUD_PORT = 47833
 LOG_PATH = DIR / "jarvis_bg.log"
 # Cambia a ogni aggiornamento del demone: la finestra riavvia un demone vecchio rimasto acceso.
-DAEMON_VERSION = "2026-11-19-ascolto"
+def _code_version() -> str:
+    """Impronta del codice del demone: cambia da sola a ogni aggiornamento della cartella (prima andava
+    cambiata a mano e un demone vecchio, per esempio senza la correzione dei certificati, restava acceso)."""
+    import hashlib
+    h = hashlib.sha1()
+    for name in ("jarvis_desktop.py", "kestra_ascolto.py", "kestra_pc_agent.py", "kestra_hud.py", "kestra_stream.py"):
+        try:
+            h.update((DIR / name).read_bytes())
+        except Exception:
+            pass
+    return h.hexdigest()[:12]
+
+
+DAEMON_VERSION = _code_version()
 VERSION_PATH = DIR / "jarvis_bg.version"
 
 
-def restart_old_daemon() -> None:
-    """Un demone avviato con il programma vecchio continua a girare con il codice vecchio: lo chiude."""
-    if not is_bg_running():
-        return
-    try:
-        if VERSION_PATH.read_text(encoding="utf-8").strip() == DAEMON_VERSION:
+def restart_old_daemon(force: bool = False) -> None:
+    """Un demone avviato con il programma vecchio continua a girare con il codice vecchio: lo chiude (e con esso l'HUD)."""
+    if not force:
+        if not is_bg_running():
             return
-    except Exception:
-        pass
+        try:
+            if VERSION_PATH.read_text(encoding="utf-8").strip() == DAEMON_VERSION:
+                return
+        except Exception:
+            pass
     if os.name != "nt":
         return
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, creationflags=flags, timeout=10).stdout
+        targets = (f"127.0.0.1:{DAEMON_PORT}", f"127.0.0.1:{HUD_PORT}")
+        pids = set()
         for line in out.splitlines():
             parts = line.split()
-            if len(parts) >= 5 and parts[1] == f"127.0.0.1:{DAEMON_PORT}" and parts[3].upper() in ("LISTENING", "IN ASCOLTO"):
-                subprocess.run(["taskkill", "/PID", parts[-1], "/F"], capture_output=True, creationflags=flags, timeout=10)
-        time.sleep(1.0)
+            if len(parts) >= 5 and parts[1] in targets and parts[3].upper() in ("LISTENING", "IN ASCOLTO"):
+                pids.add(parts[-1])
+        for pid in pids:
+            subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True, creationflags=flags, timeout=10)
+        if pids:
+            time.sleep(1.0)
     except Exception:
         pass
 
@@ -1065,6 +1487,116 @@ def bg_log(msg: str) -> None:
             f.write(f"[{ts}] {msg}\n")
     except Exception:
         pass
+    dbg = sys.modules.get("kestra_debug")
+    if dbg:
+        dbg.note(msg)  # col debug acceso finisce anche nella trascrizione, al secondo giusto
+
+
+HUD_STATE = DIR / "hud_state.json"
+
+
+def hud_state(s: str) -> None:
+    """Stato dell'ascolto per il logo dell'HUD (kestra_hud.py lo legge): WAITING, LISTENING, THINKING, SPEAKING."""
+    try:
+        tmp = HUD_STATE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"s": s, "at": time.time()}), encoding="utf-8")
+        os.replace(tmp, HUD_STATE)
+    except Exception:
+        pass
+
+
+# ── Modalità sonno condivisa (Alessio 27/11/2026: "per fare dormire Kestra deve funzionare anche sul telefono e
+# sul PC, serve un pulsante da schiacciare"). Lo stato vero sta sul server (/api/sonno): il pulsante dell'app,
+# quello della Barra Start (socket del demone, "sonno:toggle") e la voce sul PC lo cambiano per tutti.
+# Il demone lo riceve nel battito e lo applica all'ascolto (set_sleep) o, ad ascolto spento, al file kestra_dorme.flag.
+SONNO_FLAG = DIR / "kestra_dorme.flag"
+_SONNO = {"on": None, "at": 0, "listener": None, "dirty": None, "quiet_until": 0.0}
+
+
+def sonno_locale() -> bool:
+    lst = _SONNO["listener"]
+    if lst is not None and getattr(lst, "alive", False):
+        return bool(getattr(lst, "asleep", False))
+    return SONNO_FLAG.exists()
+
+
+def sonno_applica(on: bool) -> None:
+    """Addormenta o sveglia Kestra su questo PC, senza avvisare il server (lo fa chi chiama, se serve)."""
+    on = bool(on)
+    _SONNO["on"] = on
+    lst = _SONNO["listener"]
+    if lst is not None and getattr(lst, "alive", False):
+        if bool(getattr(lst, "asleep", False)) != on:
+            lst.set_sleep(on, notify=False)
+        return
+    try:
+        SONNO_FLAG.write_text("1") if on else (SONNO_FLAG.unlink() if SONNO_FLAG.exists() else None)
+    except OSError:
+        pass
+    hud_state("SLEEP" if on else "WAITING")
+
+
+def sonno_avvisa(on: bool) -> None:
+    """Il PC ha cambiato stato (voce, battimani, Ctrl+Alt+K, pulsante della Barra Start): lo dice al server."""
+    on = bool(on)
+    _SONNO["on"] = on
+    _SONNO["dirty"] = on
+    _SONNO["quiet_until"] = time.time() + 10  # intanto il battito non deve riportare lo stato vecchio
+
+    def work():
+        try:
+            res = api_call(load_config(), "POST", "/sonno", {"on": on, "by": pc_id()}, timeout=6)
+            s = res.get("sonno") or {}
+            if bool(s.get("on")) == on:
+                _SONNO["at"] = max(_SONNO["at"], int(s.get("at") or 0))
+                if _SONNO["dirty"] == on:
+                    _SONNO["dirty"] = None
+        except Exception as e:
+            bg_log(f"Sonno: server non raggiungibile, riprovo al prossimo battito ({e}).")
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def sonno_dal_server(s) -> None:
+    """Stato del sonno arrivato col battito: se un altro dispositivo l'ha cambiato, il PC si adegua."""
+    if not isinstance(s, dict):
+        return
+    on, at = bool(s.get("on")), int(s.get("at") or 0)
+    if _SONNO["dirty"] is not None:  # un cambio fatto qui non è ancora arrivato al server
+        if on == _SONNO["dirty"]:
+            _SONNO["dirty"] = None
+            _SONNO["at"] = max(_SONNO["at"], at)
+        elif time.time() > _SONNO["quiet_until"]:
+            sonno_avvisa(_SONNO["dirty"])
+        return
+    if time.time() < _SONNO["quiet_until"] and at <= _SONNO["at"]:
+        return
+    if at > _SONNO["at"] or _SONNO["on"] is None:
+        _SONNO["at"] = max(_SONNO["at"], at)
+        if on != sonno_locale():
+            bg_log("Kestra dorme (dal telefono o da un altro dispositivo)." if on else "Kestra è sveglia (dal telefono o da un altro dispositivo).")
+            sonno_applica(on)
+        else:
+            _SONNO["on"] = on
+
+
+def sonno_comando(raw: str) -> dict:
+    """Socket del demone: sonno:status | sonno:on | sonno:off | sonno:toggle (pulsante della Barra Start)."""
+    what = str(raw or "").strip().lower().split(":", 1)[-1]
+    cur = sonno_locale()
+    want = {"on": True, "off": False, "toggle": not cur}.get(what)
+    if want is not None and want != cur:
+        sonno_applica(want)
+        sonno_avvisa(want)
+        bg_log("Kestra dorme (pulsante sul PC)." if want else "Kestra è sveglia (pulsante sul PC).")
+    return {"sonno": sonno_locale()}
+
+
+def sonno_nuovo_ascolto(listener) -> None:
+    """Ascolto appena (ri)acceso: parte sveglio, ma se Kestra dorme per tutti si riaddormenta subito."""
+    _SONNO["listener"] = listener
+    if listener is not None and _SONNO["on"]:
+        listener.set_sleep(True, notify=False)
 
 
 def manage_listener(listener, cfg: dict):
@@ -1072,9 +1604,18 @@ def manage_listener(listener, cfg: dict):
     want = bool(cfg.get("listen")) and bool(cfg.get("server_url")) and bool(cfg.get("server_token"))
     if listener and listener.alive and not want:
         listener.stop()
+        if getattr(listener, "hotkey", None):
+            listener.hotkey.stop()
+        if getattr(listener, "debug_hotkey", None):
+            listener.debug_hotkey.stop()
         bg_log("Ascolto dal microfono spento.")
         return None
     if want and not (listener and listener.alive):
+        if listener and getattr(listener, "hotkey", None):
+            listener.hotkey.stop()  # il tasto del vecchio ascolto si libera prima di registrarlo di nuovo
+            if getattr(listener, "debug_hotkey", None):
+                listener.debug_hotkey.stop()
+            time.sleep(0.2)
         try:
             import kestra_ascolto
             missing = kestra_ascolto.missing_dependencies()
@@ -1085,17 +1626,311 @@ def manage_listener(listener, cfg: dict):
                 return None
 
             def send(text, followup):
-                return api_call(load_config(), "POST", "/chat", {"text": text, "session": "main", "source": "voice", "followup": followup}, timeout=60)
+                payload = {"text": text, "session": "main", "source": "voice", "followup": followup, "deviceKind": "pc", "clientId": "desktop-voice", "deviceId": pc_id()}
+                if kestra_ascolto.detect_pc_call():
+                    payload["inCall"] = True
+                return api_call(load_config(), "POST", "/chat", payload, timeout=60)
 
+            def claim():
+                # Ha sentito "Kestra": chiede al server se risponde il PC o un altro dispositivo (telefono).
+                res = api_call(load_config(), "POST", "/voice/claim", {"deviceId": pc_id(), "kind": "desktop"}, timeout=3)
+                return res.get("granted", True) is not False
+
+            def release():
+                api_call(load_config(), "POST", "/voice/release", {"deviceId": pc_id()}, timeout=3)
+
+            def cloud_stt(wav_b64, prompt_text):
+                return api_call(load_config(), "POST", "/transcribe", {"audioBase64": wav_b64, "mimeType": "audio/wav", "language": "it", "prompt": prompt_text}, timeout=10)
+
+            # Soglia della voce (config "soglia_voce", 2.0-5.0, di base 3.0): più alta = serve parlare più forte.
+            try:
+                kestra_ascolto.THR_MULT = min(5.0, max(2.0, float(cfg.get("soglia_voce", kestra_ascolto.THR_MULT))))
+            except (TypeError, ValueError):
+                pass
+            vocab_start()
+            transcriber = kestra_ascolto.CloudTranscriber(cloud_stt, fallback_size=cfg.get("listen_model", "small"), log=bg_log)
             listener = kestra_ascolto.Listener(
-                send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log,
+                send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
+                claim=claim, release=release, local=local_command, stop_speak=stop_tts, fix=vocab_fix,
+                in_call=kestra_ascolto.detect_pc_call,
                 model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
+                transcriber=transcriber, on_sleep=sonno_avvisa,
             )
             listener.start()
+            sonno_nuovo_ascolto(listener)
+            local_apps()  # l'elenco delle app si prepara subito, così il primo "apri ..." è già istantaneo
+            # Sessione di lavoro: un tasto globale tiene Kestra sempre in ascolto (config "session_hotkey").
+            listener.hotkey = kestra_ascolto.Hotkey(cfg.get("session_hotkey") or "ctrl+alt+k", listener.request_session_toggle, bg_log)
+            listener.hotkey.start()
+            # Debug: Ctrl+Alt+D accende/spegne la registrazione di schermo e trascrizione (config "debug_hotkey").
+            listener.debug_hotkey = kestra_ascolto.Hotkey(cfg.get("debug_hotkey") or "ctrl+alt+d", debug_toggle, bg_log, what="Debug")
+            listener.debug_hotkey.start()
         except Exception as e:
             bg_log(f"Ascolto non avviato: {e}")
             return None
     return listener
+
+
+_VOCAB = {"v": None}
+
+
+def vocab_start():
+    """Vocabolario imparato (kestra_vocabolario.py): si carica, e ogni 10 minuti prende quello imparato dal telefono."""
+    try:
+        import kestra_vocabolario
+    except Exception:
+        return None
+    if _VOCAB["v"] is None:
+        _VOCAB["v"] = kestra_vocabolario.Vocab(
+            push=lambda pairs: api_call(load_config(), "POST", "/vocab/learn", {"pairs": pairs}, timeout=8), log=bg_log)
+
+        def sync():
+            while True:
+                try:
+                    res = api_call(load_config(), "GET", "/vocab", timeout=8)
+                    _VOCAB["v"].merge((res or {}).get("vocab"))
+                except Exception:
+                    pass
+                time.sleep(600)
+        threading.Thread(target=sync, daemon=True).start()
+    return _VOCAB["v"]
+
+
+def vocab_fix(text: str) -> str:
+    v = _VOCAB["v"]
+    return v.fix(text) if v else text
+
+
+def local_command(text: str, woke: bool = True):
+    """'Apri Steam', 'passa a WhatsApp': lo fa il PC all'istante, senza server né modello (Alessio, 24/11:
+    "se dico apri ... app lo deve fare all'istante"). Con Kestra OS acceso decide lui (cartelle, "mi vedi?");
+    senza, si aprono le app installate e si passa alle finestre aperte. None = la frase va a Kestra."""
+    v = _VOCAB["v"]
+    if v:
+        # "quando dico cloud intendo Claude": si impara a mano (Alessio 25/11 sera)
+        try:
+            import kestra_vocabolario
+            pair = kestra_vocabolario.parse_teach(text, woke)
+        except Exception:
+            pair = None
+        if pair:
+            v.add([pair])
+            return {"reply": f"Ok: quando dici {pair[0]} capisco {pair[1]}."}
+    out = _local_command(text, woke)
+    if v:
+        try:
+            import kestra_ascolto
+            # il comando è l'ultima frase di quello che ha sentito ("Non lo apre. Abre croma.")
+            parts = [kestra_ascolto.normalize(p) for p in re.split(r"[.!?;:]+", text or "") if p.strip()]
+            last = parts[-1] if parts else ""
+            v.note_local(last, out is not None, any(kestra_ascolto.COMMAND_LIKE.match(p) for p in parts))
+        except Exception:
+            pass
+    return out
+
+
+def _local_command(text: str, woke: bool = True):
+    dbg = debug_voice(text, woke)
+    if dbg:
+        return dbg
+    out = kestra_os_command(text, woke)
+    if out:
+        return out
+    return desktop_app_command(text)
+
+
+def debug_voice(text: str, woke: bool = True):
+    """'Kestra, avvia debug' / 'ferma debug': registra schermo e trascrizione in desktop/debug (kestra_debug.py)."""
+    try:
+        import kestra_os_comandi as comandi
+        import kestra_debug
+    except Exception:
+        return None
+    what = comandi.debug_command(text, woke)
+    if what == "on":
+        return {"reply": kestra_debug.start(bg_log)[1]}
+    if what == "off":
+        return {"reply": kestra_debug.stop()[1]}
+    if what == "status":
+        st = kestra_debug.status()
+        if st.get("active"):
+            m = int(st.get("elapsed", 0)) // 60
+            return {"reply": f"Sì, il debug è acceso da {m} minut{'o' if m == 1 else 'i'}. Per chiuderlo di' ferma debug."}
+        return {"reply": "No, il debug è spento. Di' avvia debug per accenderlo."}
+    if what == "ask":
+        # verbo non capito ("un po' di modalità debug"): mai al modello, che rispondeva "Chiusa" senza chiudere
+        if kestra_debug.active():
+            # debug PC 27/11: "Chiudi i debugg" col debug acceso → rispondeva come chiuderlo invece di chiuderlo.
+            # Col debug già acceso, una frase corta col "debug" e il verbo storpiato vuol dire che hai finito.
+            if re.search(r"\b(?:a+v+i|attiv|accend|inizi|parti|part)", comandi.norm(text)):
+                return {"reply": kestra_debug.start(bg_log)[1]}  # "avia debug" col debug acceso: è già acceso
+            return {"reply": kestra_debug.stop()[1]}
+        return {"reply": kestra_debug.start(bg_log)[1]}
+    return None
+
+
+def debug_toggle():
+    try:
+        import kestra_debug
+        msg = kestra_debug.toggle(bg_log)
+        bg_log(f"Kestra: {msg}")
+        speak_tts(msg, wait=False)
+    except Exception as e:
+        bg_log(f"Debug non disponibile: {e}")
+
+
+_LOCAL_APPS = {"apps": None, "at": 0.0, "busy": False}
+
+
+def _refresh_local_apps():
+    try:
+        import kestra_app_catalogo as catalogo
+        _LOCAL_APPS["apps"] = catalogo.installed_apps() or []
+        _LOCAL_APPS["at"] = time.time()
+    except Exception as e:
+        bg_log(f"Elenco app per i comandi veloci non riuscito: {e}")
+        _LOCAL_APPS["apps"] = _LOCAL_APPS["apps"] or []
+    finally:
+        _LOCAL_APPS["busy"] = False
+
+
+def local_apps(wait: float = 0.0) -> list:
+    """App installate (cache 10 minuti, si rilegge in sottofondo: PowerShell può metterci qualche secondo)."""
+    stale = _LOCAL_APPS["apps"] is None or time.time() - _LOCAL_APPS["at"] > 600
+    if stale and not _LOCAL_APPS["busy"]:
+        _LOCAL_APPS["busy"] = True
+        t = threading.Thread(target=_refresh_local_apps, daemon=True)
+        t.start()
+        if _LOCAL_APPS["apps"] is None and wait:
+            t.join(wait)
+    return _LOCAL_APPS["apps"] or []
+
+
+def desktop_app_command(text: str):
+    try:
+        import kestra_os_comandi as comandi
+        import kestra_app_catalogo as catalogo
+    except Exception:
+        return None
+    try:
+        import kestra_finestre as fin
+        wins = [{"id": int(h), "title": t[:80]} for h, t in fin.app_windows()][:14]
+    except Exception:
+        fin, wins = None, []
+    c = comandi.parse(text, local_apps(wait=4.0), [], wins)
+    if not c:
+        # "apri tesi": non è un'app, forse un file con proprio quel nome
+        try:
+            import kestra_file
+            parts = comandi.clauses(text)
+            m = comandi.OPEN_RE.match(comandi.fix_heard(comandi.norm(parts[0] if parts else text)))
+            if m and not comandi.KESTRA_OWN_RE.search(m.group(1)) and len(m.group(1)) >= 3:
+                return kestra_file.strict_open(m.group(1), bg_log)
+        except Exception as e:
+            bg_log(f"Ricerca file non riuscita: {e}")
+        return None
+    if c["do"] in ("file_open", "file_find"):
+        import kestra_file
+        return kestra_file.do(c, bg_log)
+    if c["do"] == "launch":
+        name = c["app"].get("name", "")
+        try:
+            catalogo.launch(c["app"].get("id"))
+            return {"reply": f"Apro {name}."}
+        except Exception as e:
+            bg_log(f"Apertura veloce non riuscita ({name}): {e}")
+            return None  # ci prova Kestra
+    if c["do"] == "focus" and fin and c.get("win"):
+        fin.focus(int(c["win"]["id"]))
+        return {"reply": "Eccola."}
+    if c["do"] == "click" and fin and fin.cursor_pos():
+        fin.click(*fin.cursor_pos(), double=bool(c.get("double")))
+        return {"reply": ""}
+    if c["do"] == "close" and fin and c.get("win"):
+        fin.close(int(c["win"]["id"]))
+        return {"reply": "Chiusa."}
+    return None  # cartelle, "mi vedi?", calibrazione: solo con Kestra OS
+
+
+def kestra_os_command(text: str, woke: bool = True):
+    """Chiede a Kestra OS (127.0.0.1:47840) se la frase è un comando del desktop. None se non è acceso o non lo è."""
+    try:
+        with socket.create_connection(("127.0.0.1", 47840), timeout=0.2):
+            pass
+    except OSError:
+        return None
+    try:
+        req = urllib.request.Request("http://127.0.0.1:47840/os/comando", data=json.dumps({"text": text, "woke": woke}).encode("utf-8"),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # locale: mai attraverso un proxy
+        with opener.open(req, timeout=60) as r:
+            out = json.loads(r.read().decode("utf-8") or "{}")
+        return {"reply": out.get("reply", "")} if out.get("handled") else None
+    except Exception as e:
+        bg_log(f"Kestra OS non risponde al comando: {e}")
+        return None
+
+
+_HUD = {"warned": False, "mtime": 0.0}
+HUD_LOG = DIR / "hud.log"
+
+
+def manage_hud(proc, tried: float, cfg: dict):
+    """Tiene acceso l'HUD di Kestra sopra lo schermo (config "hud", acceso di base se c'è pywebview)."""
+    want = cfg.get("hud", True) and bool(cfg.get("server_url")) and bool(cfg.get("server_token"))
+    hud_script = DIR / "kestra_hud.py"
+    try:
+        cur_mtime = hud_script.stat().st_mtime
+    except Exception:
+        cur_mtime = 0.0
+    if proc is not None and proc.poll() is not None:
+        # L'HUD si è chiuso da solo: il motivo (ultime righe di hud.log) compare nella finestra.
+        try:
+            tail = [l.strip() for l in HUD_LOG.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()][-3:]
+        except Exception:
+            tail = []
+        bg_log(f"HUD chiuso (codice {proc.returncode})" + (": " + " | ".join(tail)[:300] if tail else "") + ". Riprovo tra un minuto.")
+        proc = None
+    if proc is not None and proc.poll() is None:
+        if not want:
+            proc.terminate()
+            bg_log("HUD spento.")
+            return None, tried
+        if cur_mtime and _HUD["mtime"] and cur_mtime != _HUD["mtime"]:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+            bg_log("HUD aggiornato su disco: riavvio con la nuova versione.")
+            proc = None
+            tried = 0.0
+        else:
+            return proc, tried
+    if not want or time.time() - tried < 60:
+        return None, tried
+    tried = time.time()
+    try:
+        import importlib
+        import importlib.util
+        importlib.invalidate_caches()
+        if importlib.util.find_spec("webview") is None:
+            if not _HUD["warned"]:
+                _HUD["warned"] = True
+                bg_log("HUD non avviato: manca pywebview. Avvia una volta Installa_HUD.bat in questa cartella, poi riapri Kestra Desktop.")
+            return None, tried
+        exe = sys.executable
+        if exe.lower().endswith("python.exe") and os.path.exists(exe[:-10] + "pythonw.exe"):
+            exe = exe[:-10] + "pythonw.exe"
+        # Gli errori dell'HUD (pythonw non ha console) finiscono in hud.log e vengono riportati qui sotto.
+        err = open(HUD_LOG, "w", encoding="utf-8")
+        proc = subprocess.Popen([exe, str(hud_script)], cwd=str(DIR), stdout=err, stderr=err)
+        _HUD["mtime"] = cur_mtime
+        bg_log("HUD di Kestra acceso sopra lo schermo.")
+        return proc, tried
+    except Exception as e:
+        bg_log(f"HUD non avviato: {e}")
+        return None, tried
 
 
 def run_background_daemon() -> None:
@@ -1107,11 +1942,30 @@ def run_background_daemon() -> None:
     except OSError:
         return  # già attivo in background
 
+    def _serve_ctl(conn):
+        try:
+            conn.settimeout(0.08)
+            raw = conn.recv(128).decode("utf-8", errors="ignore").strip()
+            if raw.startswith("sonno:"):
+                conn.sendall(json.dumps(sonno_comando(raw)).encode("utf-8"))
+            elif raw.startswith("debug:"):
+                import kestra_debug
+                out = kestra_debug.handle_daemon_command(raw, log=bg_log, speak=lambda t: speak_tts(t, wait=False))
+                if out is not None:
+                    conn.sendall(json.dumps(out, ensure_ascii=False).encode("utf-8"))
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
     def accept_loop():
         while True:
             try:
                 conn, _ = lock_sock.accept()
-                conn.close()
+                threading.Thread(target=_serve_ctl, args=(conn,), daemon=True).start()
             except Exception:
                 break
 
@@ -1121,15 +1975,42 @@ def run_background_daemon() -> None:
     except Exception:
         pass
     bg_log("Demone Jarvis Desktop avviato in background.")
-    pc_name = f"PC {socket.gethostname()}"
     plat = f"{platform.system()} {platform.release()}"
     apps = ["Chrome", "Edge", "VS Code", "Esplora File", "PowerShell", "Blocco Note", "Calcolatrice", "Spotify"]
 
     last_err = ""
     listener = None
+    hud_proc, hud_tried = None, 0.0
     while True:
+        if _code_version() != DAEMON_VERSION:
+            bg_log("Rilevato aggiornamento di Kestra Desktop su disco: riavvio il demone e l'HUD.")
+            if hud_proc is not None and hud_proc.poll() is None:
+                try:
+                    hud_proc.terminate()
+                    hud_proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        hud_proc.kill()
+                    except Exception:
+                        pass
+            if listener and listener.alive:
+                listener.stop()
+            try:
+                lock_sock.close()
+            except Exception:
+                pass
+            pyw = Path(sys.executable).with_name("pythonw.exe")
+            exe = str(pyw) if pyw.exists() else sys.executable
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                subprocess.Popen([exe, str(Path(__file__).resolve()), "--bg"], cwd=str(DIR), creationflags=flags)
+            except Exception:
+                pass
+            return
         cfg = load_config()
         listener = manage_listener(listener, cfg)
+        _SONNO["listener"] = listener
+        hud_proc, hud_tried = manage_hud(hud_proc, hud_tried, cfg)
         if cfg.get("server_url") and cfg.get("server_token"):
             try:
                 res = api_call(
@@ -1137,19 +2018,24 @@ def run_background_daemon() -> None:
                     "POST",
                     "/devices/heartbeat",
                     {
-                        "id": f"desktop-{socket.gethostname().lower()}",
+                        "id": pc_id(),
+                        "form": pc_form(),
                         "kind": "desktop",
-                        "name": pc_name,
+                        "name": pc_label(cfg),
                         "platform": plat,
                         "poll": True,
                         "metrics": get_pc_metrics(),
+                        # Microfono del PC acceso: se stai usando il PC, il telefono lascia rispondere lui.
+                        "listening": bool(listener and listener.alive),
                         "profiles": list_chrome_profiles(),
+                        "agent": pc_agent_ready(),
                         "apps": apps,
                     },
                 )
                 last_err = ""
+                sonno_dal_server(res.get("sonno"))
                 for cmd in res.get("commands") or []:
-                    execute_pc_command(cmd, bg_log, cfg)
+                    run_and_report(cmd, bg_log, cfg)
                 wait = poll_wait(res)
             except Exception as e:
                 wait = 10  # server irraggiungibile: niente raffica di tentativi
@@ -1163,11 +2049,30 @@ def run_background_daemon() -> None:
 
 
 if __name__ == "__main__":
-    if "--bg" in sys.argv:
-        run_background_daemon()
-    else:
-        restart_old_daemon()
-        ensure_bg_daemon()
-        root = tk.Tk()
-        app = JarvisDesktopApp(root)
-        root.mainloop()
+    try:
+        if "--bg" in sys.argv:
+            run_background_daemon()
+        else:
+            restart_old_daemon(force=True)
+            ensure_bg_daemon()
+            root = tk.Tk()
+            app = JarvisDesktopApp(root)
+            root.mainloop()
+    except Exception:
+        import traceback
+        err_txt = traceback.format_exc()
+        try:
+            (DIR / "startup_error.log").write_text(err_txt, encoding="utf-8")
+        except Exception:
+            pass
+        if "--bg" not in sys.argv and os.name == "nt":
+            try:
+                ctypes.windll.user32.MessageBoxW(
+                    0,
+                    f"Kestra Desktop non è riuscito ad avviarsi.\n\nDettaglio salvato in startup_error.log:\n\n{err_txt[-600:]}",
+                    "Kestra Desktop - Errore avvio",
+                    0x10,
+                )
+            except Exception:
+                pass
+        raise

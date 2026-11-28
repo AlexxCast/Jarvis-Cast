@@ -46,7 +46,8 @@ test('stile: niente "Certamente, signore." a inizio risposta, e il Capo è il Ca
 
 test('automatismi: niente "Ha funzionato?", si salva da solo se il messaggio dopo non è una lamentela', () => {
   const db = makeDb();
-  const draft = { name: 'youtube su PC', service: 'youtube', device: 'pc', steps: [{ kind: 'open_url', target: 'https://youtube.com' }] };
+  // (Un sito qualsiasi: gli automatismi di YouTube non esistono più, i video partono dentro Kestra.)
+  const draft = { name: 'gmail su PC', service: 'gmail', device: 'pc', steps: [{ kind: 'open_url', target: 'https://mail.google.com' }] };
   assert.equal(flows.proposeSkill(db, 'main', draft, 1000), true);
   assert.deepEqual(flows.implicitSkillFeedback(db, 'main', 'perché non si è aperto niente', 2000), { discarded: true });
   assert.equal(flows.listSkills(db).length, 0);

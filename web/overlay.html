@@ -5,22 +5,57 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kestra</title>
   <style>
-    html, body { margin: 0; background: transparent; overflow: hidden; font: 14px/1.3 system-ui, -apple-system, Roboto, sans-serif; color: #e5f6e5; }
+    html, body { margin: 0; width: 100%; height: 100%; background: transparent !important; overflow: hidden; font: 14px/1.3 system-ui, -apple-system, Roboto, sans-serif; color: #e5f6e5; }
     #wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 6px 10px; }
-    #orbbox { display: inline-flex; align-items: center; gap: 8px; background: rgba(5,2,10,.95); border: 1px solid rgba(168,85,247,.55); border-radius: 36px; padding: 4px 12px 4px 5px;
-      max-width: min(76vw, 260px); box-shadow: 0 2px 12px rgba(0,0,0,.55), 0 0 12px rgba(168,85,247,.28); transition: opacity .25s, transform .25s; }
-    #orbbox:has(#say:empty) { padding: 4px; gap: 0; }
-    #orbbox.hide { opacity: 0; transform: translateY(-8px) scale(.92); }
-    #orb { width: 56px; height: 56px; flex: none; }
-    #say { max-width: 44vw; font-size: .78rem; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    /* Fumetto FUI in vetro trasparente: angoli smussati, bracket neon, si vede lo schermo sotto */
+    #orbbox {
+      position: relative;
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 13px 4px 5px;
+      max-width: min(78vw, 280px);
+      border: 1px solid rgba(57, 255, 20, .38);
+      clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+      background:
+        linear-gradient(225deg, transparent 6.4px, #39ff14 6.4px 7.8px, transparent 7.8px) top right / 10px 10px no-repeat,
+        linear-gradient(45deg, transparent 6.4px, #a855f7 6.4px 7.8px, transparent 7.8px) bottom left / 10px 10px no-repeat,
+        repeating-linear-gradient(0deg, rgba(57, 255, 20, .04) 0 1px, transparent 1px 3px),
+        rgba(4, 10, 7, .56);
+      backdrop-filter: blur(8px);
+      box-shadow: inset 2px 0 0 #39ff14, 0 0 14px rgba(168, 85, 247, .24);
+      text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, .9);
+      transition: opacity .25s, transform .25s;
+    }
+    #orbbox:has(#say:empty) {
+      padding: 2px; gap: 0; clip-path: none;
+      background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none;
+    }
+    #say {
+      font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Roboto Mono', monospace;
+      letter-spacing: .02em; color: #e9f7ec;
+      max-width: 46vw; font-size: .78rem; line-height: 1.25;
+      overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    }
+    #say::before { content: '[>] '; color: #39ff14; font-weight: 700; }
     #say:empty { display: none; }
+    #orbbox.hide { opacity: 0; transform: translateY(-8px) scale(.92); }
+    #orb { width: 62px; height: 62px; flex: none; display: block; }
     #card { width: 100%; transition: opacity .35s; }
+    #card .visual { background: rgba(4, 10, 7, .58) !important; backdrop-filter: blur(8px); border-color: rgba(57, 255, 20, .45); }
     #card.gone { opacity: 0; }
+    /* Dentro l'HUD del PC (#hud=1): 100% trasparente, centrato nel riquadro senza alcun taglio laterale */
+    .hud #wrap { padding: 0; width: 100%; height: 100%; align-items: center; justify-content: center; }
+    .hud #orbbox, .hud #orbbox.hide, .hud #orbbox:has(#say:empty) {
+      width: 100%; height: 100%; justify-content: center;
+      background: transparent !important; border: 0; box-shadow: none; backdrop-filter: none;
+      padding: 0; opacity: 1; transform: none; clip-path: none;
+    }
+    .hud #orb { width: 100%; height: 100%; }
+    .hud #say, .hud #card { display: none; }
   </style>
 </head>
 <body>
   <div id="wrap">
-    <div id="orbbox" class="hide"><canvas id="orb" width="180" height="180"></canvas><div id="say"></div></div>
+    <div id="orbbox" class="hide"><canvas id="orb" width="220" height="220"></canvas><div id="say"></div></div>
     <div id="card"></div>
   </div>
   <script type="module" src="/overlay.js"></script>

@@ -1,0 +1,294 @@
+/* HUD FUI di Kestra sul PC: 100% trasparente attorno agli elementi, sempre sopra, sul lato destro dello schermo.
+   Schede in vetro scuro trasparente FUI: lasciano sempre vedere il lavoro sotto e si intensificano col mouse sopra. */
+:root {
+  --neon: #39ff14;
+  --viola: #a855f7;
+  --lilla: #d8b4fe;
+  --cut: 13px;
+  --glass: rgba(4, 10, 7, .36);
+  --glass-hover: rgba(4, 10, 7, .80);
+  --mono: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+}
+/* Sfondo trasparente puro per WebView2 (DefaultBackgroundColor = Transparent + WinForms TransparencyKey in kestra_hud.py) */
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent !important;
+  overflow: hidden;
+  font: 13px/1.36 'Segoe UI', system-ui, sans-serif;
+  color: #e9f7ec;
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box; }
+#wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px;
+  width: 100%;
+}
+body.left-side #wrap,
+body.left-side #cards {
+  align-items: flex-start;
+}
+#top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-direction: row-reverse;
+}
+body.left-side #top {
+  flex-direction: row;
+}
+
+/* Nucleo animato Kestra FUI: trascinabile ovunque sullo schermo, cliccabile per scrivere */
+#orb {
+  width: 88px;
+  height: 88px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent !important;
+  box-shadow: none;
+  cursor: grab;
+  touch-action: none;
+  flex: none;
+  transition: filter .22s ease, transform .18s ease;
+}
+body.dragging #orb,
+body.dragging .card .head,
+body.dragging .pbar { cursor: grabbing; }
+#orb:hover { transform: scale(1.04); filter: drop-shadow(0 0 8px rgba(57, 255, 20, .35)); }
+#orb.speaking { filter: drop-shadow(0 0 10px rgba(57, 255, 20, .6)); }
+#orb iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent !important;
+  pointer-events: none;
+  display: block;
+}
+
+/* Barra comando rapida FUI in vetro trasparente con bracket */
+#ask {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--glass-hover);
+  border: 1px solid rgba(57, 255, 20, .6);
+  padding: 4px 6px 4px 12px;
+  backdrop-filter: blur(8px);
+  clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px);
+  box-shadow: inset 2px 0 0 var(--neon), 0 0 16px rgba(57, 255, 20, .16);
+}
+#ask::before { content: '>'; font-family: var(--mono); color: var(--neon); font-weight: 700; margin-right: 2px; }
+#ask input {
+  width: 248px;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: #e9f7ec;
+  font: 12.5px/1.3 var(--mono);
+}
+#ask input::placeholder { color: rgba(143, 214, 166, .55); }
+#ask button, .pbar button, .card .x {
+  background: transparent;
+  border: 0;
+  color: var(--neon);
+  cursor: pointer;
+  font: 13px/1 var(--mono);
+  padding: 3px 6px;
+}
+#ask button:hover, .pbar button:hover, .card .x:hover { color: #fff; text-shadow: 0 0 8px var(--neon); }
+.hidden { display: none !important; }
+
+#cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  align-items: flex-end;
+}
+
+/* Schede FUI e Mini-Player in trasparenza: vetro stratificato, micro-griglia sub-pixel, angoli smussati e bracket */
+.card, #player {
+  position: relative;
+  width: 100%;
+  max-width: 404px;
+  padding: 10px 12px;
+  border: 1px solid rgba(57, 255, 20, .36);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+  background:
+    linear-gradient(225deg, transparent 8.8px, var(--neon) 8.8px 10.3px, transparent 10.3px) top right / var(--cut) var(--cut) no-repeat,
+    linear-gradient(45deg, transparent 8.8px, var(--viola) 8.8px 10.3px, transparent 10.3px) bottom left / var(--cut) var(--cut) no-repeat,
+    radial-gradient(circle, rgba(143, 214, 166, .12) .65px, transparent .65px) 0 0 / 12px 12px,
+    var(--glass);
+  backdrop-filter: blur(7px);
+  box-shadow: inset 2.5px 0 0 var(--neon), inset 0 0 18px rgba(57, 255, 20, .06);
+  text-shadow: 0 1px 2px #000, 0 0 7px rgba(0, 0, 0, .92);
+  transition: background .22s ease, border-color .22s ease;
+  animation: in .24s cubic-bezier(.22, 1, .36, 1);
+}
+#player {
+  padding: 7px 10px;
+  border-color: rgba(168, 85, 247, .44);
+  box-shadow: inset 2.5px 0 0 var(--viola), inset 0 0 18px rgba(168, 85, 247, .08);
+}
+.card:hover, #player:hover {
+  border-color: rgba(57, 255, 20, .78);
+  background:
+    linear-gradient(225deg, transparent 8.8px, var(--neon) 8.8px 10.3px, transparent 10.3px) top right / var(--cut) var(--cut) no-repeat,
+    linear-gradient(45deg, transparent 8.8px, var(--viola) 8.8px 10.3px, transparent 10.3px) bottom left / var(--cut) var(--cut) no-repeat,
+    radial-gradient(circle, rgba(143, 214, 166, .14) .65px, transparent .65px) 0 0 / 12px 12px,
+    var(--glass-hover);
+}
+.card.out { opacity: 0; transform: translateX(16px); transition: .28s; }
+@keyframes in { from { opacity: 0; transform: translateX(16px); } }
+
+/* Scanline leggerissima + riflesso d'ingresso */
+.card::before, #player::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(57, 255, 20, .04) 0 1px, transparent 1px 3px);
+}
+.card::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; top: -30%; height: 30%;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(57, 255, 20, .14), transparent);
+  animation: sweep 1.05s ease-out .08s both;
+}
+@keyframes sweep { to { top: 110%; } }
+
+.card .head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(168, 85, 247, .24);
+  cursor: grab;
+  touch-action: none;
+}
+.card .title {
+  flex: 1;
+  font: 700 11.5px/1.2 var(--mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--lilla);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px #000, 1px 0 rgba(57, 255, 20, .4), -1px 0 rgba(168, 85, 247, .75);
+}
+.card .title::before { content: '▍'; color: var(--neon); margin-right: 4px; }
+.card .fui-tag {
+  font: 9.5px/1 var(--mono);
+  letter-spacing: .08em;
+  color: rgba(143, 214, 166, .72);
+  padding: 2px 5px;
+  border-left: 1px solid rgba(57, 255, 20, .45);
+  border-right: 1px solid rgba(57, 255, 20, .45);
+  flex: none;
+}
+.card.new .title { animation: glitch .42s steps(2) 2; }
+@keyframes glitch {
+  0% { transform: translateX(0); }
+  25% { transform: translateX(-2px); clip-path: inset(0 0 55% 0); }
+  50% { transform: translateX(2px); clip-path: inset(45% 0 0 0); }
+  100% { transform: none; clip-path: none; }
+}
+
+.card .text {
+  margin-top: 6px;
+  font-size: 13.2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 235px;
+  overflow: auto;
+}
+.card .src { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
+.card .src a {
+  color: var(--neon);
+  font: 10.5px/1.3 var(--mono);
+  text-decoration: none;
+  background: rgba(0, 0, 0, .35);
+  border: 1px solid rgba(57, 255, 20, .38);
+  padding: 2px 8px;
+  max-width: 185px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 0 100%);
+}
+.card .src a::before { content: '↗ '; color: var(--viola); }
+.card .src a:hover { background: rgba(57, 255, 20, .14); border-color: var(--neon); }
+
+.card .vis { margin-top: 8px; }
+.card .visual {
+  background: rgba(0, 0, 0, .28) !important;
+  border-color: rgba(57, 255, 20, .42);
+  box-shadow: none;
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+}
+.card:hover .visual { background: rgba(0, 0, 0, .58) !important; }
+.card .v-track { background: rgba(21, 42, 21, .48); border-radius: 0; }
+.card .v-fill { border-radius: 0; }
+.card .visual figcaption { font: 700 .82rem/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--neon); }
+
+.card iframe, #pframe iframe {
+  width: 100%;
+  aspect-ratio: 16/9;
+  border: 1px solid rgba(57, 255, 20, .48);
+  border-radius: 0;
+  display: block;
+  margin-top: 6px;
+}
+
+/* Righello hairline di scadenza automatica (si mette in pausa col mouse sopra la scheda) */
+.card .fui-ttl {
+  margin-top: 7px;
+  height: 1.5px;
+  width: 100%;
+  background: rgba(168, 85, 247, .2);
+  overflow: hidden;
+}
+.card .fui-ttl > i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--neon);
+  transform-origin: left;
+  animation: ttl-shrink var(--ttl, 25s) linear forwards;
+}
+.card:hover .fui-ttl > i { animation-play-state: paused; }
+@keyframes ttl-shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+.pbar { display: flex; align-items: center; gap: 4px; cursor: grab; touch-action: none; }
+.pbar .clip { flex: 1; font: 11.5px/1.2 var(--mono); letter-spacing: .04em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pbar .clip::before { content: '♪ ▸ '; color: var(--neon); }
+#player.mini #pframe { height: 2px; overflow: hidden; opacity: .01; }
+
+/* Finestrelle in una finestra opaca accanto al logo nativo (kestra_hud.py, embed=1): WebView2 su Windows non è
+   trasparente, quindi qui lo sfondo è il nero di Kestra con la griglia leggera e il logo nella pagina non c'è. */
+html.embed, html.embed body { background: #030204 !important; }
+html.embed body { background-image: linear-gradient(rgba(57,255,20,.04) 1px, transparent 1px), linear-gradient(90deg, rgba(57,255,20,.04) 1px, transparent 1px) !important; background-size: 22px 22px !important; }
+html.embed #orb { display: none; }
+html.embed #wrap { align-items: stretch; padding: 7px; }
+html.embed #top { justify-content: stretch; }
+html.embed #ask { flex: 1; }
+html.embed #ask input { width: 100%; }
+html.embed #cards { align-items: stretch; }
+html.embed .card, html.embed #player { max-width: none; }
+
+/* Player video dell'HUD (più di uno insieme), con la ricerca dentro */
+.card.vid .vq { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 4px 8px; font: inherit; font-size: .78rem; color: inherit; background: rgba(0, 0, 0, .45); border: 1px solid rgba(57, 255, 20, .35); outline: none; }
+.card.vid .vq:focus { border-color: var(--neon); }
+
+/* TikTok, Instagram: video in verticale */
+.card iframe.vertical { aspect-ratio: 9/16; width: min(100%, 300px); margin-left: auto; margin-right: auto; }

@@ -25,22 +25,105 @@ CREATE TABLE IF NOT EXISTS project_chats (id TEXT PRIMARY KEY, project TEXT NOT 
 CREATE INDEX IF NOT EXISTS project_chats_project ON project_chats(project);
 `;
 
+// Contatore delle scritture (il piano gratuito di Cloudflare ne concede 100.000 righe al giorno): per ogni
+// richiesta o battito si sa quante righe ha scritto e in quale tabella. Si vede in Impostazioni › Dati.
+export const writeStats = { day: '', total: 0, bySource: {}, byTable: {} };
+let writeSource = 'altro';
+export function setWriteSource(label) { writeSource = String(label || 'altro').slice(0, 60); }
+export function tallyWrites(q, n, now = Date.now()) {
+  if (!n) return;
+  const day = new Date(now).toISOString().slice(0, 10); // il limite si azzera a mezzanotte UTC
+  if (writeStats.day !== day) Object.assign(writeStats, { day, total: 0, bySource: {}, byTable: {} });
+  const table = (/\b(?:INTO|UPDATE|FROM|TABLE(?: IF NOT EXISTS)?)\s+(\w+)/i.exec(q) || [])[1] || '?';
+  writeStats.total += n;
+  writeStats.bySource[writeSource] = (writeStats.bySource[writeSource] || 0) + n;
+  writeStats.byTable[table] = (writeStats.byTable[table] || 0) + n;
+}
+/** Riprende i conti di oggi salvati (il Durable Object può essere riavviato in qualsiasi momento). */
+export function restoreWriteStats(saved, now = Date.now()) {
+  if (!saved || saved.day !== new Date(now).toISOString().slice(0, 10) || writeStats.day === saved.day) return;
+  Object.assign(writeStats, { day: saved.day, total: saved.total || 0, bySource: { ...saved.bySource }, byTable: { ...saved.byTable } });
+}
+export function writeReport(limit = 8) {
+  const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, rows]) => ({ name, rows }));
+  return { day: writeStats.day, total: writeStats.total, limit: 100_000, sources: top(writeStats.bySource), tables: top(writeStats.byTable) };
+}
+
+// Scritture finite (limite gratuito di Cloudflare). `until` è la pausa breve (10 minuti) in cui non si riprova a
+// scrivere; poi una scrittura fa da prova: se passa il blocco sparisce, se fallisce la pausa ricomincia.
+// `resetAt` è la mezzanotte UTC, quando Cloudflare azzera il conto (solo per dirlo al Capo).
+export const writeBlock = { since: 0, until: 0, resetAt: 0 };
+const PROBE_MS = 10 * 60_000;
+export function noteWriteLimit(now = Date.now()) {
+  const d = new Date(now);
+  writeBlock.until = now + PROBE_MS;
+  writeBlock.resetAt = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  if (!writeBlock.since) writeBlock.since = now;
+}
+export function writesBlocked(now = Date.now()) {
+  return writeBlock.until > now;
+}
+export function resetWriteBlock() { writeBlock.until = 0; writeBlock.since = 0; writeBlock.resetAt = 0; }
+
+/**
+ * Database "che non si ferma": con db.tolerant = true una scrittura rifiutata per il limite giornaliero
+ * si salta (e si conta in db.swallowed) invece di far fallire tutta la richiesta. Si usa per le letture
+ * (che scrivono solo cose di contorno: ordine dei rami, livelli, contatori) e per la chat, che poi avvisa
+ * il Capo e rimanda al telefono le modifiche da salvare più tardi. Le altre richieste restano rigide.
+ */
+function tolerate(raw) {
+  const self = { tolerant: false, swallowed: 0, pendingReplay: null };
+  // `this` è la vista della richiesta (db.view): ogni richiesta ha il suo interruttore, anche se il Durable Object
+  // ne intreccia più d'una mentre aspetta un modello.
+  const guard = (fn, empty) => function (...a) {
+    // Limite già noto: la scrittura non si prova nemmeno. Su Cloudflare una scrittura rifiutata può far fallire
+    // anche le letture successive della stessa richiesta (la sfera arrivava vuota per questo).
+    if (this?.tolerant && writesBlocked() && WRITE_SQL_RE.test(String(a[0] || ''))) { this.swallowed++; return empty(); }
+    const isWrite = WRITE_SQL_RE.test(String(a[0] || ''));
+    try {
+      const out = fn(...a);
+      if (isWrite && writeBlock.since) resetWriteBlock(); // la prova è passata: le scritture sono tornate
+      return out;
+    } catch (e) {
+      // Si salta solo una scrittura. Una lettura che fallisce resta un errore: meglio un 503 (e la copia sul
+      // telefono) che una risposta vuota che sembra vera (la sfera con un solo ramo).
+      const limit = isWrite && (WRITE_LIMIT_RE.test(String(e?.message || e)) || writesBlocked());
+      if (!limit) {
+        if (WRITE_LIMIT_RE.test(String(e?.message || e))) noteWriteLimit();
+        throw e;
+      }
+      noteWriteLimit();
+      if (!this?.tolerant) throw e;
+      this.swallowed++;
+      return empty();
+    }
+  };
+  self.all = guard(raw.all, () => []);
+  self.get = guard(raw.get, () => null);
+  self.run = guard(raw.run, () => undefined);
+  self.root = self;
+  /** Vista per una sola richiesta: stesso database, interruttore e contatori propri. */
+  self.view = (props = {}) => Object.assign(Object.create(self), { tolerant: false, swallowed: 0, pendingReplay: null }, props);
+  return self;
+}
+
 /** Adatta ctx.storage.sql (Durable Object) all'interfaccia { all, get, run }. */
 export function wrapDurableSql(sql) {
-  return {
-    all: (q, ...p) => sql.exec(q, ...p).toArray(),
-    get: (q, ...p) => sql.exec(q, ...p).toArray()[0] ?? null,
-    run: (q, ...p) => { sql.exec(q, ...p); },
-  };
+  const exec = (q, p) => { const c = sql.exec(q, ...p); return c; };
+  return tolerate({
+    all: (q, ...p) => { const c = exec(q, p); const rows = c.toArray(); tallyWrites(q, c.rowsWritten); return rows; },
+    get: (q, ...p) => { const c = exec(q, p); const rows = c.toArray(); tallyWrites(q, c.rowsWritten); return rows[0] ?? null; },
+    run: (q, ...p) => { const c = exec(q, p); c.toArray(); tallyWrites(q, c.rowsWritten); },
+  });
 }
 
 /** Adatta node:sqlite (DatabaseSync) alla stessa interfaccia: usato solo nei test. */
 export function wrapNodeSqlite(database) {
-  return {
+  return tolerate({
     all: (q, ...p) => database.prepare(q).all(...p).map(row => ({ ...row })),
     get: (q, ...p) => { const row = database.prepare(q).get(...p); return row ? { ...row } : null; },
-    run: (q, ...p) => { database.prepare(q).run(...p); },
-  };
+    run: (q, ...p) => { const r = database.prepare(q).run(...p); tallyWrites(q, Number(r?.changes || 0)); },
+  });
 }
 
 // Colonne aggiunte dopo la prima versione: ALTER fallisce se esistono già, ed è giusto così.
@@ -51,6 +134,10 @@ const ADDED_COLUMNS = [
   "ALTER TABLE topics ADD COLUMN parent TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE jobs ADD COLUMN project TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE memories ADD COLUMN vec TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE code_proposals ADD COLUMN area TEXT NOT NULL DEFAULT 'web'",
+  "ALTER TABLE code_proposals ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE code_proposals ADD COLUMN base TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE code_proposals ADD COLUMN created_files TEXT NOT NULL DEFAULT '[]'",
 ];
 
 /** Firma dello schema: se nel database c'è già la stessa, la migrazione non tocca nulla (zero scritture all'avvio). */
@@ -65,12 +152,14 @@ export function migrate(db) {
   const sig = schemaSignature();
   try { if (db.get('SELECT value FROM kv WHERE key = ?', 'schemaSignature')?.value === JSON.stringify(sig)) return false; } catch { /* database nuovo */ }
   for (const stmt of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) db.run(stmt);
-  for (const stmt of ADDED_COLUMNS) { try { db.run(stmt); } catch { /* già presente */ } }
+  // Una colonna già presente va bene; il limite di scritture no: la migrazione si riprova alla prossima richiesta.
+  for (const stmt of ADDED_COLUMNS) { try { db.run(stmt); } catch (e) { if (WRITE_LIMIT_RE.test(String(e?.message || e))) throw e; } }
   kvSet(db, 'schemaSignature', sig);
   return true;
 }
 
 /** Il limite gratuito di scritture giornaliere di Cloudflare (si azzera a mezzanotte UTC). */
+const WRITE_SQL_RE = /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i;
 export const WRITE_LIMIT_RE = /exceeded allowed rows written|rows written in durable objects free tier/i;
 export function friendlyError(e) {
   const msg = String(e?.message || e || '');
@@ -84,8 +173,16 @@ export function kvGet(db, key, fallback = null) {
   try { return JSON.parse(row.value); } catch { return fallback; }
 }
 export function kvSet(db, key, value) {
-  db.run('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value));
+  // Se il valore è già quello, SQLite non tocca la riga: zero scritture (prima ogni salvataggio uguale costava una riga).
+  db.run('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE kv.value IS NOT excluded.value', key, JSON.stringify(value));
 }
+
+// Promemoria di servizio che non vale la pena salvare (ultimo giro del battito, ultimo riordino): restano in memoria
+// nel Durable Object, uno per database. Se l'oggetto si riavvia si perdono e il controllo si rifà una volta: innocuo.
+const volatile = new WeakMap();
+const volatileOf = (db) => { const k = db?.root || db; let m = volatile.get(k); if (!m) volatile.set(k, (m = new Map())); return m; };
+export function memGet(db, key, fallback = null) { const m = volatileOf(db); return m.has(key) ? m.get(key) : fallback; }
+export function memSet(db, key, value) { volatileOf(db).set(key, value); }
 
 export function logEvent(db, at, kind, text) {
   db.run('INSERT INTO events (at, kind, text) VALUES (?, ?, ?)', at, kind, String(text).slice(0, 500));

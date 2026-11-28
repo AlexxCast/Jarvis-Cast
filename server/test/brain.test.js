@@ -41,7 +41,8 @@ test('pasto registrato: azione applicata al diario e messaggi salvati', async ()
     { type: 'add_meal', date: '2026-11-12', meal: 'pranzo', items: [{ name: 'Pasta', grams: 100, kcal: 520, protein: 20, carbs: 80, fat: 10 }] },
   ] }));
   const out = await handleChat(db, ENV, deps(f), { text: 'ho mangiato 100 grammi di pasta a pranzo' });
-  assert.equal(out.reply, 'Registrato, Capo.');
+  // Dopo un pasto chiesto dal Capo i totali veri del diario si dicono sempre (esecutore, 28/11).
+  assert.equal(out.reply, 'Registrato, Capo. Oggi sei a 520 kcal, te ne restano 1689.');
   assert.equal(out.card, 'Pranzo: 520 kcal');
   const d = loadDiary(db);
   assert.equal(d.meals.length, 1);
@@ -585,14 +586,15 @@ test('onestà: se dice "ho registrato" senza azione, una seconda richiesta recup
   assert.equal(n, 2);
   assert.match(repairAsk, /CONTROLLO AUTOMATICO/);
   assert.equal(loadDiary(db).meals.length, 1);
-  assert.equal(out.reply, 'Ho registrato la pizza: 800 kcal.');
+  assert.match(out.reply, /^Ho registrato la pizza: 800 kcal\. Oggi sei a 800 kcal/);
 });
 
 test('onestà: se nemmeno al secondo tentativo salva, lo ammette invece di far finta', async () => {
   const db = makeDb();
   const out = await handleChat(db, ENV, deps(fakeFetch(() => reply({ reply: 'Ho aggiornato il piano, signore.', actions: [{ type: 'add_meal', meal: 'cena' }] }))), { text: 'ho mangiato una pizza' });
   assert.equal(loadDiary(db).meals.length, 0);
-  assert.match(out.reply, /non sono riuscito a salvarlo/);
+  // Prima di arrendersi riprova da sola con altri modelli; senza grammi chiede solo quelli, dicendo che non ha salvato.
+  assert.match(out.reply, /non l'ho ancora segnato/i);
   assert.equal(out.expectReply, true);
   // Una risposta che parla solo dei dati, senza dichiarare azioni, non fa partire controlli.
   let calls = 0;

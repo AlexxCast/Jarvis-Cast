@@ -79,6 +79,12 @@ class JarvisBridge(
     private val onDisconnect: () -> Unit,
     private val onRequestLocation: () -> Unit,
 ) {
+    init {
+        // Kestra OS Mobile: prepara subito l'elenco app con le icone, così "◆ App" si apre all'istante
+        // invece di bloccare la pagina per secondi al primo tocco.
+        Thread { runCatching { AppLauncher.installedAppsJson(activity.applicationContext) } }.start()
+    }
+
     @JavascriptInterface
     fun getConfig(): String = buildJsonObject {
         put("token", Settings.serverToken)
@@ -97,8 +103,32 @@ class JarvisBridge(
         put("voiceStrictness", Settings.voiceStrictness)
         put("voicePhrase", com.jarvisfit.app.voice.VoiceId.PHRASE)
         put("status", JarvisState.status.value.name)
+        put("isLauncher", AppLauncher.isDefaultLauncher(activity))
         put("version", runCatching { activity.packageManager.getPackageInfo(activity.packageName, 0).versionName }.getOrNull() ?: "")
     }.toString()
+
+    /**
+     * Salva un file (es. il backup) nella cartella Download del telefono: dentro l'app i download del browser
+     * non funzionano. Ritorna dove l'ha messo, oppure "" se non ci è riuscito.
+     */
+    @JavascriptInterface
+    fun saveDownload(name: String, text: String): String = runCatching {
+        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "kestra.json" }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safe)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/json")
+            }
+            val uri = activity.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("cartella Download non disponibile")
+            activity.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+            "Download/$safe"
+        } else {
+            val dir = activity.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: activity.filesDir
+            java.io.File(dir, safe).writeText(text)
+            java.io.File(dir, safe).absolutePath
+        }
+    }.getOrElse { "" }
 
     /** Il diario salvato sul telefono dall'app classica (resta dov'è: viene solo letto). */
     @JavascriptInterface
@@ -130,19 +160,31 @@ class JarvisBridge(
         val parts = mutableListOf<String>()
         parts += when {
             !Settings.strongWake -> "Spento: uso il riconoscimento di Android."
-            k.silenced() -> "In pausa: Android ha dato al servizio un microfono muto, uso il riconoscimento di Android. Riaprire l'app lo riattiva."
+            k.silenced() -> "In pausa: Android ha dato al servizio un microfono muto, uso il riconoscimento di Android e riprovo tra pochi secondi. Riaprire l'app lo riattiva subito."
             k.running -> "Attivo adesso."
             else -> "Non attivo in questo momento (sta ascoltando una richiesta o usa il riconoscimento di Android)."
         }
         if (k.running) {
             val pct = (kotlin.math.sqrt(k.level.toDouble()) * 300).toInt().coerceIn(0, 100)
             parts += "Volume del microfono: $pct%" + (if (k.gain > 1.2f) " (alzato ×${"%.1f".format(k.gain)})" else "") + "."
+            if (k.mediaNow) parts += "Il telefono sta suonando un video o musica: per chiamarla serve un \"Kestra\" più netto (soglia ${(k.T_MEDIA * 100).toInt()})."
+        }
+        if (k.peakScore > 0f) {
+            // Punteggio del modello di "Kestra" (0-100): serve a capire se la sensibilità va alzata o abbassata.
+            parts += "Somiglianza con \"Kestra\": adesso ${(k.lastScore * 100).toInt()}, la più alta finora ${(k.peakScore * 100).toInt()} (scatta da ${(k.threshold(Settings.sensitivity) * 100).toInt()})."
         }
         if (k.detections > 0) {
             val at = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ITALY).format(java.util.Date(k.lastWakeAtMs))
-            parts += "Ha sentito \"Kestra\" ${k.detections} ${if (k.detections == 1) "volta" else "volte"}, l'ultima alle $at."
+            parts += "Ha sentito \"Kestra\" ${k.detections} ${if (k.detections == 1) "volta" else "volte"}, l'ultima alle $at" +
+                (if (k.emptyWakes > 0) " (${k.emptyWakes} senza nessuna richiesta dopo)." else ".")
+            val extra = mutableListOf<String>()
+            if (k.mediaWakes > 0) extra += "${k.mediaWakes} con un video o musica sul telefono"
+            if (k.filteredWakes > 0) extra += "${k.filteredWakes} ${if (k.filteredWakes == 1) "scartata" else "scartate"} perché dopo il nome c'era la TV o un video"
+            if (extra.isNotEmpty()) parts += "Di queste: ${extra.joinToString(", ")}."
         } else if (Settings.strongWake) parts += "Non ha ancora sentito \"Kestra\" da quando il telefono è acceso."
         if (k.lastError.isNotBlank()) parts += "Ultimo problema: ${k.lastError}."
+        val c = com.jarvisfit.app.device.ClaudeBridge
+        if (c.info.isNotBlank()) parts += "Modalità Claude: ${c.info} (risposte lette ${c.readCount}, messaggi inviati ${c.sentCount})."
         return parts.joinToString(" ")
     }
 
@@ -165,9 +207,47 @@ class JarvisBridge(
         if (Settings.listeningEnabled) JarvisService.listenNow(activity) else requestListening()
     }
 
+    /** Scheda "Claude": accende la modalità Claude e, se c'è un nome, l'agente del telefono apre quel progetto. */
+    @JavascriptInterface
+    fun claudeMode(project: String) = activity.runOnUiThread {
+        val c = com.jarvisfit.app.device.ClaudeBridge
+        Speaker.speak(c.start(activity))
+        val name = project.trim().take(80)
+        if (c.active && name.isNotEmpty()) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                c.navigating()
+                com.jarvisfit.app.device.PhoneAgent.start(activity, "Nell'app di Claude (già aperta in primo piano): apri il progetto \"$name\". Non scrivere messaggi a Claude, solo spostati.")
+            }, 2_000L)
+        }
+    }
+
     /** "Apri Spotify": cerca l'app per nome e la avvia. */
     @JavascriptInterface
     fun openApp(name: String): Boolean = AppLauncher.open(activity, name)
+
+    @JavascriptInterface
+    fun openPackage(pkg: String): Boolean = AppLauncher.openPackage(activity, pkg)
+
+    @JavascriptInterface
+    fun getInstalledApps(): String = AppLauncher.installedAppsJson(activity, forceRefresh = false)
+
+    @JavascriptInterface
+    fun refreshInstalledApps(): String = AppLauncher.installedAppsJson(activity, forceRefresh = true)
+
+    @JavascriptInterface
+    fun isLauncher(): Boolean = AppLauncher.isDefaultLauncher(activity)
+
+    @JavascriptInterface
+    fun openLauncherSettings() = activity.runOnUiThread { AppLauncher.openHomeSettings(activity) }
+
+    @JavascriptInterface
+    fun openSystemSettings() = activity.runOnUiThread { AppLauncher.openDeviceSettings(activity) }
+
+    @JavascriptInterface
+    fun getBattery(): String = AppLauncher.batteryJson(activity)
+
+    @JavascriptInterface
+    fun getNetwork(): String = AppLauncher.networkJson(activity)
 
     @JavascriptInterface
     fun openUrl(url: String): Boolean = AppLauncher.openUrl(activity, url)
@@ -200,6 +280,26 @@ class JarvisBridge(
 
     @JavascriptInterface
     fun runPhoneTask(goal: String): String = PhoneAgent.start(activity, goal)
+
+    /** Kestra passa una richiesta a Claude (dalla chat scritta): la esegue il servizio vocale con l'app di Claude. */
+    @JavascriptInterface
+    fun claudeTask(json: String): String {
+        if (com.jarvisfit.app.device.JarvisAccessibility.instance == null) return "spento"
+        com.jarvisfit.app.voice.JarvisService.claudeTask(activity, json)
+        return "ok"
+    }
+
+    /** Post di Monomythos arrivato all'inbox letto dalla pagina: lo prende il telefono. */
+    @JavascriptInterface
+    fun socialOffer(key: String, platform: String) = com.jarvisfit.app.device.SocialPoster.offer(activity, key, platform)
+
+    /** Statistiche di Instagram di ogni giorno, richieste dal server. */
+    @JavascriptInterface
+    fun socialStats() = com.jarvisfit.app.device.SocialPoster.onStatsRequest(activity)
+
+    /** Compito ripetuto arrivato all'inbox letto dalla pagina: lo esegue il telefono e dice com'è andata. */
+    @JavascriptInterface
+    fun routineRun(id: String, kind: String) = com.jarvisfit.app.device.RoutineRunner.run(activity, id, kind)
 
     /** Registra la voce del proprietario (tre frasi). L'esito arriva alla pagina con window.jarvisVoiceEnroll. */
     @JavascriptInterface
@@ -320,7 +420,8 @@ fun WebShell(onDisconnect: () -> Unit) {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = true
+            // Il player di Kestra parte da solo quando il Capo chiede un video a voce.
+            settings.mediaPlaybackRequiresUserGesture = false
             setBackgroundColor(0xFF000000.toInt())
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -392,7 +493,18 @@ fun WebShell(onDisconnect: () -> Unit) {
         if (Settings.listeningEnabled && hasMic && JarvisState.status.value == JarvisState.Status.OFF) JarvisService.start(ctx)
     }
     BackHandler(enabled = true) {
-        if (webView.canGoBack()) webView.goBack() else activity.moveTaskToBack(true)
+        if (webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            // Se Kestra OS Mobile ha aperto il cassetto App o una cartella, il tasto Indietro lo chiude.
+            // Se Kestra è il Launcher predefinito, non esce mai dalla Home.
+            webView.evaluateJavascript("window.kestraBack ? window.kestraBack() : false") { res ->
+                val handled = res == "true"
+                if (!handled && !AppLauncher.isDefaultLauncher(ctx)) {
+                    activity.moveTaskToBack(true)
+                }
+            }
+        }
     }
     DisposableEffect(Unit) {
         onDispose {

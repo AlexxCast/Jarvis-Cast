@@ -3,7 +3,7 @@
 // solo quando la conversazione lo richiede, così il contesto resta piccolo.
 
 import * as semantic from './semantic.js';
-import { kvGet, kvSet } from './db.js';
+import { kvGet, kvSet, memGet, memSet } from './db.js';
 
 const STOP = new Set('il lo la i gli le un uno una di a da in con su per tra fra e o ma che chi cui non mi ti si ci vi ne è sono ho hai ha del della dei delle al alla ai alle dal dalla nel nella sul sulla come quando dove cosa quale quanto questo questa quello quella mio mia tuo tua suo sua più meno molto poco anche già poi ora oggi fare fatto essere avere jarvis'.split(' '));
 
@@ -245,6 +245,7 @@ function upsertTopic(db, mod, label, nowIso) {
 
 export function touchTopics(db, topics, nowIso) {
   const out = { modules: [], leaves: [] };
+  if ((topics || []).length) memSet(db, 'topicsDirty', true); // la prossima lettura della sfera riordina i rami
   for (const t of topics || []) {
     const rawMod = slug(t.area);
     if (!rawMod) continue;
@@ -269,6 +270,13 @@ export function touchTopics(db, topics, nowIso) {
 }
 
 /** Riunisce i doppioni già salvati e rimuove i nodi ridondanti/meta: tiene il nodo più usato, somma gli usi, sposta i figli. */
+/** Riordina i rami solo se qualcosa è cambiato dall'ultima volta (o dopo un riavvio): le letture della sfera non scrivono. */
+export function tidyIfDirty(db) {
+  if (!memGet(db, 'topicsDirty', true)) return 0;
+  memSet(db, 'topicsDirty', false);
+  return tidyTopics(db);
+}
+
 export function tidyTopics(db) {
   let merged = 0;
   // Rimuove eventuali meta-ricordi ridondanti salvati per errore nel modulo dieta.
@@ -311,7 +319,9 @@ export function tidyTopics(db) {
           db.run('UPDATE topics SET parent = ? WHERE module = ? AND parent = ?', host.name, mod, child.name);
           db.run('DELETE FROM topics WHERE module = ? AND name = ?', mod, child.name);
           merged++;
-        } else {
+        } else if (child.parent !== host.name || child.label !== shorter) {
+          // Solo se cambia davvero: prima questa riga riscriveva OGNI argomento annidato a ogni lettura della sfera
+          // e a ogni battito (migliaia di righe al giorno, il limite gratuito di Cloudflare finito per niente).
           db.run('UPDATE topics SET parent = ?, label = ? WHERE module = ? AND name = ?', host.name, shorter, mod, child.name);
           child.parent = host.name;
           child.label = shorter;
@@ -361,10 +371,12 @@ const rootOf = (w) => (w.length > 5 ? w.slice(0, 5) : w);
  * di cui si sta parlando, un po' i ricordi usati spesso e quelli recenti; i fatti "generale" restano come base.
  * Le memorie dei progetti (modulo "p:<id>") non escono qui: entrano solo dentro il loro progetto.
  */
-export function recall(db, text, { sticky = [], limit = 24, qvec = null } = {}) {
+const PERSONAL_ASK_RE = /\b(?:mi[oae]|miei|ti\s+ho\s+detto|(?:ti\s+)?ricord\w*|sai\s+(?:che|com|qual|quand|dove|chi))\b/i;
+
+export function recall(db, text, { sticky = [], limit = 24, qvec = null, recentSince = '' } = {}) {
   const kw = keywords(text);
   const roots = new Set(kw.map(rootOf));
-  const rows = db.all("SELECT id, module, text, uses, last_used, vec FROM memories WHERE module NOT LIKE 'p:%' ORDER BY id DESC LIMIT 2000");
+  const rows = db.all("SELECT id, module, text, uses, last_used, vec, created FROM memories WHERE module NOT LIKE 'p:%' ORDER BY id DESC LIMIT 2000");
   const mods = db.all('SELECT name, description FROM modules');
   const modScore = new Map();
   for (const m of mods) {
@@ -372,6 +384,8 @@ export function recall(db, text, { sticky = [], limit = 24, qvec = null } = {}) 
     modScore.set(m.name, [...roots].filter(k => hay.has(k)).length * 3 + (sticky.includes(m.name) ? 2 : 0));
   }
   const newest = rows.length ? rows[0].id : 0;
+  // Solo quando il Capo chiede qualcosa di suo ("qual è il mio…", "ti ricordi…"): la memoria resta usata solo se serve.
+  const personalAsk = !!recentSince && PERSONAL_ASK_RE.test(String(text));
   // Significato: la somiglianza si misura rispetto a tutti i ricordi (quanto spicca), non con una soglia fissa,
   // perché ogni modello di embedding ha una sua scala.
   const sims = new Map();
@@ -388,8 +402,11 @@ export function recall(db, text, { sticky = [], limit = 24, qvec = null } = {}) 
     const relevant = overlap + (modScore.get(row.module) || 0) + base + sem;
     // Uso e recenza contano solo se il ricordo è già pertinente: non riempiono il contesto da soli.
     const bonus = relevant > 0 ? Math.min(1, Math.log2(1 + (row.uses || 0)) / 4) + (newest - row.id < 30 ? 0.3 : 0) : 0;
-    const { vec, ...plain } = row;
-    return { ...plain, score: relevant + bonus };
+    // Appena detto (ultime ore): entra sempre, anche se il modello l'ha salvato con parole diverse dalla domanda
+    // (prova del 24/11: "il mio colore preferito è il verde smeraldo" → poco dopo "non ho quell'informazione").
+    const fresh = personalAsk && row.created >= recentSince && newest - row.id < 8 ? 0.5 : 0;
+    const { vec, created, ...plain } = row;
+    return { ...plain, score: relevant + bonus + (relevant > 0 ? 0 : fresh) };
   }).filter(x => x.score > 0).sort((a, b) => b.score - a.score || b.id - a.id).slice(0, limit);
   const active = [...new Set(scored.filter(x => x.module !== 'generale').map(x => x.module))];
   return { entries: scored, active };

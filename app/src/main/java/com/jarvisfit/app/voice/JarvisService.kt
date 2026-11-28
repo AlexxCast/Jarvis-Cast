@@ -34,6 +34,8 @@ import com.jarvisfit.app.device.AppLauncher
 import com.jarvisfit.app.device.Places
 import com.jarvisfit.app.device.PhoneAgent
 import com.jarvisfit.app.device.Overlay
+import com.jarvisfit.app.device.ClaudeBridge
+import com.jarvisfit.app.device.ClaudeChat
 import com.jarvisfit.app.net.Cloud
 import com.jarvisfit.app.ui.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +71,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
         const val ACTION_LISTEN = "listen"     // ascolta subito, senza parola chiave
         const val ACTION_ANSWER = "answer"     // ascolta la risposta a una domanda, senza portare Jarvis in primo piano
         const val ACTION_REFRESH = "refresh"   // l'app è in primo piano: Android ridà il microfono vero al servizio
+        const val ACTION_CLAUDE = "claude"     // modalità Claude: risposta letta, ascolta subito Alessio in inglese (senza saluto)
+        const val ACTION_CLAUDE_TASK = "claude_task" // dalla chat scritta: Kestra passa una richiesta a Claude
+        const val EXTRA_JSON = "json"
         private const val NOTIF_ID = 1
         private const val PHOTO_NOTIF_ID = 2
         private const val INBOX_POLL_MS = 90_000L // Timer interno di 1 minuto e mezzo per controllare attività, messaggi e stato
@@ -94,6 +99,13 @@ class JarvisService : LifecycleService(), SensorEventListener {
         fun listenNow(ctx: Context) =
             ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACTION_LISTEN))
         /** Jarvis ha fatto una domanda mentre usava un'altra app: ascolta la risposta restando dov'è. */
+        /** Dalla web app: Kestra ha deciso di passare la richiesta a Claude ({project, message, mode}). */
+        fun claudeTask(ctx: Context, json: String) {
+            runCatching { ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACTION_CLAUDE_TASK).putExtra(EXTRA_JSON, json)) }
+        }
+        fun claudeTurn(ctx: Context) {
+            runCatching { ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACTION_CLAUDE)) }
+        }
         fun listenForAnswer(ctx: Context) {
             if (!Settings.listeningEnabled) return
             runCatching { ctx.startForegroundService(Intent(ctx, JarvisService::class.java).setAction(ACTION_ANSWER)) }
@@ -106,6 +118,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
     private var tone: ToneGenerator? = null
     private var foreground = false
     private var busy = false
+    /** Il server ha dato il microfono a questo telefono per la conversazione in corso (vedi Cloud.claimVoice). */
+    private var voiceClaimed = false
 
     // Convivenza con le altre app che usano il microfono
     private val ticker = Handler(Looper.getMainLooper())
@@ -131,7 +145,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
     private var commandSession = false          // la sessione accesa è l'ascolto di un comando (non della parola chiave)
     private var pausedForSpeech: String? = null // "wake" | "command": cosa riaccendere quando la voce finisce
     private var ignoredFollowups = 0            // frasi della conversazione aperta giudicate non rivolte a Kestra
-    private val speechListener: (Boolean) -> Unit = { speaking -> main.post { onSpeechState(speaking) } }
+    // La voce di Kestra non deve mai restare zittita: appena parla si riaccendono subito i suoni tolti per i bip.
+    private val speechListener: (Boolean) -> Unit = { speaking -> if (speaking) unhushNow(); main.post { onSpeechState(speaking) } }
 
     private fun onSpeechState(speaking: Boolean) {
         if (speaking) {
@@ -161,6 +176,12 @@ class JarvisService : LifecycleService(), SensorEventListener {
         super.onCreate()
         Speaker.init(this)
         Speaker.addListener(speechListener)
+        // Kestra intermediaria: ogni risposta di Claude letta dallo schermo va al server (così Kestra sa cosa ha
+        // detto Claude e può riprenderla), e mentre Claude pensa la notifica e la finestra sopra le app lo dicono.
+        ClaudeBridge.onReply = { project, question, reply, files ->
+            JarvisApp.scope.launch { Cloud.claudeReply(project, question.orEmpty(), reply, files) }
+        }
+        ClaudeBridge.onStatus = { status -> main.post { updateNotification(status); Overlay.caption(this, status) } }
         tone = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }.getOrNull()
         (getSystemService(SENSOR_SERVICE) as SensorManager).let { sm ->
             sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let {
@@ -196,8 +217,22 @@ class JarvisService : LifecycleService(), SensorEventListener {
                         stopSession(cancel = true)
                         restartWakeWordDelayed(300)
                     } else if (!busy && !yielded) startWakeWord()
+                } else if (intent?.action == ACTION_CLAUDE) {
+                    if (!busy && !yielded && ClaudeBridge.active) {
+                        stopSession(cancel = true)
+                        if (KestraKws.running) KestraKws.stop()
+                        busy = true
+                        busySinceMs = System.currentTimeMillis()
+                        inConversationMode = true
+                        followupTurn = false
+                        firstCommandPending = false
+                        lastConversationActivityTime = System.currentTimeMillis()
+                        main.postDelayed({ listenForCommand() }, 150)
+                    }
+                } else if (intent?.action == ACTION_CLAUDE_TASK) {
+                    intent.getStringExtra(EXTRA_JSON)?.let { claudeFromServer(it) }
                 } else if (intent?.action == ACTION_ANSWER) {
-                    if (!busy && !yielded) { stopSession(cancel = true); onWakeWordDetected("", openApp = false) }
+                    if (!busy && !yielded) { stopSession(cancel = true); onWakeWordDetected("", openApp = false, skipClaim = true) }
                 } else if (!busy && !yielded) {
                     startWakeWord()
                 }
@@ -207,6 +242,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        unhushNow() // mai lasciare il telefono zittito
         Speaker.removeListener(speechListener)
         shutdown()
         (getSystemService(SENSOR_SERVICE) as SensorManager).unregisterListener(this)
@@ -337,10 +373,70 @@ class JarvisService : LifecycleService(), SensorEventListener {
         sessionActive = true
         lastRecognizerActivityMs = System.currentTimeMillis()
         guard?.sessionStarted()
+        // Bip del microfono di Google: zitti per tutta la richiesta (apertura, fine frase, chiusura per silenzio).
+        // Anche l'attesa della parola con Google (quando il riconoscimento forte è in pausa) va coperta tutta: ogni
+        // giro si chiude con un bip e Alessio li sentiva "a caso". Ogni giro nuovo allunga la copertura; appena Kestra
+        // parla o torna il riconoscimento forte, i suoni si riaccendono (al massimo 15 s dopo l'ultimo giro).
+        if (command) hushHold() else hushFor(15_000)
         rec.startListening(intent)
     }
 
+    /**
+     * Il riconoscimento di Google fa un bip quando apre il microfono, quando capisce che la frase è finita e quando
+     * si chiude per silenzio ("TT", "tum tum"): Alessio non vuole bip, solo la voce di Kestra. Si zittiscono i suoni
+     * di sistema e di notifica e, se non sta suonando musica, anche il volume multimediale (su molti telefoni il bip
+     * di Google passa da lì). Si riaccende tutto poco dopo la fine dell'ascolto, o subito appena Kestra parla.
+     */
+    private val hushed = mutableSetOf<Int>()
+    private var hushHeld = false
+    private val unhushRunnable = Runnable { unhushNow() }
+
+    private fun hushStreams() {
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val wanted = mutableListOf(AudioManager.STREAM_SYSTEM, AudioManager.STREAM_NOTIFICATION)
+        if (!am.isMusicActive && !Speaker.isSpeaking()) wanted += AudioManager.STREAM_MUSIC
+        synchronized(hushed) {
+            for (st in wanted) {
+                if (st in hushed) continue
+                val on = runCatching { !am.isStreamMute(st) && am.getStreamVolume(st) > 0 }.getOrDefault(false)
+                if (on && runCatching { am.adjustStreamVolume(st, AudioManager.ADJUST_MUTE, 0); true }.getOrDefault(false)) hushed += st
+            }
+        }
+    }
+
+    /** Zittisce i bip per un attimo (apertura del microfono). */
+    private fun hushFor(ms: Long) {
+        hushStreams()
+        if (!hushHeld) { main.removeCallbacks(unhushRunnable); main.postDelayed(unhushRunnable, ms) }
+    }
+
+    /** Zittisce i bip finché non si chiama hushRelease (tutta la richiesta). */
+    private fun hushHold() {
+        hushHeld = true
+        main.removeCallbacks(unhushRunnable)
+        hushStreams()
+        // Rete di sicurezza: mai più di 20 secondi zitti, anche se qualcosa va storto.
+        main.postDelayed(unhushRunnable, 20_000)
+    }
+
+    /** Fine dell'ascolto: il bip di chiusura arriva subito dopo, quindi si aspetta ancora un po' prima di riaccendere. */
+    private fun hushRelease(afterMs: Long = 900) {
+        if (!hushHeld && synchronized(hushed) { hushed.isEmpty() }) return
+        hushHeld = false
+        main.removeCallbacks(unhushRunnable)
+        main.postDelayed(unhushRunnable, afterMs)
+    }
+
+    private fun unhushNow() {
+        hushHeld = false
+        main.removeCallbacks(unhushRunnable)
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val list = synchronized(hushed) { hushed.toList().also { hushed.clear() } }
+        list.forEach { st -> runCatching { am.adjustStreamVolume(st, AudioManager.ADJUST_UNMUTE, 0) } }
+    }
+
     private fun stopSession(cancel: Boolean) {
+        if (commandSession) hushRelease()
         sessionActive = false
         guard?.sessionStopped()
         if (KestraKws.running) KestraKws.stop()
@@ -360,11 +456,22 @@ class JarvisService : LifecycleService(), SensorEventListener {
         val ok = KestraKws.start(this, Settings.sensitivity,
             onWake = { main.post { onStrongWake() } },
             onError = { main.post { if (sessionActive && !busy) { sessionActive = false; guard?.sessionStopped(); restartWakeWordDelayed(800) } } },
-            // Microfono muto: si passa subito al riconoscimento di Android (KestraKws.ready resta falso per 10 minuti).
+            // Microfono muto: si passa subito al riconoscimento di Android (KestraKws.ready resta falso per 45 secondi).
             onSilent = { main.post { if (sessionActive && !busy && !commandSession) { sessionActive = false; guard?.sessionStopped(); restartWakeWordDelayed(300) } } },
+            mediaPlaying = { phoneMediaPlaying() },
         )
         if (!ok) { sessionActive = false; guard?.sessionStopped() }
         return ok
+    }
+
+    /**
+     * Il telefono stesso sta suonando un video o musica (TikTok, YouTube, Instagram, Joytify...).
+     * La voce di Kestra non conta: mentre parla il riconoscimento forte è comunque fermo.
+     */
+    private fun phoneMediaPlaying(): Boolean {
+        if (Speaker.isSpeaking()) return false
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return false
+        return runCatching { am.isMusicActive }.getOrDefault(false)
     }
 
     private fun onStrongWake() {
@@ -374,7 +481,20 @@ class JarvisService : LifecycleService(), SensorEventListener {
         JarvisState.partial.value = "Kestra"
         // Il microfono passa al riconoscimento della richiesta: niente saluto lungo, chi dice
         // "Kestra, che ore sono" tutto d'un fiato non deve aspettare.
-        onWakeWordDetected("", quick = true)
+        // Con un video o la musica sul telefono la chiamata è "cauta": niente saluto a voce sopra il video e niente
+        // app in primo piano; solo una vibrazione, e la prima frase passa dal filtro TV del server.
+        onWakeWordDetected("", quick = true, cautiousWake = KestraKws.lastWakeDuringMedia)
+    }
+
+    /** Vibrazione breve: dice "ti ascolto" senza parlare sopra il video (Alessio non vuole bip). */
+    @Suppress("DEPRECATION")
+    private fun softBuzz() {
+        runCatching {
+            val v: android.os.Vibrator? = if (Build.VERSION.SDK_INT >= 31)
+                getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            else getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator
+            if (Build.VERSION.SDK_INT >= 26) v?.vibrate(android.os.VibrationEffect.createOneShot(60, 120)) else v?.vibrate(60)
+        }
     }
 
     /**
@@ -611,9 +731,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
     /** Il prossimo comando arriva dalla conversazione aperta (senza "Kestra"): va filtrato dal server. */
     private var followupTurn = false
     private var lastConversationActivityTime = 0L
-    // Dopo una risposta resta in ascolto senza parola chiave per 45 s (dall'ultima frase rivolta a Kestra).
-    // Ciò che sente in questa finestra passa dal filtro "è rivolto a me?" del server: TV e altre persone vengono ignorate.
-    private val CONVERSATION_TIMEOUT_MS = 45_000L
+    // A prescindere dalla chiamata o dalla risposta, resta in ascolto senza parola chiave per almeno 1 minuto (60 s)
+    // poi si spegne da sola tornando in attesa di "Kestra". Ciò che sente nei follow-up passa dal filtro del server.
+    private val CONVERSATION_TIMEOUT_MS = 60_000L
 
     private fun onGoogleDetected() {
         if (busy) return
@@ -659,33 +779,62 @@ class JarvisService : LifecycleService(), SensorEventListener {
 
     private var lastWakeGreetingIdx = -1
     // Saluti brevi: dopo la chiamata Kestra torna in ascolto quasi subito. Tutti riconosciuti come sua eco.
-    private val wakeGreetings = listOf(
-        "Eccomi, Capo.",
-        "Dimmi, Capo.",
-        "Sono qui, Capo.",
-        "Comandi, Capo.",
-        "Ti ascolto.",
-        "Pronta, Capo.",
-    )
+    /** Risposte brevi quando la si chiama (niente bip, richiesta di Alessio): tante, per non ripetersi. */
+    private val wakeGreetings = WakeGreetings.ALL
+
+    private val recentGreetings = ArrayDeque<Int>()
 
     private fun nextWakeGreeting(): String {
-        var idx = kotlin.random.Random.nextInt(wakeGreetings.size)
-        if (idx == lastWakeGreetingIdx) idx = (idx + 1) % wakeGreetings.size
+        val idx = WakeGreetings.pick(wakeGreetings.size, recentGreetings, kotlin.random.Random.Default)
         lastWakeGreetingIdx = idx
         return wakeGreetings[idx]
     }
 
-    private fun onWakeWordDetected(remainingCommand: String, openApp: Boolean = true, quick: Boolean = false) {
+    private fun onWakeWordDetected(heardCommand: String, openApp: Boolean = true, quick: Boolean = false, cautiousWake: Boolean = false, skipClaim: Boolean = false) {
         if (busy) return
         if (KestraKws.running) KestraKws.stop()
+        // Più dispositivi sentono lo stesso "Kestra" (telefono e PC): prima di salutare si chiede al server chi risponde.
+        // Se stai usando il PC o il PC sta già rispondendo, il telefono resta in silenzio. Server lento o irraggiungibile:
+        // si risponde comunque (meglio due voci che nessuna).
+        if (!skipClaim && !voiceClaimed && Settings.cloudEnabled) {
+            busy = true
+            busySinceMs = System.currentTimeMillis()
+            lifecycleScope.launch {
+                val granted = Cloud.claimVoice()
+                main.post {
+                    busy = false
+                    if (granted) {
+                        voiceClaimed = true
+                        onWakeWordDetected(heardCommand, openApp, quick, cautiousWake, skipClaim = true)
+                    } else {
+                        android.util.Log.i("Kestra", "Microfono: risponde un altro dispositivo, il telefono tace.")
+                        backToWaiting()
+                    }
+                }
+            }
+            return
+        }
         // Ferma immediatamente qualsiasi discorso del TTS per non ascoltare se stesso
         Speaker.stop()
+        ClaudeBridge.hush()
+        // Modalità Claude: la richiesta detta subito dopo il nome è stata ascoltata col riconoscitore del nome (solo italiano),
+        // quindi in inglese sarebbe storpiata. Si tengono solo i comandi ("Kestra basta", "Kestra ripeti"); il resto si riascolta.
+        val claude = ClaudeBridge.active
+        val remainingCommand = if (claude && !ClaudeChat.isStopPhrase(heardCommand) && !ClaudeChat.isRepeatPhrase(heardCommand) && !ClaudeChat.isNavPhrase(heardCommand)) "" else heardCommand
+        val cautious = cautiousWake || (claude && remainingCommand.isBlank())
         busy = true
         busySinceMs = System.currentTimeMillis()
         inConversationMode = true
         followupTurn = false
         ignoredFollowups = 0
         lastConversationActivityTime = System.currentTimeMillis()
+        // Finché non arriva la prima richiesta la "conversazione" non è aperta davvero: se dopo il nome c'è
+        // silenzio si torna subito ad aspettare (prima restava 45 s a riaprire il microfono, con un bip ogni volta).
+        firstCommandPending = remainingCommand.isBlank()
+        // Chiamata del modello "Kestra" senza richiesta nella stessa frase: la frase che arriva dopo può essere la TV
+        // che continua a parlare (falso allarme). Il server la controlla prima di rispondere.
+        afterWakeTurn = quick && remainingCommand.isBlank()
+        afterWakeMedia = afterWakeTurn && cautious
 
         // 0. Ricorda se il telefono era a schermo spento o bloccato PRIMA di risvegliare lo schermo:
         // così Jarvis chiede la password solo a telefono spento/bloccato, e mai a telefono già acceso e sbloccato.
@@ -706,7 +855,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
         // 2. Apri l'app sul telefono
         // Con la finestra sopra le altre app Jarvis non interrompe ciò che si sta facendo: niente app in primo piano.
         val locked = getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
-        if (openApp && (!Overlay.enabled(this) || locked)) {
+        if (openApp && !cautious && !claude && (!Overlay.enabled(this) || locked)) {
             val openIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
@@ -716,11 +865,14 @@ class JarvisService : LifecycleService(), SensorEventListener {
         // 3. Se ha già detto il comando (es. "Jarvis cosa mangio?"), elabora subito;
         //    altrimenti saluta a voce ("Eccomi, signore.", "Mi dica.", ecc.) invece del beep e poi ascolta la richiesta.
         if (remainingCommand.isNotBlank()) {
-            tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
-            main.postDelayed({ process(remainingCommand) }, 250)
-        } else if (quick) {
-            tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
-            main.postDelayed({ listenForCommand() }, 200)
+            // Ha già detto la richiesta: niente bip né saluto, risponde direttamente.
+            if (!Settings.speakReplies) tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+            main.postDelayed({ process(remainingCommand) }, 150)
+        } else if (cautious) {
+            softBuzz()
+            Overlay.caption(this, "Ti ascolto")
+            lastConversationActivityTime = System.currentTimeMillis()
+            main.postDelayed({ listenForCommand() }, 150)
         } else if (Settings.speakReplies) {
             val greet = nextWakeGreeting()
             lastSpokenText = greet
@@ -728,16 +880,19 @@ class JarvisService : LifecycleService(), SensorEventListener {
             JarvisState.status.value = JarvisState.Status.SPEAKING
             Overlay.caption(this, greet)
             Speaker.speak(greet) {
+                lastConversationActivityTime = System.currentTimeMillis()
                 main.postDelayed({ listenForCommand() }, 150)
             }
         } else {
             tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+            lastConversationActivityTime = System.currentTimeMillis()
             main.postDelayed({ listenForCommand() }, 250)
         }
     }
 
     fun onWakeWord(beep: Boolean) {
-        onWakeWordDetected("")
+        // Tocco esplicito sul pulsante: risponde sempre il telefono.
+        onWakeWordDetected("", skipClaim = true)
     }
 
     // ---------------------------------------------------------------- speech to text
@@ -780,12 +935,14 @@ class JarvisService : LifecycleService(), SensorEventListener {
                     lastCommandPartial = text
                     JarvisState.partial.value = text
                     main.removeCallbacks(commandStopRunnable)
-                    main.postDelayed(commandStopRunnable, 1400L)
+                    // Modalità Claude o lezione di inglese: si aspetta di più, chi parla una lingua nuova si ferma a pensare.
+                    main.postDelayed(commandStopRunnable, if (ClaudeBridge.active) 2_600L else if (ListenMode.silenceMs > 0) ListenMode.silenceMs else 1400L)
                 }
             }
             override fun onResults(results: Bundle?) {
                 lastRecognizerActivityMs = System.currentTimeMillis()
                 main.removeCallbacks(commandStopRunnable)
+                hushRelease()
                 sessionActive = false
                 guard?.sessionStopped()
                 if (yielded) return
@@ -803,7 +960,6 @@ class JarvisService : LifecycleService(), SensorEventListener {
                         handleSilence()
                         return
                     }
-                    lastConversationActivityTime = System.currentTimeMillis()
                     process(chosen)
                 } else {
                     handleSilence()
@@ -812,13 +968,13 @@ class JarvisService : LifecycleService(), SensorEventListener {
             override fun onError(error: Int) {
                 lastRecognizerActivityMs = System.currentTimeMillis()
                 main.removeCallbacks(commandStopRunnable)
+                hushRelease()
                 sessionActive = false
                 guard?.sessionStopped()
                 if (yielded) return
                 val recovered = lastCommandPartial
                 lastCommandPartial = ""
                 if (recovered.length >= 2 && !isSelfSpeechEcho(recovered)) {
-                    lastConversationActivityTime = System.currentTimeMillis()
                     process(recovered)
                     return
                 }
@@ -837,10 +993,24 @@ class JarvisService : LifecycleService(), SensorEventListener {
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_400L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_100L)
+            // Italiano con pause brevi; in lezione di inglese inglese con pause lunghe (vedi ListenMode).
+            ListenMode.apply(this, 1_400L, 1_100L)
+            if (ClaudeBridge.active) {
+                // Modalità Claude: Alessio parla con Claude in inglese o in italiano e si ferma a pensare.
+                // Prima lingua = quella dell'ultima risposta di Claude; su Android 14+ il riconoscitore passa all'altra se serve.
+                val primary = if (ClaudeBridge.listenLang == "it") "it-IT" else "en-US"
+                val other = if (primary == "it-IT") "en-US" else "it-IT"
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, primary)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, primary)
+                if (Build.VERSION.SDK_INT >= 34) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, arrayListOf(primary, other))
+                }
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_600L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_100L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3_000L)
+            }
         }
         beginSession(rec, intent, command = true)
     }
@@ -864,13 +1034,17 @@ class JarvisService : LifecycleService(), SensorEventListener {
         if (yielded) return
         if (inConversationMode) {
             val elapsed = System.currentTimeMillis() - lastConversationActivityTime
-            if (elapsed > CONVERSATION_TIMEOUT_MS) {
-                // Silenzio prolungato: torna discretamente in ascolto della parola chiave senza interrompere l'utente.
+            if (elapsed >= CONVERSATION_TIMEOUT_MS) {
+                // Scaduto il minuto minimo di ascolto senza nuove richieste: torna discretamente ad aspettare "Kestra".
+                if (firstCommandPending) {
+                    firstCommandPending = false
+                    KestraKws.emptyWakes++
+                }
                 inConversationMode = false
                 busy = false
                 backToWaiting()
             } else {
-                // Ancora dentro i 90 secondi: continua ad ascoltare l'utente
+                // Sempre dentro il minuto minimo garantito (60 s): continua ad ascoltare senza spegnersi prima.
                 busy = false
                 main.postDelayed({
                     if (inConversationMode && Settings.listeningEnabled && !busy) {
@@ -879,16 +1053,28 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 }, 400)
             }
         } else {
+            firstCommandPending = false
             backToWaiting()
         }
     }
 
     private var awaitingPassphrase = false
+    private var firstCommandPending = false
+    /** La prossima frase è la prima dopo una chiamata del modello "Kestra" (può essere la TV dopo un falso allarme). */
+    private var afterWakeTurn = false
+    private var afterWakeMedia = false
     private var pendingDeviceActions: List<Pair<String, String>> = emptyList()
     private var pendingReplyText: String = ""
 
     private fun backToWaiting() {
         busy = false
+        // Fine conversazione: il microfono torna libero per il PC (e per i futuri Kestra Bot / Pin).
+        if (voiceClaimed) {
+            voiceClaimed = false
+            JarvisApp.scope.launch { Cloud.releaseVoice() }
+        }
+        afterWakeTurn = false
+        afterWakeMedia = false
         inConversationMode = false
         wakeFromScreenOff = false
         awaitingPassphrase = false
@@ -906,6 +1092,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 "open_app" -> AppLauncher.open(this@JarvisService, value)
                 "open_url" -> AppLauncher.openUrl(this@JarvisService, value)
                 "phone_task" -> PhoneAgent.start(this@JarvisService, value)
+                // A Claude si passa dopo che Kestra ha finito di dire "lo chiedo a Claude".
+                "claude" -> whenQuiet { claudeFromServer(value) }
+                "kestra_video" -> showKestraVideo()
                 "save_place" -> when (Places.saveHere(this@JarvisService, value)) {
                     "permesso" -> notifyInfoPopup("Per salvare \"$value\" apri Jarvis e concedi la posizione (Consenti sempre).", 12)
                     "spento" -> notifyInfoPopup("Accendi la posizione del telefono e ripeti.", 12)
@@ -915,9 +1104,225 @@ class JarvisService : LifecycleService(), SensorEventListener {
         return callWho
     }
 
+    /** Porta davanti l'app: la pagina, ricaricata dopo lo scambio, apre il player col video nuovo. */
+    private fun showKestraVideo() {
+        runCatching {
+            startActivity(Intent(this, com.jarvisfit.app.ui.MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        }
+    }
+
     // ---------------------------------------------------------------- brain
 
+    private fun sayThen(msg: String, then: () -> Unit = { backToWaiting() }) {
+        lastSpokenText = msg
+        lastSpokenTime = System.currentTimeMillis()
+        JarvisState.status.value = JarvisState.Status.SPEAKING
+        Overlay.caption(this, msg)
+        updateNotification(msg.take(80))
+        Speaker.speak(msg) { main.post { then() } }
+    }
+
+    /** Porta l'app di Claude sul progetto chiesto (agente del telefono). Null se ok, altrimenti cosa dire. */
+    private suspend fun openClaudeProject(project: String?, newChat: Boolean): String? {
+        if (!ClaudeBridge.bringClaude(this)) return "Non riesco ad aprire l'app di Claude."
+        if (project == null) return null
+        val goal = "Nell'app di Claude (già aperta in primo piano) vai alla lista dei progetti e apri il progetto \"$project\" " +
+            "(il nome può essere scritto in modo un po' diverso)." +
+            (if (newChat) " Poi apri una nuova chat dentro quel progetto e fermati quando vedi la casella per scrivere." else " Fermati sulla pagina del progetto, dove si vedono istruzioni, file e chat.") +
+            " Non scrivere niente a Claude."
+        val out = PhoneAgent.runTask(this, goal, speakEnd = false)
+        return if (out.ok) null else "Non sono riuscita ad aprire il progetto $project su Claude" + (out.say.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
+    }
+
+    /**
+     * "Facciamo il progetto B2": apre il progetto su Claude e la sua chat più recente, dice dove eravate rimasti
+     * e passa alla modalità Claude dal vivo (la lezione la guida Claude con le istruzioni del suo progetto).
+     */
+    private fun claudeWork(project: String) {
+        ClaudeBridge.project = project
+        stopSession(cancel = false)
+        inConversationMode = false
+        ClaudeBridge.stop(this)
+        JarvisState.status.value = JarvisState.Status.THINKING
+        updateNotification("Apro $project su Claude…")
+        Overlay.caption(this, "Apro $project su Claude")
+        lifecycleScope.launch {
+            if (!ClaudeBridge.bringClaude(this@JarvisService)) { sayThen("Non riesco ad aprire l'app di Claude."); return@launch }
+            val goal = "Nell'app di Claude (già aperta in primo piano) vai alla lista dei progetti e apri il progetto \"$project\" " +
+                "(il nome può essere scritto in modo un po' diverso, es. B2 = Inglese B2). Poi apri la chat più recente di quel progetto " +
+                "(se non ce n'è nessuna, una nuova chat nel progetto) e fermati quando vedi la conversazione e la casella per scrivere. Non scrivere niente."
+            val out = PhoneAgent.runTask(this@JarvisService, goal, speakEnd = false)
+            if (!out.ok) { sayThen("Non sono riuscita ad aprire il progetto $project su Claude" + (out.say.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")); return@launch }
+            val msg = ClaudeBridge.start(this@JarvisService, recapFirst = true)
+            if (!ClaudeBridge.active) { sayThen(msg); return@launch }
+            updateNotification("Modalità Claude: $project")
+            backToWaiting()
+        }
+    }
+
+    /** Esegue [then] appena la voce di Kestra ha finito di parlare (al massimo dopo 40 secondi). */
+    private fun whenQuiet(then: () -> Unit) {
+        var waited = 0L
+        val check = object : Runnable {
+            override fun run() {
+                if (Speaker.isSpeaking() && waited < 40_000L) { waited += 300L; main.postDelayed(this, 300L) } else main.postDelayed(then, 400L)
+            }
+        }
+        // La risposta di Kestra parte un attimo dopo: si aspetta che cominci prima di controllare.
+        main.postDelayed(check, 1_500L)
+    }
+
+    /**
+     * Il modello di Kestra ha deciso di passare la richiesta a Claude (azione `claude` del server):
+     * "chiedi" = domanda in una chat nuova del progetto; "lezione"/"continua" = si lavora dal vivo nella chat più
+     * recente; "leggi" = legge il progetto e lo riassume.
+     */
+    private fun claudeFromServer(json: String) {
+        val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject }.getOrNull() ?: return
+        fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
+        val project = str("project")
+        val message = str("message")
+        ClaudeBridge.project = project
+        when (str("mode")) {
+            "lezione", "continua" -> if (project.isNotBlank()) claudeWork(project) else claudeAsk(ClaudeChat.Ask(null, message.ifBlank { return }))
+            "leggi" -> claudeStudy(ClaudeChat.Study(project.ifBlank { null }, current = project.isBlank(), list = false))
+            else -> if (message.isNotBlank()) claudeAsk(ClaudeChat.Ask(project.ifBlank { null }, message))
+        }
+    }
+
+    /** "Chiedi a Claude nel progetto X …": apre il progetto, scrive la domanda, legge la risposta e chiude. */
+    private fun claudeAsk(ask: ClaudeChat.Ask) {
+        ClaudeBridge.project = ask.project.orEmpty()
+        stopSession(cancel = false)
+        inConversationMode = false
+        JarvisState.status.value = JarvisState.Status.THINKING
+        updateNotification("Chiedo a Claude…")
+        lifecycleScope.launch {
+            val problem = openClaudeProject(ask.project, newChat = true)
+            if (problem != null) { sayThen(problem); return@launch }
+            ClaudeBridge.askOnce(this@JarvisService, ask.question) { err ->
+                main.post { if (err != null) sayThen(err) else { updateNotification("Aspetto la risposta di Claude…"); backToWaiting() } }
+            }
+        }
+    }
+
+    /** "Informati sul progetto X su Claude": apre il progetto, legge tutto lo schermo, il server riassume e ricorda. */
+    private fun claudeStudy(study: ClaudeChat.Study) {
+        stopSession(cancel = false)
+        inConversationMode = false
+        JarvisState.status.value = JarvisState.Status.THINKING
+        updateNotification("Mi informo su Claude…")
+        lifecycleScope.launch {
+            var problem: String? = null
+            if (study.list) {
+                if (!ClaudeBridge.bringClaude(this@JarvisService)) problem = "Non riesco ad aprire l'app di Claude."
+                else {
+                    val out = PhoneAgent.runTask(this@JarvisService, "Nell'app di Claude (già aperta in primo piano) apri la lista di tutti i progetti e fermati lì. Non scrivere niente.", speakEnd = false)
+                    if (!out.ok) problem = "Non sono riuscita ad aprire la lista dei progetti di Claude."
+                }
+            } else problem = openClaudeProject(study.project, newChat = false)
+            if (problem != null) { sayThen(problem); return@launch }
+            val seen = ClaudeBridge.harvest()
+            if (seen.length < 40) { sayThen("Ho aperto Claude ma non riesco a leggere lo schermo."); return@launch }
+            val what = when {
+                study.list -> "la lista dei miei progetti"
+                study.project != null -> "il progetto \"${study.project}\""
+                else -> "il progetto aperto"
+            }
+            val prompt = "Ho letto sullo schermo dell'app di Claude $what. Ecco il testo visto (ci sono anche pulsanti e scritte dell'interfaccia: ignorali):\n<<<\n$seen\n>>>\n" +
+                "Riassumimi a voce in poche frasi cosa c'è (istruzioni, file, chat recenti e a che punto sono) e ricorda nella memoria le informazioni importanti di questo progetto di Claude, così le sai anche dopo."
+            val reply = runCatching { Cloud.chat(prompt) }.getOrNull()
+            if (reply == null || reply.text.isBlank()) { sayThen("Ho letto il progetto ma il server non ha risposto. Riprova tra poco."); return@launch }
+            JarvisState.exchanges.value = JarvisState.exchanges.value + 1
+            sayThen(reply.text)
+        }
+    }
+
+    /** Spostarsi nell'app di Claude ("apri il progetto inglese", "nuova chat"): lo fa l'agente del telefono, non Claude. */
+    private fun navigateClaude(text: String) {
+        stopSession(cancel = false)
+        inConversationMode = false
+        ClaudeBridge.navigating()
+        val r = PhoneAgent.start(this, "Nell'app di Claude (già aperta in primo piano): $text. Non scrivere messaggi a Claude, solo spostati.")
+        if (r != "ok") { backToWaiting(); return }
+        JarvisState.status.value = JarvisState.Status.THINKING
+        updateNotification("Mi sposto nell'app di Claude…")
+        backToWaiting()
+    }
+
+    /** Modalità Claude: ciò che Alessio dice va a Claude (scritto e inviato), tranne i comandi per Kestra. */
+    private fun processClaude(text: String) {
+        stopSession(cancel = false)
+        inConversationMode = false
+        fun say(msg: String) {
+            lastSpokenText = msg
+            lastSpokenTime = System.currentTimeMillis()
+            JarvisState.status.value = JarvisState.Status.SPEAKING
+            Overlay.caption(this, msg)
+            Speaker.speak(msg) { main.post { backToWaiting() } }
+        }
+        when {
+            ClaudeChat.isStartPhrase(text) -> say("La modalità Claude è già attiva. Per uscire dimmi basta.")
+            ClaudeChat.isStopPhrase(text) -> { ClaudeBridge.stop(this); say("Modalità Claude chiusa.") }
+            ClaudeChat.isRepeatPhrase(text) -> {
+                if (ClaudeBridge.repeat()) backToWaiting() else say("Non ho ancora una risposta di Claude da rileggere.")
+            }
+            else -> {
+                JarvisState.status.value = JarvisState.Status.THINKING
+                updateNotification("Scrivo a Claude…")
+                Overlay.caption(this, text)
+                ClaudeBridge.send(text) { problem ->
+                    main.post {
+                        if (problem != null) say(problem)
+                        else { updateNotification("Modalità Claude: aspetto la risposta"); backToWaiting() }
+                    }
+                }
+            }
+        }
+    }
+
     private fun process(text: String) {
+        firstCommandPending = false
+        // In modalità Claude tutto va a Claude, tranne gli spostamenti nell'app ("apri il progetto inglese"):
+        // quelli seguono la strada normale e li fa l'agente del telefono. La chat nuova non viene riletta.
+        if (ClaudeBridge.active && !awaitingPassphrase) {
+            val work = ClaudeChat.workRequest(text)
+            if (work != null && Regex("\\b(?:progetto|lezione|claude)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) claudeWork(work)
+            else if (ClaudeChat.isNavPhrase(text)) navigateClaude(text) else processClaude(text)
+            return
+        }
+        processMain(text)
+    }
+
+    private fun processMain(text: String) {
+        firstCommandPending = false
+        if (ClaudeChat.isStartPhrase(text)) {
+            stopSession(cancel = false)
+            inConversationMode = false
+            val project = ClaudeChat.startProject(text)
+            val msg = ClaudeBridge.start(this)
+            if (ClaudeBridge.active && project != null) {
+                // "Modalità Claude, progetto Monomitos": l'agente del telefono apre quel progetto, poi si detta.
+                stopSession(cancel = false)
+                main.postDelayed({ navigateClaude("apri il progetto $project") }, 1_800L)
+                lastSpokenText = "Apro il progetto $project su Claude."
+                lastSpokenTime = System.currentTimeMillis()
+                Speaker.speak(lastSpokenText) { main.post { backToWaiting() } }
+                return
+            }
+            lastSpokenText = msg
+            lastSpokenTime = System.currentTimeMillis()
+            JarvisState.status.value = JarvisState.Status.SPEAKING
+            Overlay.caption(this, msg)
+            // Appena acceso ascolta subito il primo messaggio per Claude, senza dover ridire "Kestra".
+            Speaker.speak(msg) { main.post { backToWaiting(); if (ClaudeBridge.active) main.postDelayed({ claudeTurn(this) }, 500) } }
+            return
+        }
+        // Kestra che usa Claude da sola: una domanda singola, oppure leggere un progetto e riassumerlo.
+        ClaudeChat.askRequest(text)?.let { claudeAsk(it); return }
+        ClaudeChat.workRequest(text)?.let { claudeWork(it); return }
+        ClaudeChat.studyRequest(text)?.let { claudeStudy(it); return }
         if (VoiceText.isCancelPhrase(text.trim())) {
             inConversationMode = false
             awaitingPassphrase = false
@@ -927,10 +1332,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
             }
             return
         }
-        // Se l'utente sta chiaramente parlando con altre persone nella stanza, mette in pausa la conversazione attiva senza disturbare.
-        if (inConversationMode && !awaitingPassphrase && VoiceText.isTalkingToOthers(text)) {
-            inConversationMode = false
-            backToWaiting()
+        // Se durante un follow-up l'utente sta parlando con altre persone, non risponde ma resta in ascolto fino allo scadere del minuto.
+        if (inConversationMode && followupTurn && !awaitingPassphrase && VoiceText.isTalkingToOthers(text)) {
+            handleSilence()
             return
         }
 
@@ -976,13 +1380,25 @@ class JarvisService : LifecycleService(), SensorEventListener {
         // Frase della conversazione aperta senza il nome: il server la ignora se non era rivolta a Kestra.
         val isFollowup = followupTurn && !VoiceText.containsWake(text, Settings.sensitivity)
         followupTurn = false
+        val afterWake = afterWakeTurn && !isFollowup && !VoiceText.containsWake(text, Settings.sensitivity)
+        val afterMedia = afterWakeMedia
+        afterWakeTurn = false
+        afterWakeMedia = false
         lifecycleScope.launch {
             if (VoiceId.matchesPassword(text)) VoiceId.trustNow()
             val cloud = Settings.cloudEnabled
-            val reply = if (cloud) Cloud.chat(text, followup = isFollowup) else Brain.handle(text)
+            val reply = if (cloud) Cloud.chat(text, followup = isFollowup, afterWake = afterWake, media = afterMedia) else Brain.handle(text)
+            if (reply.ignored && afterWake) {
+                // Falso allarme: il nome l'aveva "detto" la TV o un video. Nessuna risposta, si torna ad aspettare.
+                KestraKws.filteredWakes++
+                inConversationMode = false
+                backToWaiting()
+                return@launch
+            }
             if (reply.ignored) {
-                // TV, radio o persone nella stanza: nessuna risposta. Dopo due frasi ignorate di fila chiude la conversazione.
-                if (++ignoredFollowups >= 2) { inConversationMode = false; backToWaiting(); return@launch }
+                // TV, radio o persone nella stanza: nessuna risposta, ma non spegne l'ascolto prima dello scadere del minuto.
+                val elapsed = System.currentTimeMillis() - lastConversationActivityTime
+                if (elapsed >= CONVERSATION_TIMEOUT_MS) { inConversationMode = false; backToWaiting(); return@launch }
                 busy = false
                 followupTurn = true
                 JarvisState.status.value = JarvisState.Status.LISTENING
@@ -990,6 +1406,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 return@launch
             }
             ignoredFollowups = 0
+            lastConversationActivityTime = System.currentTimeMillis()
             JarvisState.exchanges.value = JarvisState.exchanges.value + 1
             if (cloud) scheduleInbox(20_000) // un promemoria appena creato può scadere a breve
             if (reply.photoRequest != null) notifyPhotoRequest(reply.photoRequest)
@@ -1015,6 +1432,9 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 }
                 return@launch
             }
+            // Parte un video nel player: il microfono non deve restare aperto sopra l'audio.
+            // ("open" = player vuoto dopo "apri YouTube": lì invece Kestra aspetta cosa vuoi vedere.)
+            if (reply.device.any { it.first == "kestra_video" && it.second != "open" }) inConversationMode = false
             if (sensitive) {
                 wakeFromScreenOff = false
                 // Quando parte un'azione sul telefono (es. musica su Joytify), chiude la conversazione vocale
@@ -1061,7 +1481,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
                         busy = false
                         followupTurn = true
                         lastConversationActivityTime = System.currentTimeMillis()
-                        tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
+                        // Niente bip prima di riascoltare (era il "tintino" dopo ogni risposta): la conversazione resta aperta in silenzio.
+                        if (!Settings.speakReplies) tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
                         // Conversazione flessibile: resta in ascolto finché l'utente non dice "grazie Jarvis", parla con altri o resta in silenzio.
                         listenForCommand()
                     } else {
@@ -1071,7 +1492,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 }
                 Unit
             }
-            if (Settings.speakReplies) Speaker.speak(reply.text, after) else after()
+            if (Settings.speakReplies) Speaker.speak(reply.text, onDone = after) else after()
         }
     }
 
@@ -1124,12 +1545,18 @@ class JarvisService : LifecycleService(), SensorEventListener {
                     items.forEachIndexed { i, rawText ->
                         val taskMatch = Regex("\\[PHONE_TASK:([^\\]]+)\\]").find(rawText)
                         val appMatch = Regex("\\[OPEN_APP:([^\\]]+)\\]").find(rawText)
-                        val text = rawText.replace(Regex("\\[(?:PHONE_TASK|OPEN_APP):[^\\]]+\\]\\s*"), "").trim()
+                        val socialMatch = Regex("\\[SOCIAL_POST:([^|\\]]+)\\|(\\w+)\\]").find(rawText)
+                        val statsMatch = Regex("\\[SOCIAL_STATS:[^\\]]+\\]").find(rawText)
+                        val routineMatch = Regex("\\[ROUTINE:([\\w-]+)\\|(\\w+)\\]").find(rawText)
+                        val text = rawText.replace(Regex("\\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST|SOCIAL_STATS|ROUTINE):[^\\]]+\\]\\s*"), "").trim()
                         if (text.isNotBlank()) notifyInfoPopup(text, 20 + i)
                         if (appMatch != null) AppLauncher.open(this@JarvisService, appMatch.groupValues[1].trim())
                         if (taskMatch != null) PhoneAgent.start(this@JarvisService, taskMatch.groupValues[1].trim())
+                        if (socialMatch != null) com.jarvisfit.app.device.SocialPoster.offer(this@JarvisService, socialMatch.groupValues[1], socialMatch.groupValues[2])
+                        if (statsMatch != null) com.jarvisfit.app.device.SocialPoster.onStatsRequest(this@JarvisService)
+                        if (routineMatch != null) com.jarvisfit.app.device.RoutineRunner.run(this@JarvisService, routineMatch.groupValues[1], routineMatch.groupValues[2])
                     }
-                    val first = items.firstOrNull()?.replace(Regex("\\[(?:PHONE_TASK|OPEN_APP):[^\\]]+\\]\\s*"), "")?.trim()
+                    val first = items.firstOrNull()?.replace(Regex("\\[(?:PHONE_TASK|OPEN_APP|SOCIAL_POST|SOCIAL_STATS|ROUTINE):[^\\]]+\\]\\s*"), "")?.trim()
                     val micFree = guard?.busyElsewhere(sessionActive) != true
                     if (first != null && Settings.speakReplies && !busy && !yielded && micFree) {
                         lastSpokenText = first
