@@ -1252,3 +1252,26 @@ Scelte (`server/src/esecutore.js`, generale, non solo per i pasti):
 Test: `server/test/esecutore.test.js`, con le frasi vere del 27/11.
 
 **Prossimo dominio: email e contratti.** Stesso schema: intento → modello affidabile → verifica leggendo lo stato (bozza creata, etichetta messa, contratto trovato) → riprova. Leggere, ordinare, riassumere e preparare bozze si fa da sola; **inviare** (mail, messaggi, pagamenti, firme) chiede sempre il sì, perché non si annulla. Serve prima il collegamento agli account (PR #36, non unita).
+
+## Montaggio video con più agenti (28/11/2026)
+
+Alessio: "il montaggio video, tipo vedo che tu oppure Gemini utilizza un qualsiasi editor e ci sono molti agenti che lavorano in contemporanea sull'editing, con visione dello schermo". Poi il video va pubblicato col flusso social, sempre dopo il suo sì.
+
+**Scelta: un tavolo di montaggio di agenti sul PC (`desktop/kestra_montaggio.py`), con ffmpeg come "editor".** Il piano è una timeline vera (tagli, b-roll, testi, musica), ma la rende il codice invece di un editor comandato a clic: è veloce, ripetibile, usa la GPU NVIDIA (h264_nvenc, con riserva su CPU) e non si rompe quando un programma cambia schermata. La "vista" serve dove conta: un revisore guarda il video finito.
+
+- **Fase 1, in parallelo:** VISTA (una per video: cambi di scena, tratti neri), ASCOLTO (una per video: parole con i tempi da Groq Whisper via `/api/montaggio/trascrivi`, a pezzi da 10 minuti; riserva faster-whisper se già installato, modelli in `<dati>\modelli`; riserva copione `video.txt` accanto al video), MUSICA (brani in `E:\kestra_data\musica`), B-ROLL (`E:\kestra_data\broll`).
+- **Fase 2, REGISTA** (`/api/montaggio/agente` ruolo regista, modelli forti, solo cloud come in `esecutore.js`): tagli, gancio, musica, b-roll, sottotitoli, descrizione del post. Riceve anche la proposta automatica (via le pause). Il piano viene ripulito sul server (`cleanPiano`) e ricontrollato sul PC sui file veri (`controlla_piano`). Senza server: piano automatico.
+- **Fase 3, in parallelo:** SOTTOTITOLI parola per parola (quella detta si accende di verde Kestra), GRAFICA (gancio in alto nei primi 2,6 s, box viola), MUSICA (volume, si abbassa da sola sotto la voce con `sidechaincompress`; se la cartella è vuota una base generata).
+- **Fase 4, MONTATORE:** verticale 9:16 con sfondo sfocato per le riprese orizzontali (o "riempi" se il formato è simile), micro-dissolvenze audio a ogni taglio, loudness -14 LUFS da social.
+- **Fase 5, in parallelo:** REVISORE TECNICO (durata, tratti neri, silenzi lunghi, LUFS) e REVISORE VISIVO (`/api/montaggio/agente` ruolo revisore, modello con la vista sul foglio dei fotogrammi: gancio + centro di ogni taglio). Le correzioni tornano al piano (vocabolario fisso: sottotitoli, gancio, inquadratura, rimuovi_clip, musica, taglia, copri) e il montatore rifà il render, al massimo 2 giri in più. Uno schermo nero **mentre si parla** non si taglia (si perderebbe la voce): si copre col b-roll.
+- **Fase 6, consegna:** `finale.mp4`, `copertina.jpg`, `piano.json`, `rapporto.md`, `stato.json` (chi ha lavorato e quando) in `E:\kestra_data\montaggio\lavori\<data>`. Il PC apre il video; il server mette nella posta "è pronto, vuoi che lo pubblichi?".
+
+**Mai su C:.** Cartella dati: `kestra_data` in `config.local.json`, altrimenti `E:\kestra_data`, poi `D:\kestra_data`; C: rifiutato. TMP/TEMP/HF_HOME dei programmi lanciati puntano lì. ffmpeg, se manca, si scarica una volta in `<dati>\strumenti\ffmpeg`.
+
+**Da Kestra:** "montami un video per TikTok di 30 secondi" → riflesso a zero token (`montaggio.richiesta`) → comando `montaggio` al PC. Video da `<dati>\montaggio\da_montare`, da una cartella detta nella frase, o gli ultimi 3 della cartella Video (leggere da C: va bene). Il modello può usare anche `pc_action {kind:"montaggio"}`. Stato: `GET /api/montaggio` (kv `montaggio`, una scrittura per fase).
+
+**Pubblicazione, sempre col sì:** "pubblicalo su TikTok" (o "pubblicalo" → "Dove?" → "su TikTok") entro 24 ore dal video pronto → comando `montaggio_pubblica` → l'agente del PC apre la pagina di caricamento nel browser, sceglie il file, incolla la descrizione dal piano e chiede conferma prima di Pubblica. Il flusso dal telefono (Monomythos, `SocialPoster`) resta per i post di Centro social.
+
+Limiti noti: mai provato sul PC vero; il regista e il revisore visivo sono provati solo con modelli finti (test), l'anteprima del 28/11 è stata fatta senza server (piano automatico, copione al posto della trascrizione). Il caricamento dal browser dipende dalle pagine di TikTok/Instagram/YouTube. Prossimi passi possibili: esportare il piano come progetto per un editor vero (Shotcut/DaVinci) per ritoccarlo a mano, e i brani/b-roll scelti da internet solo con licenza libera.
+
+Test: `server/test/montaggio.test.js`, `desktop/test_montaggio.py` (la prova completa monta davvero due video finti con ffmpeg).

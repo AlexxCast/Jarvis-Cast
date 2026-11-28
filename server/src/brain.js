@@ -37,6 +37,7 @@ import * as mood from './mood.js';
 import * as N from './nutrition.js';
 import * as grafica from './grafica.js';
 import * as ex from './esecutore.js';
+import * as montaggio from './montaggio.js';
 import { today as todayOf, nowIso as nowIsoOf, nowHuman } from './clock.js';
 import { logEvent, kvSet, kvGet } from './db.js';
 
@@ -679,6 +680,17 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     if (imported) projectFileNote = `Quanto letto su Claude è ora salvato nel progetto di Kestra "${imported.name}" (file "Visto su Claude.txt"): dillo al Capo in mezza frase; da ora il progetto funziona anche senza l'app di Claude.`;
   }
 
+  // Montaggio video (montaggio.js): "montami un video per TikTok…" va al tavolo di montaggio del PC, a zero token;
+  // "pubblicalo su TikTok" dopo un video pronto lo carica l'agente del PC, che chiede conferma prima di Pubblica.
+  if (!lessonEn && !image && !fileList.length) {
+    const pub = montaggio.pubblica(db, userText, ms);
+    if (pub) return local(pub.reply, { expectReply: !!pub.expectReply, actions: ['pc_action'], touched: ['montaggio'], layoutChanged: false });
+    const brief = montaggio.richiesta(userText);
+    if (brief) {
+      const r = montaggio.avvia(db, brief, ms);
+      return local(r.reply, { actions: r.ok ? ['pc_action'] : [], touched: ['montaggio'], layoutChanged: false });
+    }
+  }
   // "Fallo" / "preparamelo" dopo un compito proposto dal pensiero di fondo: parte il compito vero, con i modelli forti.
   if (!image && !fileList.length && PROPOSED_YES_RE.test(userText) && !phone.pendingContext(db, ms) && !devices.pendingPcQuestion(db, ms)) {
     const task = pensiero.takeProposedTask(db, ms);
