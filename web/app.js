@@ -15,6 +15,8 @@ const visualOf = (m) => { if (!m?.visual) return null; if (!visuals.has(m)) visu
 const native = window.JarvisNative || null;
 const nativeCall = (name, ...args) => { try { return native && typeof native[name] === 'function' ? native[name](...args) : null; } catch { return null; } };
 const nativeJson = (name, ...args) => { try { return JSON.parse(nativeCall(name, ...args) || 'null'); } catch { return null; } };
+// I link sotto le foto delle schede (visual.js): nel browser del telefono, oppure in una nuova scheda.
+window.kestraOpenLink = (url) => { if (native && nativeCall('openUrl', url) !== null) return; window.open(url, '_blank', 'noopener'); };
 const mobileOS = createMobileOS({ native, nativeCall, nativeJson, toast: (m) => toast(m), onRender: () => render(), ask: (q) => send(q) });
 
 const CLIENT_ID = (() => {
