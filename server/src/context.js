@@ -196,6 +196,17 @@ export function pyToJson(src) {
   return out;
 }
 
+const NOT_ACTION_KEYS = new Set(['reply', 'card', 'mood', 'topics', 'expect_reply', 'actions', 'text', 'response', 'answer']);
+/** {"type":"add_meal",...}, [{"type":...}] o {"add_meal":{...}}: le azioni scritte senza la busta del JSON. */
+export function actionsOnly(obj) {
+  if (!obj || typeof obj !== 'object') return [];
+  if (Array.isArray(obj.actions)) return obj.actions.filter(a => a && typeof a.type === 'string');
+  if (typeof obj.type === 'string' && /^[a-z][a-z_]{2,30}$/.test(obj.type)) return [obj];
+  return Object.entries(obj)
+    .filter(([k, v]) => !NOT_ACTION_KEYS.has(k) && /^[a-z]+(?:_[a-z]+)+$/.test(k) && v && typeof v === 'object' && !Array.isArray(v))
+    .map(([k, v]) => ({ ...v, type: k }));
+}
+
 export function parseReply(raw) {
   const text = String(raw || '').trim();
   const tryParse = (s) => { try { const o = JSON.parse(s); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; } };
@@ -213,6 +224,12 @@ export function parseReply(raw) {
     // invece di leggere ad alta voce le parentesi (chat reali del 23/11).
     const a = text.indexOf('{'), b = text.lastIndexOf('}');
     if (a >= 0 && b > a && /^\s*\{\s*'/.test(text.slice(a))) obj = tryParse(pyToJson(text.slice(a, b + 1)));
+  }
+  if (obj && typeof obj.reply !== 'string') {
+    // Solo l'azione, senza reply (modello locale, 27/11: {"add_meal":{...}} letto ad alta voce e mai salvato):
+    // si esegue l'azione e la frase la scrive il server dopo averla verificata.
+    const acts = actionsOnly(obj);
+    if (acts.length) return { reply: '', expectReply: false, card: '', actions: acts, topics: [], parsed: true, actionsOnly: true };
   }
   if (!obj || typeof obj.reply !== 'string') {
     // JSON tagliato a metà (risposta troppo lunga): recupera la frase e le azioni arrivate intere.

@@ -67,6 +67,7 @@ export const FOODS = [
   F(/\b(fiocchi di latte|cottage)\b/, 98, 12, 3, 4.3, { piece: 200 }),
   F(/\b(burro d'arachidi|burro di arachidi)\b/, 590, 25, 18, 50, { spoon: 15 }),
   F(/\b(mandorl[ae]|noci|nocciole|anacardi|pistacchi|frutta secca)\b/, 600, 20, 15, 52),
+  F(/\b(milka|cioccolato al latte|kinder|nutella)\b/, 530, 6.5, 58, 30, { piece: 6 }),
   F(/\b(cioccolato fondente|cioccolato)\b/, 545, 7, 50, 34, { piece: 10 }),
 ];
 

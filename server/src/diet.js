@@ -54,7 +54,9 @@ export function normalizeMealItem(i, d = null) {
   const inconsistent = kcal > 0 && atwater > 0 && Math.abs(kcal - atwater) / Math.max(kcal, atwater) > 0.25;
   if (grams > 0 && ref) {
     const est = estimate(ref, grams);
-    if (kcal <= 0 || macrosMissing || inconsistent) {
+    // Kcal lontanissime da quelle vere per quei grammi (27/11: 150 g di manzo segnati a 120 kcal invece di ~285).
+    const implausible = kcal > 0 && !diaryRef && est.kcal > 40 && Math.abs(kcal - est.kcal) / est.kcal > 0.5;
+    if (kcal <= 0 || macrosMissing || inconsistent || implausible) {
       kcal = est.kcal; protein = est.protein; carbs = est.carbs; fat = est.fat;
     }
   } else if (kcal <= 0 && atwater > 0) {
