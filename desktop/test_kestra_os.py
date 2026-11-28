@@ -554,6 +554,18 @@ class Volto(unittest.TestCase):
         self.assertEqual(kv.owner_score(me, []), 0.0)
 
 
+class Sguardo(unittest.TestCase):
+    def test_centro_del_volto_piu_grande(self):
+        # occhi del busto di Kestra: seguono il volto più grande (il più vicino), coordinate 0..1
+        import kestra_visione as kv
+        faces = [[10, 10, 20, 20], [200, 60, 80, 100]]
+        g = kv.gaze_point(faces, 320, 180)
+        self.assertAlmostEqual(g["x"], 0.75, places=2)
+        self.assertAlmostEqual(g["y"], (60 + 40) / 180, places=2)
+        self.assertIsNone(kv.gaze_point([], 320, 180))
+        self.assertIsNone(kv.gaze_point(None, 320, 180))
+
+
 class Pagina(unittest.TestCase):
     def test_server_locale_non_esce_dalle_cartelle(self):
         import kestra_os as ko

@@ -141,6 +141,12 @@ window.jarvisVoiceEnroll = (done, msg) => {
 window.jarvisStatus = (status) => { store.voice = String(status || 'OFF'); updateOrb(); };
 // Per la diagnostica e le prove: il busto (stato, qualità, apparizione).
 window.kestraBusto = busto;
+// Su Kestra OS (PC) la pagina madre ci dice dove sei davanti alla webcam: gli occhi di Kestra ti seguono.
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window.parent || window.parent === window || !d || d.kestraOS !== 'gaze') return;
+  if (d.gaze && Number.isFinite(+d.gaze.x)) busto.look(+d.gaze.x, +d.gaze.y);
+});
 
 /** Azioni che solo il telefono può eseguire (aprire un'app o un indirizzo). */
 function runDeviceActions(list) {
@@ -2848,7 +2854,7 @@ function viewImpostazioni() {
         h('button', { class: 'btn' + (store.face === id ? ' primary' : ''), onclick: () => setFace(id) }, label))),
       h('div', { class: 'muted small' }, store.face === 'sfera'
         ? 'Sfera: la rete dei tuoi argomenti e ricordi. Tocca un ramo per aprirlo.'
-        : 'Kestra: il disegno di Alessio a mezzo busto, reso con linee di luce, col volto che si accende da dentro. Respira e sbatte le palpebre, inclina appena la testa quando ascolta, i capelli si agitano quando pensa, muove la bocca quando parla e prende il colore del suo umore. Toccala per farti salutare; resta sempre frontale.')),
+        : 'Kestra: il disegno di Alessio a mezzo busto, reso con linee di luce, col volto che si accende da dentro. Respira, sbatte le palpebre e ti segue con gli occhi (sul PC con la webcam di Kestra OS, altrove il dito o il mouse), inclina appena la testa quando ascolta, i capelli si agitano quando pensa, muove la bocca quando parla e prende il colore del suo umore. Toccala per farti salutare; resta sempre frontale.')),
     viewRoutines(),
     h('div', { class: 'card' }, h('h2', {}, 'Dati'),
       h('p', { class: 'muted' }, store.state.legacyImported ? `Dati della vecchia app importati il ${store.state.legacyImported.replace('T', ' alle ')}.` : 'I dati vivono sul tuo server Cloudflare.'),

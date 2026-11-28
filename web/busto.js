@@ -21,7 +21,7 @@ const MODES = {
 // Zone della mappa (canale blu / 20).
 const SKIN = 1, HAIR_T = 2, HAIR_P = 3, SHIRT = 4, CAPE = 5, ARMOR = 6, CLOTH = 7, OTHER = 8;
 const ZONE_COLOR = {
-  [SKIN]: [255, 160, 60], [SHIRT]: [50, 150, 255], [CAPE]: [170, 80, 255], [ARMOR]: [170, 200, 240],
+  [SKIN]: [255, 160, 60], [SHIRT]: [50, 150, 255], [CAPE]: [190, 65, 255], [ARMOR]: [170, 200, 240],
   [CLOTH]: [235, 225, 205], [OTHER]: [60, 130, 230],
 };
 const ICE = [175, 225, 255];
@@ -29,7 +29,17 @@ const HAIR_COL = { [HAIR_T]: [40, 225, 200], [HAIR_P]: [180, 90, 255] };
 // Punti del disegno (pixel del ritaglio 654x720 della scheda, ridotto della scala della mappa).
 const MS = 0.55, MW = 359, MH = 396;
 const pt = (x, y) => ({ x: x * MS, y: y * MS });
-const FACE = pt(375, 212), MOUTH = pt(367, 272), EYES = [pt(338, 197), pt(412, 197)], NECK = pt(370, 312);
+const FACE = pt(375, 212), MOUTH = pt(367, 272), NECK = pt(370, 312);
+// Occhi (apertura misurata sul disegno, in pixel della mappa): l'iride si sposta lì dentro per guardarti.
+const EYES = [{ x: 180.5, y: 107.2, rx: 8, ry: 3.6 }, { x: 229.5, y: 107.2, rx: 8.5, ry: 3.6 }];
+const IRIS = 3.2;
+// Labbra: Kestra ha il rossetto verde.
+const LIPS = { x: 205.5, y: 154.5, rx: 17.5, ry: 6 };
+const LIP_GREEN = [40, 235, 150];
+// Taglio a sfera della base (in pixel della mappa): sotto la testa la figura finisce dentro questo cerchio.
+const SPHERE = { x: 180, y: 214, r: 180, from: 118 };
+const inLips = (x, y) => ((x - LIPS.x) / LIPS.rx) ** 2 + ((y - LIPS.y) / LIPS.ry) ** 2 < 1;
+const inIris = (x, y) => EYES.some(e => ((x - e.x) / (e.rx - 1)) ** 2 + ((y - e.y) / (e.ry - 0.6)) ** 2 < 1);
 
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -110,7 +120,10 @@ export function createBusto() {
   let tint = [255, 150, 40], tintTo = tint, tintAmt = 0;
   let blink = 0, blinkNext = 3, greet = 0;
   let px = 0, pxTo = 0, py = 0, pyTo = 0, tilt = 0;   // parallasse e inclinazione (piccole)
-  let rings = [], fuzz = [];
+  let fuzz = [];
+  // sguardo: -1..1 (destra/sinistra di chi guarda, su/giù). Fonti: webcam del PC (look), puntatore, altrimenti
+  // piccole occhiate a caso.
+  let gx = 0, gy = 0, gxTo = 0, gyTo = 0, camAt = -1e9, ptrAt = -1e9, wanderNext = 0, ptrX = 0, ptrY = 0;
   let quality = 1, slowFrames = 0;
   const bloom = [[document.createElement('canvas'), 3, 0.45], [document.createElement('canvas'), 8, 0.75]];
 
@@ -138,10 +151,12 @@ export function createBusto() {
       const r = reveal(L.y);
       if (r <= 0) continue;
       ctx.beginPath();
-      let avg = 0;
+      let avg = 0, pen = false;
+      const lip = [];
       for (let i = 0; i < L.pts.length; i++) {
         const [x, y, l] = L.pts[i];
         avg += l;
+        const isLip = L.z === SKIN && inLips(x, y);
         // il chiaroscuro del disegno piega la linea (le parti chiare sporgono), come le linee di livello del video
         let yy = y - (l - 0.45) * 3.6;
         if (L.z === SKIN) {
@@ -149,10 +164,16 @@ export function createBusto() {
           yy += mouthDrop(x, y);
         }
         const [sx, sy] = tx(x, yy);
-        if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy);
+        if (isLip) { lip.push([sx, sy]); pen = false; continue; }
+        if (pen) ctx.lineTo(sx, sy); else { ctx.moveTo(sx, sy); pen = true; }
       }
       avg /= L.pts.length;
-      const a = (0.18 + 0.7 * avg) * glow * r * (L.z === SKIN ? 0.95 : 0.6);
+      const a = (0.18 + 0.7 * avg) * glow * r * (L.z === SKIN ? 0.95 : L.z === CAPE ? 0.95 : 0.6);
+      if (lip.length > 1) {
+        const lp = new Path2D(); lp.moveTo(lip[0][0], lip[0][1]); for (const q of lip.slice(1)) lp.lineTo(q[0], q[1]);
+        ctx.strokeStyle = rgba(LIP_GREEN, 0.3 * glow * r); ctx.lineWidth = lw * 3.4; ctx.stroke(lp);
+        ctx.strokeStyle = rgba(mixc(LIP_GREEN, [255, 255, 255], 0.2), 0.95 * glow * r); ctx.lineWidth = lw * 1.2; ctx.stroke(lp);
+      }
       ctx.strokeStyle = rgba(base, a * 0.2); ctx.lineWidth = lw * 3.2; ctx.stroke();
       ctx.strokeStyle = rgba(mixc(base, [255, 255, 255], L.z === SKIN ? 0.25 : 0.1), a); ctx.lineWidth = lw; ctx.stroke();
     }
@@ -164,13 +185,14 @@ export function createBusto() {
     for (const p of map.ink) {
       if (quality < 0.6 && p.s > 0.6) continue;
       if (reveal(p.y) <= 0.3) continue;
-      const col = p.z === HAIR_T || p.z === HAIR_P ? p.z : p.z === SKIN ? 'skin' : 'ice';
+      if (inIris(p.x, p.y)) continue;
+      const col = p.z === HAIR_T || p.z === HAIR_P ? p.z : inLips(p.x, p.y) ? 'lips' : p.z === SKIN ? 'skin' : p.z === CAPE ? 'cape' : 'ice';
       let b = buckets.get(col); if (!b) buckets.set(col, (b = []));
       b.push(p);
     }
     const blinkSq = blink > 0 ? Math.sin(blink * Math.PI) : 0;
     for (const [col, pts] of buckets) {
-      const c = col === 'ice' ? [110, 190, 255] : col === 'skin' ? [255, 200, 130] : HAIR_COL[col];
+      const c = col === 'ice' ? [110, 190, 255] : col === 'skin' ? [255, 200, 130] : col === 'lips' ? LIP_GREEN : col === 'cape' ? [205, 120, 255] : HAIR_COL[col];
       const hairy = col === HAIR_T || col === HAIR_P;
       ctx.fillStyle = rgba(c, 0.7 * glow);
       ctx.beginPath();
@@ -178,7 +200,7 @@ export function createBusto() {
         let y = p.y;
         // battito di ciglia: i tratti degli occhi si stringono verso il centro dell'occhio
         if (blinkSq) for (const e of EYES) if (Math.abs(p.x - e.x) < 14 && Math.abs(p.y - e.y) < 8) y = lerp(p.y, e.y + 1, blinkSq);
-        if (col === 'skin') y += mouthDrop(p.x, p.y);
+        if (col === 'skin' || col === 'lips') y += mouthDrop(p.x, p.y);
         const [sx, sy] = tx(p.x, y, hairy ? 1.3 : 1);
         ctx.rect(sx - s / 2, sy - s / 2, s, s);
       }
@@ -228,15 +250,7 @@ export function createBusto() {
     g.addColorStop(0.5, rgba(core, ga * 0.5));
     g.addColorStop(1, rgba(core, 0));
     ctx.fillStyle = g; ctx.fillRect(fx - R, fy - R, R * 2, R * 2);
-    const open = 1 - (blink > 0 ? Math.sin(blink * Math.PI) : 0);
-    for (const e of EYES) {
-      const [ex, ey] = tx(e.x, e.y);
-      const r = 5 * K;
-      const eg = ctx.createRadialGradient(ex, ey, 0, ex, ey, r);
-      eg.addColorStop(0, rgba([210, 240, 255], (0.2 + 0.25 * listenAmt) * glow * open * (intro >= 1 ? 1 : 0)));
-      eg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = eg; ctx.fillRect(ex - r, ey - r, r * 2, r * 2);
-    }
+    drawEyes();
     if (speakAmt > 0.02) {
       const [mx, my] = tx(MOUTH.x, MOUTH.y + 1.5 * voice);
       const mr = (6 + 6 * voice) * K;
@@ -247,17 +261,47 @@ export function createBusto() {
     }
   }
 
-  function drawRings(dt) {
-    const c = mixc([90, 170, 255], tint, tintAmt * 0.6);
-    const [hx, hy] = tx(FACE.x, FACE.y - 8, 0.6);
-    rings = rings.filter(r => (r.p += dt * r.sp) < 1);
-    for (const r of rings) {
-      const rad = (r.dir > 0 ? lerp(96, 206, r.p) : lerp(206, 99, r.p)) * K;
-      const a = Math.sin(r.p * Math.PI) * r.a * glow;
-      ctx.beginPath(); ctx.arc(hx, hy, rad, 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(c, a * 0.2); ctx.lineWidth = Math.max(1, K * 2.5); ctx.stroke();
-      ctx.strokeStyle = rgba(c, a); ctx.lineWidth = Math.max(0.6, K * 0.6); ctx.stroke();
+  /** Iridi che si spostano dentro l'apertura degli occhi del disegno per guardarti. */
+  function drawEyes() {
+    const open = 1 - (blink > 0 ? Math.sin(blink * Math.PI) : 0);
+    if (open < 0.15 || intro < 1) return;
+    for (const e of EYES) {
+      const ix = e.x + gx * (e.rx - IRIS - 0.3), iy = e.y + gy * Math.max(0.3, e.ry - IRIS * 0.75) * 0.9 + 0.3;
+      const [cx, cy] = tx(e.x, e.y);
+      const [sx, sy] = tx(ix, iy);
+      ctx.save();
+      ctx.beginPath(); ctx.ellipse(cx, cy, e.rx * K, e.ry * K * open, tilt, 0, Math.PI * 2); ctx.clip();
+      const R = IRIS * K;
+      const g = ctx.createRadialGradient(sx, sy, R * 0.35, sx, sy, R * 1.15);
+      g.addColorStop(0, 'rgba(0,0,0,0)');                       // pupilla: buio
+      g.addColorStop(0.45, rgba([120, 210, 255], 0.55 * glow));  // iride grigio-azzurra come nel disegno
+      g.addColorStop(0.85, rgba([200, 240, 255], 0.7 * glow));   // bordo dell'iride
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(sx - R * 1.2, sy - R * 1.2, R * 2.4, R * 2.4);
+      ctx.fillStyle = rgba([255, 255, 255], 0.9 * glow);         // riflesso
+      ctx.fillRect(sx - R * 0.45, sy - R * 0.5, Math.max(1, K * 0.9), Math.max(1, K * 0.9));
+      ctx.restore();
     }
+  }
+
+  /** Taglio a sfera: sotto la testa il busto finisce dentro un cerchio, con un filo di luce sul bordo; sopra
+   *  (testa e capelli) non si taglia niente. */
+  function sphereCut() {
+    const [cx, cy] = tx(SPHERE.x, SPHERE.y, 0), R = SPHERE.r * K, top = tx(0, SPHERE.from, 0)[1];
+    ctx.globalCompositeOperation = 'destination-out';
+    const g = ctx.createRadialGradient(cx, cy, R - 14 * K, cx, cy, R);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = g;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, top, w, hgt - top); ctx.clip();
+    ctx.fillRect(0, top, w, hgt - top);
+    ctx.restore();
+    ctx.globalCompositeOperation = 'lighter';
+    // bordo della sfera: arco basso che si accende verso il fondo
+    const c = mixc([120, 90, 255], tint, tintAmt * 0.4);
+    const a0 = Math.asin(clamp((top - cy) / R, -1, 1));
+    ctx.beginPath(); ctx.arc(cx, cy, R - 2 * K, Math.max(0, a0), Math.PI - Math.max(0, a0));
+    ctx.strokeStyle = rgba(c, 0.18 * glow); ctx.lineWidth = Math.max(1, K * 3); ctx.stroke();
+    ctx.strokeStyle = rgba(mixc(c, [255, 255, 255], 0.3), 0.45 * glow); ctx.lineWidth = Math.max(0.6, K * 0.6); ctx.stroke();
   }
 
   function drawIntro() {
@@ -302,25 +346,26 @@ export function createBusto() {
       tilt = lerp(tilt, listenAmt * -0.03 + Math.sin(t * 0.5) * 0.006 + Math.sin(greet * 9) * 0.02 * greet, dt * 3);
       px = lerp(px, pxTo + Math.sin(t * 0.37) * 0.8, dt * 3);
       py = lerp(py, pyTo + Math.sin(t * 1.5) * 0.5, dt * 3);
-      if (mode === 'listening' && Math.random() < dt * 1.6) rings.push({ p: 0, sp: 0.55, dir: -1, a: 0.5 });
-      if (mode === 'speaking' && voice > 0.45 && Math.random() < dt * 5 && rings.length < 7) rings.push({ p: 0, sp: 0.8, dir: 1, a: 0.3 + voice * 0.5 });
+      // sguardo: la webcam del PC vince, poi il puntatore, altrimenti ogni tanto un'occhiata
+      if (now - camAt > 4000 && now - ptrAt < 3000 && w) {
+        const [fx, fy] = tx(FACE.x, FACE.y);
+        gxTo = clamp((ptrX - fx) / (w * 0.45), -1, 1); gyTo = clamp((ptrY - fy) / (hgt * 0.45), -1, 1);
+      } else if (now - camAt > 4000 && now > wanderNext) {
+        wanderNext = now + 1800 + Math.random() * 3500;
+        gxTo = Math.random() < 0.5 ? 0 : (Math.random() - 0.5) * 1.2; gyTo = (Math.random() - 0.5) * 0.4;
+      }
+      gx = lerp(gx, gxTo, dt * 7); gy = lerp(gy, gyTo, dt * 7);
     }
 
     ctx.clearRect(0, 0, w, hgt);
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineJoin = 'round';
-    drawRings(dt);
     drawGlow();
     drawLines();
     drawInk();
     drawHair(dt);
     drawIntro();
-    // sfumatura in basso, come un mezzo busto che svanisce
-    ctx.globalCompositeOperation = 'destination-out';
-    const fy0 = tx(0, MH * 0.8, 0)[1], fy1 = tx(0, MH, 0)[1];
-    const fg = ctx.createLinearGradient(0, fy0, 0, fy1);
-    fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, 'rgba(0,0,0,1)');
-    ctx.fillStyle = fg; ctx.fillRect(0, fy0, w, hgt - fy0);
+    sphereCut();
     // bagliore al neon (bloom economico: la scena rimpicciolita e riallargata sopra se stessa)
     if (quality > 0.45) {
       ctx.globalCompositeOperation = 'lighter';
@@ -356,7 +401,8 @@ export function createBusto() {
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : el.isConnected && start()));
   window.addEventListener('kestra-visible', (e) => (e.detail === false ? stop() : (!document.hidden && el.isConnected && start())));
 
-  // tocco = ti saluta (cenno + anello); trascinare = si sposta appena (parallasse), poi torna al centro
+  window.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); ptrX = e.clientX - r.left; ptrY = e.clientY - r.top; ptrAt = performance.now(); }, { passive: true });
+  // tocco = ti saluta (cenno); trascinare = si sposta appena (parallasse), poi torna al centro
   let dragOn = false, sx0 = 0, sy0 = 0, moved = 0;
   canvas.addEventListener('pointerdown', (e) => { dragOn = true; sx0 = e.clientX; sy0 = e.clientY; moved = 0; });
   window.addEventListener('pointermove', (e) => {
@@ -367,7 +413,7 @@ export function createBusto() {
   window.addEventListener('pointerup', () => {
     if (!dragOn) return;
     dragOn = false; pxTo = 0; pyTo = 0;
-    if (moved < 8) { greet = 1; rings.push({ p: 0, sp: 0.7, dir: 1, a: 0.7 }); }
+    if (moved < 8) greet = 1;
   });
 
   function setLabel() { label.textContent = MODES[mode].label; el.setAttribute('aria-label', 'Kestra: ' + MODES[mode].label.toLowerCase()); }
@@ -384,7 +430,9 @@ export function createBusto() {
     /** Umore: colora il bagliore del volto e gli anelli. */
     setTint(rgb, amount) { if (Array.isArray(rgb) && rgb.length === 3) tintTo = rgb.map(Number); tintAmt = clamp(Number(amount) || 0); },
     setGraph() {},
-    highlight() { if (!reduced) rings.push({ p: 0, sp: 0.6, dir: 1, a: 0.5 }); },
+    highlight() {},
+    /** Dove sei rispetto alla webcam (0..1, già specchiato: 0 = alla sua sinistra per chi guarda lo schermo). */
+    look(x, y) { if (!Number.isFinite(+x) || !Number.isFinite(+y)) return; camAt = performance.now(); gxTo = clamp((+x - 0.5) * 2.4, -1, 1); gyTo = clamp((+y - 0.45) * 2, -1, 1); },
     focus() {},
     get focused() { return null; },
     onPick() {},
