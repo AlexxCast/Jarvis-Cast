@@ -532,10 +532,14 @@ class Shell:
             if str(app_id).startswith("kestra:"):
                 import webbrowser
                 webbrowser.open(server_base(self._cfg) + "/")
-            else:
-                catalogo.launch(app_id, str(self._cfg.get("chrome_profile") or ""), str(profile or ""))
             app = next(({**a, "folder": f["name"]} for f in (self._apps_cache or []) for a in f.get("apps", [])
                         if a.get("id") == app_id), None)
+            if not str(app_id).startswith("kestra:"):
+                # si apre e si CONTROLLA che la finestra arrivi (Claude: "dice apro Claude e non succede nulla");
+                # se non arriva si apre il sito, o almeno lo si dice
+                threading.Thread(target=catalogo.launch_checked, daemon=True, kwargs=dict(
+                    app=app or {"id": app_id, "name": ""}, chrome_profile_name=str(self._cfg.get("chrome_profile") or ""),
+                    profile_dir=str(profile or ""), log=log, say=lambda s: self._js("KOS.toast", s))).start()
             if app:
                 self._habits.add("app", app.get("name", ""), app.get("folder", ""))
             return True

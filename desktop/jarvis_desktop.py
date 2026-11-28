@@ -839,9 +839,34 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
             if open_in_chrome("", cfg, log_fn):
                 return
         resolved = shutil.which(exe) or (exe if os.path.exists(exe) or ":" in exe else None)
+        if not resolved or (exe == target and low_t not in COMMON_APPS):
+            # Le app del menu Start (Claude, Blender, giochi...) non stanno nel PATH: si cercano nell'elenco vero del
+            # PC e si apre con il controllo che la finestra arrivi. Prima "apri Claude" dal server finiva qui con
+            # "non trovata" nel log e al telefono arrivava "fatto" (28/11).
+            try:
+                import kestra_os_comandi as comandi
+                import kestra_app_catalogo as catalogo
+                apps = local_apps(wait=4.0)
+                what = next((real for real, bad in comandi.APP_ALIASES.items() if low_t in bad), low_t)
+                app = comandi._best(what, apps, key=lambda a: a.get("name", "")) or \
+                    comandi._best(what, apps, key=lambda a: a.get("name", ""), sound=True)
+            except Exception as e:
+                app, catalogo = None, None
+                log_fn(f"Elenco app non disponibile: {e}")
+            if app:
+                log_fn(f"open_app '{target}' → {app.get('name')} ({app.get('id')})")
+                res = catalogo.launch_checked(app, str((cfg or {}).get("chrome_profile") or ""), log=log_fn,
+                                              say=lambda s: speak_tts(s))
+                if res == "niente":
+                    raise RuntimeError(f"{app.get('name')} non si è aperta")
+                return
+            url = catalogo.web_fallback(low_t) if catalogo else ""
+            if url:
+                open_url_smart(url, cfg, log_fn)
+                return
         if not resolved:
             log_fn(f"App '{target}' non trovata sul PC (nessun popup aperto).")
-            return
+            raise RuntimeError(f"App '{target}' non trovata sul PC")
         try:
             if os.name == "nt":
                 os.startfile(resolved)
@@ -1855,7 +1880,10 @@ def desktop_app_command(text: str):
     if c["do"] == "launch":
         name = c["app"].get("name", "")
         try:
-            catalogo.launch(c["app"].get("id"))
+            # si apre in un attimo e si controlla dopo che la finestra sia arrivata davvero (sennò il sito, o lo dice)
+            threading.Thread(target=catalogo.launch_checked, daemon=True, kwargs=dict(
+                app=c["app"], chrome_profile_name=str(load_config().get("chrome_profile") or ""), log=bg_log,
+                say=lambda s: speak_tts(s))).start()
             return {"reply": f"Apro {name}."}
         except Exception as e:
             bg_log(f"Apertura veloce non riuscita ({name}): {e}")
