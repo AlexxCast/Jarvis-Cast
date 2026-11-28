@@ -2848,7 +2848,7 @@ function viewImpostazioni() {
         h('button', { class: 'btn' + (store.face === id ? ' primary' : ''), onclick: () => setFace(id) }, label))),
       h('div', { class: 'muted small' }, store.face === 'sfera'
         ? 'Sfera: la rete dei tuoi argomenti e ricordi. Tocca un ramo per aprirlo.'
-        : 'Kestra: il suo busto fatto di linee di luce, col volto che si accende da dentro. Respira e si guarda intorno, inclina la testa quando ascolta, accende le venature d\'oro quando pensa, muove la bocca quando parla e prende il colore del suo umore. Toccala per farti salutare, trascinala per girarle la testa.')),
+        : 'Kestra: il disegno di Alessio a mezzo busto, reso con linee di luce, col volto che si accende da dentro. Respira e sbatte le palpebre, inclina appena la testa quando ascolta, i capelli si agitano quando pensa, muove la bocca quando parla e prende il colore del suo umore. Toccala per farti salutare; resta sempre frontale.')),
     viewRoutines(),
     h('div', { class: 'card' }, h('h2', {}, 'Dati'),
       h('p', { class: 'muted' }, store.state.legacyImported ? `Dati della vecchia app importati il ${store.state.legacyImported.replace('T', ' alle ')}.` : 'I dati vivono sul tuo server Cloudflare.'),
