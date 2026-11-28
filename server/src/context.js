@@ -116,6 +116,7 @@ export function buildMessages(model, parts) {
   }
   const opt = (name, text, title = name) => { if (!text) return; if (take(text)) { sections.push(text); note(title, text); } else report.dropped.push(title); };
   opt('web', parts.web, 'Ricerca sul web');
+  opt('accounts', parts.accounts, 'Posta, agende e documenti');
   opt('weather', parts.weather, 'Meteo');
   opt('agenda', parts.agenda, 'Agenda');
   opt('moduleIndex', parts.moduleIndex, 'Indice dei moduli di memoria');

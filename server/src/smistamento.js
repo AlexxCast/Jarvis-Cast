@@ -143,7 +143,7 @@ export function pendingContext(db, ms) {
   const p = kvGet(db, PENDING_KEY, null);
   if (!p || ms - Number(p.at || 0) > PENDING_MS) return '';
   return `MESSAGGIO IN ATTESA DI RISPOSTA: ${MAIL_APP.test(p.app) ? 'mail' : 'messaggio'} su ${p.label} da ${p.title}: "${String(p.text).slice(0, 300)}". Riassunto: ${p.riassunto}. Risposta proposta: «${p.risposta || '(nessuna)'}».
-Se il Capo dice "rispondi", "sì", "va bene" o detta il testo ("rispondi che…", "scrivigli…"), metti phone_task con l'obiettivo: aprire ${p.label}, la chat/mail di ${p.title}, scrivere ESATTAMENTE il testo finale (quello proposto o quello che ha detto lui, riscritto bene) e inviarlo. Se chiede di leggerlo, leggi il testo qui sopra. Se dice di lasciar stare, niente.`;
+Se il Capo dice "rispondi", "sì", "va bene" o detta il testo ("rispondi che…", "scrivigli…"), metti phone_task con l'obiettivo: aprire ${p.label}, la chat/mail di ${p.title}, scrivere ESATTAMENTE il testo finale (quello proposto o quello che ha detto lui, riscritto bene) e inviarlo. Se chiede di leggerlo, leggi il testo qui sopra; se vuole la mail intera e l'account non è collegato (es. Outlook dell'università), metti phone_task: aprire ${p.label}, aprire quella mail e finire con done leggendo il testo completo. Se dice di lasciar stare, niente.`;
 }
 
 /** Dopo la risposta della chat: un phone_task nato mentre c'era un messaggio in attesa è la risposta approvata dal Capo. */

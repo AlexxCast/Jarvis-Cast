@@ -19,6 +19,7 @@ import * as videoSiti from './video_siti.js';
 import * as passi from './passi.js';
 import * as hud from './hud.js';
 import * as dispositivo from './dispositivo.js';
+import * as accounts from './accounts.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
 import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
@@ -723,6 +724,14 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       ...(rxScan.showList || rx.applied.some(a => a.startsWith('shopping')) ? { shopping: spesa.list(db) } : {}),
     };
   }
+  // Mail o evento in attesa di conferma: "sì" lo esegue davvero (e si dice cosa è successo), "no" annulla.
+  if (!image && !fileList.length) {
+    const conf = await accounts.handleConfirmation(db, env, deps.fetchFn, userText, { ms, tz });
+    if (conf) return local(conf.reply, { actions: conf.applied, touched: [], layoutChanged: false });
+  }
+  // Posta, agende e documenti collegati: vanno al modello con i dati veri, mai agli automatismi del PC/telefono.
+  const accountTopic = (accounts.ACCOUNT_WORDS.test(userText) || accounts.DOC_WORDS.test(userText)) && accounts.hasAccounts(db);
+  const wantsConnect = /\b(collega\w*|connett\w*|accesso diretto|accedi)\b/i.test(userText) && accounts.ACCOUNT_WORDS.test(userText);
 
   // Se l'utente chiede di ridurre, sistemare o pulire il grafo (es. "il grafo della dieta è troppo grande, riducilo"),
   // l'agente locale GraphAgent lo compatta subito, così l'operazione avviene davvero anche se il modello non emette clean_graph.
@@ -741,7 +750,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const coreText = dispositivo.coreText(userText, origin, { isPcTarget: s => jarvisCore.isPcTarget(db, s), parseStreamingAsk: jarvisCore.parseStreamingAsk });
   const coreHit = cookStep
     ? { reply: cookStep, expectReply: true, actions: ['recipe_step'], device: [], touched: ['cucina'], touchedLeaves: [] }
-    : (!image && !fileList.length && !lessonEn) ? jarvisCore.handleCoreIntent(db, coreText, ms, env, sessionId, tz, origin) : null;
+    : (!image && !fileList.length && !lessonEn && !accountTopic && !wantsConnect) ? jarvisCore.handleCoreIntent(db, coreText, ms, env, sessionId, tz, origin) : null;
   if (coreHit) {
     if (coreHit.scheduleAt) deps.schedule?.(coreHit.scheduleAt);
     if (coreHit.reply) {
@@ -860,7 +869,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   }
 
   // 2. Gatekeeper procedurale locale: attività già fatte sul telefono vanno in automatico, zero modelli esterni.
-  const localHit = lessonEn ? null : flows.gatekeepChat(db, userText, { hasImage: !!image || fileList.length > 0, hasPendingPhone: !!phone.pendingContext(db, ms) });
+  const localHit = (lessonEn || accountTopic || wantsConnect) ? null : flows.gatekeepChat(db, userText, { hasImage: !!image || fileList.length > 0, hasPendingPhone: !!phone.pendingContext(db, ms) });
   if (localHit) {
     addMessage(db, sessionId, 'user', userText, nowIso, image ? { image: true } : null);
     addMessage(db, sessionId, 'assistant', localHit.reply, nowIso, { model: 'local-gatekeeper' });
@@ -945,7 +954,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), smistamento.pendingContext(db, ms), salute.HEART_WORDS.test(userText) ? salute.context(db, ms) : '', lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
+    rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), smistamento.pendingContext(db, ms), (accountTopic || wantsConnect || accounts.ACCOUNT_WORDS.test(userText)) ? accounts.ACCOUNT_ACTIONS_PROMPT + '\n' + accounts.accountsPrompt(db) : '', accounts.pendingContext(db, ms), salute.HEART_WORDS.test(userText) ? salute.context(db, ms) : '', lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -954,6 +963,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     weather: WEATHER_WORDS.test(userText) ? await weatherContext(db, deps.fetchFn, userText) : '',
     // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda.
     web: firstWeb !== undefined ? web.webBlock(userText, firstWeb) : '',
+    // Posta e agende collegate: lette subito quando la domanda è chiaramente su quello (un giro di modello in meno).
+    accounts: accountTopic ? await accounts.prefetch(db, env, deps.fetchFn, userText, { ms, tz }) : '',
     summary: sess.summary,
     continuity: continuity.block(db, { ms, tz, sessionId, userText }),
     history,
@@ -1041,6 +1052,11 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
           if (!extra.length) parts.rules = [parts.rules, 'MEMORIA: il cassetto richiesto è vuoto o non esiste; rispondi con quello che sai senza inventare.'].filter(Boolean).join('\n\n');
           continue;
         }
+        // Posta, agende e documenti collegati (accounts.js): letti davvero e ridati al modello.
+        if (accounts.READ_TYPES.has(a.type)) {
+          parts.accounts = [parts.accounts, ...await accounts.runReads(db, env, deps.fetchFn, [a], { ms, tz })].filter(Boolean).join('\n\n');
+          continue;
+        }
         const q = a.type === 'read_url' ? String(a.url || '') : String(a.query || userText);
         const got = a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today);
         if (got?.sources) webSources.push(...got.sources);
@@ -1077,6 +1093,16 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       parsed = { ...parsed, reply: 'Non sono riuscita a completare la ricerca adesso, Capo. Me la richiedi tra un attimo o mi dai qualche dettaglio in più?', expectReply: true };
     }
     if (lessonEn) parsed.actions = parsed.actions.filter(a => a && !LESSON_BLOCKED.has(a.type) && !DIET_ACTIONS.has(a.type) && !(a.type === 'remember' && !projects.isProjectMemory(proj.project, a.module)));
+    // Mail da inviare o eventi da mettere: mai subito, prima la conferma del Capo con i dettagli esatti.
+    const writes = parsed.actions.filter(a => accounts.WRITE_TYPES.has(a?.type));
+    // Mail o evento messi in attesa del "sì": la richiesta è presa in carico, l'esecutore non deve riprovarla.
+    const accountQueued = writes.length > 0;
+    parsed.actions = parsed.actions.filter(a => !accounts.READ_TYPES.has(a?.type) && !accounts.WRITE_TYPES.has(a?.type));
+    if (writes.length) {
+      const q = accounts.hasAccounts(db) ? accounts.queueWrite(db, writes[0], { ms, tz }) : { say: 'Per farlo devi prima collegare l\'account in Impostazioni › Account.' };
+      parsed.reply = q.say;
+      parsed.expectReply = true;
+    }
     if (!lessonEn && !parsed.actions.some(a => a && a.type === 'remember')) {
       const explicitMem = agents.MemoryAgent.extractExplicit(userText);
       if (explicitMem) parsed.actions.push({ type: 'remember', module: explicitMem.module, text: explicitMem.text });
@@ -1185,7 +1211,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       if (shown.length) parsed = { ...parsed, reply: `${parsed.reply} Attenzione però: non sono riuscito a ${shown.map(failLabel).join(' e a ')}.` };
       logEvent(db, nowIso, 'error', `azioni non riuscite: ${done.failed.join(', ')}`);
     }
-    if (intent) {
+    if (intent && !accountQueued) {
       const ctxA = { today, nowIso, ms, tz, hadPhoto: false, userText, ambiguous: false, project: proj?.project || null };
       const outcome = await ex.execute(db, env, deps, { intent, done, parsed, res, parts, ctx: ctxA, history,
         chatFn: router.chat, buildMessages, parseReply, applyActions, route: (acts) => dispositivo.routeModelActions(acts, origin, userText, t => jarvisCore.isPcNamed(db, t)) });
