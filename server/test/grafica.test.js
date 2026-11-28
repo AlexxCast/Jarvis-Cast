@@ -199,3 +199,14 @@ test('in chat: il grafico del mese arriva dai dati veri anche se il modello non 
   assert.equal(out.visual.items.find(i => i.label === '11/11').value, 1800);
   assert.ok(out.actions.includes('show'));
 });
+
+test('Wikimedia dice "troppe richieste" (429): si aspetta e si riprova una volta', async () => {
+  let n = 0;
+  const wf = wikiFetch();
+  const fetchFn = async (url) => {
+    if (String(url).includes('generator=search') && n++ === 0) return new Response('', { status: 429, headers: { 'retry-after': '0' } });
+    return wf(url);
+  };
+  const v = await grafica.entityPage(fetchFn, { subject: 'thunderman', people: true });
+  assert.equal(v?.title, 'The Thundermans');
+});

@@ -49,7 +49,7 @@ if (mode === 'dati') {
     const intent = grafica.visualIntent(q);
     const t0 = Date.now();
     const v = intent?.type === 'entity' ? cleanVisual(await grafica.entityPage(logged, intent) || {}) : null;
-    await new Promise(r => setTimeout(r, 1500));
+    await new Promise(r => setTimeout(r, 12000)); // come un Capo vero: una domanda ogni tanto, non cinque al secondo
     console.log(`${name}: "${q}" → ${v ? `${v.kind} "${v.title}" (${(v.sections || []).map(s => `${s.title} ${s.items.length}`).join(', ') || (v.items || []).length + ' foto'})` : 'niente'} in ${Date.now() - t0} ms`);
     if (v) writeFileSync(join(dir, name + '.json'), JSON.stringify({ ask: q, visual: v }, null, 1));
   }

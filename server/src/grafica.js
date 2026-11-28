@@ -14,7 +14,8 @@
 import * as N from './nutrition.js';
 
 const TIMEOUT_MS = 9000;
-const UA = { 'user-agent': 'KestraAssistant/1.0 (assistente personale; contatto via repo GitHub)', accept: 'application/json' };
+// Wikimedia chiede un nome di programma riconoscibile (https://meta.wikimedia.org/wiki/User-Agent_policy).
+const UA = { 'user-agent': 'KestraAssistant/1.0 (assistente vocale personale; poche richieste) node-fetch', 'api-user-agent': 'KestraAssistant/1.0', accept: 'application/json' };
 
 // ───────────────────────── 1. Che grafica serve? ─────────────────────────
 
@@ -158,11 +159,18 @@ function compress(items) {
 
 // ───────────────────────── 3. Pagina strutturata da fonti vere ─────────────────────────
 
-async function getJson(fetchFn, url) {
+async function getJson(fetchFn, url, retry = true) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
     const res = await fetchFn(url, { headers: UA, signal: ctl.signal });
+    // Wikimedia limita chi chiede troppo in fretta (429): si aspetta quanto dice, al massimo 2,5 s, e si riprova una volta.
+    if (res?.status === 429 && retry) {
+      const wait = Math.min(2500, Math.max(400, Number(res.headers?.get?.('retry-after')) * 1000 || 1200));
+      clearTimeout(t);
+      await new Promise(r => setTimeout(r, wait));
+      return getJson(fetchFn, url, false);
+    }
     if (!res?.ok) return null;
     return await res.json();
   } catch { return null; } finally { clearTimeout(t); }
