@@ -1229,3 +1229,26 @@ Alessio ha mandato un video di riferimento (busto fatto di linee di livello blu 
 - Bloom economico, qualità adattiva (`window.KESTRA_BUSTO_Q` la fissa per le prove).
 - Scelta in Altro › Impostazioni › "Volto di Kestra" (localStorage `kestra_volto`: `busto` di base, `sfera`) e pulsante ◎ SFERA / ◇ KESTRA sulla scena. Sfera, overlay e HUD del PC non toccati. Sostituisce l'ologramma a corpo intero (PR #89, mai unita).
 - **Ritocchi (28/11/2026, Alessio: "quasi perfetto")**: occhi vivi (l'iride si sposta dentro l'apertura degli occhi del disegno, `EYES`): su Kestra OS segue il volto dalla webcam (`kestra_visione.gaze_point`, ~5 volte al secondo solo posizione e niente riconoscimento → `KOS.gaze` → `postMessage({kestraOS:'gaze'})` all'app nell'iframe → `busto.look(x, y)`). Altrove segue mouse o dito, altrimenti fa occhiate a caso. Base tagliata a **sfera** (`SPHERE`) col bordo luminoso e testa intera (sopra la riga `SPHERE.from` non si taglia). **Rossetto verde** (`LIPS`). **Mantello più viola**. **Tolti gli anelli** "eco": quando parla si muovono solo la bocca e le linee del volto.
+
+## Esecutore affidabile: quello che chiedi si fa, non si chiede scusa (28/11/2026)
+
+Alessio, dopo la sera del 27/11: "se non lo fa non me lo deve dire, lo deve fare. Devo essere sicuro al 95% che quando gli dico una cosa la fa, senza ricontrollare". Quella sera il manzo (150 g) e la Milka risultavano "aggiunti" ma non erano nel diario, la Milka è finita nella lista della spesa, un pasto è stato letto come JSON grezzo, e le calorie rimaste erano sbagliate. Cause trovate:
+
+- Con il PC acceso rispondeva **solo il modello locale** (regola del 26/11), anche per le azioni e anche per il secondo tentativo del controllo d'onestà: il locale risponde bene a parole ma non mette le azioni nel JSON.
+- Il ponte `/api/core/chat` prendeva anche frasi sul cibo senza la parola "calorie" ("cioccolato", "150gr di manzo"): risposta senza diario e senza azioni.
+- `CLAIM_WORDS` non vedeva "Aggiunta 150 g…" (participio a inizio frase) né "Inserisco…": nessun controllo.
+- `{"add_meal":{...}}` senza `reply` non era capito come azione.
+- 150 g di manzo a 120 kcal: valori del modello accettati perché coerenti con i suoi macro.
+
+Scelte (`server/src/esecutore.js`, generale, non solo per i pasti):
+
+1. **Intento senza modelli** (`intentOf`): verbi del fare (aggiungi, segna, registra, togli, correggi, ricalcola, crea, imposta, ricordami…), "ho mangiato", "150gr di X" detto da solo. Tipo: diario, sport, peso, spesa, agenda, nota, memoria, generico. "Fallo", "perché non lo fai", "non l'hai segnato", "no, al cibo di oggi", "Aggiungi al diario di oggi" riprendono la richiesta di prima. Le domande non sono azioni. Apri/chiama/manda/PC restano alle reti dei dispositivi.
+2. **Le azioni vanno ai modelli cloud** (`cloudOnly`), mai al locale né al ponte; il locale resta per la conversazione. Anche le domande sulla dieta non passano dal ponte. La "voce" locale non riformula l'esito di un'azione verificata. Questo cambia la regola "solo locale" del 26/11 per le richieste di fare.
+3. **Verifica dell'effetto** (`fulfilled`): conta solo l'azione del tipo giusto applicata davvero (il pasto nel diario, non nella spesa). Un pasto finito nella spesa viene tolto da lì.
+4. **Si riprova da soli**: dopo il controllo d'onestà, fino a 2 tentativi con altri modelli cloud (`avoid`), tier smart, temperatura 0,2 e `EXEC_PROMPT` ("FALLO ADESSO", con lo schema dell'azione). Poi, per i pasti, il server segna da solo (`mealFallback`: grammi dalla frase, kcal da `foods.js` o dal "X kcal per 100" detto dal Capo).
+5. **Solo se manca davvero un dato** una domanda precisa ("non l'ho ancora segnato: quante kcal ha per 100 g?"). La richiesta resta aperta (kv `intentoAperto`, 30 min): la risposta ("450 kcal per 100 g") o "fallo" la completano senza ripetere.
+6. Dopo un pasto chiesto si dicono sempre i totali veri dal diario. Kcal lontane più del 50% dalla tabella per quei grammi vengono rifatte (`normalizeMealItem`). Aggiunta la Milka/cioccolato al latte a `foods.js`.
+
+Test: `server/test/esecutore.test.js`, con le frasi vere del 27/11.
+
+**Prossimo dominio: email e contratti.** Stesso schema: intento → modello affidabile → verifica leggendo lo stato (bozza creata, etichetta messa, contratto trovato) → riprova. Leggere, ordinare, riassumere e preparare bozze si fa da sola; **inviare** (mail, messaggi, pagamenti, firme) chiede sempre il sì, perché non si annulla. Serve prima il collegamento agli account (PR #36, non unita).
