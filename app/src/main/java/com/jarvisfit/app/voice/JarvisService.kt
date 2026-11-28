@@ -192,6 +192,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JarvisFit::listen").apply { setReferenceCounted(false) }
         guard = MicGuard(this, main) { onRecordingChanged() }.also { it.start() }
         ticker.postDelayed(inboxPoll, 20_000)
+        ticker.postDelayed(healthPoll, 60_000)
         ticker.postDelayed(watchdogRunnable, 10_000)
         Places.register(this)
         // La sfera sopra le altre app segue lo stato dell'ascolto.
@@ -1566,6 +1567,14 @@ class JarvisService : LifecycleService(), SensorEventListener {
                 }
             }
             ticker.postDelayed(this, INBOX_POLL_MS)
+        }
+    }
+
+    /** Battito dall'orologio (Health Connect) ogni 5 minuti: senza permesso non fa niente. */
+    private val healthPoll = object : Runnable {
+        override fun run() {
+            if (Settings.cloudEnabled) lifecycleScope.launch { runCatching { com.jarvisfit.app.device.HealthLink.sync(this@JarvisService) } }
+            ticker.postDelayed(this, 5 * 60_000L)
         }
     }
 

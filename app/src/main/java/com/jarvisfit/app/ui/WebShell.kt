@@ -78,6 +78,7 @@ class JarvisBridge(
     private val requestListening: () -> Unit,
     private val onDisconnect: () -> Unit,
     private val onRequestLocation: () -> Unit,
+    private val onRequestHealth: () -> Unit = {},
 ) {
     init {
         // Kestra OS Mobile: prepara subito l'elenco app con le icone, così "◆ App" si apre all'istante
@@ -131,6 +132,13 @@ class JarvisBridge(
     }.getOrElse { "" }
 
     /** Il diario salvato sul telefono dall'app classica (resta dov'è: viene solo letto). */
+    /** Battito da orologio/braccialetto via Health Connect: "assente", "da-autorizzare" o "attivo". */
+    @JavascriptInterface
+    fun healthStatus(): String = kotlinx.coroutines.runBlocking { com.jarvisfit.app.device.HealthLink.status(activity.applicationContext) }
+
+    @JavascriptInterface
+    fun requestHealth() = activity.runOnUiThread { onRequestHealth() }
+
     @JavascriptInterface
     fun exportLegacyDiary(): String = Store.exportJson()
 
@@ -403,6 +411,14 @@ fun WebShell(onDisconnect: () -> Unit) {
         if (granted.values.any { it } && Build.VERSION.SDK_INT >= 29) backgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         Places.register(ctx)
     }
+    // Health Connect (battito da qualunque orologio): permesso chiesto da Impostazioni › Iniziativa.
+    val healthPerms = rememberLauncherForActivityResult(com.jarvisfit.app.device.HealthLink.permissionContract()) { }
+    val requestHealth: () -> Unit = {
+        if (com.jarvisfit.app.device.HealthLink.available(ctx)) healthPerms.launch(com.jarvisfit.app.device.HealthLink.PERMISSIONS)
+        else runCatching {
+            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.apps.healthdata")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
     val requestLocation: () -> Unit = {
         when (Places.status(ctx)) {
             "none" -> foregroundLocation.launch(Places.foregroundPermissions())
@@ -464,7 +480,7 @@ fun WebShell(onDisconnect: () -> Unit) {
                     }
                 }
             }
-            addJavascriptInterface(JarvisBridge(activity, requestListening, onDisconnect, requestLocation), "JarvisNative")
+            addJavascriptInterface(JarvisBridge(activity, requestListening, onDisconnect, requestLocation, requestHealth), "JarvisNative")
             loadUrl(serverUrl)
         }
     }

@@ -2739,6 +2739,12 @@ function viewIniziativa() {
     h('div', { class: 'row wrap', style: 'margin-top:8px' }, h('span', { class: 'small' }, 'Silenzio dalle'), sel(st.quietFrom, v => save({ quietFrom: v }), 'Inizio silenzio'), h('span', { class: 'small' }, 'alle'), sel(st.quietTo, v => save({ quietTo: v }), 'Fine silenzio')),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.notifications, onchange: (e) => save({ notifications: e.target.checked }) }), 'Usa le notifiche del telefono ("chi mi ha scritto?", messaggi urgenti)'),
     st.notifications ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.autoReplies !== 'mai', onchange: (e) => save({ autoReplies: e.target.checked ? 'semplici' : 'mai' }) }), 'Rispondi da sola ai messaggi semplici di persone che conosco (saluti, grazie, conferme). Lavoro, tirocinio, università, soldi, impegni e mail: sempre prima a me.') : null,
+    native && typeof native.healthStatus === 'function' ? (() => {
+      const hs = native.healthStatus();
+      const msg = { assente: 'Battito dall\'orologio: serve l\'app Health Connect (e un orologio o braccialetto collegato a Samsung Health, Fitbit, Mi Fitness, Garmin…).', 'da-autorizzare': 'Battito dall\'orologio: Health Connect c\'è, manca il permesso.', attivo: 'Battito dall\'orologio: attivo. Se resta troppo alto o troppo basso a riposo ti avviso subito, anche di notte.' }[hs] || '';
+      return h('div', { class: 'row wrap' }, h('span', { class: 'small grow' }, msg),
+        hs !== 'attivo' ? h('button', { class: 'btn', onclick: () => { native.requestHealth(); setTimeout(render, 4000); } }, hs === 'assente' ? 'Installa Health Connect' : 'Consenti battito') : null);
+    })() : null,
     native && typeof native.openNotificationAccess === 'function' && st.notifications ? h('div', { class: 'row wrap' },
       h('p', { class: 'grow small' }, notifOk ? 'Accesso alle notifiche attivo. I codici di verifica e le pubblicità non vengono mai salvati.' : 'Per leggere le notifiche attiva "Kestra: legge le notifiche" nelle impostazioni di Android.'),
       notifOk ? null : h('button', { class: 'btn', onclick: () => { nativeCall('openNotificationAccess'); setTimeout(render, 4000); } }, 'Attiva')) : null,

@@ -13,8 +13,8 @@ android {
         applicationId = "com.jarvisfit.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "2.58"
+        versionCode = 61
+        versionName = "2.59"
         // Solo telefoni a 64 bit (come quello di Alessio): la libreria del modello di "Kestra" pesa ~12 MB per tipo.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -67,6 +67,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     // Esegue i modelli del riconoscimento di "Kestra" (scripts/kestra_ww), stessa versione usata per provarli.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    // Battito da qualunque orologio (Samsung, Fitbit, Garmin, Pixel Watch…) tramite Health Connect.
+    implementation("androidx.health.connect:connect-client:1.1.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
