@@ -37,7 +37,9 @@ const IRIS = 3.2;
 const LIPS = { x: 205.5, y: 154.5, rx: 17.5, ry: 6 };
 const LIP_GREEN = [40, 235, 150];
 // Taglio a sfera della base (in pixel della mappa): sotto la testa la figura finisce dentro questo cerchio.
-const SPHERE = { x: 180, y: 214, r: 180, from: 118 };
+const SPHERE = { x: 200, y: 214, r: 180, from: 118 };
+// La testa sta a destra nel disegno: la centro io sullo schermo (e la sfera con lei).
+const CENTER_X = 200;
 const inLips = (x, y) => ((x - LIPS.x) / LIPS.rx) ** 2 + ((y - LIPS.y) / LIPS.ry) ** 2 < 1;
 const inIris = (x, y) => EYES.some(e => ((x - e.x) / (e.rx - 1)) ** 2 + ((y - e.y) / (e.ry - 0.6)) ** 2 < 1);
 
@@ -284,7 +286,7 @@ export function createBusto() {
     }
   }
 
-  /** Taglio a sfera: sotto la testa il busto finisce dentro un cerchio, con un filo di luce sul bordo; sopra
+  /** Taglio a sfera: sotto la testa il busto finisce dentro un cerchio sfumato (senza contorno); sopra
    *  (testa e capelli) non si taglia niente. */
   function sphereCut() {
     const [cx, cy] = tx(SPHERE.x, SPHERE.y, 0), R = SPHERE.r * K, top = tx(0, SPHERE.from, 0)[1];
@@ -296,12 +298,6 @@ export function createBusto() {
     ctx.fillRect(0, top, w, hgt - top);
     ctx.restore();
     ctx.globalCompositeOperation = 'lighter';
-    // bordo della sfera: arco basso che si accende verso il fondo
-    const c = mixc([120, 90, 255], tint, tintAmt * 0.4);
-    const a0 = Math.asin(clamp((top - cy) / R, -1, 1));
-    ctx.beginPath(); ctx.arc(cx, cy, R - 2 * K, Math.max(0, a0), Math.PI - Math.max(0, a0));
-    ctx.strokeStyle = rgba(c, 0.18 * glow); ctx.lineWidth = Math.max(1, K * 3); ctx.stroke();
-    ctx.strokeStyle = rgba(mixc(c, [255, 255, 255], 0.3), 0.45 * glow); ctx.lineWidth = Math.max(0.6, K * 0.6); ctx.stroke();
   }
 
   function drawIntro() {
@@ -393,7 +389,7 @@ export function createBusto() {
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(hgt * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     K = Math.min(hgt * 0.96 / MH, w / MW);
-    ox = w / 2 - (MW / 2) * K; oy = hgt / 2 - (MH / 2) * K + 4;
+    ox = w / 2 - CENTER_X * K; oy = hgt / 2 - (MH / 2) * K + 4;
   }
   function start() { if (!raf && window.KESTRA_VISIBLE !== false) { last = performance.now(); raf = requestAnimationFrame(frame); } }
   function stop() { cancelAnimationFrame(raf); raf = 0; }
