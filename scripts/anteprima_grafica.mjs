@@ -21,9 +21,9 @@ const ASK = [
 ];
 
 const PAGE = `<!doctype html><meta charset="utf-8"><style>
-body{margin:0;background:#000 radial-gradient(circle at 20% 0,rgba(168,85,247,.18),transparent 50%);color:#e5ffe5;font-family:system-ui,sans-serif}
+body{margin:0;background:radial-gradient(circle at 15% 0,rgba(168,85,247,.30),transparent 55%),radial-gradient(circle at 90% 100%,rgba(74,222,128,.14),transparent 50%),#0a0716;color:#EEEAFB;font-family:Inter,"Segoe UI",system-ui,sans-serif}
 #box{padding:14px;display:flex;flex-direction:column;gap:10px}
-.ask{align-self:flex-end;background:#1a0f2a;border:1px solid #a855f7;padding:8px 12px;font-size:.9rem;max-width:85%}
+.ask{align-self:flex-end;background:linear-gradient(135deg,rgba(168,85,247,.55),rgba(109,40,217,.55));border:1px solid rgba(233,213,255,.45);border-radius:18px 18px 4px 18px;padding:8px 14px;font-size:.9rem;max-width:85%}
 .tag{font:11px Consolas,monospace;color:#8fb08f;text-transform:uppercase;letter-spacing:.08em}
 .visual.v-page{max-height:none!important}
 </style><div id="box"></div><script type="module">
