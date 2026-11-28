@@ -134,6 +134,8 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-mid { min-width: 0; aspect-ratio: 1 / 1.08; pointer-events: none; }
 .kos-brain2 { display: flex; flex-direction: column; aspect-ratio: 1 / 1.08; width: 100%; }
 .kos-brain2 .hud-core { flex: 1; min-height: 0; }
+/* Kestra (busto) in alto come nell'app: il pulsante per la sfera sta nell'angolo, non sul volto */
+.kos-brain2 .face-switch { top: 2px; left: auto; right: -6px; transform: none; font-size: .54rem; letter-spacing: .14em; padding: 2px 6px; }
 .kos-brain2 .caption { flex: none; margin: 0; font-size: .7rem; line-height: 1.25; max-height: 2.5em; overflow: hidden; text-align: center; }
 .kos-w { display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; padding: 0;
   color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }

@@ -1693,7 +1693,12 @@ function renderHudStage(lastReply, caption, composer = null) {
   if (composer && mobileOS.homeMode()) {
     const toggle = (k, id) => () => { store.hudSwept = false; store.hudOpen[k] = !store.hudOpen[k]; delete store.hudMin[id]; render(); };
     const nextDue = nextTimed ? nextTimed.dueMs : nextRem?.dueMs;
-    const brain = h('div', { class: 'kos-brain2' }, h('div', { class: 'hud-core fui-core-frame' }, orb.el));
+    // Alessio 28/11: "aggiungi alle OS l'avatar olografico" → in alto c'è Kestra (il busto), come nell'app; il
+    // pulsante ◎ SFERA la scambia con la sfera dei ricordi (stessa scelta di Impostazioni, kestra_volto).
+    const brain = h('div', { class: 'kos-brain2 face-' + store.face }, h('div', { class: 'hud-core fui-core-frame' },
+      h('button', { class: 'face-switch', title: 'Cambia volto di Kestra', 'aria-label': store.face === 'sfera' ? 'Mostra Kestra' : 'Mostra la sfera dei ricordi',
+        onclick: (e) => { e.stopPropagation(); setFace(store.face === 'sfera' ? 'busto' : 'sfera'); } }, store.face === 'sfera' ? '◇ KESTRA' : '◎ SFERA'),
+      faceEl()));
     return mobileOS.home(h, {
       brain, caption, composer, banner: codeBanner(),
       // Il prossimo impegno ha già il suo cerchio: niente finestra doppia.
