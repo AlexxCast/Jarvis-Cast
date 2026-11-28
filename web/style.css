@@ -870,3 +870,13 @@ nav.tabs button[aria-current="page"]::before { border-radius: 999px; clip-path: 
   box-shadow: 0 12px 30px rgba(4, 2, 12, .65), 0 0 20px rgba(168, 85, 247, .24);
 }
 
+
+/* VOLTO DI KESTRA: pulsante per passare dal busto alla sfera (in alto sulla scena) */
+.hud-core .face-switch {
+  position: absolute; top: 26px; left: 50%; transform: translateX(-50%); z-index: 3;
+  cursor: pointer; font: inherit; font-size: .66rem; letter-spacing: .2em; color: var(--neon, #39ff14);
+  background: rgba(5, 2, 10, .6); border: 1px solid rgba(168, 85, 247, .55);
+  padding: 3px 9px; clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+.hud-core .face-switch:active { background: rgba(168, 85, 247, .25); }
+.orb.busto canvas { touch-action: pan-y; }
