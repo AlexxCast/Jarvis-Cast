@@ -1,12 +1,15 @@
 // API HTTP di Jarvis (gira dentro il Durable Object, una richiesta alla volta).
 
-import { kvGet, kvSet, logEvent, WRITE_LIMIT_RE, friendlyError, setWriteSource, writeReport, writesBlocked, writeBlock } from './db.js';
+import { kvGet, kvSet, logEvent, pushInbox, WRITE_LIMIT_RE, friendlyError, setWriteSource, writeReport, writesBlocked, writeBlock } from './db.js';
 import { handleChat, isAddressed, applyActions, addMessage, isReplayable } from './brain.js';
 import { loadDiary, saveDiary, mergeLegacy, patchProfile, DIET_ACTIONS } from './diet.js';
 import * as N from './nutrition.js';
 import * as memory from './memory.js';
 import * as phone from './phone.js';
 import * as pcAgent from './pc_agent.js';
+import * as smistamento from './smistamento.js';
+import * as pcSalute from './pc_salute.js';
+import * as salute from './salute.js';
 import * as hud from './hud.js';
 import * as cooking from './cooking.js';
 import * as flows from './flows.js';
@@ -383,7 +386,16 @@ export async function handleApi(db, env, deps, request) {
       return json({ skills: next });
     }
     if (path === '/api/devices' && method === 'GET') return json({ devices: devices.listDevices(db, ms), history: devices.listCommandHistory(db) });
-    if (path === '/api/devices/heartbeat' && method === 'POST') return json({ ...devices.heartbeat(db, await body(request), ms), sonno: sonno.get(db) });
+    if (path === '/api/devices/heartbeat' && method === 'POST') {
+      const hb = await body(request);
+      const res = devices.heartbeat(db, hb, ms);
+      // Salute del PC (disco, GPU, motivo dell'ultimo spegnimento): Kestra avvisa da sola se serve.
+      if (hb?.kind === 'desktop' || !hb?.kind) { try { pcSalute.onHeartbeat(db, hb, ms, tz); } catch { /* mai bloccare il battito */ } }
+      return json({ ...res, sonno: sonno.get(db) });
+    }
+    // Battito del cuore da Health Connect, orologio o sensore (salute.js): qualunque sorgente, stesso ingresso.
+    if (path === '/api/salute' && method === 'POST') return json(salute.ingest(db, await body(request), ms, tz));
+    if (path === '/api/salute' && method === 'GET') return json({ context: salute.context(db, ms) });
     if (path === '/api/sonno' && method === 'GET') return json({ sonno: sonno.get(db) });
     if (path === '/api/sonno' && method === 'POST') {
       // Pulsante "Dormi / Sveglia" (app sul telefono, HUD, Barra Start del PC) o voce sul PC.
@@ -683,7 +695,13 @@ export async function handleApi(db, env, deps, request) {
         const p = social.check(db, env, deps, { reason: 'notifica' }).catch(() => null);
         if (deps.defer) deps.defer(p); else await p;
       }
-      return json(initiative.ingestNotifications(db, b.items, ms, tz));
+      const got = initiative.ingestNotifications(db, b.items, ms, tz);
+      // Messaggi e mail di persone: riassunto, risposta proposta o risposta da sola (smistamento.js), in background.
+      if (smistamento.enqueue(db, got.fresh, ms)) {
+        const p = smistamento.run(db, env, { ...deps, pushTask: (goal, say) => pushInbox(db, nowIsoOf(ms, tz), 'initiative', `[PHONE_TASK:${goal}] ${say}`) }).catch(() => null);
+        if (deps.defer) deps.defer(p); else await p;
+      }
+      return json(got);
     }
     // ---------------------------------------------------------------- Monomythos: post da pubblicare sul telefono
     if (path === '/api/social' && method === 'GET') return json(social.status(db, env));

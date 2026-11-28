@@ -2,6 +2,7 @@
 // il modello sceglie UNA mossa alla volta e il telefono la esegue. Il ciclo lo guida il telefono.
 
 import * as router from './router.js';
+import * as smistamento from './smistamento.js';
 import * as flows from './flows.js';
 import { logEvent, kvGet, kvSet } from './db.js';
 import { nowIso } from './clock.js';
@@ -143,7 +144,7 @@ export async function step(db, env, deps, b) {
   try {
     const ask = (tier, avoid = [], extra = '') => router.chat(db, env, {
       tier, avoid, maxTokens: 300, fetchFn: deps.fetchFn, now: deps.now, tz: deps.tz,
-      build: () => [{ role: 'system', content: systemFor(b.voiceTrusted === true, b.confirmed === true) }, { role: 'user', content: user + extra }],
+      build: () => [{ role: 'system', content: systemFor(b.voiceTrusted === true, b.confirmed === true || smistamento.isAuthorized(db, goal, deps.now())) }, { role: 'user', content: user + extra }],
     });
     let res = await ask('smart');
     // Risposta non valida (JSON rotto o tagliato): si riprova subito con un altro modello invece di arrendersi.

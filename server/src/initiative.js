@@ -9,7 +9,7 @@ import { nowIso as nowIsoOf, today as todayOf } from './clock.js';
 import * as continuity from './continuity.js';
 
 const DAY = 86_400_000;
-export const DEFAULTS = { level: 'normale', quietFrom: 23, quietTo: 7, notifications: true };
+export const DEFAULTS = { level: 'normale', quietFrom: 23, quietTo: 7, notifications: true, autoReplies: 'semplici' };
 const CAP = { off: 0, bassa: 3, normale: 8 };
 
 export function settings(db) {
@@ -22,6 +22,7 @@ export function saveSettings(db, patch) {
     quietFrom: Number.isInteger(patch.quietFrom) && patch.quietFrom >= 0 && patch.quietFrom < 24 ? patch.quietFrom : cur.quietFrom,
     quietTo: Number.isInteger(patch.quietTo) && patch.quietTo >= 0 && patch.quietTo < 24 ? patch.quietTo : cur.quietTo,
     notifications: typeof patch.notifications === 'boolean' ? patch.notifications : cur.notifications,
+    autoReplies: ['semplici', 'mai'].includes(patch.autoReplies) ? patch.autoReplies : cur.autoReplies,
   };
   kvSet(db, 'initiativeSettings', next);
   return next;
@@ -203,9 +204,10 @@ const CALLS = /(dialer|telecom|incallui|phone)/i;
  * e decide se meritano un avviso. I codici di verifica non vengono mai salvati.
  */
 export function ingestNotifications(db, list, ms, tz) {
-  if (!settings(db).notifications) return { stored: 0, alerts: 0 };
+  if (!settings(db).notifications) return Object.defineProperty({ stored: 0, alerts: 0 }, 'fresh', { value: [], enumerable: false });
   const keep = kvGet(db, 'phoneNotifications', []);
   let stored = 0, alerts = 0;
+  const fresh = [];
   for (const raw of (Array.isArray(list) ? list : []).slice(0, 30)) {
     const app = String(raw?.app || '').slice(0, 80);
     const label = String(raw?.label || app).slice(0, 40);
@@ -217,6 +219,7 @@ export function ingestNotifications(db, list, ms, tz) {
     const at = nowIsoOf(Number(raw?.at) || ms, tz);
     if (keep.some(k => k.app === app && k.title === title && k.text === text)) continue;
     keep.push({ at, app, label, title, text });
+    fresh.push({ app, label, title, text });
     stored++;
     const isMsg = MESSAGING.test(app);
     const missedCall = CALLS.test(app) && /\b(persa|perse|missed)\b/i.test(title + ' ' + text);
@@ -228,10 +231,11 @@ export function ingestNotifications(db, list, ms, tz) {
   }
   // Solo se è arrivato qualcosa di nuovo: ogni scrittura conta nel limite gratuito di Cloudflare.
   if (stored) kvSet(db, 'phoneNotifications', keep.slice(-60));
-  return { stored, alerts };
+  // fresh (non enumerabile): le notifiche nuove per lo smistamento, senza cambiare la risposta dell'API.
+  return Object.defineProperty({ stored, alerts }, 'fresh', { value: fresh, enumerable: false });
 }
 
-export const NOTIF_WORDS = /\b(notific\w*|chi mi ha (?:scritto|chiamato)|messaggi(?:o)? (?:nuov|arrivat)\w*|mi ha(?:nno)? scritto|cosa mi sono perso|novit[aà] sul telefono|chiamate perse)\b/i;
+export const NOTIF_WORDS = /\b(notific\w*|chi mi ha (?:scritto|chiamato)|messaggi(?:o)? (?:nuov|arrivat)\w*|mi ha(?:nno)? scritto|cosa mi sono perso|novit[aà] sul telefono|chiamate perse|(?:nuove?|ultime?)\s+e?-?mail|mail\s+(?:nuov|arrivat)\w*|chi\s+mi\s+ha\s+mandato)\b/i;
 
 /** Le ultime notifiche come contesto, solo quando l'utente ne chiede. */
 export function notificationsContext(db) {

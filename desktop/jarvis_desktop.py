@@ -182,7 +182,14 @@ def get_pc_metrics() -> dict:
                 active_win = buf.value.strip()[:100]
         except Exception:
             pass
-    return {"cpu": 12, "ram": ram_pct, "activeWindow": active_win, "idle": idle_seconds()}
+    out = {"cpu": 12, "ram": ram_pct, "activeWindow": active_win, "idle": idle_seconds()}
+    # Salute del PC (disco C:, GPU, perché si era spento): Kestra avvisa da sola se qualcosa non va.
+    try:
+        import kestra_salute_pc
+        out["health"] = kestra_salute_pc.health()
+    except Exception:
+        pass
+    return out
 
 
 def idle_seconds() -> int:
