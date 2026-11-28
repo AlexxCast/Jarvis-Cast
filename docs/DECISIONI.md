@@ -1294,3 +1294,9 @@ Diagnosi dal PC del Capo (`/api/models`) e dalle schermate di AI Studio: oggi ri
 - Da fare dopo: il prompt medio è di circa 4.800 token in entrata per 95 in uscita (17,9 M token in 28 giorni). Accorciarlo fa durare di più tutti i provider.
 
 Test: `server/test/limiti_gemini.test.js`.
+
+## 2026-11-28 · Ristrutturazione layout telefono (`web/os_mobile.js`, `web/app.js`, `web/style.css`, `sw.js` `v129`)
+Alessio (schizzo su carta): togliere la barra info generale in alto, spostare le sezioni (`Kestra`, `Oggi`, `Progetti`, `Altro`) in cima, aprire la ricerca app sopra la barra di scrittura quando si apre la tastiera e mostrare le prime 4 app più utilizzate sotto la barra di scrittura e in cima al cassetto `Tutte le app`. Solo web, nessun APK nuovo.
+- **Testata pulita e tab in alto:** rimosse `header.top` (su telefono) e `kos-status` (in Home), spostata `nav.tabs` in cima allo schermo con indicatore di ascolto discreto sull'icona `Kestra`; `fit()` usa `window.visualViewport` e non sottrae più la barra quando è in alto.
+- **Ricerca sopra la barra a tastiera aperta (`.kos-kbd-open`):** toccando la barra di scrittura la finestra di ricerca si apre immediatamente sopra la barra (con le 4 app più usate a campo vuoto e risultati live + "Chiedi a Kestra" digitando), la barra resta ancorata sopra la tastiera senza perdere il fuoco del `textarea` e la sfera `PRONTO` rimane visibile sopra la ricerca.
+- **Prime 4 app più usate (`kestra_os_app_usage`):** conteggio locale in `localStorage` aggiornato a ogni apertura (anche da comando vocale `open_app`), mostrato come prima fila di 4 icone sotto la barra di scrittura in Home e nella sezione `⚡ Più usate` in cima al cassetto `Tutte le app` (con ripiego sulle preferite finché non ci sono ancora aperture).

@@ -155,7 +155,8 @@ function runDeviceActions(list) {
   for (const a of list || []) {
     if (a.type === 'open_app') {
       if (!native) { toast(`Per aprire ${a.name} serve l'app Android di Kestra.`); continue; }
-      if (nativeCall('openApp', a.name) !== true) toast(`Non trovo l'app "${a.name}" su questo telefono.`);
+      if (nativeCall('openApp', a.name) === true) mobileOS.recordUseByName?.(a.name);
+      else toast(`Non trovo l'app "${a.name}" su questo telefono.`);
     } else if (a.type === 'open_url' && /^https:\/\//i.test(a.url)) {
       if (native) nativeCall('openUrl', a.url); else window.open(a.url, '_blank', 'noopener');
     } else if (a.type === 'call') {
@@ -2926,6 +2927,7 @@ function render() {
   const scroll = document.querySelector('main')?.scrollTop;
   app.replaceChildren();
   app.classList.remove('kos-home-on');
+  app.classList.toggle('phone-nav-top', !!native || mobileOS.homeMode());
   // Le animazioni che girano sempre ripartono dallo stesso punto del tempo a ogni ridisegno: niente scatti.
   document.documentElement.style.setProperty('--kt', -(performance.now() / 1000).toFixed(2) + 's');
   // Cambiando scheda i riquadri entrano uno dopo l'altro; nei ridisegni normali restano fermi.
@@ -2953,7 +2955,10 @@ function render() {
   if (store.tab === 'chat') app.append(...viewChat().filter(Boolean));
   else app.append(h('main', {}, { progetti: viewProgetti, oggi: viewOggi, cucina: viewCucina, attivita: viewAttivita, altro: viewAltro }[store.tab]()));
   app.append(h('nav', { class: 'tabs', 'aria-label': 'Sezioni' }, TABS.map(([id, label]) =>
-    h('button', { 'aria-current': store.tab === id ? 'page' : null, onclick: () => go(id) }, icon(ICONS[id]), label))));
+    h('button', { 'aria-current': store.tab === id ? 'page' : null, onclick: () => go(id) },
+      icon(ICONS[id]),
+      (id === 'chat' && native) ? h('i', { class: 'tab-listen-dot' + (listening ? ' on' : ''), 'aria-hidden': 'true' }) : null,
+      label))));
   if (keep) { const ta = document.querySelector('.composer textarea'); if (ta) ta.value = keep; }
   if (scroll) { const m = document.querySelector('main'); if (m) m.scrollTop = scroll; }
   updateOrb(); orb.sync(); busto.sync();
