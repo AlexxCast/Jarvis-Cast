@@ -57,6 +57,8 @@ test('agente regista: modello forte solo cloud, riceve trascrizione e proposta, 
   assert.equal(out.ok, true);
   assert.equal(out.piano.clip.length, 2);
   assert.equal(out.piano.gancio, 'KESTRA MONTA DA SOLA');
+  assert.equal(typeof out.model, 'string', 'il nome del modello, non l\'oggetto del catalogo (prova vera del 28/11)');
+  assert.match(out.model, /^[a-z]+:/);
 });
 
 test('agente revisore: manda il foglio dei fotogrammi al modello con la vista e tiene solo correzioni note', async () => {
@@ -65,9 +67,10 @@ test('agente revisore: manda il foglio dei fotogrammi al modello con la vista e 
   const f = fakeFetch((url, body) => {
     const user = body.messages[1].content;
     assert.ok(Array.isArray(user) && user.some(p => p.type === 'image_url' && p.image_url.url.includes(img)));
+    assert.ok(user.some(p => p.type === 'text' && /PROBLEMI DEL GIRO PRIMA.*gancio copre/.test(p.text)));
     return JSON.stringify({ voto: 6, problemi: ['sottotitoli sul volto'], correzioni: [{ tipo: 'sottotitoli', posizione: 'alto' }, { tipo: 'cancella_tutto' }] });
   });
-  const out = await montaggio.agente(db, ENV, deps(f, { ms: T }), { ruolo: 'revisore', immagine: img, brief: 'reel', giro: 1, piano: { gancio: 'X' } });
+  const out = await montaggio.agente(db, ENV, deps(f, { ms: T }), { ruolo: 'revisore', immagine: img, brief: 'reel', giro: 2, problemiPrima: ['gancio copre lo schermo'], piano: { gancio: 'X' } });
   assert.equal(out.ok, true);
   assert.equal(out.verdetto.voto, 6);
   assert.deepEqual(out.verdetto.correzioni, [{ tipo: 'sottotitoli', posizione: 'alto' }]);

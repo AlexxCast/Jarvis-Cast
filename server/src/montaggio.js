@@ -16,16 +16,17 @@ const PRONTO_MS = 24 * 3600_000;
 
 export const REGISTA_SYSTEM = `Sei il REGISTA di un piccolo team di montaggio video (gli altri agenti eseguono quello che decidi).
 Ricevi: la richiesta del Capo, il formato, la durata massima, per ogni video sorgente (src = indice) la trascrizione a frasi con i tempi in secondi, le pause, i cambi di scena, i tratti neri, i brani musicali e le clip di b-roll disponibili, e una PROPOSTA automatica (tagli che tolgono le pause).
-Decidi il montaggio migliore per i social: apri con la frase più forte (gancio nei primi 2 secondi), togli ripetizioni, false partenze, frasi a metà e tempi morti, tieni un filo logico, resta sotto la durata massima. Non tagliare dentro una parola: usa i tempi delle frasi e delle pause.
+Decidi il montaggio migliore per i social: apri con la frase più forte (gancio nei primi 2 secondi), togli ripetizioni, false partenze, frasi a metà e tempi morti, tieni UN filo logico (scarta le parti fuori tema rispetto al resto), resta sotto la durata massima. Non tagliare dentro una parola: usa i tempi delle frasi e delle pause.
 Rispondi SOLO con JSON:
 {"titolo":"breve","gancio":"testo grande in alto per 2 secondi, max 6 parole, MAIUSCOLO","clip":[{"src":0,"da":1.20,"a":5.40}],"broll":[{"file":"nome.mp4","a_secondo":3.0,"durata":2.0}],"musica":{"file":"nome.mp3 oppure nessuna","volume":0.2},"sottotitoli":{"stile":"parola|frase|nessuno","posizione":"basso|centro|alto"},"inquadratura":"auto|riempi|intera","descrizione":"testo del post con 3-5 hashtag"}
 "clip" in ordine di montaggio; "a_secondo" del b-roll è sul video montato. Usa solo file che esistono nell'elenco.`;
 
 export const REVISORE_SYSTEM = `Sei il REVISORE di un team di montaggio video. Guardi un foglio di fotogrammi del video appena montato (il primo è il gancio iniziale, poi il centro di ogni taglio, in ordine) e il riassunto del piano.
-Cerca problemi VISIBILI: sottotitoli che coprono volti o testi importanti, sottotitoli troppo piccoli o illeggibili, gancio troppo lungo o che copre il soggetto, inquadratura sbagliata (soggetto tagliato fuori, bande enormi), fotogrammi neri o sfocati, tagli uguali ripetuti.
+Il video finisce con una dissolvenza al nero di 0,4 s: è voluta, non è un problema. Cerca problemi VISIBILI: sottotitoli che coprono volti o testi importanti, sottotitoli troppo piccoli o illeggibili, gancio troppo lungo o che copre il soggetto, inquadratura sbagliata (soggetto tagliato fuori, bande enormi), fotogrammi neri o sfocati, tagli uguali ripetuti.
 Rispondi SOLO con JSON: {"voto":1-10,"problemi":["frase breve"],"correzioni":[...]} usando SOLO queste correzioni:
-{"tipo":"sottotitoli","posizione":"alto|centro|basso"} · {"tipo":"sottotitoli","dimensione":"più grandi|più piccoli"} · {"tipo":"gancio","testo":"NUOVO TESTO"} · {"tipo":"inquadratura","modo":"riempi|intera"} · {"tipo":"rimuovi_clip","clip":N} (N = indice del taglio, da 0) · {"tipo":"musica","volume":0.0-1.0}
-Se il video va bene: {"voto":8,"problemi":[],"correzioni":[]}. Non proporre correzioni per gusto personale: solo per problemi veri.`;
+{"tipo":"sottotitoli","posizione":"alto|centro|basso"} · {"tipo":"sottotitoli","dimensione":"più grandi|più piccoli"} · {"tipo":"gancio","testo":"NUOVO TESTO"} · {"tipo":"gancio","posizione":"alto|centro|basso|nessuno"} · {"tipo":"inquadratura","modo":"riempi|intera"} · {"tipo":"rimuovi_clip","clip":N} (N = indice del taglio, da 0) · {"tipo":"musica","volume":0.0-1.0}
+Se il video va bene: {"voto":8,"problemi":[],"correzioni":[]}. Non proporre correzioni per gusto personale: solo per problemi veri.
+Dal secondo giro ricevi i PROBLEMI DEL GIRO PRIMA: controlla uno per uno se nei fotogrammi sono davvero risolti; se uno è ancora visibile ripetilo e il voto non può superare 7.`;
 
 /** Il primo oggetto JSON dentro il testo del modello (anche se c'è testo intorno o il blocco ```json). */
 export function jsonOf(text) {
@@ -92,23 +93,25 @@ export async function agente(db, env, deps, b = {}) {
   const now = deps.now || Date.now;
   if (ruolo === 'regista') {
     const r = await router.chat(db, env, {
-      tier: 'smart', best: true, cloudOnly: true, maxTokens: 2500, temperature: 0.3, timeoutMs: 90_000, fetchFn, now,
+      tier: 'smart', best: true, cloudOnly: true, maxTokens: 2500, temperature: 0.3, timeoutMs: 40_000, fetchFn, now,
       build: () => [{ role: 'system', content: REGISTA_SYSTEM }, { role: 'user', content: registaInput(b) }],
     });
     const piano = cleanPiano(jsonOf(r?.text));
-    return { ok: !!piano, piano, model: r?.model || '' };
+    return { ok: !!piano, piano, model: r?.key || '' }; // r.model è l'oggetto del catalogo: al PC serve il nome
   }
   if (ruolo === 'revisore') {
     const img = String(b.immagine || '').replace(/^data:image\/\w+;base64,/, '');
     if (img.length < 200 || img.length > 4_000_000) return { ok: false, error: 'immagine mancante o troppo grande' };
-    const testo = `Richiesta del Capo: ${String(b.brief || '').slice(0, 400)}\nGiro di revisione: ${Number(b.giro) || 1}\nPiano: ${JSON.stringify(b.piano || {}).slice(0, 1500)}`;
+    const prima = (Array.isArray(b.problemiPrima) ? b.problemiPrima : []).map(x => String(x).slice(0, 160)).slice(0, 8);
+    const testo = `Richiesta del Capo: ${String(b.brief || '').slice(0, 400)}\nGiro di revisione: ${Number(b.giro) || 1}\nPiano: ${JSON.stringify(b.piano || {}).slice(0, 1500)}`
+      + (prima.length ? `\nPROBLEMI DEL GIRO PRIMA (verifica se sono risolti): ${prima.join(' · ')}` : '');
     const r = await router.chat(db, env, {
       tier: 'vision', needsVision: true, cloudOnly: true, maxTokens: 700, temperature: 0.2, timeoutMs: 60_000, fetchFn, now,
       build: () => [{ role: 'system', content: REVISORE_SYSTEM },
         { role: 'user', content: [{ type: 'text', text: testo }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${img}` } }] }],
     });
     const verdetto = cleanVerdetto(jsonOf(r?.text));
-    return { ok: !!verdetto, verdetto, model: r?.model || '' };
+    return { ok: !!verdetto, verdetto, model: r?.key || '' };
   }
   return { ok: false, error: `ruolo sconosciuto: ${ruolo}` };
 }
