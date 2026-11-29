@@ -124,6 +124,27 @@ class Revisione(unittest.TestCase):
         p2, _ = km.applica_correzioni(p, [{"tipo": "rimuovi_clip", "clip": 0}])
         self.assertEqual(len(p2["clip"]), 2)
 
+    def test_correzioni_che_non_cambiano_niente_non_contano(self):
+        # Prova vera del 28/11: "2 correzioni applicate" e video identico al giro dopo.
+        p, n = km.applica_correzioni(self.piano(), [{"tipo": "sottotitoli", "posizione": "basso"}, {"tipo": "musica", "volume": 0.2}])
+        self.assertEqual(n, 0)
+        p, n = km.applica_correzioni(self.piano(), [{"tipo": "gancio", "posizione": "basso"}])
+        self.assertEqual((n, p["gancio_pos"]), (1, "basso"))
+        p, n = km.applica_correzioni(self.piano(), [{"tipo": "gancio", "posizione": "nessuno"}])
+        self.assertEqual(p["gancio"], "")
+
+    def test_senza_musica_resta_senza_musica_ai_giri_dopo(self):
+        mus = [{"file": "/m/base.mp3", "durata": 60}]
+        p = km.controlla_piano({"clip": [{"src": 0, "da": 1, "a": 4}], "musica": {"file": "nessuna"}}, analisi_finta(), mus, [], 60)
+        self.assertTrue(p["musica"]["nessuna"])
+        p2 = km.controlla_piano(p, analisi_finta(), mus, [], 61)
+        self.assertTrue(p2["musica"]["nessuna"])
+        self.assertEqual(p2["musica"]["file"], "")
+
+    def test_nome_modello(self):
+        self.assertEqual(km.nome_modello("gemini:gemini-3.6-flash"), "gemini:gemini-3.6-flash")
+        self.assertEqual(km.nome_modello({"provider": "gemini", "model": "gemini-3.6-flash", "rpm": 5}), "gemini:gemini-3.6-flash")
+
     def test_obiettivo_pubblicazione_legge_la_descrizione(self):
         with tempfile.TemporaryDirectory() as d:
             v = Path(d) / "finale.mp4"
@@ -162,7 +183,9 @@ class MontaggioVero(unittest.TestCase):
                     return {"ok": True, "model": "finto", "piano": {"gancio": "PROVA", "clip": [{"src": 1, "da": 0, "a": 1.6}, {"src": 0, "da": 0, "a": 1.6}],
                                                                        "sottotitoli": {"stile": "parola", "posizione": "basso"}}}
                 giro = payload.get("giro")
-                return {"ok": True, "verdetto": {"voto": 6 if giro == 1 else 9, "problemi": ["sottotitoli bassi"] if giro == 1 else [],
+                if payload.get("giro") == 2:
+                    self.assertEqual(payload["problemiPrima"], ["sottotitoli bassi"])
+                return {"ok": True, "model": "gemini:finto", "verdetto": {"voto": 6 if giro == 1 else 9, "problemi": ["sottotitoli bassi"] if giro == 1 else [],
                                                   "correzioni": [{"tipo": "sottotitoli", "posizione": "alto"}] if giro == 1 else []}}
 
             res = km.monta("reel di 20 secondi", {"kestra_data": str(d / "dati"), "montaggio_gpu": False}, sorgenti=src, chiedi=chiedi, log=lambda m: None,
@@ -172,6 +195,8 @@ class MontaggioVero(unittest.TestCase):
             self.assertEqual(res["piano"]["clip"][0]["src"], 1)
             self.assertEqual(res["piano"]["sottotitoli"]["posizione"], "alto")  # correzione del revisore applicata
             self.assertEqual(len(res["revisioni"]), 2)
+            self.assertEqual(res["revisioni"][0]["revisore"], "gemini:finto")
+            self.assertEqual(res["piano"]["autore"], "finto")
             self.assertAlmostEqual(res["durata"], 3.2, delta=0.3)
             info = km.sonda("ffprobe", res["video"])
             self.assertEqual((info["w"], info["h"]), (1080, 1920))
