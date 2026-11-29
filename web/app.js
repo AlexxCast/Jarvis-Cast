@@ -155,7 +155,8 @@ function runDeviceActions(list) {
   for (const a of list || []) {
     if (a.type === 'open_app') {
       if (!native) { toast(`Per aprire ${a.name} serve l'app Android di Kestra.`); continue; }
-      if (nativeCall('openApp', a.name) !== true) toast(`Non trovo l'app "${a.name}" su questo telefono.`);
+      if (nativeCall('openApp', a.name) === true) mobileOS.recordUseByName?.(a.name);
+      else toast(`Non trovo l'app "${a.name}" su questo telefono.`);
     } else if (a.type === 'open_url' && /^https:\/\//i.test(a.url)) {
       if (native) nativeCall('openUrl', a.url); else window.open(a.url, '_blank', 'noopener');
     } else if (a.type === 'call') {
@@ -278,7 +279,13 @@ async function api(method, path, body) {
   clearTimeout(timer);
   let data = null;
   try { data = await res.json(); } catch { /* corpo vuoto */ }
-  if (res.status === 401) { logout(false); throw new Error('Token non valido'); }
+  if (res.status === 401) {
+    // Nell'app Android il token salvato nell'app può essere vecchio (token cambiato sul server): se qui è stato
+    // inserito a mano un token diverso che funzionava, si riprova con quello invece di tornare al login.
+    const saved = (() => { try { return localStorage.getItem('jarvis_token') || ''; } catch { return ''; } })();
+    if (saved && saved !== store.token) { store.token = saved; return api(method, path, body); }
+    logout(false); throw new Error('Token non valido');
+  }
   if (!res.ok) {
     // 502/503/504 o scritture finite: il server è bloccato, non è un errore della richiesta.
     const down = [502, 503, 504].includes(res.status) || !!data?.writesBlocked;
@@ -1693,7 +1700,12 @@ function renderHudStage(lastReply, caption, composer = null) {
   if (composer && mobileOS.homeMode()) {
     const toggle = (k, id) => () => { store.hudSwept = false; store.hudOpen[k] = !store.hudOpen[k]; delete store.hudMin[id]; render(); };
     const nextDue = nextTimed ? nextTimed.dueMs : nextRem?.dueMs;
-    const brain = h('div', { class: 'kos-brain2' }, h('div', { class: 'hud-core fui-core-frame' }, orb.el));
+    // Alessio 28/11: "aggiungi alle OS l'avatar olografico" → in alto c'è Kestra (il busto), come nell'app; il
+    // pulsante ◎ SFERA la scambia con la sfera dei ricordi (stessa scelta di Impostazioni, kestra_volto).
+    const brain = h('div', { class: 'kos-brain2 face-' + store.face }, h('div', { class: 'hud-core fui-core-frame' },
+      h('button', { class: 'face-switch', title: 'Cambia volto di Kestra', 'aria-label': store.face === 'sfera' ? 'Mostra Kestra' : 'Mostra la sfera dei ricordi',
+        onclick: (e) => { e.stopPropagation(); setFace(store.face === 'sfera' ? 'busto' : 'sfera'); } }, store.face === 'sfera' ? '◇ KESTRA' : '◎ SFERA'),
+      faceEl()));
     return mobileOS.home(h, {
       brain, caption, composer, banner: codeBanner(),
       // Il prossimo impegno ha già il suo cerchio: niente finestra doppia.
@@ -2934,7 +2946,9 @@ function viewLogin() {
   });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
   return h('div', { class: 'card login' }, h('img', { src: '/logo.png', alt: '' }), h('h1', { style: 'text-align:center' }, 'Kestra Assistente'),
-    h('p', { class: 'muted', style: 'text-align:center' }, 'Inserisci il token scelto durante l\'installazione (JARVIS_TOKEN).'), input, h('button', { class: 'btn primary', onclick: submit }, 'Entra'));
+    h('p', { class: 'muted', style: 'text-align:center' }, 'Inserisci il token scelto durante l\'installazione (JARVIS_TOKEN).'), input, h('button', { class: 'btn primary', onclick: submit }, 'Entra'),
+    native ? h('p', { class: 'muted small', style: 'text-align:center' }, 'Token cambiato? Per salvarlo anche nell\'app (voce in background, riavvii) tocca qui sotto e poi in Profilo › "Collega Jarvis Cloud".') : null,
+    native ? h('button', { class: 'btn ghost', onclick: () => nativeCall('disconnectCloud') }, 'Cambia il token nell\'app') : null);
 }
 
 const TABS = [['chat', 'Kestra'], ['oggi', 'Oggi'], ['progetti', 'Progetti'], ['altro', 'Altro']];
@@ -2961,6 +2975,7 @@ function render() {
   const scroll = document.querySelector('main')?.scrollTop;
   app.replaceChildren();
   app.classList.remove('kos-home-on');
+  app.classList.toggle('phone-nav-top', !!native || mobileOS.homeMode());
   // Le animazioni che girano sempre ripartono dallo stesso punto del tempo a ogni ridisegno: niente scatti.
   document.documentElement.style.setProperty('--kt', -(performance.now() / 1000).toFixed(2) + 's');
   // Cambiando scheda i riquadri entrano uno dopo l'altro; nei ridisegni normali restano fermi.
@@ -2988,7 +3003,10 @@ function render() {
   if (store.tab === 'chat') app.append(...viewChat().filter(Boolean));
   else app.append(h('main', {}, { progetti: viewProgetti, oggi: viewOggi, cucina: viewCucina, attivita: viewAttivita, altro: viewAltro }[store.tab]()));
   app.append(h('nav', { class: 'tabs', 'aria-label': 'Sezioni' }, TABS.map(([id, label]) =>
-    h('button', { 'aria-current': store.tab === id ? 'page' : null, onclick: () => go(id) }, icon(ICONS[id]), label))));
+    h('button', { 'aria-current': store.tab === id ? 'page' : null, onclick: () => go(id) },
+      icon(ICONS[id]),
+      (id === 'chat' && native) ? h('i', { class: 'tab-listen-dot' + (listening ? ' on' : ''), 'aria-hidden': 'true' }) : null,
+      label))));
   if (keep) { const ta = document.querySelector('.composer textarea'); if (ta) ta.value = keep; }
   if (scroll) { const m = document.querySelector('main'); if (m) m.scrollTop = scroll; }
   updateOrb(); orb.sync(); busto.sync();

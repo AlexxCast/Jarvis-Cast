@@ -14,6 +14,7 @@ const CAT_ICONS = {
 };
 const CAT_ORDER = Object.keys(CAT_ICONS);
 const PINS_KEY = 'kestra_os_mobile_pins';
+const USAGE_KEY = 'kestra_os_app_usage';
 // Fila della Home quando non ci sono ancora Preferite: le app di tutti i giorni, se installate.
 const DEFAULT_FAVS = [/telefono|phone|dialer/i, /messaggi|messages/i, /whatsapp/i, /chrome|internet|browser/i, /fotocamera|camera/i, /impostazioni|settings/i];
 
@@ -81,7 +82,7 @@ export const OS_MOBILE_CSS = `
 #app.kos-home-on > header.top { display: none; }
 #app.kos-home-on main { overflow: hidden; padding-bottom: 0; }
 main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
-.kos-h2 { position: relative; flex: none !important; display: flex; flex-direction: column; min-height: 0; margin: -4px -12px 0;
+.kos-h2 { position: relative; flex: none !important; display: flex; flex-direction: column; min-height: 0; margin: 0;
   background: radial-gradient(90% 42% at 50% 24%, rgba(168,85,247,.14), transparent 62%),
               radial-gradient(75% 35% at 50% 82%, rgba(57,255,20,.05), transparent 65%); }
 .kos-h2.kos-drawer-open .kos-orb-layer { visibility: hidden; }
@@ -134,6 +135,8 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-mid { min-width: 0; aspect-ratio: 1 / 1.08; pointer-events: none; }
 .kos-brain2 { display: flex; flex-direction: column; aspect-ratio: 1 / 1.08; width: 100%; }
 .kos-brain2 .hud-core { flex: 1; min-height: 0; }
+/* Kestra (busto) in alto come nell'app: il pulsante per la sfera sta nell'angolo, non sul volto */
+.kos-brain2 .face-switch { top: 2px; left: auto; right: -6px; transform: none; font-size: .54rem; letter-spacing: .14em; padding: 2px 6px; }
 .kos-brain2 .caption { flex: none; margin: 0; font-size: .7rem; line-height: 1.25; max-height: 2.5em; overflow: hidden; text-align: center; }
 .kos-w { display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; padding: 0;
   color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
@@ -154,7 +157,7 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-w-lbl i { font-style: normal; margin: 0 1px 0 3px; }
 
 /* Barra Liquid Glass principale (leggera, senza backdrop-filter costoso) */
-.kos-glass-wrap { position: relative; z-index: 14; width: 84%; max-width: 380px; align-self: center; margin: 0 auto; }
+.kos-glass-wrap { position: relative; z-index: 14; width: 88%; max-width: 390px; align-self: center; margin: 0 auto; }
 .kos-glass { position: relative; width: 100%; border-radius: 24px; padding: 3px 4px;
   background: linear-gradient(135deg, rgba(44,28,74,.86), rgba(18,12,34,.92) 55%, rgba(16,32,26,.88));
   border: 1px solid rgba(233,213,255,.30);
@@ -168,12 +171,13 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-glass .composer .btn.icon { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 50%; }
 .kos-glass .composer .btn.icon svg { width: 16px; height: 16px; }
 
-/* Pannello risultati app live sotto la barra principale */
-.kos-quick-apps { margin-top: 8px; padding: 10px 10px 8px; border-radius: 20px; contain: layout style paint;
-  background: linear-gradient(160deg, rgba(22, 12, 42, .97), rgba(9, 6, 20, .98));
-  border: 1px solid rgba(168,85,247,.44);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.20), 0 10px 26px rgba(0,0,0,.58);
-  display: flex; flex-direction: column; gap: 8px; }
+/* Finestra ricerca app live SOPRA la barra di scrittura (Alessio, 28/11/2026) */
+.kos-quick-apps { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 30;
+  padding: 9px 10px 8px; border-radius: 20px; contain: layout style paint; max-height: 210px; overflow-y: auto;
+  background: linear-gradient(160deg, rgba(22, 12, 42, .97), rgba(9, 6, 20, .99));
+  border: 1px solid rgba(168,85,247,.48);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 -10px 28px rgba(0,0,0,.58);
+  display: flex; flex-direction: column; gap: 7px; }
 .kos-quick-apps[hidden] { display: none; }
 .kos-qa-head { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono, monospace);
   font-size: .64rem; letter-spacing: .16em; color: var(--lilla, #d8b4fe); text-transform: uppercase; padding: 0 2px; }
@@ -186,6 +190,21 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
   background: linear-gradient(135deg, rgba(168,85,247,.26), rgba(57,255,20,.14));
   border: 1px solid rgba(57,255,20,.38); color: #eef7f1; cursor: pointer; }
 .kos-qa-ask:active { transform: scale(.97); }
+
+/* Tastiera aperta: sfera PRONTO visibile in alto, ricerca subito SOPRA la barra di scrittura, barra sopra la tastiera */
+.kos-h2.kos-kbd-open .kos-pages { position: static; overflow: visible; }
+.kos-h2.kos-kbd-open .kos-page { position: static; contain: none; overflow: visible; }
+.kos-h2.kos-kbd-open .kos-page-in { transform: none !important; opacity: 1 !important; }
+.kos-h2.kos-kbd-open .kos-page:not(:first-child) { display: none; }
+.kos-h2.kos-kbd-open .kos-page1 > :not(.kos-glass-wrap) { opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+.kos-h2.kos-kbd-open .kos-dots, .kos-h2.kos-kbd-open .kos-handle { display: none; }
+.kos-h2.kos-kbd-open .kos-glass-wrap { position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px; width: 92%; max-width: 400px; z-index: 30; }
+.kos-h2.kos-kbd-open .kos-quick-apps { max-height: min(195px, 46vh); }
+.kos-h2.kos-kbd-open .kos-orb-layer { z-index: 10; }
+
+/* Fila delle prime 4 app più usate subito sotto la barra di scrittura */
+.kos-most-used { padding: 3px 2px 1px; border-radius: 16px;
+  background: linear-gradient(180deg, rgba(168,85,247,.07), transparent); }
 
 .kos-wins { display: flex; flex-direction: column; gap: 8px; }
 .kos-wins:empty { display: none; }
@@ -226,6 +245,48 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   let pins = loadPins();
   const savePins = () => { try { localStorage.setItem(PINS_KEY, JSON.stringify(pins)); } catch {} };
 
+  // Conteggio locale delle app più utilizzate (salvato in localStorage, aggiornato a ogni apertura app).
+  const loadUsage = () => {
+    try { const o = JSON.parse(localStorage.getItem(USAGE_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
+  };
+  let usage = loadUsage();
+  let onUsageChange = null;
+  const saveUsage = () => { try { localStorage.setItem(USAGE_KEY, JSON.stringify(usage)); } catch {} };
+  function recordUse(pkg) {
+    if (!pkg) return;
+    const prev = usage[pkg] || { c: 0, t: 0 };
+    usage[pkg] = { c: (Number(prev.c) || 0) + 1, t: Date.now() };
+    saveUsage();
+    onUsageChange?.();
+  }
+  function recordUseByName(name) {
+    const q = String(name || '').trim().toLowerCase();
+    if (!q) return;
+    if (!loaded) loadApps(false);
+    const hit = apps.find(a => String(a.name || '').toLowerCase() === q)
+      || apps.find(a => String(a.name || '').toLowerCase().includes(q));
+    if (hit) recordUse(hit.pkg);
+  }
+  function mostUsedApps(limit = 4) {
+    const used = apps
+      .filter(a => (usage[a.pkg]?.c || 0) > 0)
+      .sort((a, b) => (usage[b.pkg].c - usage[a.pkg].c) || ((usage[b.pkg].t || 0) - (usage[a.pkg].t || 0)));
+    const out = used.slice(0, limit);
+    if (out.length < limit) {
+      for (const a of favApps()) {
+        if (out.length >= limit) break;
+        if (!out.some(x => x.pkg === a.pkg)) out.push(a);
+      }
+    }
+    if (out.length < limit) {
+      for (const a of apps) {
+        if (out.length >= limit) break;
+        if (!out.some(x => x.pkg === a.pkg)) out.push(a);
+      }
+    }
+    return out;
+  }
+
   function loadApps(force = false) {
     if (!supported) return;
     if (loaded && !force) return;
@@ -248,6 +309,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   }
 
   function launchApp(a) {
+    recordUse(a.pkg);
     closeDrawer();
     const ok = nativeCall('openPackage', a.pkg) === true || nativeCall('openApp', a.name) === true;
     if (!ok) toast(`Non riesco ad aprire ${a.name}.`);
@@ -377,12 +439,28 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     function renderGridOnly() {
       scroll.replaceChildren();
       const q = query.trim();
+      let hasTopSection = false;
+      if (!q && !activeCat) {
+        const topUsed = mostUsedApps(4);
+        if (topUsed.length) {
+          hasTopSection = true;
+          const lbl = document.createElement('div');
+          lbl.className = 'kos-section-lbl';
+          lbl.textContent = '⚡ Più usate';
+          const g = document.createElement('div');
+          g.className = 'kos-grid';
+          for (const a of topUsed) g.append(tileEl(a));
+          scroll.append(lbl, g);
+        }
+      }
       if (!q && !activeCat && pins.length) {
         const pinned = pins.map(p => apps.find(a => a.pkg === p)).filter(Boolean);
         if (pinned.length) {
           const lbl = document.createElement('div');
           lbl.className = 'kos-section-lbl';
+          lbl.style.marginTop = hasTopSection ? '12px' : '2px';
           lbl.textContent = '★ Preferite';
+          hasTopSection = true;
           const g = document.createElement('div');
           g.className = 'kos-grid';
           for (const a of pinned) g.append(tileEl(a));
@@ -392,7 +470,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const list = filteredApps();
       const lbl = document.createElement('div');
       lbl.className = 'kos-section-lbl';
-      lbl.style.marginTop = (!q && !activeCat && pins.length) ? '12px' : '2px';
+      lbl.style.marginTop = hasTopSection ? '12px' : '2px';
       lbl.textContent = q ? `Risultati (${list.length})` : (activeCat ? `${CAT_ICONS[activeCat] || '▣'} ${activeCat}` : `Tutte le app (${list.length})`);
       const grid = document.createElement('div');
       grid.className = 'kos-grid';
@@ -845,8 +923,6 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const L = loadLayout();
     const root = document.createElement('div');
     root.className = 'kos-h2' + (editMode ? ' kos-editing' : '');
-    const statusEl = statusBar(dash);
-    root.append(statusEl);
 
     // Layer persistente della Sfera di Kestra: resta sempre visibile su ogni pagina e a ogni scorrimento.
     const orbLayer = document.createElement('div');
@@ -876,74 +952,131 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     mid.className = 'kos-mid';
     dashEl.append(colL, mid, colR);
 
-    // Barra Liquid Glass principale: cerca le app installate in tempo reale oppure invia a Kestra.
+    // Barra Liquid Glass principale: con tastiera aperta la finestra di ricerca si apre SOPRA la barra.
     const glassWrap = document.createElement('div');
     glassWrap.className = 'kos-glass-wrap';
-    const glass = document.createElement('div');
-    glass.className = 'kos-glass';
-    glass.append(composer);
     const quickApps = document.createElement('div');
     quickApps.className = 'kos-quick-apps';
     quickApps.hidden = true;
-    glassWrap.append(glass, quickApps);
+    const glass = document.createElement('div');
+    glass.className = 'kos-glass';
+    glass.append(composer);
+    glassWrap.append(quickApps, glass);
 
+    let fit = () => {};
+    let positionOrb = () => {};
     const ta = composer.querySelector('textarea');
     if (ta) {
       ta.placeholder = 'Cerca app o chiedi a Kestra…';
-      const hideQuick = () => { quickApps.hidden = true; };
+      let kbdOpen = false;
       const clearMainInput = () => {
         ta.value = '';
         ta.dispatchEvent(new Event('input', { bubbles: true }));
-        hideQuick();
       };
       const renderQuickApps = (val) => {
         const q = String(val || '').trim();
-        if (!q || !supported) { hideQuick(); return; }
-        const list = matchApps(q, 8);
-        if (!list.length) { hideQuick(); return; }
+        if (!loaded && supported) loadApps(false);
+        const list = q ? matchApps(q, 8) : mostUsedApps(4);
+        if (!q && !list.length) { quickApps.hidden = true; return; }
         quickApps.replaceChildren();
         const hd = document.createElement('div');
         hd.className = 'kos-qa-head';
-        hd.innerHTML = `<span>◈ App trovate (${list.length})</span><span>tocca per aprire</span>`;
-        const grid = document.createElement('div');
-        grid.className = 'kos-qa-grid';
-        for (const a of list) {
-          const tile = tileEl(a);
-          tile.onclick = (ev) => {
+        hd.innerHTML = q
+          ? `<span>◈ ${list.length ? `App trovate (${list.length})` : 'Chiedi a Kestra'}</span><span>tocca per aprire</span>`
+          : `<span>⚡ Più usate</span><span>${list.length} app</span>`;
+        quickApps.append(hd);
+        if (list.length) {
+          const grid = document.createElement('div');
+          grid.className = 'kos-qa-grid';
+          for (const a of list) {
+            const tile = tileEl(a);
+            tile.onclick = (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              clearMainInput();
+              closeKbd();
+              ta.blur();
+              launchApp(a);
+            };
+            grid.append(tile);
+          }
+          quickApps.append(grid);
+        }
+        if (q) {
+          const askBtn = document.createElement('button');
+          askBtn.type = 'button';
+          askBtn.className = 'kos-qa-ask';
+          askBtn.textContent = `◆ Chiedi a Kestra: "${q.length > 34 ? q.slice(0, 33) + '…' : q}"`;
+          askBtn.onclick = (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
             clearMainInput();
-            launchApp(a);
+            closeKbd();
+            ta.blur();
+            ask?.(q);
           };
-          grid.append(tile);
+          quickApps.append(askBtn);
         }
-        const askBtn = document.createElement('button');
-        askBtn.type = 'button';
-        askBtn.className = 'kos-qa-ask';
-        askBtn.textContent = `◆ Chiedi a Kestra: "${q.length > 34 ? q.slice(0, 33) + '…' : q}"`;
-        askBtn.onclick = (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          clearMainInput();
-          ask?.(q);
-        };
-        quickApps.append(hd, grid, askBtn);
         quickApps.hidden = false;
+        requestAnimationFrame(() => positionOrb());
       };
-      ta.addEventListener('focus', () => {
-        if (!loaded) loadApps(false);
-        if (ta.value.trim()) renderQuickApps(ta.value);
+      const openKbd = () => {
+        if (!loaded && supported) loadApps(false);
+        kbdOpen = true;
+        root.classList.add('kos-kbd-open');
+        p1w.scrollTop = 0;
+        pages.scrollLeft = 0;
+        renderQuickApps(ta.value);
+        requestAnimationFrame(() => { fit(); positionOrb(); });
+      };
+      const closeKbd = () => {
+        if (!kbdOpen && quickApps.hidden) return;
+        kbdOpen = false;
+        root.classList.remove('kos-kbd-open');
+        quickApps.hidden = true;
+        requestAnimationFrame(() => { fit(); positionOrb(); });
+      };
+      // Evita che toccare un'app nella ricerca tolga il fuoco alla barra prima che parta il click.
+      quickApps.addEventListener('pointerdown', (e) => { e.preventDefault(); });
+      ta.addEventListener('focus', openKbd);
+      ta.addEventListener('blur', () => {
+        setTimeout(() => { if (document.activeElement !== ta) closeKbd(); }, 130);
       });
-      ta.addEventListener('input', () => renderQuickApps(ta.value));
+      ta.addEventListener('input', () => {
+        if (!kbdOpen) openKbd();
+        else renderQuickApps(ta.value);
+      });
       ta.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') hideQuick();
-        if (e.key === 'Enter' && !e.shiftKey) hideQuick();
+        if (e.key === 'Escape') { ta.blur(); closeKbd(); }
+        if (e.key === 'Enter' && !e.shiftKey) closeKbd();
       });
       root.addEventListener('pointerdown', (e) => {
-        if (!quickApps.hidden && !e.target.closest('.kos-glass-wrap')) hideQuick();
+        if (kbdOpen && !e.target.closest('.kos-glass-wrap')) { ta.blur(); closeKbd(); }
       });
       if (ta.value.trim()) renderQuickApps(ta.value);
     }
+
+    // Fila delle prime 4 app più utilizzate subito sotto la barra di scrittura (Alessio, 28/11/2026).
+    const mostRow = document.createElement('div');
+    mostRow.className = 'kos-row4 kos-most-used';
+    const fillMostUsed = () => {
+      mostRow.replaceChildren();
+      const top4 = mostUsedApps(4);
+      if (!top4.length) { mostRow.style.display = 'none'; return; }
+      mostRow.style.display = '';
+      for (const a of top4) {
+        const el = tileEl(a);
+        el.dataset.kosKey = 'used:' + a.pkg;
+        mostRow.append(el);
+      }
+    };
+    fillMostUsed();
+    onUsageChange = () => { if (mostRow.isConnected) fillMostUsed(); };
+    const onVis = () => {
+      if (!root.isConnected) return document.removeEventListener('visibilitychange', onVis);
+      if (!document.hidden) fillMostUsed();
+    };
+    document.addEventListener('visibilitychange', onVis);
 
     const wins = document.createElement('div');
     wins.className = 'kos-wins';
@@ -961,7 +1094,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     if (caption) caption.classList.add('kos-caption');
     p1.append(top, dashEl);
     if (caption) p1.append(caption);
-    p1.append(glassWrap);
+    p1.append(glassWrap, mostRow);
     if (banner) p1.append(banner);
     p1.append(wins, bottom);
     const p1w = document.createElement('div');
@@ -993,17 +1126,17 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     for (let i = 0; i < nPages; i++) dots.append(Object.assign(document.createElement('i'), { className: i === page ? 'on' : '' }));
 
     // Posizionamento dinamico della Sfera di Kestra: allineata al cruscotto su Pagina 1,
-    // scivola fluida nella corona superiore su Pagina 2+ e resta sempre visibile a ogni scorrimento.
+    // scivola fluida nella corona superiore su Pagina 2+ e resta sempre visibile sopra la ricerca a tastiera aperta.
     const CROWN_SCALE = 0.76;
-    let cachedBaseW = 150, cachedBaseH = 162, cachedY0 = 104, cachedCrownY = 34;
+    let cachedBaseW = 150, cachedBaseH = 162, cachedY0 = 86, cachedCrownY = 6;
     const measureOrbHome = () => {
-      if (!root.isConnected) return;
+      if (!root.isConnected || root.classList.contains('kos-kbd-open')) return;
       const prevT = p1.style.transform;
       p1.style.transform = 'none';
       const rootRect = root.getBoundingClientRect();
       const midRect = mid.getBoundingClientRect();
       p1.style.transform = prevT;
-      cachedCrownY = (statusEl.offsetHeight || 30) + 4;
+      cachedCrownY = 6;
       if (midRect.width > 10) {
         cachedBaseW = midRect.width;
         cachedBaseH = midRect.height || Math.round(cachedBaseW * 1.08);
@@ -1013,8 +1146,18 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const spH = Math.max(96, Math.round(cachedBaseH * CROWN_SCALE) + 10);
       for (const sp of pageSpacers) sp.style.height = `${spH}px`;
     };
-    const positionOrb = () => {
+    positionOrb = () => {
       if (!root.isConnected) return;
+      if (root.classList.contains('kos-kbd-open')) {
+        const rootH = root.clientHeight || 360;
+        const barH = (glass.offsetHeight || 44) + 16;
+        const qaH = quickApps.hidden ? 0 : (quickApps.offsetHeight || 110) + 10;
+        const avail = Math.max(76, rootH - barH - qaH - 8);
+        const sc = Math.max(0.42, Math.min(0.80, avail / Math.max(100, cachedBaseH)));
+        const y = Math.max(4, Math.min(18, (avail - cachedBaseH * sc) * 0.45));
+        orbStage.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
+        return;
+      }
       const w = pages.clientWidth || 1;
       const pos = pages.scrollLeft / w;
       const t = Math.max(0, Math.min(1, pos));
@@ -1111,17 +1254,25 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     if (done) root.append(done);
     wireEdit(root, L);
 
-    // Altezza esatta dello schermo meno la barra delle schede: la Home non scorre mai tutta insieme, solo le pagine.
-    const fit = () => {
-      if (!root.isConnected) return window.removeEventListener('resize', fit);
-      const nav = document.querySelector('nav');
-      const navH = nav ? nav.getBoundingClientRect().height : 0;
-      const topY = root.getBoundingClientRect().top;
-      root.style.height = Math.max(320, window.innerHeight - navH - Math.max(0, topY)) + 'px';
+    // Altezza esatta dello schermo (adattata anche quando si apre la tastiera) senza sottrarre due volte la barra in alto.
+    const vv = window.visualViewport;
+    fit = () => {
+      if (!root.isConnected) {
+        window.removeEventListener('resize', fit);
+        vv?.removeEventListener('resize', fit);
+        return;
+      }
+      const vpH = vv ? vv.height : window.innerHeight;
+      const nav = document.querySelector('nav.tabs');
+      const navR = nav ? nav.getBoundingClientRect() : null;
+      const topY = Math.max(0, root.getBoundingClientRect().top);
+      const bottomNavH = (navR && navR.top > topY + 20) ? navR.height : 0;
+      root.style.height = Math.max(240, vpH - bottomNavH - topY) + 'px';
       measureOrbHome();
       positionOrb();
     };
     window.addEventListener('resize', fit);
+    vv?.addEventListener('resize', fit);
     requestAnimationFrame(() => {
       if (!pages.isConnected) return;
       fit();
@@ -1168,5 +1319,5 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
         h('span', { class: 'small' }, 'Schermata Kestra come Home di Android: cervello in alto, griglia di app e cartelle, schede che si fanno spazio')));
   }
 
-  return { supported, isLauncher, homeMode, setHomeMode, home, openDrawer, closeDrawer, headerMeta, dockButton, favStrip, settingsBlock };
+  return { supported, isLauncher, homeMode, setHomeMode, home, openDrawer, closeDrawer, headerMeta, dockButton, favStrip, settingsBlock, recordUseByName, mostUsedApps };
 }

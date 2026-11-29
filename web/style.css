@@ -870,7 +870,6 @@ nav.tabs button[aria-current="page"]::before { border-radius: 999px; clip-path: 
   box-shadow: 0 12px 30px rgba(4, 2, 12, .65), 0 0 20px rgba(168, 85, 247, .24);
 }
 
-
 /* VOLTO DI KESTRA: pulsante per passare dal busto alla sfera (in alto sulla scena) */
 .hud-core .face-switch {
   position: absolute; top: 26px; left: 50%; transform: translateX(-50%); z-index: 3;
@@ -880,3 +879,44 @@ nav.tabs button[aria-current="page"]::before { border-radius: 999px; clip-path: 
 }
 .hud-core .face-switch:active { background: rgba(168, 85, 247, .25); }
 .orb.busto canvas { touch-action: pan-y; }
+
+/* ── Layout telefono (Alessio, 28/11/2026): niente barra info generale in alto, sezioni Kestra/Oggi/Progetti/Altro in cima ── */
+nav.tabs button { position: relative; }
+.tab-listen-dot { position: absolute; top: 8px; right: calc(50% - 16px); width: 6px; height: 6px; border-radius: 50%; background: rgba(176, 152, 186, .45); pointer-events: none; }
+.tab-listen-dot.on { background: #39ff14; box-shadow: 0 0 7px #39ff14; }
+#app.phone-nav-top > header.top { display: none; }
+#app.phone-nav-top > nav.tabs {
+  order: -2;
+  height: calc(54px + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: 0;
+  border-top: 0;
+  border-bottom: 1px solid rgba(168, 85, 247, .28);
+  background: linear-gradient(180deg, rgba(10, 6, 22, .96), rgba(14, 9, 30, .88));
+  box-shadow: 0 6px 22px rgba(4, 2, 12, .42);
+  position: relative;
+  z-index: 20;
+}
+#app.phone-nav-top > nav.tabs::after { top: auto; bottom: -1px; }
+#app.phone-nav-top > nav.tabs button[aria-current="page"]::before { top: auto; bottom: 0; }
+#app.phone-nav-top > .offline-banner { order: -1; margin-top: 6px; }
+body:has(#app.phone-nav-top) #toast { bottom: calc(18px + env(safe-area-inset-bottom)); }
+@media (max-width: 760px) {
+  #app > header.top { display: none; }
+  #app > nav.tabs {
+    order: -2;
+    height: calc(54px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: 0;
+    border-top: 0;
+    border-bottom: 1px solid rgba(168, 85, 247, .28);
+    background: linear-gradient(180deg, rgba(10, 6, 22, .96), rgba(14, 9, 30, .88));
+    box-shadow: 0 6px 22px rgba(4, 2, 12, .42);
+    position: relative;
+    z-index: 20;
+  }
+  #app > nav.tabs::after { top: auto; bottom: -1px; }
+  #app > nav.tabs button[aria-current="page"]::before { top: auto; bottom: 0; }
+  #app > .offline-banner { order: -1; margin-top: 6px; }
+  #toast { bottom: calc(18px + env(safe-area-inset-bottom)); }
+}

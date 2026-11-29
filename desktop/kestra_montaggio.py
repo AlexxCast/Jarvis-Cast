@@ -433,13 +433,15 @@ def controlla_piano(p: dict, analisi: list, musica: list, broll: list, durata_ma
     m = p.get("musica") or {}
     nomi_mus = {Path(x["file"]).name.lower(): x["file"] for x in musica}
     file_m = nomi_mus.get(Path(str(m.get("file", ""))).name.lower(), "")
-    if not file_m and m.get("file") != "nessuna" and musica:
+    if not file_m and m.get("file") != "nessuna" and not m.get("nessuna") and musica:
         file_m = musica[0]["file"]
     try:
         vol = float(m.get("volume", 0.22))
     except (TypeError, ValueError):
         vol = 0.22
-    p["musica"] = {"file": file_m, "volume": round(max(0.0, min(vol, 1.0)), 2), "nessuna": m.get("file") == "nessuna"}
+    # "nessuna" resta anche ai giri dopo (prima al secondo giro spuntava una base generata che il regista non voleva).
+    nessuna = m.get("file") == "nessuna" or m.get("nessuna") is True
+    p["musica"] = {"file": "" if nessuna else file_m, "volume": round(max(0.0, min(vol, 1.0)), 2), "nessuna": nessuna}
     s = p.get("sottotitoli") or {}
     try:
         dim = float(s.get("dimensione", 1.0))
@@ -449,6 +451,7 @@ def controlla_piano(p: dict, analisi: list, musica: list, broll: list, durata_ma
                         "posizione": s.get("posizione") if s.get("posizione") in ("alto", "centro", "basso") else "basso",
                         "dimensione": round(max(0.6, min(dim, 1.6)), 2)}
     p["gancio"] = re.sub(r"[{}\\]", "", str(p.get("gancio") or ""))[:60]
+    p["gancio_pos"] = p.get("gancio_pos") if p.get("gancio_pos") in ("alto", "centro", "basso") else "alto"
     p["titolo"] = str(p.get("titolo") or p["gancio"] or "Video di Kestra")[:80]
     p["descrizione"] = str(p.get("descrizione") or "")[:600]
     return p
@@ -556,7 +559,8 @@ def scrivi_ass(path: Path, p: dict, eventi: list) -> None:
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: Sub,Arial,{fs},&H00FFFFFF,&H00FFFFFF,&H00101010,&H96000000,-1,0,0,0,100,100,0,0,1,{max(3, fs // 14)},{max(1, fs // 30)},{allinea},60,60,{margine},1",
-        f"Style: Gancio,Arial,{fg},&H00FFFFFF,&H00FFFFFF,&H00F755A8,&H50140820,-1,0,0,0,100,100,1,0,3,{max(10, fg // 5)},0,8,70,70,{int(h * 0.10)},1",
+        f"Style: Gancio,Arial,{fg},&H00FFFFFF,&H00FFFFFF,&H00F755A8,&H50140820,-1,0,0,0,100,100,1,0,3,{max(10, fg // 5)},0,"
+        f"{ {'alto': 8, 'centro': 5, 'basso': 2}[p.get('gancio_pos', 'alto')] },70,70,{int(h * (0.10 if p.get('gancio_pos', 'alto') == 'alto' else 0.30 if p.get('gancio_pos') == 'basso' else 0))},1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     for stile, s, e, testo in sorted(eventi, key=lambda x: x[1]):
@@ -696,43 +700,52 @@ def correzioni_tecniche(p: dict, neri: list, silenzi: list, totale_atteso: float
 
 
 def applica_correzioni(p: dict, corr: list) -> tuple:
-    """Le correzioni del revisore (tecnico o visivo) sul piano. Restituisce (piano nuovo, quante applicate)."""
-    p = json.loads(json.dumps(p))
+    """Le correzioni del revisore (tecnico o visivo) sul piano. Restituisce (piano nuovo, quante hanno cambiato davvero
+    qualcosa): una correzione che rimette lo stesso valore non conta (prima "2 correzioni applicate" e video identico)."""
+    prima = json.dumps(p, sort_keys=True)
+    p = json.loads(prima)
     fatte = 0
     togli = set()
+
+    def metti(dove, chiave, valore):
+        nonlocal fatte
+        if dove.get(chiave) != valore:
+            dove[chiave] = valore
+            fatte += 1
+
     for c in corr or []:
         if not isinstance(c, dict):
             continue
         t = c.get("tipo")
         try:
-            if t == "gancio" and str(c.get("testo", "")).strip():
-                p["gancio"] = re.sub(r"[{}\\]", "", str(c["testo"]))[:60]
-                fatte += 1
+            if t == "gancio":
+                if str(c.get("testo", "")).strip():
+                    metti(p, "gancio", re.sub(r"[{}\\]", "", str(c["testo"]))[:60])
+                if c.get("posizione") == "nessuno":
+                    metti(p, "gancio", "")
+                elif c.get("posizione") in ("alto", "centro", "basso"):
+                    metti(p, "gancio_pos", c["posizione"])
             elif t == "sottotitoli":
                 if c.get("posizione") in ("alto", "centro", "basso"):
-                    p["sottotitoli"]["posizione"] = c["posizione"]
-                    fatte += 1
+                    metti(p["sottotitoli"], "posizione", c["posizione"])
                 if c.get("dimensione") is not None:
                     v = c["dimensione"]
                     v = 1.2 if v in ("più grandi", "piu grandi", "grandi") else 0.85 if v in ("più piccoli", "piu piccoli", "piccoli") else float(v)
-                    p["sottotitoli"]["dimensione"] = round(max(0.6, min(1.6, p["sottotitoli"]["dimensione"] * v if v < 2 else v)), 2)
-                    fatte += 1
+                    metti(p["sottotitoli"], "dimensione", round(max(0.6, min(1.6, p["sottotitoli"]["dimensione"] * v if v < 2 else v)), 2))
                 if c.get("stile") in ("parola", "frase", "nessuno"):
-                    p["sottotitoli"]["stile"] = c["stile"]
-                    fatte += 1
+                    metti(p["sottotitoli"], "stile", c["stile"])
             elif t == "musica" and c.get("volume") is not None:
-                p["musica"]["volume"] = round(max(0.0, min(1.0, float(c["volume"]))), 2)
-                fatte += 1
+                metti(p["musica"], "volume", round(max(0.0, min(1.0, float(c["volume"]))), 2))
             elif t == "inquadratura" and c.get("modo") in ("auto", "riempi", "intera"):
-                p["inquadratura"] = c["modo"]
-                fatte += 1
+                metti(p, "inquadratura", c["modo"])
             elif t == "rimuovi_clip" and 0 <= int(c.get("clip", -1)) < len(p["clip"]) and len(p["clip"]) - len(togli) > 1:
-                togli.add(int(c["clip"]))
-                fatte += 1
+                if int(c["clip"]) not in togli:
+                    togli.add(int(c["clip"]))
+                    fatte += 1
             elif t == "accorcia_clip" and 0 <= int(c.get("clip", -1)) < len(p["clip"]):
                 k = p["clip"][int(c["clip"])]
                 da, a = float(c.get("da", k["da"])), float(c.get("a", k["a"]))
-                if k["da"] <= da < a <= k["a"] and a - da >= 0.4:
+                if k["da"] <= da < a <= k["a"] and a - da >= 0.4 and (da, a) != (k["da"], k["a"]):
                     k["da"], k["a"] = round(da, 3), round(a, 3)
                     fatte += 1
             elif t == "copri" and c.get("file"):
@@ -753,7 +766,16 @@ def applica_correzioni(p: dict, corr: list) -> tuple:
             continue
     if togli:
         p["clip"] = [c for i, c in enumerate(p["clip"]) if i not in togli]
+    if json.dumps(p, sort_keys=True) == prima:
+        fatte = 0
     return p, fatte
+
+
+def nome_modello(m) -> str:
+    """Il server dà il nome ("gemini:gemini-3.6-flash"); una versione vecchia dava l'oggetto intero del catalogo."""
+    if isinstance(m, dict):
+        return f"{m.get('provider', '')}:{m.get('model', '')}".strip(":")
+    return str(m or "")[:80]
 
 
 def leggi_json(testo) -> dict:
@@ -920,8 +942,9 @@ def monta(brief: str, cfg: dict = None, sorgenti: list = None, chiedi=None, log=
                                               "proposta": {k: proposta[k] for k in ("clip", "gancio", "descrizione")}})
             dal_regista = res.get("piano") if isinstance(res, dict) else None
             if dal_regista and dal_regista.get("clip"):
-                piano = {**proposta, **dal_regista, "autore": res.get("model", "regista")}
-                t.agente("regista", "fatto", f"piano di {res.get('model', '?')}")
+                autore = nome_modello(res.get("model")) or "regista"
+                piano = {**proposta, **dal_regista, "autore": autore}
+                t.agente("regista", "fatto", f"piano di {autore}")
             else:
                 t.agente("regista", "fatto", "nessun piano valido: uso quello automatico")
         except Exception as e:
@@ -993,10 +1016,12 @@ def monta(brief: str, cfg: dict = None, sorgenti: list = None, chiedi=None, log=
         with ThreadPoolExecutor(max_workers=2) as ex:
             ft = ex.submit(revisore_tecnico, t, ffmpeg, ffprobe, env, video, piano, any(analisi[c["src"]].get("parlato") for c in piano["clip"]),
                            parole_sulla_timeline(piano, analisi), broll)
-            fv = ex.submit(revisore_visivo, t, ffmpeg, env, video, piano, brief, chiedi, lavoro, giro)
+            prima = (storia[-1]["tecnico"] + storia[-1]["visivo"]) if storia else []
+            fv = ex.submit(revisore_visivo, t, ffmpeg, env, video, piano, brief, chiedi, lavoro, giro, prima)
             prob_t, corr_t, misure = ft.result()
-            prob_v, corr_v, voto = fv.result()
-        storia.append({"giro": giro, "tecnico": prob_t, "visivo": prob_v, "voto": voto, "misure": misure})
+            prob_v, corr_v, giudizio = fv.result()
+        storia.append({"giro": giro, "tecnico": prob_t, "visivo": prob_v, "voto": (giudizio or {}).get("voto"),
+                       "revisore": (giudizio or {}).get("modello", ""), "correzioni": corr_t + corr_v, "misure": misure})
         corr = corr_t + corr_v
         if not corr or giro > MAX_GIRI_REVISIONE:
             break
@@ -1071,14 +1096,14 @@ def foglio_provini(ffmpeg, env, video: Path, piano: dict, cartella: Path, giro: 
     return foglio
 
 
-def revisore_visivo(t: Tavolo, ffmpeg, env, video: Path, piano: dict, brief: str, chiedi, cartella: Path, giro: int) -> tuple:
+def revisore_visivo(t: Tavolo, ffmpeg, env, video: Path, piano: dict, brief: str, chiedi, cartella: Path, giro: int, problemi_prima: list = None) -> tuple:
     t.agente("revisore visivo", "guarda")
     foglio = foglio_provini(ffmpeg, env, video, piano, cartella, giro)
     if not chiedi or not foglio.exists():
         t.agente("revisore visivo", "fatto", "senza server: provini salvati, nessun giudizio del modello")
         return [], [], None
     try:
-        res = chiedi("/montaggio/agente", {"ruolo": "revisore", "brief": brief, "giro": giro,
+        res = chiedi("/montaggio/agente", {"ruolo": "revisore", "brief": brief, "giro": giro, "problemiPrima": list(problemi_prima or [])[:8],
                                           "immagine": base64.b64encode(foglio.read_bytes()).decode(),
                                           "piano": {"formato": piano["formato"], "gancio": piano["gancio"], "durata": durata_piano(piano),
                                                     "clip": len(piano["clip"]), "sottotitoli": piano["sottotitoli"], "musica": piano["musica"]["volume"]}})
@@ -1090,8 +1115,9 @@ def revisore_visivo(t: Tavolo, ffmpeg, env, video: Path, piano: dict, brief: str
     problemi = [str(x)[:160] for x in (v.get("problemi") or [])][:6]
     corr = [c for c in (v.get("correzioni") or []) if isinstance(c, dict)][:6]
     voto = v.get("voto")
-    t.agente("revisore visivo", "fatto", f"voto {voto}: " + ("; ".join(problemi) if problemi else "nessun problema"))
-    return problemi, corr, voto
+    modello = nome_modello(res.get("model")) if isinstance(res, dict) else ""
+    t.agente("revisore visivo", "fatto", f"voto {voto} ({modello or '?'}): " + ("; ".join(problemi) if problemi else "nessun problema"))
+    return problemi, corr, {"voto": voto, "modello": modello}
 
 
 def scrivi_rapporto(lavoro: Path, brief, srcs, piano, storia, durata, stato) -> str:
@@ -1103,7 +1129,9 @@ def scrivi_rapporto(lavoro: Path, brief, srcs, piano, storia, durata, stato) -> 
     righe += ["", f"Gancio: {piano['gancio'] or '(nessuno)'}", f"Musica: {Path(piano['musica']['file']).name if piano['musica']['file'] else 'base generata o nessuna'} ({int(piano['musica']['volume'] * 100)}%)",
               f"Sottotitoli: {piano['sottotitoli']['stile']}, {piano['sottotitoli']['posizione']}", "", "## Revisioni"]
     for s in storia:
-        righe.append(f"Giro {s['giro']}: tecnico → {'; '.join(s['tecnico']) or 'ok'} · visivo → {'; '.join(s['visivo']) or 'ok'} (voto {s['voto']})")
+        righe.append(f"Giro {s['giro']}: tecnico → {'; '.join(s['tecnico']) or 'ok'} · visivo → {'; '.join(s['visivo']) or 'ok'} (voto {s['voto']}, {s.get('revisore') or 'senza modello'})")
+        if s.get("correzioni"):
+            righe.append(f"  correzioni chieste: {json.dumps(s['correzioni'], ensure_ascii=False)[:400]}")
     righe += ["", "## Agenti"]
     for nome, a in stato["agenti"].items():
         righe.append(f"- {nome}: {a['stato']} a {a['t']}s · {a['nota']}")
@@ -1225,6 +1253,11 @@ def main(argv=None) -> int:
     ap.add_argument("--dati", default="", help="cartella dati (predefinita E:\\kestra_data)")
     ap.add_argument("--senza-server", action="store_true", help="niente modelli: piano automatico, nessun giudizio visivo")
     a = ap.parse_args(argv)
+    for flusso in (sys.stdout, sys.stderr):  # su Windows con l'uscita rediretta (cp1252) le emoji del post facevano crash
+        try:
+            flusso.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     cfg = {}
     cfg_path = Path(__file__).resolve().parent / "config.local.json"
     if cfg_path.exists():
