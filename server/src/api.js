@@ -1,6 +1,7 @@
 // API HTTP di Jarvis (gira dentro il Durable Object, una richiesta alla volta).
 
 import { kvGet, kvSet, logEvent, pushInbox, WRITE_LIMIT_RE, friendlyError, setWriteSource, writeReport, writesBlocked, writeBlock } from './db.js';
+import * as doppioni from './doppioni.js';
 import { handleChat, isAddressed, applyActions, addMessage, isReplayable } from './brain.js';
 import { loadDiary, saveDiary, mergeLegacy, patchProfile, DIET_ACTIONS } from './diet.js';
 import * as N from './nutrition.js';
@@ -146,7 +147,12 @@ export async function handleApi(db, env, deps, request) {
       }
       // Errori di ascolto imparati ("abre croma" → "apri chrome"), per il PC e per il telefono.
       const heardText = b.source === 'voice' ? vocabolario.fixText(b.text, vocabolario.getVocab(db)) : b.text;
-      const out = await handleChat(db, env, chatDeps, {
+      // Una frase, una risposta: la stessa frase sentita da telefono e PC, o ripetuta mentre Kestra pensa (doppioni.js).
+      const sessionName = String(b.session || 'main').slice(0, 40);
+      const out = await doppioni.once(db, {
+        text: image || files.length ? '' : heardText, session: sessionName, now: deps.now,
+        device: String(b.deviceId || b.clientId || b.deviceKind || '').slice(0, 60), source: b.source === 'voice' ? 'voice' : 'app',
+      }, () => handleChat(db, env, chatDeps, {
         text: heardText, image, files,
         sessionId: String(b.session || 'main').slice(0, 40),
         source: b.source === 'voice' ? 'voice' : 'app',
@@ -155,7 +161,8 @@ export async function handleApi(db, env, deps, request) {
         clientId: String(b.clientId || '').slice(0, 60),
         deviceKind: String(b.deviceKind || '').slice(0, 20),
         deviceId: String(b.deviceId || '').slice(0, 60),
-      });
+      }));
+      if (out.duplicate) return json(out);
       // Richiesta dal programma del PC (voce o finestra di Kestra Desktop): la risposta compare nell'HUD sopra lo schermo.
       if (out.deviceKind === 'pc' && String(out.clientId || '').startsWith('desktop')) {
         // La finestrella va sull'HUD del PC da cui hai chiesto (con più PC), altrimenti sul canale comune.
@@ -332,7 +339,14 @@ export async function handleApi(db, env, deps, request) {
         } else if (op.kind === 'chat') {
           if (chats++ >= 3) break; // un modello per volta: il resto al prossimo giro
           const text = String(op.text || '').trim().slice(0, 4000);
-          if (text) {
+          // La frase era arrivata davvero (il telefono aveva solo perso la risposta per la rete lenta): non la si rifà
+          // una seconda volta. Il 26/11 e il 28/11 lo stesso messaggio compariva due volte, una con "(Messaggio del Capo...)".
+          const already = text ? db.all("SELECT id, session, text, at FROM messages WHERE role = 'user' ORDER BY id DESC LIMIT 60")
+            .find(r => String(r.text).trim() === text && Math.abs((localToMs(r.at, tz) ?? 0) - at) <= 10 * 60_000) : null;
+          if (already) {
+            const ans = db.get("SELECT text FROM messages WHERE session = ? AND role = 'assistant' AND id > ? ORDER BY id LIMIT 1", already.session, already.id);
+            replies.push({ id, text, reply: ans?.text || '', already: true });
+          } else if (text) {
             const when = new Intl.DateTimeFormat('it-IT', { timeZone: tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(at);
             const out = await handleChat(db, env, chatDeps, { text: `(Messaggio del Capo del ${when}, scritto mentre il server non rispondeva: registralo con quel giorno e quell'ora, senza azioni sul telefono o sul PC.) ${text}`, sessionId: 'main', source: 'app' });
             replies.push({ id, text, reply: out.reply });
