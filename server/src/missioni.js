@@ -704,7 +704,15 @@ export async function analizzaEAdatta(db, env, deps = {}, missionId, ms = Date.n
 
   mission.aggiornataIl = at;
   saveAll(db, all);
-  return { ok: true, summary, expVerdict, newExperiment, model: modelUsed, mission };
+  let centroPublished = null;
+  if (targetId === 'monomythos' && deps.publishCentro === true && social.tokenOf(env)) {
+    try {
+      centroPublished = await social.publishPlaybookToCentro(env, deps, mission.playbook, summary);
+    } catch (e) {
+      centroPublished = { ok: false, error: String(e?.message || e).slice(0, 160) };
+    }
+  }
+  return { ok: true, summary, expVerdict, newExperiment, model: modelUsed, centroPublished, mission };
 }
 
 /**

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as missioni from '../src/missioni.js';
 import * as montaggio from '../src/montaggio.js';
+import * as social from '../src/social.js';
 import { handleApi } from '../src/api.js';
 import { makeDb, fakeFetch, deps } from './helpers.js';
 
@@ -195,4 +196,59 @@ test('syncFromCentroSocial importa metriche direttamente da hub-dati di Centro s
   assert.equal(m.metriche[0].numeri.views, 1850);
   assert.equal(m.metriche[0].numeri.watchTimeSec, 14.5);
   assert.equal(m.metriche[2].numeri.salvataggi, 31);
+});
+
+test('Accesso diretto Centro social: workflow allowlist + conferme, decisioni.json, playbook.json e analisi-ai', async () => {
+  const calls = [];
+  const fetchFn = async (url, opts = {}) => {
+    const u = String(url);
+    const method = opts.method || 'GET';
+    calls.push({ method, url: u, body: opts.body ? JSON.parse(opts.body) : null });
+    if (u.endsWith('/repos/AlexxCast/Monomytos')) return new Response(JSON.stringify({ default_branch: 'main' }), { status: 200 });
+    if (u.includes('/dispatches')) return new Response(null, { status: 204 });
+    if (u.includes('/contents/decisioni.json?ref=hub-dati') || u.includes('/contents/playbook.json?ref=hub-dati')) {
+      return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+    }
+    if (u.includes('/contents/decisioni.json') || u.includes('/contents/playbook.json')) {
+      return new Response(JSON.stringify({ content: { sha: 'abc' } }), { status: 200 });
+    }
+    if (u.includes('/issues?labels=analisi-ai')) {
+      return new Response(JSON.stringify([{ number: 7, title: 'Analisi AI', updated_at: '2026-11-29T18:00:00Z', body: 'Testo', comments: 0 }]), { status: 200 });
+    }
+    if (u.includes('/issues/7/comments')) return new Response(JSON.stringify({ id: 99 }), { status: 201 });
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+  const envWithToken = { ...ENV, MONOMYTOS_TOKEN: 'ghp_test' };
+  const d = { fetchFn, now: () => T };
+
+  // Workflow non in allowlist bloccato.
+  const badWf = await social.dispatchWorkflow(envWithToken, d, 'elimina-tutto.yml', {});
+  assert.equal(badWf.ok, false);
+
+  // promo-video.yml reale bloccato senza confirmed=true.
+  const needConf = await social.dispatchWorkflow(envWithToken, d, 'promo-video.yml', { prova: 'false' });
+  assert.equal(needConf.ok, false);
+  assert.equal(needConf.needsConfirmation, true);
+
+  // social-statistiche.yml (sola lettura) parte subito senza conferma.
+  const statOk = await social.dispatchWorkflow(envWithToken, d, 'social-statistiche.yml', {});
+  assert.equal(statOk.ok, true);
+
+  // promo-video.yml con confirmed=true parte.
+  const pubOk = await social.dispatchWorkflow(envWithToken, d, 'promo-video.yml', { prova: 'false' }, { confirmed: true });
+  assert.equal(pubOk.ok, true);
+
+  // decisioni.json: approvata richiede conferma, annullata passa subito.
+  const decNeed = await social.decideInCentro(envWithToken, d, 'vid-1', { stato: 'approvata' });
+  assert.equal(decNeed.needsConfirmation, true);
+  const decOk = await social.decideInCentro(envWithToken, d, 'vid-1', { stato: 'annullata' });
+  assert.equal(decOk.ok, true);
+
+  // playbook.json scritto in hub-dati + commento su issue analisi-ai.
+  const pbOut = await social.publishPlaybookToCentro(envWithToken, d, { versione: 3, regoleAttive: ['Durata < 25s'] });
+  assert.equal(pbOut.ok, true);
+  assert.equal(pbOut.versione, 3);
+  const cmOut = await social.commentAnalisiAi(envWithToken, d, 'Nuovo Playbook v3 pronto.');
+  assert.equal(cmOut.ok, true);
+  assert.equal(cmOut.issueNumber, 7);
 });

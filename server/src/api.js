@@ -1019,7 +1019,12 @@ export async function handleApi(db, env, deps, request) {
       }
       if (sub === 'adatta' && method === 'POST') {
         const b = await body(request);
-        const out = await missioni.analizzaEAdatta(db, env, { ...deps, noModel: b.noModel === true, syncCentro: b.syncCentro === true }, mid, ms, tz);
+        const out = await missioni.analizzaEAdatta(db, env, {
+          ...deps,
+          noModel: b.noModel === true,
+          syncCentro: b.syncCentro === true,
+          publishCentro: b.publishCentro === true,
+        }, mid, ms, tz);
         if (!out.ok) return bad(out.error, 404);
         return json(out);
       }
@@ -1038,6 +1043,37 @@ export async function handleApi(db, env, deps, request) {
         return json({ ok: true, mission: m, report: missioni.buildReport(m) });
       }
       return bad('operazione missione non valida', 404);
+    }
+
+    // Accesso diretto completo a Centro social / AlexxCast/Monomytos (workflow, decisioni, analisi-ai, playbook.json).
+    if (path === '/api/social/centro' && method === 'GET') {
+      return json(await social.centroOverview(env, deps, ms));
+    }
+    if (path === '/api/social/centro/workflow' && method === 'POST') {
+      const b = await body(request);
+      const out = await social.dispatchWorkflow(env, deps, b.workflow, b.inputs || {}, { confirmed: b.confirmed === true });
+      return json(out, out.ok ? 200 : (out.needsConfirmation ? 409 : 400));
+    }
+    if (path === '/api/social/centro/decisione' && method === 'POST') {
+      const b = await body(request);
+      const out = await social.decideInCentro(env, deps, b.key, { stato: b.stato, testo: b.testo, nota: b.nota }, { confirmed: b.confirmed === true });
+      return json(out, out.ok ? 200 : (out.needsConfirmation ? 409 : 400));
+    }
+    if (path === '/api/social/centro/analisi' && method === 'POST') {
+      const b = await body(request);
+      const out = await social.commentAnalisiAi(env, deps, b.text);
+      return json(out, out.ok ? 200 : 400);
+    }
+    if (path === '/api/social/centro/playbook' && method === 'POST') {
+      const b = await body(request);
+      const m = missioni.ensureMonomythos(db, ms, tz);
+      const summary = missioni.summarizeMetrics(m.metriche, m.metricaChiave);
+      const out = await social.publishPlaybookToCentro(env, deps, m.playbook, summary);
+      if (out.ok && b.commentIssue === true) {
+        const rep = missioni.buildReport(m);
+        await social.commentAnalisiAi(env, deps, `### Aggiornamento Playbook Kestra (v${m.playbook.versione})\n${rep.testo}`).catch(() => null);
+      }
+      return json(out, out.ok ? 200 : 400);
     }
 
     if (path === '/api/export' && method === 'GET') {

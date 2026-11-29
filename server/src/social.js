@@ -413,3 +413,162 @@ export async function snapshot(deps, ms, { max = 15 } = {}) {
     return `CENTRO SOCIAL (dati veri di Monomythos, post più recenti prima)\n${lines.join('\n')}`;
   } catch { return ''; }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Accesso diretto completo a Centro social / AlexxCast/Monomytos (29/11/2026)
+// Usa lo stesso Secret MONOMYTOS_TOKEN (fine-grained: Actions, Contents, Issues su Monomytos).
+// ---------------------------------------------------------------------------------------------------------------
+
+export const ALLOWED_WORKFLOWS = new Set(['promo-video.yml', 'social-statistiche.yml', 'social-commenti.yml']);
+
+/** Scrive un file JSON nel ramo hub-dati di Monomytos con retry anti-conflitto (409/422). */
+async function putHubJson(env, deps, filePath, mutateFn, message) {
+  for (let i = 0; i < 3; i++) {
+    let sha, cur = null;
+    try {
+      const f = await gh(env, deps, `/contents/${filePath}?ref=hub-dati`);
+      sha = f.sha;
+      cur = JSON.parse(unb64(f.content));
+    } catch (e) { if (e.status !== 404) throw e; }
+    const next = mutateFn(cur);
+    try {
+      await gh(env, deps, `/contents/${filePath}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          message,
+          content: b64(JSON.stringify(next, null, 1)),
+          branch: 'hub-dati',
+          ...(sha ? { sha } : {}),
+        }),
+      });
+      return next;
+    } catch (e) { if (e.status !== 409 && e.status !== 422) throw e; }
+  }
+  throw new Error(`${filePath} cambiato mentre scrivevo, riprova`);
+}
+
+/** Legge l'ultima issue aperta con etichetta analisi-ai (+ ultimi 6 commenti). */
+export async function readAnalisiAi(env, deps) {
+  if (!tokenOf(env)) return null;
+  const issues = await gh(env, deps, '/issues?labels=analisi-ai&state=open&sort=updated&per_page=1');
+  const issue = Array.isArray(issues) ? issues[0] : null;
+  if (!issue) return null;
+  let comments = [];
+  if (issue.comments) {
+    const raw = await gh(env, deps, `/issues/${issue.number}/comments?per_page=30`).catch(() => []);
+    comments = (Array.isArray(raw) ? raw : []).slice(-6).map(c => ({
+      at: c.created_at,
+      body: String(c.body || '').slice(0, 800),
+    }));
+  }
+  return {
+    number: issue.number,
+    title: issue.title,
+    updatedAt: issue.updated_at,
+    body: String(issue.body || '').slice(0, 6000),
+    comments,
+  };
+}
+
+/** Scrive un commento o aggiornamento nella issue analisi-ai di Monomytos. */
+export async function commentAnalisiAi(env, deps, text) {
+  const body = String(text || '').trim().slice(0, 4000);
+  if (!body) return { ok: false, error: 'testo mancante' };
+  let issue = await readAnalisiAi(env, deps);
+  if (!issue) {
+    const created = await gh(env, deps, '/issues', {
+      method: 'POST',
+      body: JSON.stringify({ title: '🤖 Analisi AI dei social', labels: ['analisi-ai'], body: 'Analisi automatica dei social di Monomythos.' }),
+    });
+    issue = { number: created.number };
+  }
+  await gh(env, deps, `/issues/${issue.number}/comments`, {
+    method: 'POST',
+    body: JSON.stringify({ body }),
+  });
+  return { ok: true, issueNumber: issue.number };
+}
+
+/** Panoramica completa di Centro social in una sola chiamata: statistiche, in uscita, risposte, analisi AI. */
+export async function centroOverview(env, deps, ms) {
+  const fetchFn = deps.fetchFn || fetch;
+  const [data, inUscita, risposte, analisiAi] = await Promise.all([
+    load(deps, ms).catch(() => ({ pubb: [], dec: {}, stat: null })),
+    fetchJson(fetchFn, 'in_uscita.json', ms).catch(() => []),
+    fetchJson(fetchFn, 'risposte.json', ms).catch(() => []),
+    readAnalisiAi(env, deps).catch(() => null),
+  ]);
+  const dec = data.dec || {};
+  const videoInAttesa = (Array.isArray(inUscita) ? inUscita : []).filter(v => v && v.stato === 'in_attesa' && !dec[v.id]);
+  const commentiAperti = (Array.isArray(risposte) ? risposte : []).filter(r => r && ['bozza', 'da_scrivere'].includes(r.stato) && !dec[r.id]);
+  return {
+    ok: true,
+    hasToken: !!tokenOf(env),
+    aggiornato: data.stat?.aggiornato || null,
+    piattaforme: data.stat?.piattaforme || {},
+    videoInAttesa,
+    commentiAperti,
+    pubblicazioniRecenti: (Array.isArray(data.pubb) ? data.pubb : []).slice(0, 10),
+    analisiAi,
+  };
+}
+
+/** Scrive qualsiasi decisione in hub-dati/decisioni.json (approvata/annullata per video o commenti). */
+export async function decideInCentro(env, deps, key, value = {}, { confirmed = false } = {}) {
+  const k = String(key || '').trim().slice(0, 120);
+  const stato = String(value.stato || '').trim().slice(0, 40);
+  if (!k || !stato) return { ok: false, error: 'servono key e stato' };
+  // Guardrail irreversibile: approvare un video o inviare una risposta richiede conferma del Capo.
+  if (stato === 'approvata' && !confirmed) {
+    return { ok: false, needsConfirmation: true, error: `Serve la conferma del Capo prima di approvare "${k}".` };
+  }
+  const entry = {
+    stato,
+    da: 'kestra',
+    ...(value.testo ? { testo: String(value.testo).slice(0, 1000) } : {}),
+    ...(value.nota ? { nota: String(value.nota).slice(0, 200) } : {}),
+    t: new Date(deps.now ? deps.now() : Date.now()).toISOString(),
+  };
+  await putHubJson(env, deps, 'decisioni.json', (cur) => ({ ...(cur && typeof cur === 'object' ? cur : {}), [k]: entry }), `Kestra: decisione ${stato} (${k.split(':')[0]})`);
+  return { ok: true, key: k, entry };
+}
+
+/** Avvia direttamente un workflow GitHub Actions consentito su AlexxCast/Monomytos. */
+export async function dispatchWorkflow(env, deps, workflow, inputs = {}, { confirmed = false } = {}) {
+  const wf = String(workflow || '').trim();
+  if (!ALLOWED_WORKFLOWS.has(wf)) {
+    return { ok: false, error: `workflow non permesso: ${wf}` };
+  }
+  const isProva = String(inputs?.prova || '').toLowerCase() === 'true';
+  const irreversible = (wf === 'promo-video.yml' && !isProva) || wf === 'social-commenti.yml';
+  if (irreversible && !confirmed) {
+    return { ok: false, needsConfirmation: true, error: `Serve la conferma del Capo prima di avviare ${wf} in modalità reale.` };
+  }
+  const repo = await gh(env, deps, '');
+  const ref = repo?.default_branch || 'main';
+  const cleanInputs = {};
+  for (const [k, v] of Object.entries(inputs || {})) {
+    if (v !== undefined && v !== null) cleanInputs[String(k).slice(0, 40)] = String(v).slice(0, 500);
+  }
+  await gh(env, deps, `/actions/workflows/${encodeURIComponent(wf)}/dispatches`, {
+    method: 'POST',
+    body: JSON.stringify({ ref, inputs: cleanInputs }),
+  });
+  return { ok: true, workflow: wf, ref };
+}
+
+/** Pubblica il Playbook vivo di Kestra in hub-dati/playbook.json così promo-video.yml e Claude lo leggono. */
+export async function publishPlaybookToCentro(env, deps, playbook, summary = null) {
+  if (!playbook || typeof playbook !== 'object') return { ok: false, error: 'playbook mancante' };
+  const payload = {
+    aggiornatoIl: new Date(deps.now ? deps.now() : Date.now()).toISOString(),
+    fonte: 'kestra-missioni',
+    versione: playbook.versione || 1,
+    regoleAttive: Array.isArray(playbook.regoleAttive) ? playbook.regoleAttive : [],
+    esperimentoInCorso: playbook.esperimentoInCorso || null,
+    scartate: Array.isArray(playbook.scartate) ? playbook.scartate.slice(-10) : [],
+    riepilogoMetriche: summary || null,
+  };
+  await putHubJson(env, deps, 'playbook.json', () => payload, `Kestra: aggiorna Playbook Monomythos v${payload.versione}`);
+  return { ok: true, path: 'hub-dati/playbook.json', versione: payload.versione };
+}
