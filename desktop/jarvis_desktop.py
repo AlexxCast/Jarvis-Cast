@@ -2030,6 +2030,13 @@ def run_background_daemon() -> None:
     except Exception:
         pass
     bg_log("Demone Jarvis Desktop avviato in background.")
+    bridge_srv = None
+    try:
+        import kestra_bridge_server
+        bridge_srv, _ = kestra_bridge_server.start_bridge_thread()
+        bg_log(f"Kestra Bridge attivo su 127.0.0.1:{kestra_bridge_server.BRIDGE_PORT}")
+    except Exception as e:
+        bg_log(f"Kestra Bridge non avviato: {e}")
     plat = f"{platform.system()} {platform.release()}"
     apps = ["Chrome", "Edge", "VS Code", "Esplora File", "PowerShell", "Blocco Note", "Calcolatrice", "Spotify"]
 
@@ -2054,6 +2061,12 @@ def run_background_daemon() -> None:
                 lock_sock.close()
             except Exception:
                 pass
+            if bridge_srv is not None:
+                try:
+                    bridge_srv.shutdown()
+                    bridge_srv.server_close()
+                except Exception:
+                    pass
             pyw = Path(sys.executable).with_name("pythonw.exe")
             exe = str(pyw) if pyw.exists() else sys.executable
             flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)

@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+KESTRA BRIDGE SERVER (locale su PC, solo 127.0.0.1:47622).
+Ponte sicuro tra l'estensione Chrome "Kestra Bridge" (sul Chrome reale del Capo)
+e il server cloud di Kestra (/api/missioni/...).
+- Accetta solo connessioni locali (127.0.0.1);
+- Consente solo azioni tipizzate in allowlist (nessuno script arbitrario);
+- Inoltra le metriche estratte da TikTok Studio, Meta Business Suite o futuri adattatori
+  al Worker Cloudflare usando il token in desktop/config.local.json.
+"""
+
+import json
+import ssl
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+DIR = Path(__file__).resolve().parent
+CONFIG_LOCAL = DIR / "config.local.json"
+BRIDGE_HOST = "127.0.0.1"
+BRIDGE_PORT = 47622
+ALLOWED_ACTIONS = frozenset({"read_metrics", "prepare_upload", "read_page_data"})
+
+
+def load_cloud_config():
+    """Legge server_url e token da config.local.json (mai dal repo)."""
+    if not CONFIG_LOCAL.exists():
+        return {"server_url": "", "token": ""}
+    try:
+        data = json.loads(CONFIG_LOCAL.read_text(encoding="utf-8"))
+        return {
+            "server_url": str(data.get("server_url") or data.get("url") or "").rstrip("/"),
+            "token": str(data.get("server_token") or data.get("token") or "").strip(),
+        }
+    except Exception:
+        return {"server_url": "", "token": ""}
+
+
+class BridgeState:
+    """Stato in memoria del bridge locale: coda compiti tipizzati e ultimi esiti."""
+
+    def __init__(self, forward_fn=None):
+        self._lock = threading.Lock()
+        self.tasks = []
+        self.results = []
+        self.last_metrics_at = 0.0
+        self.last_metrics_count = 0
+        self.forward_fn = forward_fn or forward_to_cloud
+
+    def enqueue_task(self, task):
+        if not isinstance(task, dict):
+            return {"ok": False, "error": "compito non valido"}
+        action = str(task.get("action") or "").strip()
+        if action not in ALLOWED_ACTIONS:
+            return {"ok": False, "error": f"azione non permessa: {action}"}
+        item = {
+            "id": str(task.get("id") or f"t-{int(time.time() * 1000)}"),
+            "action": action,
+            "missionId": str(task.get("missionId") or "monomythos").strip()[:60],
+            "adapter": str(task.get("adapter") or "").strip()[:40],
+            "payload": task.get("payload") if isinstance(task.get("payload"), dict) else {},
+            "createdAt": time.time(),
+            "status": "pending",
+        }
+        with self._lock:
+            self.tasks.append(item)
+            self.tasks = self.tasks[-30:]
+        return {"ok": True, "task": item}
+
+    def pending_tasks(self):
+        with self._lock:
+            return [t for t in self.tasks if t.get("status") == "pending"]
+
+    def record_result(self, task_id, raw_res):
+        res = normalize_result(raw_res)
+        with self._lock:
+            for t in self.tasks:
+                if t.get("id") == task_id:
+                    t["status"] = "done" if res["ok"] else "failed"
+                    t["result"] = res
+                    break
+            self.results.append({"taskId": task_id, "at": time.time(), **res})
+            self.results = self.results[-50:]
+        return {"ok": True, "result": res}
+
+    def ingest_metrics(self, mission_id, samples, auto_adapt=False):
+        mid = str(mission_id or "monomythos").strip()[:60]
+        arr = samples if isinstance(samples, list) else ([samples] if isinstance(samples, dict) else [])
+        if not arr:
+            return {"ok": False, "error": "nessuna metrica fornita"}
+        with self._lock:
+            self.last_metrics_at = time.time()
+            self.last_metrics_count = len(arr)
+        out = self.forward_fn(mid, arr, auto_adapt=bool(auto_adapt))
+        return out
+
+
+def normalize_result(raw):
+    """Contratto unico Strato 2: { ok, effect, evidence, retryable }."""
+    if not isinstance(raw, dict):
+        return {"ok": False, "effect": "", "evidence": "risposta non valida", "retryable": True}
+    ok = bool(raw.get("ok"))
+    return {
+        "ok": ok,
+        "effect": str(raw.get("effect") or "").strip()[:240],
+        "evidence": str(raw.get("evidence") or raw.get("error") or "").strip()[:320],
+        "retryable": bool(raw.get("retryable")) if "retryable" in raw else (not ok),
+    }
+
+
+def _http_post_json(url, token, payload, timeout=20):
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method="POST",
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "KestraBridge/1.0",
+        },
+    )
+    ctx = ssl.create_default_context()
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def forward_to_cloud(mission_id, samples, auto_adapt=False):
+    """Inoltra le metriche al Worker Cloudflare (crea la missione pilota se mancante)."""
+    cfg = load_cloud_config()
+    if not cfg["server_url"] or not cfg["token"]:
+        return {"ok": False, "error": "config.local.json mancante o senza server_url/token"}
+    base = cfg["server_url"]
+    token = cfg["token"]
+    try:
+        res = _http_post_json(f"{base}/api/missioni/{mission_id}/metriche", token, {"samples": samples})
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and mission_id == "monomythos":
+            # Inizializza automaticamente la missione pilota Monomythos al primo invio.
+            _http_post_json(f"{base}/api/missioni", token, {"pilota": "monomythos"})
+            res = _http_post_json(f"{base}/api/missioni/{mission_id}/metriche", token, {"samples": samples})
+        else:
+            return {"ok": False, "error": f"HTTP {e.code} dal server Kestra"}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+
+    adapt_out = None
+    if auto_adapt and res.get("ok"):
+        try:
+            adapt_out = _http_post_json(f"{base}/api/missioni/{mission_id}/adatta", token, {})
+        except Exception as e:
+            adapt_out = {"ok": False, "error": str(e)[:160]}
+    return {"ok": True, "cloud": res, "adapt": adapt_out}
+
+
+def make_handler(state: BridgeState):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return  # silenzioso nel demone
+
+        def _cors(self):
+            origin = self.headers.get("Origin", "")
+            if origin.startswith("chrome-extension://") or origin.startswith("http://127.0.0.1"):
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+        def _send(self, code, payload):
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 2 * 1024 * 1024:
+                return {}
+            try:
+                return json.loads(self.rfile.read(length).decode("utf-8"))
+            except Exception:
+                return {}
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+
+        def do_GET(self):
+            if self.path == "/health":
+                self._send(200, {
+                    "ok": True,
+                    "service": "kestra-bridge",
+                    "pendingTasks": len(state.pending_tasks()),
+                    "lastMetricsAt": state.last_metrics_at,
+                    "lastMetricsCount": state.last_metrics_count,
+                })
+                return
+            if self.path == "/tasks":
+                self._send(200, {"ok": True, "tasks": state.pending_tasks()})
+                return
+            self._send(404, {"ok": False, "error": "non trovato"})
+
+        def do_POST(self):
+            body = self._read_json()
+            if self.path == "/tasks":
+                out = state.enqueue_task(body)
+                self._send(200 if out.get("ok") else 400, out)
+                return
+            if self.path == "/metrics":
+                out = state.ingest_metrics(
+                    body.get("missionId") or "monomythos",
+                    body.get("samples") or body.get("metriche") or [],
+                    auto_adapt=bool(body.get("autoAdapt")),
+                )
+                self._send(200 if out.get("ok") else 400, out)
+                return
+            if self.path == "/task-result":
+                out = state.record_result(str(body.get("taskId") or ""), body.get("result") or body)
+                self._send(200, out)
+                return
+            self._send(404, {"ok": False, "error": "non trovato"})
+
+    return Handler
+
+
+def start_bridge_thread(state=None, port=BRIDGE_PORT):
+    """Avvia il server bridge in un thread daemon su 127.0.0.1."""
+    st = state or BridgeState()
+    srv = ThreadingHTTPServer((BRIDGE_HOST, port), make_handler(st))
+    t = threading.Thread(target=srv.serve_forever, daemon=True, name="kestra-bridge")
+    t.start()
+    return srv, st
+
+
+if __name__ == "__main__":
+    srv, _ = start_bridge_thread()
+    print(f"Kestra Bridge attivo su http://{BRIDGE_HOST}:{BRIDGE_PORT}")
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        srv.shutdown()

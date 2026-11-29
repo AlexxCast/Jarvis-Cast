@@ -11,6 +11,7 @@ import { nowIso } from './clock.js';
 import * as router from './router.js';
 import * as devices from './devices.js';
 import * as transcribe from './transcribe.js';
+import * as missioni from './missioni.js';
 
 const PRONTO_MS = 24 * 3600_000;
 
@@ -74,15 +75,16 @@ export function cleanVerdetto(v) {
 }
 
 /** Il messaggio per il regista: compatto, il modello non deve leggere più del necessario. */
-export function registaInput(b) {
+export function registaInput(b, playbook = '') {
   const parti = [
     `RICHIESTA DEL CAPO: ${String(b.brief || '').slice(0, 500)}`,
+    playbook ? `${String(playbook).slice(0, 900)}\nApplica le regole confermate e l'eventuale esperimento in test sopra.` : '',
     `FORMATO: ${b.formato || '9:16'} · DURATA MASSIMA: ${Number(b.durataMax) || 60} secondi`,
     `SORGENTI:\n${JSON.stringify(b.sorgenti || []).slice(0, 14000)}`,
     `MUSICA DISPONIBILE: ${JSON.stringify(b.musica || []).slice(0, 1500)}`,
     `B-ROLL DISPONIBILE: ${JSON.stringify(b.broll || []).slice(0, 1500)}`,
     `PROPOSTA AUTOMATICA: ${JSON.stringify(b.proposta || {}).slice(0, 3000)}`,
-  ];
+  ].filter(Boolean);
   return parti.join('\n\n');
 }
 
@@ -92,12 +94,13 @@ export async function agente(db, env, deps, b = {}) {
   const fetchFn = deps.fetchFn;
   const now = deps.now || Date.now;
   if (ruolo === 'regista') {
+    const playbook = String(b.playbook || '') || missioni.playbookForPrompt(db, `${b.progetto || ''} ${b.brief || ''} video`);
     const r = await router.chat(db, env, {
       tier: 'smart', best: true, cloudOnly: true, maxTokens: 2500, temperature: 0.3, timeoutMs: 40_000, fetchFn, now,
-      build: () => [{ role: 'system', content: REGISTA_SYSTEM }, { role: 'user', content: registaInput(b) }],
+      build: () => [{ role: 'system', content: REGISTA_SYSTEM }, { role: 'user', content: registaInput(b, playbook) }],
     });
     const piano = cleanPiano(jsonOf(r?.text));
-    return { ok: !!piano, piano, model: r?.key || '' }; // r.model è l'oggetto del catalogo: al PC serve il nome
+    return { ok: !!piano, piano, model: r?.key || '', playbookApplicato: !!playbook }; // r.model è l'oggetto del catalogo: al PC serve il nome
   }
   if (ruolo === 'revisore') {
     const img = String(b.immagine || '').replace(/^data:image\/\w+;base64,/, '');

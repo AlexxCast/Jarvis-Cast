@@ -40,6 +40,7 @@ import * as videoSiti from './video_siti.js';
 import * as web from './web.js';
 import * as transcribe from './transcribe.js';
 import * as montaggio from './montaggio.js';
+import * as missioni from './missioni.js';
 import * as vocabolario from './vocabolario.js';
 import * as sonno from './sonno.js';
 import * as accounts from './accounts.js';
@@ -91,6 +92,7 @@ function statePayload(db, ms, tz, env = {}) {
     code: coder.enabled(env) ? safe(() => coder.listProposals(db), []).filter(x => ['working', 'ready', 'testing'].includes(x.status)) : null,
     server: serverStatus(),
     sonno: safe(() => sonno.get(db), { on: false, at: 0, by: '' }),
+    missions: safe(() => missioni.list(db).map(m => ({ id: m.id, titolo: m.titolo, progetto: m.progetto, stato: m.stato, versionePlaybook: m.playbook?.versione || 1 })), []),
   };
 }
 
@@ -976,6 +978,62 @@ export async function handleApi(db, env, deps, request) {
     }
     if (path === '/api/models/unblock' && method === 'POST') { db.run('UPDATE model_state SET blocked_until = 0, fails = 0, low_until = 0'); return json({ ok: true }); }
 
+    // Missioni a ciclo chiuso e Playbook vivo (29/11/2026): generico per qualsiasi progetto.
+    if (path === '/api/missioni' && method === 'GET') {
+      const items = missioni.list(db);
+      return json({ ok: true, items, reports: items.map(missioni.buildReport) });
+    }
+    if (path === '/api/missioni' && method === 'POST') {
+      const b = await body(request);
+      const m = b.pilota === 'monomythos'
+        ? missioni.ensureMonomythos(db, ms, tz)
+        : missioni.create(db, b, ms, tz);
+      return json({ ok: true, mission: m, report: missioni.buildReport(m) });
+    }
+    const mm = /^\/api\/missioni\/([^/]+)(?:\/(metriche|adatta|report|stato))?$/.exec(path);
+    if (mm) {
+      const mid = decodeURIComponent(mm[1]);
+      const sub = mm[2] || '';
+      if (!sub && method === 'GET') {
+        const m = missioni.get(db, mid);
+        if (!m) return bad('missione non trovata', 404);
+        return json({ ok: true, mission: m, report: missioni.buildReport(m) });
+      }
+      if (sub === 'report' && method === 'GET') {
+        const m = missioni.get(db, mid);
+        if (!m) return bad('missione non trovata', 404);
+        return json({ ok: true, report: missioni.buildReport(m) });
+      }
+      if (sub === 'metriche' && method === 'POST') {
+        const b = await body(request);
+        const samples = b.metriche || b.samples || (Array.isArray(b) ? b : [b]);
+        const out = missioni.recordMetrics(db, mid, samples, ms, tz);
+        if (!out.ok) return bad(out.error, 404);
+        return json(out);
+      }
+      if (sub === 'adatta' && method === 'POST') {
+        const b = await body(request);
+        const out = await missioni.analizzaEAdatta(db, env, { ...deps, noModel: b.noModel === true }, mid, ms, tz);
+        if (!out.ok) return bad(out.error, 404);
+        return json(out);
+      }
+      if (sub === 'stato' && method === 'POST') {
+        const b = await body(request);
+        if (!b.nodeId) return bad('nodeId mancante');
+        if (b.result) {
+          const out = missioni.recordToolResult(db, mid, b.nodeId, b.result, {
+            runKey: b.runKey, confirmed: b.confirmed === true, waitingState: b.waitingState,
+          }, ms, tz);
+          if (!out.ok) return bad(out.error, 404);
+          return json(out);
+        }
+        const m = missioni.updateNodeState(db, mid, b.nodeId, b, ms, tz);
+        if (!m) return bad('missione o nodo non trovato', 404);
+        return json({ ok: true, mission: m, report: missioni.buildReport(m) });
+      }
+      return bad('operazione missione non valida', 404);
+    }
+
     if (path === '/api/export' && method === 'GET') {
       return json({
         exportedAt: nowIsoOf(ms, tz), diary: loadDiary(db), memories: db.all('SELECT module, text, created FROM memories ORDER BY id'),
@@ -984,6 +1042,7 @@ export async function handleApi(db, env, deps, request) {
         places: places.listPlaces(db), topics: db.all('SELECT * FROM topics'), layout: ui.loadLayout(db),
         shopping: spesa.list(db), calendar: calendario.all(db), thoughts: kvGet(db, 'pensieri', []),
         flows: flows.listFlows(db),
+        missions: missioni.list(db),
         // Progetti completi (istruzioni, file, chat, registro dei progressi): servono per capire come lavora Kestra in un progetto.
         projects: db.all('SELECT * FROM projects').map(p => ({ ...p, log: projects.getLog(db, p.id) })),
         projectFiles: db.all('SELECT project, name, content, created FROM project_files ORDER BY id'),
