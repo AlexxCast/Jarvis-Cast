@@ -11,7 +11,7 @@
 //                    (Ollama, LM Studio, vLLM, llama.cpp). Se c'è, ha la precedenza su LOCAL_BRAIN_URL.
 //   LOCAL_LLM_MODEL  (facoltativo) nome del modello da chiedere, es. "qwen2.5:14b". Default "kestra-local".
 //   LOCAL_LLM_TOKEN  (facoltativo) token Bearer del server locale. Default JARVIS_TOKEN.
-//   LOCAL_LLM_CTX    (facoltativo) finestra di contesto in token. Default 16000.
+//   LOCAL_LLM_CTX    (facoltativo) finestra di contesto in token. Default 4000 (vedi LOCAL_CTX_DEFAULT).
 //   LOCAL_ONLY       "0" per spegnere la regola (il locale non viene più usato dal router).
 
 import { kvGet } from './db.js';
@@ -67,11 +67,17 @@ export function localEnabled(env) {
   return String(env?.LOCAL_ONLY ?? '1').trim() !== '0' && !!localBase(env);
 }
 
+// Diagnosi 27/11 sulla RTX 5070 (12 GB, Qwen2.5-VL-7B 4-bit): 3.200 token in 4,5 s, 6.400 in 91 s, 9.500 → CUDA
+// out of memory. Con 16000 ogni chat vera (il nucleo di Kestra da solo è ~4.000 token) superava la soglia: il PC
+// andava in errore e rispondevano i cloud. 4000 → contesto ~6.000 token in tutto, dentro quello che la scheda regge.
+export const LOCAL_CTX_DEFAULT = 4000;
+export const LOCAL_MAX_TOKENS = 900;
+
 export function localModel(env) {
   const ctx = Number(env?.LOCAL_LLM_CTX);
   return {
     provider: 'local', model: String(env?.LOCAL_LLM_MODEL || cache.model || 'kestra-local').trim(),
-    tiers: ['fast', 'smart', 'vision', 'deep'], ctx: Number.isFinite(ctx) && ctx > 2000 ? ctx : 16000,
+    tiers: ['fast', 'smart', 'vision', 'deep'], ctx: Number.isFinite(ctx) && ctx > 2000 ? ctx : LOCAL_CTX_DEFAULT,
     free: true, prio: 0, q: 6,
   };
 }
@@ -140,7 +146,7 @@ export async function callLocal(env, fetchFn, messages, { maxTokens = 1200, temp
     const res = await timed(fetchFn, `${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json', ...authHeaders(env) },
-      body: JSON.stringify({ model: localModel(env).model, messages, max_tokens: maxTokens, temperature: maxTokens <= 20 ? 0.2 : temperature, stream: false }),
+      body: JSON.stringify({ model: localModel(env).model, messages, max_tokens: Math.min(maxTokens, LOCAL_MAX_TOKENS), temperature: maxTokens <= 20 ? 0.2 : temperature, stream: false }),
     }, timeoutMs);
     const raw = await res.text();
     let data = null;

@@ -14,6 +14,7 @@ const CAT_ICONS = {
 };
 const CAT_ORDER = Object.keys(CAT_ICONS);
 const PINS_KEY = 'kestra_os_mobile_pins';
+const USAGE_KEY = 'kestra_os_app_usage';
 // Fila della Home quando non ci sono ancora Preferite: le app di tutti i giorni, se installate.
 const DEFAULT_FAVS = [/telefono|phone|dialer/i, /messaggi|messages/i, /whatsapp/i, /chrome|internet|browser/i, /fotocamera|camera/i, /impostazioni|settings/i];
 
@@ -21,125 +22,211 @@ export const OS_MOBILE_CSS = `
 .kos-meta { font-family: var(--mono, monospace); font-size: .72rem; letter-spacing: .08em; color: var(--neon, #39ff14);
   display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .kos-meta .kos-bat { color: var(--lilla, #d8b4fe); }
-.kos-overlay { position: fixed; inset: 0; z-index: 95; background: rgba(5, 2, 10, .94);
-  display: flex; flex-direction: column; padding: calc(10px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
-  gap: 10px; overflow: hidden; }
+
+/* ── Cassetto Tutte le App (Liquid Glass leggero, 0 backdrop-filter pesanti) ── */
+@keyframes kosDrawerUp { from { opacity: 0; transform: translate3d(0, 22px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+.kos-overlay { position: fixed; inset: 0; z-index: 95; contain: layout style paint;
+  background: radial-gradient(120% 50% at 50% 0%, rgba(168,85,247,.18), transparent 55%), rgba(7, 4, 16, .97);
+  display: flex; flex-direction: column; padding: calc(8px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));
+  gap: 10px; overflow: hidden; animation: kosDrawerUp .18s cubic-bezier(.2,.85,.25,1); }
 .kos-overlay[hidden] { display: none; }
-.kos-head { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(57,255,20,.28); }
-.kos-head b { font-family: var(--mono, monospace); font-size: .92rem; letter-spacing: .12em; color: var(--neon, #39ff14); flex: 1; }
-.kos-search { width: 100%; min-height: 42px; padding: 9px 12px; background: #080412; color: var(--text, #eef7f1);
-  border: 1px solid rgba(168,85,247,.45); font-family: var(--mono, monospace); font-size: .9rem;
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+.kos-drawer-grip { align-self: center; width: 42px; height: 4px; border-radius: 99px; flex: none;
+  background: linear-gradient(90deg, rgba(168,85,247,.45), rgba(57,255,20,.6), rgba(168,85,247,.45)); opacity: .8; margin-bottom: -2px; }
+.kos-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px;
+  border-bottom: 1px solid rgba(168,85,247,.26); }
+.kos-head b { font-family: var(--mono, monospace); font-size: .88rem; letter-spacing: .14em; color: #f3efff;
+  text-shadow: 0 0 10px rgba(168,85,247,.45); flex: 1; }
+.kos-search { width: 100%; min-height: 44px; padding: 10px 16px;
+  background: linear-gradient(135deg, rgba(30,18,52,.92), rgba(14,9,28,.96));
+  color: var(--text, #eef7f1); border: 1px solid rgba(216,180,254,.32); border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  font-family: var(--mono, monospace); font-size: .88rem; transition: border-color .18s; }
+.kos-search::placeholder { color: rgba(216,180,254,.62); }
 .kos-search:focus { outline: none; border-color: var(--neon, #39ff14); }
-.kos-cats { display: flex; gap: 6px; overflow-x: auto; flex: none; padding: 2px 0; scrollbar-width: none; }
+.kos-cats { display: flex; gap: 7px; overflow-x: auto; flex: none; padding: 2px 0; scrollbar-width: none; }
 .kos-cats::-webkit-scrollbar { display: none; }
-.kos-cat { flex: none; padding: 6px 11px; font-family: var(--mono, monospace); font-size: .74rem; letter-spacing: .04em;
-  background: #10081e; color: var(--text, #eef7f1); border: 1px solid rgba(168,85,247,.35); cursor: pointer;
-  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); }
-.kos-cat.on { background: rgba(57,255,20,.16); border-color: var(--neon, #39ff14); color: var(--neon, #39ff14); }
-.kos-section-lbl { font-family: var(--mono, monospace); font-size: .68rem; letter-spacing: .18em; color: var(--lilla, #d8b4fe);
-  text-transform: uppercase; margin: 2px 2px 4px; }
-.kos-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 10px; }
+.kos-cat { flex: none; padding: 7px 13px; font-family: var(--mono, monospace); font-size: .73rem; letter-spacing: .04em;
+  background: rgba(22, 12, 40, .92); color: var(--text, #eef7f1);
+  border: 1px solid rgba(168,85,247,.32); border-radius: 999px; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
+.kos-cat:active { transform: scale(.95); }
+.kos-cat.on { background: rgba(20, 44, 30, .94); border-color: var(--neon, #39ff14); color: var(--neon, #39ff14); }
+.kos-section-lbl { font-family: var(--mono, monospace); font-size: .66rem; letter-spacing: .18em; color: var(--lilla, #d8b4fe);
+  text-transform: uppercase; margin: 4px 4px 6px; display: flex; align-items: center; gap: 6px; }
+.kos-section-lbl::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(168,85,247,.32), transparent); }
+.kos-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
 .kos-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
-.kos-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px;
-  background: rgba(16, 8, 30, .72); border: 1px solid rgba(168,85,247,.25); border-left: 2px solid rgba(57,255,20,.55);
-  color: var(--text, #eef7f1); cursor: pointer; text-align: center;
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
-.kos-tile:active { transform: scale(.96); border-color: var(--neon, #39ff14); background: rgba(57,255,20,.12); }
-.kos-tile img { width: 42px; height: 42px; object-fit: contain; border-radius: 9px; }
-.kos-tile .kos-ini { width: 42px; height: 42px; display: grid; place-items: center; font-family: var(--mono, monospace);
-  font-weight: 700; font-size: .95rem; color: var(--neon, #39ff14); background: rgba(57,255,20,.08);
-  border: 1px solid rgba(57,255,20,.3); border-radius: 9px; }
-.kos-tile span { font-size: .72rem; line-height: 1.2; max-width: 100%; overflow: hidden;
+.kos-tile { position: relative; contain: layout style paint; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 9px 4px 8px;
+  background: rgba(18, 10, 34, .82); border: 1px solid rgba(168,85,247,.22); border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+  color: var(--text, #eef7f1); cursor: pointer; text-align: center; }
+.kos-tile:active { transform: scale(.93); border-color: var(--neon, #39ff14); background: rgba(57,255,20,.12); }
+.kos-tile img { width: 44px; height: 44px; object-fit: contain; border-radius: 12px; }
+.kos-tile .kos-ini { width: 44px; height: 44px; display: grid; place-items: center; font-family: var(--mono, monospace);
+  font-weight: 700; font-size: .92rem; color: var(--neon, #39ff14);
+  background: linear-gradient(145deg, rgba(57,255,20,.12), rgba(168,85,247,.12));
+  border: 1px solid rgba(57,255,20,.34); border-radius: 12px; }
+.kos-tile span { font-size: .71rem; line-height: 1.2; max-width: 100%; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
-.kos-pin { position: absolute; top: 3px; right: 4px; font-size: .72rem; color: var(--muted, #86c9a4); opacity: .65; padding: 2px; }
+.kos-pin { position: absolute; top: 4px; right: 5px; font-size: .72rem; color: var(--muted, #86c9a4); opacity: .65; padding: 2px; }
 .kos-pin.on { color: var(--neon, #39ff14); opacity: 1; }
-.kos-foot { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(168,85,247,.28); }
-.kos-foot .btn { flex: 1; min-width: 110px; min-height: 38px; font-size: .78rem; padding: 6px 10px; }
+.kos-foot { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(168,85,247,.24); }
+.kos-foot .btn { flex: 1; min-width: 104px; min-height: 38px; font-size: .76rem; padding: 6px 10px; border-radius: 999px; }
 .kos-favs { display: flex; justify-content: safe center; align-items: flex-start; gap: 6px; padding: 6px 4px 2px; flex: none; z-index: 15; overflow-x: auto; scrollbar-width: none; }
 .kos-favs::-webkit-scrollbar { display: none; }
 .kos-favs .kos-tile { flex: 0 0 50px; padding: 5px 1px; gap: 3px; }
 .kos-favs .kos-tile img, .kos-favs .kos-tile .kos-ini { width: 34px; height: 34px; }
 .kos-favs .kos-tile span { font-size: .58rem; -webkit-line-clamp: 1; }
-/* ── Home Kestra OS dallo schizzo: stato, pagine, cruscotto col grafo, Liquid Glass, tendina ── */
+
+/* ── Home Kestra OS Mobile: leggera e fluida a 60fps ── */
 #app.kos-home-on > header.top { display: none; }
 #app.kos-home-on main { overflow: hidden; padding-bottom: 0; }
 main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
-.kos-h2 { position: relative; flex: none !important; display: flex; flex-direction: column; min-height: 0; margin: -4px -12px 0; }
-.kos-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px 4px;
-  font-family: var(--mono, monospace); font-size: .72rem; color: var(--text, #eef7f1); flex: none; letter-spacing: .04em; }
-.kos-status b { font-size: .9rem; color: var(--neon, #39ff14); letter-spacing: .1em; }
+.kos-h2 { position: relative; flex: none !important; display: flex; flex-direction: column; min-height: 0; margin: 0;
+  background: radial-gradient(90% 42% at 50% 24%, rgba(168,85,247,.14), transparent 62%),
+              radial-gradient(75% 35% at 50% 82%, rgba(57,255,20,.05), transparent 65%); }
+.kos-h2.kos-drawer-open .kos-orb-layer { visibility: hidden; }
+.kos-status { position: relative; z-index: 12; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 14px 6px; font-family: var(--mono, monospace); font-size: .7rem; color: var(--text, #eef7f1); flex: none; letter-spacing: .04em;
+  background: linear-gradient(180deg, rgba(10, 6, 22, .88), rgba(10, 6, 22, .25));
+  border-bottom: 1px solid rgba(168,85,247,.16); }
+.kos-status b { font-size: .92rem; color: #f6f3ff; letter-spacing: .12em; }
 .kos-st-l, .kos-st-r { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--lilla, #d8b4fe); }
-.kos-st-r { gap: 10px; }
-.kos-st-l img { width: 18px; height: 18px; }
+.kos-st-r { gap: 7px; }
+.kos-st-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(168,85,247,.16); border: 1px solid rgba(168,85,247,.28); font-size: .66rem; color: #e9d5ff; }
+.kos-st-l img { width: 18px; height: 18px; border-radius: 5px; }
 .kos-st-l i { width: 6px; height: 6px; border-radius: 50%; background: #555; display: inline-block; }
 .kos-st-l i.on { background: var(--neon, #39ff14); box-shadow: 0 0 6px var(--neon, #39ff14); }
-.kos-pages { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+
+/* Layer persistente della Sfera di Kestra: solo transform GPU, nessun blur */
+.kos-orb-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; display: flex; justify-content: center; align-items: flex-start; overflow: hidden; }
+.kos-orb-stage { position: relative; pointer-events: auto; transform-origin: top center; will-change: transform; }
+.kos-orb-stage::before { content: ''; position: absolute; inset: 4%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(168,85,247,.20) 0%, rgba(57,255,20,.07) 45%, transparent 70%); }
+
+.kos-pages { position: relative; z-index: 3; flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
   scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .kos-pages::-webkit-scrollbar { display: none; }
-.kos-page { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; overflow-y: auto; overflow-x: hidden;
-  padding: 4px 12px 10px; scrollbar-width: none; }
-.kos-page-in { display: flex; flex-direction: column; gap: 10px; transform-origin: center; will-change: transform; }
+.kos-page { flex: 0 0 100%; min-width: 0; contain: layout style paint; scroll-snap-align: start; scroll-snap-stop: always; overflow-y: auto; overflow-x: hidden;
+  padding: 6px 12px 10px; scrollbar-width: none; }
+.kos-page::-webkit-scrollbar { display: none; }
+.kos-page-in { display: flex; flex-direction: column; gap: 10px; transform-origin: center; }
+.kos-pg-spacer { flex: none; height: 118px; pointer-events: none; }
 .kos-row4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
 .kos-rows { align-content: start; }
-.kos-h2 .kos-tile { background: transparent; border: 0; clip-path: none; padding: 4px 2px; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
-.kos-h2 .kos-tile img, .kos-h2 .kos-tile .kos-ini, .kos-h2 .kos-folder-ico { width: 48px; height: 48px; }
-.kos-h2 .kos-tile span { font-size: .68rem; -webkit-line-clamp: 1; text-shadow: 0 1px 3px #000; }
+.kos-h2 .kos-tile { background: transparent; border: 0; box-shadow: none; padding: 4px 2px; border-radius: 14px;
+  touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
+.kos-h2 .kos-tile:active { background: rgba(168,85,247,.12); transform: scale(.92); }
+.kos-h2 .kos-tile img, .kos-h2 .kos-tile .kos-ini, .kos-h2 .kos-folder-ico { width: 48px; height: 48px; border-radius: 14px; }
+.kos-h2 .kos-tile img { background: rgba(18, 11, 34, .78); padding: 3px; border: 1px solid rgba(255,255,255,.12);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
+.kos-h2 .kos-tile span { font-size: .67rem; font-weight: 500; -webkit-line-clamp: 1; color: #f2ecff; }
 .kos-h2 .kos-pin { display: none; }
 .kos-empty { min-height: 66px; }
-.kos-folder-ico { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 5px; border-radius: 14px;
-  background: rgba(168,85,247,.16); border: 1px solid rgba(168,85,247,.45); box-shadow: inset 0 0 10px rgba(168,85,247,.25); backdrop-filter: blur(6px); }
-.kos-h2 .kos-tile .kos-folder-ico img, .kos-folder-ico i { min-width: 0; min-height: 0; width: 100%; height: 100%; border-radius: 4px; object-fit: contain; display: block; background: rgba(57,255,20,.08); }
+.kos-folder-ico { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 5px; border-radius: 15px;
+  background: linear-gradient(145deg, rgba(44,24,78,.92), rgba(18,10,36,.95));
+  border: 1px solid rgba(216,180,254,.38);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.24); }
+.kos-h2 .kos-tile .kos-folder-ico img, .kos-folder-ico i { min-width: 0; min-height: 0; width: 100%; height: 100%;
+  border-radius: 5px; object-fit: contain; display: block; background: rgba(57,255,20,.08); padding: 0; border: 0; box-shadow: none; }
 .kos-dash { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr); gap: 6px; align-items: center; }
 .kos-col { display: flex; flex-direction: column; gap: 8px; }
-.kos-mid { min-width: 0; }
-.kos-brain2 { display: flex; flex-direction: column; aspect-ratio: 1 / 1.08; }
+.kos-mid { min-width: 0; aspect-ratio: 1 / 1.08; pointer-events: none; }
+.kos-brain2 { display: flex; flex-direction: column; aspect-ratio: 1 / 1.08; width: 100%; }
 .kos-brain2 .hud-core { flex: 1; min-height: 0; }
+/* Kestra (busto) in alto come nell'app: il pulsante per la sfera sta nell'angolo, non sul volto */
+.kos-brain2 .face-switch { top: 2px; left: auto; right: -6px; transform: none; font-size: .54rem; letter-spacing: .14em; padding: 2px 6px; }
 .kos-brain2 .caption { flex: none; margin: 0; font-size: .7rem; line-height: 1.25; max-height: 2.5em; overflow: hidden; text-align: center; }
-.kos-w { display: flex; flex-direction: column; align-items: center; gap: 3px; background: none; border: 0; padding: 0; color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
-.kos-w-circle { position: relative; width: 100%; max-width: 106px; aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle, rgba(5,2,10,.92) 52%, rgba(168,85,247,.10) 70%, transparent 72%);
-  box-shadow: 0 0 18px rgba(168,85,247,.18); }
-.kos-scan { transform-origin: 50px 50px; animation: kosScan 6s linear infinite; }
-@keyframes kosScan { to { transform: rotate(360deg); } }
-.kos-seg { animation: kosSegIn .5s ease-out both; }
-@keyframes kosSegIn { from { opacity: 0; } }
+.kos-w { display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; padding: 0;
+  color: var(--text, #eef7f1); cursor: pointer; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; }
+.kos-w:active { transform: scale(.94); }
+.kos-w-circle { position: relative; contain: layout style paint; width: 100%; max-width: 106px; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle, rgba(8,4,18,.94) 54%, rgba(168,85,247,.16) 76%, transparent 80%);
+  border: 1px solid rgba(168,85,247,.26);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
 .kos-w-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .kos-w-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--mono, monospace); line-height: 1.05; }
-.kos-w-in b { font-size: .95rem; color: var(--neon, #39ff14); text-shadow: 0 0 6px rgba(57,255,20,.55); letter-spacing: .02em; }
-.kos-w-in b.pink { color: var(--primary, #a855f7); font-size: .82rem; text-shadow: 0 0 6px rgba(168,85,247,.7); }
+.kos-w-in b { font-size: .95rem; color: var(--neon, #39ff14); letter-spacing: .02em; }
+.kos-w-in b.pink { color: var(--primary, #a855f7); font-size: .82rem; }
 .kos-w-in small { font-size: .52rem; color: var(--lilla, #d8b4fe); letter-spacing: .06em; }
 .kos-w-in.act { justify-content: space-between; padding: 14% 0 12%; }
 .kos-w-in.top { justify-content: flex-start; padding-top: 20%; }
-.kos-w-lbl { font-family: var(--mono, monospace); font-size: .54rem; color: var(--muted, #86c9a4); text-align: center; line-height: 1.25; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kos-w-lbl { font-family: var(--mono, monospace); font-size: .54rem; color: #c4b5fd; text-align: center; line-height: 1.25;
+  width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kos-w-lbl i { font-style: normal; margin: 0 1px 0 3px; }
-.kos-bar-grow { transform-box: fill-box; transform-origin: bottom; animation: kosGrow .9s cubic-bezier(.2,.8,.2,1) both; }
-@keyframes kosGrow { from { transform: scaleY(0); } }
-/* Barra Liquid Glass per scrivere a Kestra */
-.kos-glass { position: relative; width: 74%; align-self: center; margin: 0 auto; border-radius: 22px; padding: 2px 3px; background: linear-gradient(135deg, rgba(255,255,255,.14), rgba(168,85,247,.10) 45%, rgba(57,255,20,.08));
-  border: 1px solid rgba(255,255,255,.22); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -8px 18px rgba(168,85,247,.15), 0 8px 24px rgba(0,0,0,.45);
-  backdrop-filter: blur(18px) saturate(1.6); -webkit-backdrop-filter: blur(18px) saturate(1.6); }
-.kos-glass .composer { margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; flex-wrap: nowrap; gap: 4px; }
+
+/* Barra Liquid Glass principale (leggera, senza backdrop-filter costoso) */
+.kos-glass-wrap { position: relative; z-index: 14; width: 88%; max-width: 390px; align-self: center; margin: 0 auto; }
+.kos-glass { position: relative; width: 100%; border-radius: 24px; padding: 3px 4px;
+  background: linear-gradient(135deg, rgba(44,28,74,.86), rgba(18,12,34,.92) 55%, rgba(16,32,26,.88));
+  border: 1px solid rgba(233,213,255,.30);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.32), 0 6px 18px rgba(0,0,0,.42);
+  transition: border-color .18s; }
+.kos-glass:focus-within { border-color: rgba(57,255,20,.72); }
+.kos-glass .composer { margin: 0; padding: 0; background: transparent; border: 0; box-shadow: none; flex-wrap: nowrap; gap: 4px; align-items: center; }
 .kos-glass .composer > button:not([aria-label="Invia"]):not([aria-pressed]) { display: none; }
-.kos-glass .composer textarea { background: transparent; border: 0; box-shadow: none; min-height: 32px; padding: 6px 10px; font-size: .82rem; }
-.kos-glass .composer .btn.icon { width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 50%; }
+.kos-glass .composer textarea { background: transparent; border: 0; box-shadow: none; min-height: 34px; padding: 7px 10px; font-size: .82rem; color: #f6f3ff; }
+.kos-glass .composer textarea::placeholder { color: rgba(233,213,255,.68); }
+.kos-glass .composer .btn.icon { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 50%; }
 .kos-glass .composer .btn.icon svg { width: 16px; height: 16px; }
+
+/* Finestra ricerca app live SOPRA la barra di scrittura (Alessio, 28/11/2026) */
+.kos-quick-apps { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 30;
+  padding: 9px 10px 8px; border-radius: 20px; contain: layout style paint; max-height: 210px; overflow-y: auto;
+  background: linear-gradient(160deg, rgba(22, 12, 42, .97), rgba(9, 6, 20, .99));
+  border: 1px solid rgba(168,85,247,.48);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 -10px 28px rgba(0,0,0,.58);
+  display: flex; flex-direction: column; gap: 7px; }
+.kos-quick-apps[hidden] { display: none; }
+.kos-qa-head { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono, monospace);
+  font-size: .64rem; letter-spacing: .16em; color: var(--lilla, #d8b4fe); text-transform: uppercase; padding: 0 2px; }
+.kos-qa-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.kos-qa-grid .kos-tile { padding: 6px 2px; gap: 4px; background: rgba(255,255,255,.04); border: 1px solid rgba(168,85,247,.20); border-radius: 13px; }
+.kos-qa-grid .kos-tile img, .kos-qa-grid .kos-tile .kos-ini { width: 36px; height: 36px; border-radius: 10px; padding: 0; border: 0; }
+.kos-qa-grid .kos-tile span { font-size: .64rem; -webkit-line-clamp: 1; }
+.kos-qa-ask { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 12px; border-radius: 12px; font-family: var(--mono, monospace); font-size: .72rem;
+  background: linear-gradient(135deg, rgba(168,85,247,.26), rgba(57,255,20,.14));
+  border: 1px solid rgba(57,255,20,.38); color: #eef7f1; cursor: pointer; }
+.kos-qa-ask:active { transform: scale(.97); }
+
+/* Tastiera aperta: sfera PRONTO visibile in alto, ricerca subito SOPRA la barra di scrittura, barra sopra la tastiera */
+.kos-h2.kos-kbd-open .kos-pages { position: static; overflow: visible; }
+.kos-h2.kos-kbd-open .kos-page { position: static; contain: none; overflow: visible; }
+.kos-h2.kos-kbd-open .kos-page-in { transform: none !important; opacity: 1 !important; }
+.kos-h2.kos-kbd-open .kos-page:not(:first-child) { display: none; }
+.kos-h2.kos-kbd-open .kos-page1 > :not(.kos-glass-wrap) { opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+.kos-h2.kos-kbd-open .kos-dots, .kos-h2.kos-kbd-open .kos-handle { display: none; }
+.kos-h2.kos-kbd-open .kos-glass-wrap { position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px; width: 92%; max-width: 400px; z-index: 30; }
+.kos-h2.kos-kbd-open .kos-quick-apps { max-height: min(195px, 46vh); }
+.kos-h2.kos-kbd-open .kos-orb-layer { z-index: 10; }
+
+/* Fila delle prime 4 app più usate subito sotto la barra di scrittura */
+.kos-most-used { padding: 3px 2px 1px; border-radius: 16px;
+  background: linear-gradient(180deg, rgba(168,85,247,.07), transparent); }
+
 .kos-wins { display: flex; flex-direction: column; gap: 8px; }
 .kos-wins:empty { display: none; }
 .kos-wins .hud-win { position: relative !important; left: auto !important; top: auto !important; width: auto !important; max-width: none; margin: 0; transform: none; }
-.kos-dots { display: flex; justify-content: center; gap: 6px; padding: 2px 0; flex: none; }
-.kos-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(168,85,247,.4); transition: all .25s; }
-.kos-dots i.on { width: 18px; border-radius: 3px; background: var(--neon, #39ff14); box-shadow: 0 0 6px var(--neon, #39ff14); }
-.kos-handle { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 0 4px; background: none; border: 0;
-  color: var(--muted, #86c9a4); font-family: var(--mono, monospace); font-size: .6rem; letter-spacing: .14em; text-transform: uppercase; cursor: pointer; }
-.kos-handle i { width: 38px; height: 4px; border-radius: 2px; background: rgba(216,180,254,.55); }
+.kos-dots { position: relative; z-index: 8; display: flex; justify-content: center; gap: 6px; padding: 3px 0 1px; flex: none; }
+.kos-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(168,85,247,.38); transition: width .2s, background .2s; }
+.kos-dots i.on { width: 20px; border-radius: 99px; background: linear-gradient(90deg, var(--primary, #a855f7), var(--neon, #39ff14)); }
+.kos-handle { position: relative; z-index: 8; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 4px 0 6px; background: none; border: 0;
+  color: rgba(216,180,254,.78); font-family: var(--mono, monospace); font-size: .58rem; letter-spacing: .16em; text-transform: uppercase; cursor: pointer; }
+.kos-handle i { width: 42px; height: 4px; border-radius: 99px;
+  background: linear-gradient(90deg, rgba(168,85,247,.5), rgba(57,255,20,.65), rgba(168,85,247,.5)); }
+.kos-handle.pulling { color: var(--neon, #39ff14); }
+.kos-handle.pulling i { width: 56px; }
 .kos-editing [data-slot] { animation: kosWiggle .32s ease-in-out infinite alternate; }
 .kos-editing [data-slot]:nth-child(2n) { animation-delay: -.16s; }
 @keyframes kosWiggle { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }
 .kos-lift { outline: 2px dashed var(--neon, #39ff14); outline-offset: 2px; animation: none !important; transform: scale(1.06); }
-.kos-done { position: absolute; top: 4px; right: 50%; transform: translateX(50%); z-index: 30; }
+.kos-done { position: absolute; top: 6px; right: 50%; transform: translateX(50%); z-index: 30; }
 .kos-ask { width: 100%; margin-top: 6px; }
-.kos-caption { margin: -4px 4px 0 !important; font-size: .78rem !important; line-height: 1.3; max-height: 2.7em; overflow: hidden; text-align: center; }
+.kos-caption { margin: -2px 8px 0 !important; font-size: .76rem !important; line-height: 1.3; max-height: 2.7em; overflow: hidden; text-align: center;
+  color: rgba(238,247,241,.86); }
 `;
 
 export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender, ask }) {
@@ -157,6 +244,48 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   };
   let pins = loadPins();
   const savePins = () => { try { localStorage.setItem(PINS_KEY, JSON.stringify(pins)); } catch {} };
+
+  // Conteggio locale delle app più utilizzate (salvato in localStorage, aggiornato a ogni apertura app).
+  const loadUsage = () => {
+    try { const o = JSON.parse(localStorage.getItem(USAGE_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
+  };
+  let usage = loadUsage();
+  let onUsageChange = null;
+  const saveUsage = () => { try { localStorage.setItem(USAGE_KEY, JSON.stringify(usage)); } catch {} };
+  function recordUse(pkg) {
+    if (!pkg) return;
+    const prev = usage[pkg] || { c: 0, t: 0 };
+    usage[pkg] = { c: (Number(prev.c) || 0) + 1, t: Date.now() };
+    saveUsage();
+    onUsageChange?.();
+  }
+  function recordUseByName(name) {
+    const q = String(name || '').trim().toLowerCase();
+    if (!q) return;
+    if (!loaded) loadApps(false);
+    const hit = apps.find(a => String(a.name || '').toLowerCase() === q)
+      || apps.find(a => String(a.name || '').toLowerCase().includes(q));
+    if (hit) recordUse(hit.pkg);
+  }
+  function mostUsedApps(limit = 4) {
+    const used = apps
+      .filter(a => (usage[a.pkg]?.c || 0) > 0)
+      .sort((a, b) => (usage[b.pkg].c - usage[a.pkg].c) || ((usage[b.pkg].t || 0) - (usage[a.pkg].t || 0)));
+    const out = used.slice(0, limit);
+    if (out.length < limit) {
+      for (const a of favApps()) {
+        if (out.length >= limit) break;
+        if (!out.some(x => x.pkg === a.pkg)) out.push(a);
+      }
+    }
+    if (out.length < limit) {
+      for (const a of apps) {
+        if (out.length >= limit) break;
+        if (!out.some(x => x.pkg === a.pkg)) out.push(a);
+      }
+    }
+    return out;
+  }
 
   function loadApps(force = false) {
     if (!supported) return;
@@ -180,6 +309,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   }
 
   function launchApp(a) {
+    recordUse(a.pkg);
     closeDrawer();
     const ok = nativeCall('openPackage', a.pkg) === true || nativeCall('openApp', a.name) === true;
     if (!ok) toast(`Non riesco ad aprire ${a.name}.`);
@@ -229,6 +359,10 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     el.hidden = !open;
     if (!open) return;
     el.replaceChildren();
+
+    // Maniglia superiore per tirare giù e chiudere
+    const grip = document.createElement('div');
+    grip.className = 'kos-drawer-grip';
 
     // Intestazione
     const head = document.createElement('div');
@@ -305,12 +439,28 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     function renderGridOnly() {
       scroll.replaceChildren();
       const q = query.trim();
+      let hasTopSection = false;
+      if (!q && !activeCat) {
+        const topUsed = mostUsedApps(4);
+        if (topUsed.length) {
+          hasTopSection = true;
+          const lbl = document.createElement('div');
+          lbl.className = 'kos-section-lbl';
+          lbl.textContent = '⚡ Più usate';
+          const g = document.createElement('div');
+          g.className = 'kos-grid';
+          for (const a of topUsed) g.append(tileEl(a));
+          scroll.append(lbl, g);
+        }
+      }
       if (!q && !activeCat && pins.length) {
         const pinned = pins.map(p => apps.find(a => a.pkg === p)).filter(Boolean);
         if (pinned.length) {
           const lbl = document.createElement('div');
           lbl.className = 'kos-section-lbl';
+          lbl.style.marginTop = hasTopSection ? '12px' : '2px';
           lbl.textContent = '★ Preferite';
+          hasTopSection = true;
           const g = document.createElement('div');
           g.className = 'kos-grid';
           for (const a of pinned) g.append(tileEl(a));
@@ -320,7 +470,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const list = filteredApps();
       const lbl = document.createElement('div');
       lbl.className = 'kos-section-lbl';
-      lbl.style.marginTop = (!q && !activeCat && pins.length) ? '12px' : '2px';
+      lbl.style.marginTop = hasTopSection ? '12px' : '2px';
       lbl.textContent = q ? `Risultati (${list.length})` : (activeCat ? `${CAT_ICONS[activeCat] || '▣'} ${activeCat}` : `Tutte le app (${list.length})`);
       const grid = document.createElement('div');
       grid.className = 'kos-grid';
@@ -365,7 +515,23 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     bRef.onclick = () => { loadApps(true); renderDrawer(); toast(`Caricate ${apps.length} app.`); };
 
     foot.append(bSys, bHome, bRef);
-    el.append(head, search, catsWrap, scroll, foot);
+    el.append(grip, head, search, catsWrap, scroll, foot);
+
+    // Gesto tira giù dalla testata o in cima alla lista per chiudere la tendina
+    let dsy = null, dsx = null, dStartScroll = 0;
+    el.ontouchstart = (e) => {
+      if (e.touches.length !== 1) return;
+      dsy = e.touches[0].clientY;
+      dsx = e.touches[0].clientX;
+      dStartScroll = scroll.scrollTop;
+    };
+    el.ontouchend = (e) => {
+      if (dsy == null) return;
+      const t = e.changedTouches[0];
+      const dy = t.clientY - dsy, dx = t.clientX - dsx;
+      dsy = null;
+      if (dy > 75 && Math.abs(dy) > Math.abs(dx) * 1.4 && dStartScroll <= 2 && scroll.scrollTop <= 2) closeDrawer();
+    };
   }
 
   function openDrawer() {
@@ -373,6 +539,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     loadApps(false);
     open = true;
     editPins = false;
+    document.querySelector('.kos-h2')?.classList.add('kos-drawer-open');
     renderDrawer();
   }
 
@@ -381,6 +548,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     open = false;
     editPins = false;
     query = '';
+    document.querySelector('.kos-h2')?.classList.remove('kos-drawer-open');
     if (overlayEl) overlayEl.hidden = true;
     return true;
   }
@@ -560,9 +728,9 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   // ── Grafici: cerchi di caricamento con la percentuale dentro ──
   const NS = 'http://www.w3.org/2000/svg';
   const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-  // Anelli HUD: segmenti staccati come un display, punta luminosa sul valore, tacche esterne e un arco che scansiona.
+  // Anelli HUD leggeri: segmenti puliti senza filtri drop-shadow per-elemento (60fps su Android WebView).
   function ring(svg, r, pct, color, width = 5, from = -90, span = 360) {
-    const segs = Math.max(12, Math.round((r * span) / 360 * 1.15));
+    const segs = Math.max(12, Math.round((r * span) / 360 * 0.95));
     const step = span / segs;
     const gap = step * 0.28;
     const v = Math.max(0, Math.min(1, pct / 100));
@@ -570,33 +738,25 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const arc = (a0, a1) => {
       const p0 = [50 + r * Math.cos((a0 * Math.PI) / 180), 50 + r * Math.sin((a0 * Math.PI) / 180)];
       const p1 = [50 + r * Math.cos((a1 * Math.PI) / 180), 50 + r * Math.sin((a1 * Math.PI) / 180)];
-      return `M${p0[0].toFixed(2)} ${p0[1].toFixed(2)} A${r} ${r} 0 0 1 ${p1[0].toFixed(2)} ${p1[1].toFixed(2)}`;
+      return `M${p0[0].toFixed(1)} ${p0[1].toFixed(1)} A${r} ${r} 0 0 1 ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
     };
-    const g = svgEl('g', {});
+    let dOff = '', dOn = '';
     for (let i = 0; i < segs; i++) {
-      const a0 = from + i * step, a1 = a0 + step - gap;
-      const lit = i < on;
-      g.append(svgEl('path', { d: arc(a0, a1), fill: 'none', stroke: lit ? color : 'rgba(216,180,254,.13)', 'stroke-width': width,
-        ...(lit ? { style: `filter: drop-shadow(0 0 2.5px ${color})`, class: 'kos-seg', 'data-i': i } : {}) }));
+      const seg = arc(from + i * step, from + (i + 1) * step - gap);
+      if (i < on) dOn += seg; else dOff += seg;
     }
+    if (dOff) svg.append(svgEl('path', { d: dOff, fill: 'none', stroke: 'rgba(216,180,254,.14)', 'stroke-width': width }));
+    if (dOn) svg.append(svgEl('path', { d: dOn, fill: 'none', stroke: color, 'stroke-width': width }));
     if (on > 0) {
       const ae = ((from + on * step - gap / 2) * Math.PI) / 180;
-      g.append(svgEl('circle', { cx: 50 + r * Math.cos(ae), cy: 50 + r * Math.sin(ae), r: width * 0.42, fill: '#fff', style: `filter: drop-shadow(0 0 4px ${color})` }));
+      svg.append(svgEl('circle', { cx: (50 + r * Math.cos(ae)).toFixed(1), cy: (50 + r * Math.sin(ae)).toFixed(1), r: width * 0.42, fill: '#fff' }));
     }
-    svg.append(g);
   }
   function hudFrame(svg, color) {
-    // Tacche esterne ogni 6°, più lunghe ogni 30°; arco scanner che gira piano; cerchio interno a puntini.
-    for (let i = 0; i < 60; i++) {
-      const a = (i * 6 * Math.PI) / 180, long = i % 5 === 0;
-      const r0 = long ? 46.2 : 47.4, r1 = 49.2;
-      svg.append(svgEl('line', { x1: 50 + r0 * Math.cos(a), y1: 50 + r0 * Math.sin(a), x2: 50 + r1 * Math.cos(a), y2: 50 + r1 * Math.sin(a),
-        stroke: long ? color : 'rgba(216,180,254,.28)', 'stroke-width': long ? 0.9 : 0.5 }));
-    }
-    const scan = svgEl('g', { class: 'kos-scan' });
-    scan.append(svgEl('path', { d: 'M50 0.8 A49.2 49.2 0 0 1 84.8 15.2', fill: 'none', stroke: color, 'stroke-width': 1.2, 'stroke-linecap': 'round', opacity: 0.85 }));
-    svg.append(scan);
-    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 19, fill: 'none', stroke: 'rgba(216,180,254,.22)', 'stroke-width': 0.6, 'stroke-dasharray': '0.6 2.2' }));
+    // Tacche esterne disegnate con 2 soli cerchi tratteggiati (invece di 60 linee) + cerchio interno: 95% nodi SVG in meno.
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 48.2, fill: 'none', stroke: 'rgba(216,180,254,.24)', 'stroke-width': 1.4, 'stroke-dasharray': '0.6 4.45' }));
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 47.6, fill: 'none', stroke: color, 'stroke-width': 2.2, 'stroke-dasharray': '0.9 24.02', opacity: 0.85 }));
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 19, fill: 'none', stroke: 'rgba(216,180,254,.20)', 'stroke-width': 0.6, 'stroke-dasharray': '0.6 2.2' }));
   }
   // Testo dentro il cerchio disegnato nell'SVG: centrato al millimetro e ridotto se non ci sta.
   function txt(svg, y, str, size, color, maxW = 50, weight = 700) {
@@ -604,7 +764,6 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const attrs = { x: 50, y, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': size, 'font-weight': weight,
       fill: color, 'font-family': 'ui-monospace, "JetBrains Mono", "Share Tech Mono", monospace', 'letter-spacing': size < 7 ? 0.6 : 0.2 };
     if (str.length * size * 0.62 > maxW) Object.assign(attrs, { textLength: maxW, lengthAdjust: 'spacingAndGlyphs' });
-    if (size >= 9) attrs.style = `filter: drop-shadow(0 0 2px ${color})`;
     const e = svgEl('text', attrs);
     e.textContent = str;
     svg.append(e);
@@ -646,7 +805,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const max = Math.max(1, ...bars.map(x => x.steps || 0));
       bars.forEach((x, i) => {
         const hgt = 1.5 + 8 * ((x.steps || 0) / max);
-        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.4)', class: 'kos-bar-grow', style: i === bars.length - 1 ? 'filter: drop-shadow(0 0 2px #39ff14)' : '' }));
+        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.45)' }));
       });
       txt(svg, 25, 'PASSI', 4.8, '#d8b4fe', 30, 500);
       txt(svg, 36, `${pS}%`, 10, '#39ff14', 34);
@@ -696,9 +855,10 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const nn = nativeJson('getNetwork') || {};
     const net = { online: typeof nn.online === 'boolean' ? nn.online : navigator.onLine, wifi: typeof nn.wifi === 'boolean' ? nn.wifi : null };
     const wifi = !net.online ? '✕ offline' : net.wifi === true ? '◉ Wi-Fi' : net.wifi === false ? '📶 dati' : '◉ online';
+    const batHtml = bat.level >= 0 ? `<span class="kos-st-pill">${bat.charging ? '⚡' : ''}${bat.level}%</span>` : '';
     bar.innerHTML = `<span class="kos-st-l"><img src="/logo.png" alt="">${d.listening ? '<i class="on"></i>in ascolto' : '<i></i>muto'}</span>`
       + `<b>${now}</b>`
-      + `<span class="kos-st-r">${wifi}<span>${bat.level >= 0 ? (bat.charging ? '⚡' : '') + bat.level + '%' : ''}</span></span>`;
+      + `<span class="kos-st-r"><span class="kos-st-pill">${wifi}</span>${batHtml}</span>`;
     return bar;
   }
 
@@ -734,6 +894,27 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     root.addEventListener('click', (e) => { if (editMode && e.target.closest('[data-slot]')) { e.stopPropagation(); e.preventDefault(); } }, true);
   }
 
+  // Ricerca app istantanea ordinata per pertinenza (usata dalla barra principale di Kestra).
+  function matchApps(rawQ, limit = 8) {
+    const q = String(rawQ || '').trim().toLowerCase();
+    if (!q) return [];
+    if (!loaded) loadApps(false);
+    const scored = [];
+    for (const a of apps) {
+      const name = String(a.name || '').toLowerCase();
+      const cat = String(a.cat || '').toLowerCase();
+      let score = 0;
+      if (name === q) score = 100;
+      else if (name.startsWith(q)) score = 80;
+      else if (name.split(/\s+/).some(w => w.startsWith(q))) score = 60;
+      else if (name.includes(q)) score = 40;
+      else if (cat.includes(q)) score = 20;
+      if (score > 0) scored.push({ a, score });
+    }
+    scored.sort((x, y) => y.score - x.score || String(x.a.name || '').localeCompare(String(y.a.name || ''), 'it'));
+    return scored.slice(0, limit).map(x => x.a);
+  }
+
   function home(h, { brain, caption = null, composer, widgets = [], banner = null, dash = {} }) {
     if (!loaded && !favsScheduled) {
       favsScheduled = true;
@@ -742,14 +923,21 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const L = loadLayout();
     const root = document.createElement('div');
     root.className = 'kos-h2' + (editMode ? ' kos-editing' : '');
-    root.append(statusBar(dash));
+
+    // Layer persistente della Sfera di Kestra: resta sempre visibile su ogni pagina e a ogni scorrimento.
+    const orbLayer = document.createElement('div');
+    orbLayer.className = 'kos-orb-layer';
+    const orbStage = document.createElement('div');
+    orbStage.className = 'kos-orb-stage';
+    orbStage.append(brain);
+    orbLayer.append(orbStage);
 
     const pages = document.createElement('div');
     pages.className = 'kos-pages';
 
     // ── Pagina 1 ──
     const p1 = document.createElement('div');
-    p1.className = 'kos-page kos-page1';
+    p1.className = 'kos-page-in kos-page1';
     const top = document.createElement('div');
     top.className = 'kos-row4';
     L.p1.slice(0, 4).forEach((k, i) => top.append(slotEl(k, 'p1:' + i)));
@@ -759,13 +947,137 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const colR = document.createElement('div'); colR.className = 'kos-col';
     colL.append(widgetEl(L.w[0], dash), widgetEl(L.w[1], dash));
     colR.append(widgetEl(L.w[2], dash), widgetEl(L.w[3], dash));
+    // Segnaposto centrale nel cruscotto: la sfera persistente si allinea esattamente qui su Pagina 1.
     const mid = document.createElement('div');
     mid.className = 'kos-mid';
-    mid.append(brain);
     dashEl.append(colL, mid, colR);
+
+    // Barra Liquid Glass principale: con tastiera aperta la finestra di ricerca si apre SOPRA la barra.
+    const glassWrap = document.createElement('div');
+    glassWrap.className = 'kos-glass-wrap';
+    const quickApps = document.createElement('div');
+    quickApps.className = 'kos-quick-apps';
+    quickApps.hidden = true;
     const glass = document.createElement('div');
     glass.className = 'kos-glass';
     glass.append(composer);
+    glassWrap.append(quickApps, glass);
+
+    let fit = () => {};
+    let positionOrb = () => {};
+    const ta = composer.querySelector('textarea');
+    if (ta) {
+      ta.placeholder = 'Cerca app o chiedi a Kestra…';
+      let kbdOpen = false;
+      const clearMainInput = () => {
+        ta.value = '';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const renderQuickApps = (val) => {
+        const q = String(val || '').trim();
+        if (!loaded && supported) loadApps(false);
+        const list = q ? matchApps(q, 8) : mostUsedApps(4);
+        if (!q && !list.length) { quickApps.hidden = true; return; }
+        quickApps.replaceChildren();
+        const hd = document.createElement('div');
+        hd.className = 'kos-qa-head';
+        hd.innerHTML = q
+          ? `<span>◈ ${list.length ? `App trovate (${list.length})` : 'Chiedi a Kestra'}</span><span>tocca per aprire</span>`
+          : `<span>⚡ Più usate</span><span>${list.length} app</span>`;
+        quickApps.append(hd);
+        if (list.length) {
+          const grid = document.createElement('div');
+          grid.className = 'kos-qa-grid';
+          for (const a of list) {
+            const tile = tileEl(a);
+            tile.onclick = (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              clearMainInput();
+              closeKbd();
+              ta.blur();
+              launchApp(a);
+            };
+            grid.append(tile);
+          }
+          quickApps.append(grid);
+        }
+        if (q) {
+          const askBtn = document.createElement('button');
+          askBtn.type = 'button';
+          askBtn.className = 'kos-qa-ask';
+          askBtn.textContent = `◆ Chiedi a Kestra: "${q.length > 34 ? q.slice(0, 33) + '…' : q}"`;
+          askBtn.onclick = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            clearMainInput();
+            closeKbd();
+            ta.blur();
+            ask?.(q);
+          };
+          quickApps.append(askBtn);
+        }
+        quickApps.hidden = false;
+        requestAnimationFrame(() => positionOrb());
+      };
+      const openKbd = () => {
+        if (!loaded && supported) loadApps(false);
+        kbdOpen = true;
+        root.classList.add('kos-kbd-open');
+        p1w.scrollTop = 0;
+        pages.scrollLeft = 0;
+        renderQuickApps(ta.value);
+        requestAnimationFrame(() => { fit(); positionOrb(); });
+      };
+      const closeKbd = () => {
+        if (!kbdOpen && quickApps.hidden) return;
+        kbdOpen = false;
+        root.classList.remove('kos-kbd-open');
+        quickApps.hidden = true;
+        requestAnimationFrame(() => { fit(); positionOrb(); });
+      };
+      // Evita che toccare un'app nella ricerca tolga il fuoco alla barra prima che parta il click.
+      quickApps.addEventListener('pointerdown', (e) => { e.preventDefault(); });
+      ta.addEventListener('focus', openKbd);
+      ta.addEventListener('blur', () => {
+        setTimeout(() => { if (document.activeElement !== ta) closeKbd(); }, 130);
+      });
+      ta.addEventListener('input', () => {
+        if (!kbdOpen) openKbd();
+        else renderQuickApps(ta.value);
+      });
+      ta.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { ta.blur(); closeKbd(); }
+        if (e.key === 'Enter' && !e.shiftKey) closeKbd();
+      });
+      root.addEventListener('pointerdown', (e) => {
+        if (kbdOpen && !e.target.closest('.kos-glass-wrap')) { ta.blur(); closeKbd(); }
+      });
+      if (ta.value.trim()) renderQuickApps(ta.value);
+    }
+
+    // Fila delle prime 4 app più utilizzate subito sotto la barra di scrittura (Alessio, 28/11/2026).
+    const mostRow = document.createElement('div');
+    mostRow.className = 'kos-row4 kos-most-used';
+    const fillMostUsed = () => {
+      mostRow.replaceChildren();
+      const top4 = mostUsedApps(4);
+      if (!top4.length) { mostRow.style.display = 'none'; return; }
+      mostRow.style.display = '';
+      for (const a of top4) {
+        const el = tileEl(a);
+        el.dataset.kosKey = 'used:' + a.pkg;
+        mostRow.append(el);
+      }
+    };
+    fillMostUsed();
+    onUsageChange = () => { if (mostRow.isConnected) fillMostUsed(); };
+    const onVis = () => {
+      if (!root.isConnected) return document.removeEventListener('visibilitychange', onVis);
+      if (!document.hidden) fillMostUsed();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
     const wins = document.createElement('div');
     wins.className = 'kos-wins';
     for (const w of widgets) {
@@ -780,26 +1092,30 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     bottom.className = 'kos-row4 kos-rows';
     L.p1.slice(4, 12).forEach((k, i) => bottom.append(slotEl(k, 'p1:' + (i + 4))));
     if (caption) caption.classList.add('kos-caption');
-    p1.append(top, dashEl, caption, glass);
+    p1.append(top, dashEl);
+    if (caption) p1.append(caption);
+    p1.append(glassWrap, mostRow);
     if (banner) p1.append(banner);
     p1.append(wins, bottom);
     const p1w = document.createElement('div');
     p1w.className = 'kos-page';
-    p1.classList.remove('kos-page');
-    p1.classList.add('kos-page-in');
     p1w.append(p1);
     pages.append(p1w);
 
-    // ── Altre pagine: tutte le app ──
+    // ── Altre pagine: tutte le app (con spazio in alto per la sfera persistente) ──
+    const pageSpacers = [];
     L.pages.forEach((pg, pi) => {
       const el = document.createElement('div');
       el.className = 'kos-page';
+      const spacer = document.createElement('div');
+      spacer.className = 'kos-pg-spacer';
+      pageSpacers.push(spacer);
       const g = document.createElement('div');
       g.className = 'kos-row4 kos-rows';
       pg.forEach((k, i) => g.append(slotEl(k, `pg:${pi}.${i}`)));
       const inner = document.createElement('div');
       inner.className = 'kos-page-in';
-      inner.append(g);
+      inner.append(spacer, g);
       el.append(inner);
       pages.append(el);
     });
@@ -809,57 +1125,154 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const nPages = 1 + L.pages.length;
     for (let i = 0; i < nPages; i++) dots.append(Object.assign(document.createElement('i'), { className: i === page ? 'on' : '' }));
 
-    // Cambio pagina con effetto: le pagine ruotano leggermente come un cubo mentre si scorre.
-    const fx = () => {
+    // Posizionamento dinamico della Sfera di Kestra: allineata al cruscotto su Pagina 1,
+    // scivola fluida nella corona superiore su Pagina 2+ e resta sempre visibile sopra la ricerca a tastiera aperta.
+    const CROWN_SCALE = 0.76;
+    let cachedBaseW = 150, cachedBaseH = 162, cachedY0 = 86, cachedCrownY = 6;
+    const measureOrbHome = () => {
+      if (!root.isConnected || root.classList.contains('kos-kbd-open')) return;
+      const prevT = p1.style.transform;
+      p1.style.transform = 'none';
+      const rootRect = root.getBoundingClientRect();
+      const midRect = mid.getBoundingClientRect();
+      p1.style.transform = prevT;
+      cachedCrownY = 6;
+      if (midRect.width > 10) {
+        cachedBaseW = midRect.width;
+        cachedBaseH = midRect.height || Math.round(cachedBaseW * 1.08);
+        cachedY0 = (midRect.top - rootRect.top) + p1w.scrollTop;
+      }
+      orbStage.style.width = `${cachedBaseW.toFixed(1)}px`;
+      const spH = Math.max(96, Math.round(cachedBaseH * CROWN_SCALE) + 10);
+      for (const sp of pageSpacers) sp.style.height = `${spH}px`;
+    };
+    positionOrb = () => {
+      if (!root.isConnected) return;
+      if (root.classList.contains('kos-kbd-open')) {
+        const rootH = root.clientHeight || 360;
+        const barH = (glass.offsetHeight || 44) + 16;
+        const qaH = quickApps.hidden ? 0 : (quickApps.offsetHeight || 110) + 10;
+        const avail = Math.max(76, rootH - barH - qaH - 8);
+        const sc = Math.max(0.42, Math.min(0.80, avail / Math.max(100, cachedBaseH)));
+        const y = Math.max(4, Math.min(18, (avail - cachedBaseH * sc) * 0.45));
+        orbStage.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
+        return;
+      }
       const w = pages.clientWidth || 1;
       const pos = pages.scrollLeft / w;
-      [...pages.children].forEach((pgEl, i) => {
-        // L'effetto va sul contenuto, non sulla pagina: così l'aggancio dello scorrimento resta esatto.
-        const el = pgEl.firstElementChild;
-        if (!el) return;
-        const dd = i - pos;
-        const a = Math.max(-1, Math.min(1, dd));
-        el.style.transform = `perspective(1100px) rotateY(${a * -28}deg) scale(${1 - Math.abs(a) * 0.1})`;
-        el.style.opacity = String(1 - Math.abs(a) * 0.55);
-      });
+      const t = Math.max(0, Math.min(1, pos));
+      // Su Pagina 1 segue la posizione del cruscotto ma non esce mai dallo schermo scorrendo in verticale.
+      const y0 = Math.max(cachedCrownY, cachedY0 - p1w.scrollTop);
+      const y = y0 * (1 - t) + cachedCrownY * t;
+      const sc = 1 * (1 - t) + CROWN_SCALE * t;
+      orbStage.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
+    };
+
+    // Cambio pagina leggero 2D (niente rotateY 3D che glitcha su Android WebView) + throttle rAF a 60fps.
+    let scrollRaf = 0;
+    const fx = () => {
+      scrollRaf = 0;
+      const w = pages.clientWidth || 1;
+      const pos = pages.scrollLeft / w;
+      const kids = pages.children;
+      for (let i = 0; i < kids.length; i++) {
+        const el = kids[i].firstElementChild;
+        if (!el) continue;
+        const absD = Math.abs(i - pos);
+        if (absD < 1.15) {
+          const sc = 1 - absD * 0.045;
+          el.style.transform = absD < 0.005 ? '' : `scale(${sc.toFixed(3)})`;
+          el.style.opacity = absD < 0.005 ? '' : (1 - absD * 0.28).toFixed(3);
+        } else if (el.style.transform || el.style.opacity) {
+          el.style.transform = '';
+          el.style.opacity = '';
+        }
+      }
+      positionOrb();
       const cur = Math.round(pos);
       if (cur !== page) { page = cur; [...dots.children].forEach((d, i) => d.className = i === page ? 'on' : ''); }
     };
-    pages.addEventListener('scroll', fx, { passive: true });
-
-    // Tirando su dal fondo si apre la tendina con tutte le app.
-    let sy = null, sx = null;
-    root.addEventListener('touchstart', (e) => { const t = e.touches[0]; sy = t.clientY; sx = t.clientX; }, { passive: true });
-    root.addEventListener('touchend', (e) => {
-      if (sy == null || editMode) return;
-      const t = e.changedTouches[0];
-      const dy = t.clientY - sy, dx = t.clientX - sx;
-      const pg = pages.children[page];
-      const atBottom = !pg || pg.scrollTop + pg.clientHeight >= pg.scrollHeight - 4;
-      if (dy < -70 && Math.abs(dx) < 50 && atBottom && !e.target.closest('.kos-glass, .hud-win, textarea')) { activeCat = ''; openDrawer(); }
-      sy = null;
-    }, { passive: true });
+    const scheduleFx = () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(fx); };
+    let orbRaf = 0;
+    const scheduleOrb = () => { if (!orbRaf) orbRaf = requestAnimationFrame(() => { orbRaf = 0; positionOrb(); }); };
+    pages.addEventListener('scroll', scheduleFx, { passive: true });
+    p1w.addEventListener('scroll', scheduleOrb, { passive: true });
 
     const handle = document.createElement('button');
     handle.type = 'button';
     handle.className = 'kos-handle';
-    handle.innerHTML = '<i></i><span>Tutte le app</span>';
+    handle.innerHTML = '<i></i><span>⌃ Tutte le app</span>';
     handle.onclick = () => { activeCat = ''; openDrawer(); };
 
+    // Alzando su la tendina da qualsiasi punto della finestra principale si aprono Tutte le app
+    // (non solo toccando in basso), senza interferire con finestre HUD aperte o digitazione.
+    let sy = null, sx = null, startScrollTop = 0, startOnHandle = false, blockedTarget = false;
+    root.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || editMode) { sy = null; return; }
+      const t = e.touches[0];
+      sy = t.clientY;
+      sx = t.clientX;
+      const pg = pages.children[page];
+      startScrollTop = pg ? pg.scrollTop : 0;
+      startOnHandle = !!e.target.closest('.kos-handle, .kos-dots');
+      blockedTarget = !!e.target.closest('.hud-win, textarea, input, .kos-quick-apps');
+    }, { passive: true });
+    root.addEventListener('touchmove', (e) => {
+      if (sy == null || editMode || blockedTarget || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = t.clientY - sy, dx = t.clientX - sx;
+      const pg = pages.children[page];
+      const scrolledVert = pg ? Math.abs(pg.scrollTop - startScrollTop) > 10 : false;
+      if (dy < -16 && Math.abs(dy) > Math.abs(dx) * 1.2 && (startOnHandle || !scrolledVert)) {
+        handle.classList.add('pulling');
+        const lift = Math.max(-18, dy * 0.2);
+        handle.style.transform = `translateY(${lift.toFixed(1)}px)`;
+      } else {
+        handle.classList.remove('pulling');
+        handle.style.transform = '';
+      }
+    }, { passive: true });
+    const resetPull = () => { handle.classList.remove('pulling'); handle.style.transform = ''; };
+    root.addEventListener('touchcancel', () => { sy = null; resetPull(); }, { passive: true });
+    root.addEventListener('touchend', (e) => {
+      resetPull();
+      if (sy == null || editMode || blockedTarget) { sy = null; return; }
+      const t = e.changedTouches[0];
+      const dy = t.clientY - sy, dx = t.clientX - sx;
+      const pg = pages.children[page];
+      const scrolledVert = pg ? Math.abs(pg.scrollTop - startScrollTop) > 12 : false;
+      const atBottom = !pg || pg.scrollTop + pg.clientHeight >= pg.scrollHeight - 10;
+      if (dy < -48 && Math.abs(dy) > Math.abs(dx) * 1.25 && (startOnHandle || !scrolledVert || atBottom)) {
+        activeCat = '';
+        openDrawer();
+      }
+      sy = null;
+    }, { passive: true });
+
     const done = editMode ? h('button', { type: 'button', class: 'hud-pill active kos-done', onclick: () => { editMode = false; onRender?.(); } }, '✓ Fine') : null;
-    root.append(pages, dots, handle);
+    root.append(orbLayer, pages, dots, handle);
     if (done) root.append(done);
     wireEdit(root, L);
 
-    // Altezza esatta dello schermo meno la barra delle schede: la Home non scorre mai tutta insieme, solo le pagine.
-    const fit = () => {
-      if (!root.isConnected) return window.removeEventListener('resize', fit);
-      const nav = document.querySelector('nav');
-      const navH = nav ? nav.getBoundingClientRect().height : 0;
-      const top = root.getBoundingClientRect().top;
-      root.style.height = Math.max(320, window.innerHeight - navH - Math.max(0, top)) + 'px';
+    // Altezza esatta dello schermo (adattata anche quando si apre la tastiera) senza sottrarre due volte la barra in alto.
+    const vv = window.visualViewport;
+    fit = () => {
+      if (!root.isConnected) {
+        window.removeEventListener('resize', fit);
+        vv?.removeEventListener('resize', fit);
+        return;
+      }
+      const vpH = vv ? vv.height : window.innerHeight;
+      const nav = document.querySelector('nav.tabs');
+      const navR = nav ? nav.getBoundingClientRect() : null;
+      const topY = Math.max(0, root.getBoundingClientRect().top);
+      const bottomNavH = (navR && navR.top > topY + 20) ? navR.height : 0;
+      root.style.height = Math.max(240, vpH - bottomNavH - topY) + 'px';
+      measureOrbHome();
+      positionOrb();
     };
     window.addEventListener('resize', fit);
+    vv?.addEventListener('resize', fit);
     requestAnimationFrame(() => {
       if (!pages.isConnected) return;
       fit();
@@ -906,5 +1319,5 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
         h('span', { class: 'small' }, 'Schermata Kestra come Home di Android: cervello in alto, griglia di app e cartelle, schede che si fanno spazio')));
   }
 
-  return { supported, isLauncher, homeMode, setHomeMode, home, openDrawer, closeDrawer, headerMeta, dockButton, favStrip, settingsBlock };
+  return { supported, isLauncher, homeMode, setHomeMode, home, openDrawer, closeDrawer, headerMeta, dockButton, favStrip, settingsBlock, recordUseByName, mostUsedApps };
 }

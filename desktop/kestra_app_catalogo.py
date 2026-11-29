@@ -17,6 +17,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -238,32 +239,173 @@ def chrome_profile(local_state: dict, wanted: str = "") -> str:
     return "Default"
 
 
-def chrome_cmd(wanted_profile: str = "") -> list:
-    exe = chrome_exe()
-    if not exe:
-        return []
-    state = {}
+def chrome_local_state() -> dict:
     try:
         p = os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\User Data\Local State")
         if os.path.exists(p):
             with open(p, encoding="utf-8", errors="ignore") as f:
-                state = json.load(f)
+                return json.load(f)
     except Exception:
-        state = {}
-    return [exe, f"--profile-directory={chrome_profile(state, wanted_profile)}"]
+        pass
+    return {}
 
 
-def launch(app_id: str, chrome_profile_name: str = "") -> None:
-    """Apre un'app dell'elenco: AppID del menu Start oppure percorso di un collegamento."""
+def chrome_cmd(wanted_profile: str = "", profile_dir: str = "") -> list:
+    exe = chrome_exe()
+    if not exe:
+        return []
+    state = chrome_local_state()
+    cache = ((state.get("profile") or {}).get("info_cache") or {})
+    d = profile_dir if profile_dir and (not cache or profile_dir in cache) else chrome_profile(state, wanted_profile)
+    return [exe, f"--profile-directory={d}"]
+
+
+def chrome_profiles(local_state: dict = None) -> list:
+    """Gli account di Chrome per sceglierli all'apertura (Alessio 27/11: "quando apro Google da Start non mi dà la
+    selezione degli account, mi apre direttamente con l'accesso"): [{'dir', 'name', 'email'}], l'ultimo usato per
+    primo. Chrome non ha un comando per aprire la sua finestra "Chi usa Chrome?" se è già aperto, quindi la scelta la
+    fa Kestra OS e poi apre Chrome col profilo scelto."""
+    state = chrome_local_state() if local_state is None else (local_state or {})
+    info = state.get("profile", {}) or {}
+    cache = info.get("info_cache", {}) or {}
+    last = str(info.get("last_used") or "")
+    out = []
+    for d, i in cache.items():
+        i = i or {}
+        if i.get("is_ephemeral") or i.get("is_omitted_from_profile_list"):
+            continue
+        name = str(i.get("gaia_given_name") or i.get("name") or i.get("gaia_name") or d).strip()
+        out.append({"dir": d, "name": name, "email": str(i.get("user_name") or "").strip()})
+    out.sort(key=lambda p: (p["dir"] != last, p["dir"] != "Default", p["name"].lower()))
+    return out
+
+
+# App che sono anche un sito: se l'app del PC non si apre, Kestra apre il sito (Alessio 28/11: "quando cerco di
+# aprire Claude dice apro Claude e poi non succede nulla"). Claude sul PC era la web app di Chrome del "Profile 2".
+WEB_FALLBACK = {
+    "claude": "https://claude.ai/new", "chatgpt": "https://chatgpt.com", "gemini": "https://gemini.google.com",
+    "whatsapp": "https://web.whatsapp.com", "notion": "https://www.notion.so", "spotify": "https://open.spotify.com",
+    "youtube music": "https://music.youtube.com", "telegram": "https://web.telegram.org", "discord": "https://discord.com/app",
+    "instagram": "https://www.instagram.com", "gmail": "https://mail.google.com", "outlook": "https://outlook.live.com",
+    "github": "https://github.com", "chrome remote desktop": "https://remotedesktop.google.com",
+}
+
+
+def web_fallback(name: str) -> str:
+    n = re.sub(r"\s+", " ", str(name or "").lower()).strip()
+    if n in WEB_FALLBACK:
+        return WEB_FALLBACK[n]
+    first = n.split(" ")[0] if n else ""
+    return WEB_FALLBACK.get(first, "") if first in ("claude", "chatgpt", "gemini", "whatsapp", "notion", "spotify", "telegram", "discord") else ""
+
+
+def is_chrome_web_app(app_id: str) -> bool:
+    """Web app installata da Chrome (AppID "Chrome._crx_…" del menu Start)."""
+    return "_crx_" in str(app_id or "").lower()
+
+
+def shortcut_for(name: str, app_id: str = "", links: list = None) -> str:
+    """Il collegamento .lnk del menu Start con quel nome: aprirlo è proprio quello che fa il clic nel menu Start
+    (per le web app di Chrome lancia chrome_proxy.exe col profilo e l'app giusti). '' se non c'è."""
+    n = str(name or "").strip().lower()
+    if not n:
+        return ""
+    links = _start_menu_links() if links is None else links
+    hits = [l for l in links if str(l.get("name", "")).strip().lower() == n and str(l.get("path", "")).lower().endswith(".lnk")]
+    if is_chrome_web_app(app_id):
+        hits.sort(key=lambda l: "chrome" not in str(l.get("folder", "")).lower())
+    return hits[0]["path"] if hits else ""
+
+
+def window_for(name: str, before: set, windows: list) -> int:
+    """La finestra dell'app appena aperta: una NUOVA il cui titolo contiene il nome ("Claude" in "Nuova chat - Claude"),
+    altrimenti una già aperta con quel nome (l'app era già lì: basta portarla davanti). windows = [(hwnd, titolo)]."""
+    words = [w for w in re.split(r"[^a-z0-9]+", str(name or "").lower()) if len(w) >= 3 and not w.isdigit()]
+    if not words:
+        return 0
+    def has(title):
+        tl = str(title or "").lower()
+        return any(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", tl) for w in words)
+    new = [h for h, ttl in windows if h not in before and has(ttl)]
+    if new:
+        return new[0]
+    old = [h for h, ttl in windows if h in before and has(ttl)]
+    return old[0] if old else 0
+
+
+def launch_checked(app: dict, chrome_profile_name: str = "", profile_dir: str = "", log=print, say=None,
+                   wait_s: float = 9.0, windows_fn=None, focus_fn=None, open_url=None, sleep=time.sleep) -> str:
+    """Apre l'app e CONTROLLA che si sia aperta davvero: se entro qualche secondo non c'è la sua finestra, apre il
+    sito (Claude → claude.ai) e, se non c'è nemmeno quello, lo dice invece di far finta di niente.
+    Restituisce "app", "gia_aperta", "sito" o "niente". Da chiamare in un thread: aspetta la finestra."""
+    name = str((app or {}).get("name") or "")
+    app_id = str((app or {}).get("id") or "")
+    if not name:  # app senza nome (non in elenco): niente da controllare
+        launch(app_id, chrome_profile_name, profile_dir)
+        return "app"
+    if windows_fn is None or focus_fn is None:
+        import kestra_finestre as fin
+        windows_fn = windows_fn or fin.app_windows
+        focus_fn = focus_fn or fin.focus
+    before_list = windows_fn()
+    before = {h for h, _ in before_list}
+    already = window_for(name, set(), before_list)
+    try:
+        launch(app_id, chrome_profile_name, profile_dir, name=name)
+    except Exception as e:
+        log(f"Apertura di {name} non riuscita: {e}")
+    steps = max(1, int(wait_s / 0.5))
+    for _ in range(steps):
+        sleep(0.5)
+        h = window_for(name, before, windows_fn())
+        if h and (h not in before or h == already):
+            try:
+                focus_fn(h)
+            except Exception:
+                pass
+            return "app" if h not in before else "gia_aperta"
+    url = web_fallback(name)
+    if url:
+        log(f"{name}: nessuna finestra dopo {wait_s:.0f} s, apro il sito {url}")
+        try:
+            (open_url or _open_url_chrome)(url, chrome_profile_name, profile_dir)
+            return "sito"
+        except Exception as e:
+            log(f"Anche il sito di {name} non si apre: {e}")
+    log(f"{name}: lanciata ma nessuna finestra si è aperta.")
+    if say:
+        say(f"{name} non si è aperta. Provo di nuovo se me lo chiedi, oppure aprila dal menu Start.")
+    return "niente"
+
+
+def _open_url_chrome(url: str, chrome_profile_name: str = "", profile_dir: str = "") -> None:
+    cmd = chrome_cmd(chrome_profile_name, profile_dir)
+    if cmd:
+        subprocess.Popen(cmd + ["--new-window", url])  # noqa: S603
+    else:
+        import webbrowser
+        webbrowser.open(url)
+
+
+def launch(app_id: str, chrome_profile_name: str = "", profile_dir: str = "", name: str = "") -> None:
+    """Apre un'app dell'elenco: AppID del menu Start oppure percorso di un collegamento. profile_dir = cartella del
+    profilo Chrome scelto nel menu (vince su quello del config)."""
     app_id = str(app_id or "")
     if not app_id:
         return
     if os.name != "nt":
         raise RuntimeError("Solo su Windows")
     if is_chrome(app_id):
-        cmd = chrome_cmd(chrome_profile_name)
+        cmd = chrome_cmd(chrome_profile_name, profile_dir)
         if cmd:
             subprocess.Popen(cmd)  # noqa: S603 (chrome.exe installato, col profilo: niente "Chi usa Chrome?")
+            return
+    if is_chrome_web_app(app_id) and name:
+        # Web app di Chrome (Claude): "explorer shell:AppsFolder\Chrome._crx_…" a volte non apre nulla e non dà
+        # errori; il collegamento del menu Start invece è quello che usa il clic vero.
+        lnk = shortcut_for(name, app_id)
+        if lnk:
+            os.startfile(lnk)  # noqa: S606
             return
     if os.path.exists(app_id):
         os.startfile(app_id)  # noqa: S606 (collegamento del menu Start dell'utente)

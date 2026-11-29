@@ -103,7 +103,11 @@ def hands_size(calibrating: bool, misses: int) -> tuple:
 # da un'altra parte, non deve prendere il movimento della mano"). YuNet dà occhi, naso e bocca: il naso lontano dal
 # centro degli occhi = testa girata; il naso troppo vicino agli occhi o alla bocca = testa alzata o abbassata.
 LOOK_EVERY_S = 0.25   # controllo dello sguardo mentre ci sono mani (YuNet su 640x360: pochi millisecondi)
-LOOK_GRACE_S = 0.7    # guardando via per meno di così le mani continuano (un'occhiata non interrompe una presa)
+# Debug PC 27/11: 19 "Mani in pausa" in 7 minuti, ma rianalizzando la webcam il Capo guardava lo schermo in 417 foto
+# su 422. Il controllo partiva solo DOPO il primo fotogramma con la mano (che quindi trovava lo sguardo vecchio e
+# fermava i gesti) e un'occhiata o la mano davanti al viso bastavano a interrompere: ora si controlla sempre e si
+# tollera di più.
+LOOK_GRACE_S = 1.5    # guardando via per meno di così le mani continuano (un'occhiata non interrompe una presa)
 LOOK_NO_FACE_S = 60.0 # se la webcam non trova MAI un volto da un minuto (luce, angolo) il controllo si sospende
 YAW_MAX, PITCH_MIN, PITCH_MAX = 0.38, 0.18, 0.88
 
@@ -124,6 +128,17 @@ def facing(face) -> bool:
         return False
     pitch = (ny - ey) / span
     return abs(yaw) <= YAW_MAX and PITCH_MIN <= pitch <= PITCH_MAX
+
+
+def gaze_point(faces, width: int, height: int):
+    """Dove sei nel fotogramma (già a specchio): centro del volto più grande, 0..1. None se non c'è nessuno.
+    Serve agli occhi del busto di Kestra nell'app, che così guardano verso di te."""
+    faces = [] if faces is None else list(faces)
+    if not faces or width <= 0 or height <= 0:
+        return None
+    big = max(faces, key=lambda f: float(f[2]) * float(f[3]))
+    x, y, w, h = (float(v) for v in list(big)[:4])
+    return {"x": round(min(1.0, max(0.0, (x + w / 2) / width)), 3), "y": round(min(1.0, max(0.0, (y + h * 0.4) / height)), 3)}
 
 
 def attention_allows(now: float, checked: float, looked: float, face_seen: float) -> bool:
@@ -193,6 +208,7 @@ class Vision(threading.Thread):
         self.look_checked = 0.0   # sguardo: ultimo controllo, ultima volta che guardava lo schermo, ultimo volto visto
         self.look_ok = 0.0
         self.face_seen = 0.0
+        self.on_gaze = None       # on_gaze({x, y} | None): dove sei, ~5 volte al secondo (occhi del busto di Kestra)
 
     def looking(self, now: float = None) -> bool:
         return attention_allows(time.time() if now is None else now, self.look_checked, self.look_ok, self.face_seen)
@@ -250,7 +266,7 @@ class Vision(threading.Thread):
             except Exception as e:
                 self.log(f"Kestra OS: volto non disponibile ({e}).")
         self.status = "accesa"
-        t0, last_face, last_hand_seen = time.time(), 0.0, 0.0
+        t0, last_face, last_hand_seen, last_gaze = time.time(), 0.0, 0.0, 0.0
         while not self.stop_evt.is_set():
             t_loop = time.time()
             ok, frame = cap.read()
@@ -272,7 +288,7 @@ class Vision(threading.Thread):
                     self.hands_status = f"MediaPipe non parte: {e}"
             if not self.want_hands:
                 self.hands_status = "spente nelle impostazioni"
-            if self.want_face and det and (now - last_hand_seen < 1.0) and now - self.look_checked >= LOOK_EVERY_S:
+            if self.want_face and det and self.want_hands and now - self.look_checked >= LOOK_EVERY_S:
                 try:
                     self._look(frame, det, now)  # prima delle mani: così sanno già se il Capo guarda
                 except Exception as e:
@@ -312,6 +328,16 @@ class Vision(threading.Thread):
                     self._face(frame, det, rec)
                 except Exception as e:
                     self.log(f"Kestra OS: errore volto {e}")
+            # Sguardo per gli occhi del busto di Kestra: solo dove sei (niente riconoscimento), ~5 volte al secondo
+            if self.on_gaze and det is not None and now - last_gaze > 0.2:
+                last_gaze = now
+                try:
+                    small = cv2.resize(frame, (320, int(frame.shape[0] * 320 / frame.shape[1])), interpolation=cv2.INTER_AREA)
+                    det.setInputSize((small.shape[1], small.shape[0]))
+                    _, faces = det.detect(small)
+                    self.on_gaze(gaze_point(faces, small.shape[1], small.shape[0]))
+                except Exception as e:
+                    self.log(f"Kestra OS: errore sguardo {e}")
             # Frequenza adattiva: 20 fps quando ci sono mani o calibrazione, ~7 fps a riposo (risparmia ~70% CPU)
             active = bool(self.preview or found or (now - last_hand_seen < 1.5))
             target_dt = 0.05 if active else 0.14

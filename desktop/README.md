@@ -77,6 +77,18 @@ Avvia una volta **`Installa_Kestra_OS.bat`**: installa i componenti, accende Kes
 - Impostazioni (ingranaggio): registra il tuo volto (resta solo su questo PC), gesti solo quando vede te, blocco del PC se vai via, modalità totale (senza barra delle applicazioni).
 - Windows resta sotto: programmi, file e driver non cambiano. Uscita di sicurezza **Ctrl+Alt+Fine**; per toglierlo del tutto **`Disinstalla_Kestra_OS.bat`**.
 
+## Montaggio video (più agenti)
+
+Di' a Kestra "montami un video per TikTok di 30 secondi" (o "con i video in E:\Riprese\Gita"). Il PC monta con un team di
+agenti (vista, ascolto, regista, sottotitoli, grafica, musica, montatore, revisore tecnico e visivo), apre il video finito e
+Kestra ti chiede se pubblicarlo. Tutto sta in `E:\kestra_data` (o `D:\kestra_data`), mai su C:.
+
+- `montaggio\da_montare`: i video da montare se non dici una cartella
+- `musica`: i tuoi brani (se è vuota usa una base generata); `broll`: clip di copertura
+- `montaggio\lavori\<data>`: `finale.mp4`, `copertina.jpg`, `rapporto.md`, `piano.json`
+
+A mano: `python kestra_montaggio.py --brief "reel 45 secondi, tono energico" E:\Riprese\clip1.mp4 E:\Riprese\clip2.mp4`
+
 ## Debug (registra schermo e trascrizione)
 
 Di' "Kestra, avvia debug" (o premi Ctrl+Alt+D): Kestra registra lo schermo (una foto al secondo) e scrive tutto quello che succede, cioè le frasi sentite dal microfono, le risposte, i comandi e gli errori di Kestra Desktop, Kestra OS e HUD. Per finire di' "ferma debug" (o ripremi Ctrl+Alt+D); si ferma da sola dopo 15 minuti. Il risultato va in `desktop/debug/`: uno zip da mandare e una cartella con `guarda.html`, dove si scorrono le schermate con il testo dello stesso momento. Resta sul PC finché non lo mandi tu. Registra anche la webcam (una foto al secondo, nell'angolo di `guarda.html`; clic per ingrandirla): se Kestra OS è aperto la prende da lui, se no la apre il debug e la chiude alla fine. Per spegnerla: `"debug_webcam": false` in `config.json`.

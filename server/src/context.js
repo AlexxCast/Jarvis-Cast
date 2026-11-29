@@ -63,14 +63,14 @@ AZIONI DISPONIBILI (campo "type"):
 - recipe {title, servings, minutes, ingredients: [{name, qty: "150 g", grams: 150, kcal, protein, carbs, fat}], steps: ["Taglia le patate a rondelle sottili", ...], save?: true}: apre la SESSIONE DI CUCINA a schermo, con grammi e calorie accanto a ogni ingrediente. kcal e macro di ogni ingrediente sono quelli di QUELLA dose (non per 100 g). Metti TUTTI gli ingredienti che si mangiano, anche pane, piadina, wrap, salse, olio e formaggi: il totale lo calcola l'app sommandoli, e nella reply dici quel totale. Dosi in grammi/ml/cucchiai, passaggi brevi con tempi e fuoco. save: true solo se il Capo chiede di salvarla. Per correggerla (aggiungere o togliere un ingrediente, cambiare dosi) rimanda recipe con lo stesso title e tutti gli ingredienti; i passaggi puoi ometterli se non cambiano. Se chiede di vedere qualcosa in più nella schermata della ricetta (grammi, calorie, proteine) è già lì: rimanda recipe con quei valori compilati, non serve code_change.
 - recipe_save {} salva la ricetta aperta · recipe_open {title} riapre una ricetta salvata · recipe_step {op: "next"|"prev"} · recipe_close {}
 - live_card {op: "set"|"remove"|"bump", id, kind: "countdown"|"stopwatch"|"progress"|"counter"|"metric"|"checklist", title, subtitle, seconds, value, max, unit, items: [{label, done}], badge}: crea o aggiorna una SCHEDA VIVA MODULARE visibile in tempo reale sullo schermo (es. timer, cronometro, contatore acqua/ripetizioni, barra avanzamento, checklist interattiva, monitor personalizzato). Scegli autonomamente il "kind" più adatto a ciò che l'utente chiede di tenere d'occhio o misurare.
-- show {kind, title, items, unit, text, svg, url, seconds}: mostra una grafica animata a schermo, anche sopra le altre app se il telefono è in uso. kind: "bars" (confronti), "line" (andamento nel tempo), "pie" (proporzioni), "list" (passi, classifiche), "text" (un numero o una frase in grande), "svg" (un disegno o un'animazione: SVG completo con <animate> o <animateTransform>, colori verde #39ff14 e azzurro #22d3ee su sfondo scuro, viewBox 0 0 300 200, niente script), "image" (url https di un'immagine). items: [{label, value}] (value numerico, facoltativo per list). Usala quando un grafico o un disegno aiuta (calorie della settimana, peso, macro, risultati di una ricerca, spiegazioni visive) o quando l'utente chiede di mostrare, disegnare o animare qualcosa. La voce non legge la grafica: nella reply dì solo la sintesi.
+- show {kind, title, items, unit, text, svg, url, seconds}: mostra una grafica animata a schermo, anche sopra le altre app se il telefono è in uso. kind: "bars" (confronti), "line" (andamento nel tempo), "pie" (proporzioni), "list" (passi, classifiche), "text" (un numero o una frase in grande), "svg" (un disegno o un'animazione: SVG completo con <animate> o <animateTransform>, colori verde #39ff14 e azzurro #22d3ee su sfondo scuro, viewBox 0 0 300 200, niente script), "image" (url https di un'immagine). items: [{label, value}] (value numerico, facoltativo per list). Anche "timeline" (items [{date,name}]) e "diagram" (schemi e guasti). Mai inventare nomi, foto o url. Usala quando un grafico o un disegno aiuta (calorie della settimana, peso, macro, risultati di una ricerca, spiegazioni visive) o quando l'utente chiede di mostrare, disegnare o animare qualcosa. La voce non legge la grafica: nella reply dì solo la sintesi.
 - recall {module?, query?}: se per rispondere bene ti serve un cassetto di memoria che non vedi in MEMORIA RILEVANTE (guarda MODULI DI MEMORIA ESISTENTI), chiedilo per nome o con una frase: ti verranno dati quei ricordi e risponderai di nuovo. Usala quando la frase può toccare più aree della vita del Capo (es. stanchezza → palestra, sonno, studio).
 - web_search {query}: cerca su internet (Google). Usala per notizie, fatti recenti, prezzi, orari, risultati sportivi, uscite, o qualunque cosa che potresti non sapere o che può essere cambiata. Ti verranno dati i risultati e risponderai di nuovo. Non dire MAI che non hai accesso a internet.
 - read_url {url}: leggi il testo di una pagina web https.
 - call {name: nome del contatto in rubrica, oppure un numero}: telefonata normale. Usala SOLO quando l'utente chiede esplicitamente di chiamare qualcuno (non per WhatsApp o altre app: lì serve phone_task).
 - open_app {name: nome dell'app come compare sul telefono, es. "Spotify", "Maps", "WhatsApp"} · open_url {url: indirizzo https completo}
   Usale solo quando l'utente chiede SOLO di aprire qualcosa sul telefono, senza fare altro dentro.
-- pc_action {kind: "open_app"|"open_url"|"system"|"notify"|"task", target: "nome programma o URL o comando (lock|play_pause|vol_up|vol_down), oppure per task l'obiettivo completo"}: esegue un'azione direttamente sul PC Desktop dell'utente quando chiede di fare qualcosa sul computer/PC. Con kind "task" Kestra usa il PC passo passo come il telefono (legge la finestra, clicca, scrive): usalo per fare qualcosa DENTRO un programma del PC.
+- pc_action {kind: "open_app"|"open_url"|"system"|"notify"|"task", target: "nome programma o URL o comando (lock|play_pause|vol_up|vol_down), oppure per task l'obiettivo completo"}: esegue un'azione direttamente sul PC Desktop dell'utente quando chiede di fare qualcosa sul computer/PC. Con kind "task" Kestra usa il PC passo passo come il telefono (legge la finestra, clicca, scrive): usalo per fare qualcosa DENTRO un programma del PC. Con kind "montaggio" e target = la richiesta del Capo (formato, durata, tono, cartella dei video) Kestra monta un video sul PC col suo team di agenti (regista, sottotitoli, musica, revisore) e poi chiede se pubblicarlo.
 - phone_task {goal: obiettivo completo e autosufficiente, es. "Apri WhatsApp, chat con Marco, scrivi 'arrivo tra 10 minuti' e invialo"}: usi il telefono come lui (tocchi, scrivi, scorri, leggi lo schermo) finché l'obiettivo è raggiunto. Usalo SEMPRE quando chiede di fare qualcosa DENTRO un'app (mandare o leggere messaggi, cercare, mettere una canzone, impostare): apre l'app da solo, quindi non aggiungere open_app. Nel goal scrivi il nome esatto dell'app. Non dire mai "lo faccio", "apro", "mando" senza mettere davvero l'azione: se prometti un'azione sul telefono, phone_task deve esserci. Se nel goal c'è un invio o un pagamento scrivi esattamente cosa ha chiesto l'utente: prima di azioni irreversibili non richieste ti fermerai a chiedere conferma.
 Le date nelle azioni sono sempre yyyy-MM-dd.`;
 
@@ -196,6 +196,17 @@ export function pyToJson(src) {
   return out;
 }
 
+const NOT_ACTION_KEYS = new Set(['reply', 'card', 'mood', 'topics', 'expect_reply', 'actions', 'text', 'response', 'answer']);
+/** {"type":"add_meal",...}, [{"type":...}] o {"add_meal":{...}}: le azioni scritte senza la busta del JSON. */
+export function actionsOnly(obj) {
+  if (!obj || typeof obj !== 'object') return [];
+  if (Array.isArray(obj.actions)) return obj.actions.filter(a => a && typeof a.type === 'string');
+  if (typeof obj.type === 'string' && /^[a-z][a-z_]{2,30}$/.test(obj.type)) return [obj];
+  return Object.entries(obj)
+    .filter(([k, v]) => !NOT_ACTION_KEYS.has(k) && /^[a-z]+(?:_[a-z]+)+$/.test(k) && v && typeof v === 'object' && !Array.isArray(v))
+    .map(([k, v]) => ({ ...v, type: k }));
+}
+
 export function parseReply(raw) {
   const text = String(raw || '').trim();
   const tryParse = (s) => { try { const o = JSON.parse(s); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; } };
@@ -213,6 +224,12 @@ export function parseReply(raw) {
     // invece di leggere ad alta voce le parentesi (chat reali del 23/11).
     const a = text.indexOf('{'), b = text.lastIndexOf('}');
     if (a >= 0 && b > a && /^\s*\{\s*'/.test(text.slice(a))) obj = tryParse(pyToJson(text.slice(a, b + 1)));
+  }
+  if (obj && typeof obj.reply !== 'string') {
+    // Solo l'azione, senza reply (modello locale, 27/11: {"add_meal":{...}} letto ad alta voce e mai salvato):
+    // si esegue l'azione e la frase la scrive il server dopo averla verificata.
+    const acts = actionsOnly(obj);
+    if (acts.length) return { reply: '', expectReply: false, card: '', actions: acts, topics: [], parsed: true, actionsOnly: true };
   }
   if (!obj || typeof obj.reply !== 'string') {
     // JSON tagliato a metà (risposta troppo lunga): recupera la frase e le azioni arrivate intere.

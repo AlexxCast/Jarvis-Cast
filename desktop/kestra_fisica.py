@@ -29,7 +29,9 @@ def release_action(vx: float, vy: float, hand_xy: tuple) -> str:
     'out' | 'snap_left' | 'snap_right' | 'max' | 'fling' | 'drop'."""
     s = speed(vx, vy)
     x, y = hand_xy
-    if s >= OUT_SPEED:
+    # Debug PC 27/11 ("chiude la roba, non fa la rotellina"): lasciando la presa muovendo la mano in giù o in su la
+    # finestra veniva buttata fuori e chiusa. Fuori (= chiudi) solo se lanciata DI LATO e forte.
+    if s >= OUT_SPEED and abs(vx) >= 1.5 * abs(vy):
         return "out"
     if s >= FLING_MIN:
         return "fling"

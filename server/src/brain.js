@@ -35,6 +35,9 @@ import * as claudePonte from './claude_ponte.js';
 import * as revisore from './revisore.js';
 import * as mood from './mood.js';
 import * as N from './nutrition.js';
+import * as grafica from './grafica.js';
+import * as ex from './esecutore.js';
+import * as montaggio from './montaggio.js';
 import { today as todayOf, nowIso as nowIsoOf, nowHuman } from './clock.js';
 import { logEvent, kvSet, kvGet } from './db.js';
 
@@ -190,7 +193,7 @@ export function addMessage(db, sessionId, role, text, at, meta = null) {
   db.run('INSERT INTO messages (session, role, text, at, meta) VALUES (?, ?, ?, ?, ?)', sessionId, role, text, at, meta ? JSON.stringify(meta) : null);
 }
 
-const VISUAL_KINDS = new Set(['bars', 'line', 'pie', 'list', 'text', 'svg', 'image']);
+const VISUAL_KINDS = new Set(['bars', 'line', 'pie', 'list', 'text', 'svg', 'image', 'page', 'gallery', 'timeline', 'diagram']);
 /** Convalida una grafica chiesta dal modello: solo dati, niente HTML. Ritorna null se non è usabile. */
 export function cleanVisual(a) {
   const kind = String(a.kind || '').toLowerCase();
@@ -198,6 +201,7 @@ export function cleanVisual(a) {
   const v = { kind, title: String(a.title || '').trim().slice(0, 80), seconds: Math.round(Math.min(60, Math.max(4, Number(a.seconds) || 12))) };
   if (a.unit) v.unit = String(a.unit).slice(0, 12);
   if (a.text) v.text = String(a.text).trim().slice(0, 400);
+  if (['page', 'gallery', 'timeline', 'diagram'].includes(kind)) return grafica.cleanRich({ ...a, kind }, v);
   if (['bars', 'line', 'pie', 'list'].includes(kind)) {
     v.items = (Array.isArray(a.items) ? a.items : []).slice(0, 14).map(i => ({
       label: String(i?.label ?? '').trim().slice(0, 40),
@@ -221,7 +225,7 @@ export function cleanVisual(a) {
 /** Frasi con cui il modello dichiara di aver salvato o cambiato qualcosa. */
 const ACTION_ASK = /\b(aggiungi|segna|segnami|registra|ricordami|ricorda|salva|crea|creami|apri|aprimi|prepara|preparami|organizza|cancella|elimina|togli|sposta|imposta|programma|clicca|seleziona|collegati|configura|correggi|aggiorna|modifica|conta|calcola|cambia|stacch|piegament|trazion|panca|squat|ab\s*roller|sfinimento)\b|\d+\s*[x*]\s*\d+/i;
 
-export const CLAIM_WORDS = /\b(ho|l'ho|li ho|le ho|te l'ho|gliel'ho)\s+(appena\s+|già\s+|subito\s+|anche\s+)?(registrat|aggiunt|aggiornat|salvat|segnat|impostat|annotat|memorizzat|eliminat|cancellat|inserit|creat|modificat|corrett|spostat|tolt|rimoss|chius|apert)|\b(chiudo|apro|avvio|cerco|eseguo|seleziono)\s+(?:subito|ora|adesso|immediatamente)\b|\b(apro|avvio|clicco|forzo|lancio|configuro|premo|faccio partire)\b|\bci penso io\b[^!?]{0,40}\b(apr|cerc|avvi|lanci|mett|clicc|prepar|configur)|\b(promemoria|piano|diario|pasto|peso|allenamento|dispensa|ricetta)\s+(è stat[oa]\s+)?(impostat|aggiornat|registrat|salvat|creat|aggiunt)[oa]\b|^\W*(fatto|registrato|aggiornato|salvato|segnato|annotato|corretto)\b/i;
+export const CLAIM_WORDS = /\b(ho|l'ho|li ho|le ho|te l'ho|gliel'ho)\s+(appena\s+|già\s+|subito\s+|anche\s+)?(registrat|aggiunt|aggiornat|salvat|segnat|impostat|annotat|memorizzat|eliminat|cancellat|inserit|creat|modificat|corrett|spostat|tolt|rimoss|chius|apert)|\b(chiudo|apro|avvio|cerco|eseguo|seleziono)\s+(?:subito|ora|adesso|immediatamente)\b|\b(apro|avvio|clicco|forzo|lancio|configuro|premo|faccio partire)\b|\bci penso io\b[^!?]{0,40}\b(apr|cerc|avvi|lanci|mett|clicc|prepar|configur)|\b(promemoria|piano|diario|pasto|peso|allenamento|dispensa|ricetta)\s+(è stat[oa]\s+)?(impostat|aggiornat|registrat|salvat|creat|aggiunt)[oa]\b|^\W*(fatto|registrato|aggiornato|salvato|segnato|annotato|corretto)\b|^\W*(?:aggiunt|inserit|registrat|segnat|salvat|annotat)[oaie]\b|\b(?:inserisco|aggiungo|registro|annoto|salvo)\s+(?:subito\s+|ora\s+)?(?:i|il|lo|la|le|gli|l['’]|\d)/i;
 const FAIL_LABELS = { show: 'mostrare la grafica', web_search: 'cercare su internet', read_url: 'leggere la pagina', add_meal: 'registrare il pasto (mancano gli alimenti)', update_meal: 'modificare il pasto (non l\'ho trovato)', delete_meal: 'eliminare il pasto (non l\'ho trovato)', add_weight: 'registrare il peso', add_activity: 'registrare l\'allenamento', update_activity: 'modificare l\'allenamento (non l\'ho trovato)', add_reminder: 'creare il promemoria (data non valida)', routine_add: 'programmare il compito ripetuto (serve obiettivo e ora)', routine_delete: 'togliere il compito ripetuto (non l\'ho trovato)', remember: 'salvare il ricordo', call: 'avviare la chiamata (manca il nome)', update_profile: 'aggiornare il profilo', delete_activity: 'eliminare l\'attività (non l\'ho trovata)' };
 const failLabel = (t) => FAIL_LABELS[t] || `completare l'operazione "${t}"`;
 const REPAIR_PROMPT = (failed) => `CONTROLLO AUTOMATICO: nella tua risposta ${failed.length ? `queste azioni non erano valide e NON sono state eseguite: ${failed.join(', ')}` : 'dichiari di aver fatto qualcosa ma il campo "actions" è vuoto o incompleto'}. Finora NON è stato salvato nulla. Rimanda SOLO il JSON completo, con in "actions" tutte le azioni corrette e complete (per un pasto: items con name, grams, kcal, protein, carbs, fat; per update/delete: l'id esatto preso dal contesto). Se davvero non c'è nulla da salvare, lascia "actions" vuoto e scrivi una reply che NON dica di aver salvato o fatto qualcosa.`;
@@ -293,10 +297,10 @@ export function saveContextReport(db, report) {
 
 const TOTAL_SENTENCE_RE = /\b(?:ti\s+restan[oa]|restan[oa]|rimangon[oa]|ti\s+rimangon[oa]|in\s+totale\s+oggi|totale\s+(?:di\s+)?oggi|oggi\s+hai\s+(?:consumato|introdotto|mangiato)|hai\s+(?:consumato|introdotto)|aggiornando\s+la\s+(?:cena|giornata)\s+a|superando\s+il\s+target)\b/i;
 /** Toglie dalla risposta le frasi coi totali del giorno inventati dal modello e mette quelli veri del diario. */
-export function realTotalsReply(reply, sum) {
-  const parts = String(reply || '').split(/(?<=[.!?])\s+/);
+export function realTotalsReply(reply, sum, { force = false } = {}) {
+  const parts = String(reply || '').split(/(?<=[.!?])\s+/).filter(Boolean);
   const kept = parts.filter(p => !(TOTAL_SENTENCE_RE.test(p) && /\d|cento|mila|mille/i.test(p)));
-  if (kept.length === parts.length && !TOTAL_SENTENCE_RE.test(reply)) return reply;
+  if (!force && kept.length === parts.length && !TOTAL_SENTENCE_RE.test(reply)) return reply;
   const tail = sum.remaining >= 0
     ? `Oggi sei a ${sum.eaten} kcal, te ne restano ${sum.remaining}.`
     : `Oggi sei a ${sum.eaten} kcal, ${-sum.remaining} sopra il tuo obiettivo.`;
@@ -489,6 +493,9 @@ export function localReplyLooksWrong(reply, userText = '', year = new Date().get
   return false;
 }
 
+// Frase della guardia d'onestà di brain_server.honest_reply: detta dopo un'azione vera del cloud è una bugia al contrario.
+export const LOCAL_GUARD_RE = /da qui non ho eseguito nessuna azione/i;
+
 export async function tryLocalBrainTunnel(env, { text, deviceId = 'cloud', fetchFn = fetch, timeoutMs = 22000 } = {}) {
   const base = String(env?.LOCAL_BRAIN_URL || '').trim().replace(/\/+$/, '');
   if (!base || !base.startsWith('https://')) return null;
@@ -673,6 +680,17 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     if (imported) projectFileNote = `Quanto letto su Claude è ora salvato nel progetto di Kestra "${imported.name}" (file "Visto su Claude.txt"): dillo al Capo in mezza frase; da ora il progetto funziona anche senza l'app di Claude.`;
   }
 
+  // Montaggio video (montaggio.js): "montami un video per TikTok…" va al tavolo di montaggio del PC, a zero token;
+  // "pubblicalo su TikTok" dopo un video pronto lo carica l'agente del PC, che chiede conferma prima di Pubblica.
+  if (!lessonEn && !image && !fileList.length) {
+    const pub = montaggio.pubblica(db, userText, ms);
+    if (pub) return local(pub.reply, { expectReply: !!pub.expectReply, actions: ['pc_action'], touched: ['montaggio'], layoutChanged: false });
+    const brief = montaggio.richiesta(userText);
+    if (brief) {
+      const r = montaggio.avvia(db, brief, ms);
+      return local(r.reply, { actions: r.ok ? ['pc_action'] : [], touched: ['montaggio'], layoutChanged: false });
+    }
+  }
   // "Fallo" / "preparamelo" dopo un compito proposto dal pensiero di fondo: parte il compito vero, con i modelli forti.
   if (!image && !fileList.length && PROPOSED_YES_RE.test(userText) && !phone.pendingContext(db, ms) && !devices.pendingPcQuestion(db, ms)) {
     const task = pensiero.takeProposedTask(db, ms);
@@ -853,6 +871,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
 
   const sess = session(db, sessionId);
   const diary = loadDiary(db);
+  const webSources = [];
 
   // Moduli attivi: richiamati dal testo oppure ancora "caldi" dai turni precedenti.
   const sticky = Object.entries(sess.modules).filter(([, ttl]) => ttl > 0).map(([k]) => k);
@@ -869,6 +888,11 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const afterQuestion = /\?/.test(lastReply.slice(-300)) || !!phone.pendingContext(db, ms);
   const ambiguousFragment = !image && !fileList.length && !lessonEn && isAmbiguousFragment(userText, { afterQuestion });
   const agendaOn = AGENDA_KEYWORDS.test(probe) || sticky.includes('agenda');
+  // Esecutore affidabile (esecutore.js): il Capo vuole che qualcosa venga FATTO? Allora la richiesta va a un
+  // modello cloud affidabile, l'effetto si controlla e, se non c'è, si riprova da soli invece di chiedere scusa.
+  const lastUserMsg = db.get("SELECT text FROM messages WHERE session = ? AND role = 'user' ORDER BY id DESC LIMIT 1", sessionId)?.text || '';
+  const intent = !lessonEn && !image && !fileList.length && !ambiguousFragment
+    ? ex.intentOf(userText, { lastUser: lastUserMsg, open: ex.openIntent(db, ms) }) : null;
   // Impronta di significato del messaggio (Gemini, ~0,1 s, tetto 1,5 s): se manca si usa solo la ricerca per parole.
   const qvec = await semantic.embedQuery(env, deps.fetchFn, userText).catch(() => null);
   const recalled = memory.recall(db, probe, { sticky, qvec, recentSince: nowIsoOf(ms - 3 * 3_600_000, tz) });
@@ -894,13 +918,28 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const workoutPlan = !lessonEn ? loadWorkoutPlanMemories(db, userText, history) : null;
   const foodMath = dietOn && !sportOnly ? foodMathPrompt(userText, diary) : '';
   // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda (le fonti vanno anche nell'HUD del PC).
-  const firstWeb = web.WEB_WORDS.test(userText) && !WEATHER_WORDS.test(userText) ? await web.search(env, deps.fetchFn, userText, today) : undefined;
-  const webSources = [...(firstWeb?.sources || [])];
+  // Livello grafico (Alessio, 27/11): Kestra decide da sola che grafica serve (pagina con foto e link, istogramma,
+  // andamento, torta, schema disegnato) e la costruisce dai dati veri, in parallelo alla ricerca.
+  const vIntent = !lessonEn && !image && !pdfBase64 && !textFiles.length && !ambiguousFragment ? grafica.visualIntent(userText) : null;
+  const [firstWeb, richVisual] = await Promise.all([
+    web.WEB_WORDS.test(userText) && !WEATHER_WORDS.test(userText) ? web.search(env, deps.fetchFn, userText, today) : Promise.resolve(undefined),
+    vIntent?.type === 'entity' ? grafica.entityPage(deps.fetchFn, vIntent).catch(() => null)
+      : vIntent?.type === 'data' ? Promise.resolve(grafica.dataVisual(diary, vIntent, today))
+        : Promise.resolve(null),
+  ]);
+  const richClean = richVisual ? cleanVisual(richVisual) : null;
+  if (richClean?.sources) webSources.push(...richClean.sources);
+  const visualRule = richClean ? grafica.pageBlock(richClean.kind === 'page' || richClean.kind === 'gallery' ? richClean : null)
+      || `GRAFICO GIÀ A SCHERMO dai dati veri del diario (${richClean.title}): ${(richClean.items || []).map(i => `${i.label} ${i.value}`).join(', ')}. ${richClean.text || ''} Non aggiungere un'altra azione show: commenta in 1-2 frasi cosa si vede.`
+    : vIntent?.type === 'diagram' ? grafica.DIAGRAM_RULE
+      : vIntent?.type === 'entity' ? `NESSUNA SCHEDA: per "${vIntent.subject}" non ho trovato una voce affidabile con foto. NON dire di aver preparato schede o foto e NON inventare nomi: rispondi con quello che sai per certo o chiedi di precisare.`
+        : '';
+  webSources.unshift(...(firstWeb?.sources || []));
   const pageVideos = []; // video allegati alle pagine lette (read_url)
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
+    rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -932,13 +971,16 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const tier = projectSmart && !image && !pdfBase64 ? 'smart' : router.classifyTier(userText, !!image || !!pdfBase64);
   // Richiesta che chiede di FARE qualcosa (PC, telefono, diario, agenda, sessioni): niente modelli lite,
   // che rispondono "ci penso io" senza mettere l'azione nel JSON.
-  const needsActions = ACTION_ASK.test(userText) || phone.DOING_WORDS.test(userText) || jarvisCore.isPcTarget(db, userText);
+  const needsActions = !!intent || ACTION_ASK.test(userText) || phone.DOING_WORDS.test(userText) || jarvisCore.isPcTarget(db, userText);
+  // Le azioni sui dati non vanno al modello locale: a parole risponde bene, ma il 27/11 sera diceva "aggiunto"
+  // senza mettere l'azione nel JSON (o la scriveva grezza). Per fare le cose servono i modelli che le fanno.
+  const reliable = !!intent;
   // Lezione di inglese: mentre la tutor risponde, il revisore controlla la frase del Capo (revisore.js).
   const lessonCheck = lessonEn ? revisore.check(db, env, { text: userText, lastTutor: [...history].reverse().find(h => h.role === 'assistant')?.text || '', voice: source === 'voice', fetchFn: deps.fetchFn, now: deps.now, tz }).catch(() => null) : null;
 
   // Ponte Cloudflare Tunnel -> Cervello Unico locale (RTX 5070): se il PC fisso è acceso e LOCAL_BRAIN_URL è configurato,
   // risponde direttamente il modello locale con chimica sui layer; se il PC è spento ripiega subito sui modelli cloud.
-  if (shouldUseLocalBrainTunnel(env, { proj, lessonEn, image, pdfBase64, fileList, needsActions, userText })) {
+  if (!vIntent && !dietOn && shouldUseLocalBrainTunnel(env, { proj, lessonEn, image, pdfBase64, fileList, needsActions, userText })) {
     const tunnelRes = await tryLocalBrainTunnel(env, { text: userText, deviceId: deviceId || source || 'cloud', fetchFn: deps.fetchFn });
     if (tunnelRes && tunnelRes.reply && !localReplyLooksWrong(tunnelRes.reply, userText, Number(today.slice(0, 4)))) {
       addMessage(db, sessionId, 'assistant', tunnelRes.reply, nowIso, { model: 'kestra-core-rtx5070' });
@@ -962,7 +1004,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
 
   try {
     let res = await router.chat(db, env, {
-      tier, needsVision: !!image || !!pdfBase64, preferKey: sess.model, needsActions, maxTokens: 2000, temperature: LIVE_TEMPERATURE,
+      tier, needsVision: !!image || !!pdfBase64, preferKey: sess.model, needsActions, cloudOnly: reliable, maxTokens: 2000, temperature: LIVE_TEMPERATURE,
       build: (model) => buildMessages(model, parts), fetchFn: deps.fetchFn, now: deps.now, tz,
     });
     let parsed = parseReply(res.text);
@@ -1011,7 +1053,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       const prevText = res.text;
       try {
         res = await router.chat(db, env, {
-          tier, needsVision: !!image, preferKey: res.key, needsActions, maxTokens: 2000, temperature: LIVE_TEMPERATURE,
+          tier, needsVision: !!image, preferKey: res.key, needsActions, cloudOnly: reliable, maxTokens: 2000, temperature: LIVE_TEMPERATURE,
           build: (model) => [...buildMessages(model, parts), { role: 'assistant', content: String(prevText).slice(0, 3000) },
             { role: 'user', content: passi.continuePrompt({ found, announced, round, last: round === passi.MAX_ROUNDS - 1, pending: carried }) }],
           fetchFn: deps.fetchFn, now: deps.now, tz,
@@ -1044,6 +1086,16 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     parsed = { ...parsed, actions: dispositivo.routeModelActions(parsed.actions, origin, userText, t => jarvisCore.isPcNamed(db, t)) };
     let done = applyActions(db, parsed.actions, { today, nowIso, ms, tz, hadPhoto: !!image, userText, ambiguous: ambiguousFragment, project: proj?.project || null, rxEvents: rx?.events || [] });
+    // La grafica costruita dai dati veri vince su quella del modello (che potrebbe inventare nomi o numeri).
+    const withRich = (d) => {
+      if (!richClean) return d;
+      d.visual = richClean;
+      d.device = [...(d.device || []).filter(x => x.type !== 'visual'), { type: 'visual', data: richClean }];
+      d.failed = (d.failed || []).filter(t => t !== 'show');
+      if (!d.applied.includes('show')) d.applied.push('show');
+      return d;
+    };
+    done = withRich(done);
     if (ambiguousFragment && (parsed.actions || []).some(x => x?.type === 'start_job')) {
       // Il compito non parte: la risposta non deve promettere un lavoro che non c'è.
       parsed = { ...parsed, reply: `Mi sa che ho sentito solo "${userText}", Capo: di cosa parliamo?`, expectReply: true };
@@ -1106,7 +1158,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       let fixed = null;
       try {
         const again = await router.chat(db, env, {
-          tier: 'smart', needsVision: !!image, maxTokens: 2000, fetchFn: deps.fetchFn, now: deps.now, tz,
+          tier: 'smart', needsVision: !!image, needsActions: true, cloudOnly: reliable || !!res.local, avoid: [res.key], maxTokens: 2000, fetchFn: deps.fetchFn, now: deps.now, tz,
           build: (model) => [...buildMessages(model, parts), { role: 'assistant', content: res.text.slice(0, 3000) }, { role: 'user', content: REPAIR_PROMPT(done.failed) }],
         });
         fixed = parseReply(again.text);
@@ -1116,7 +1168,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         parsed = { ...fixed, topics: fixed.topics?.length ? fixed.topics : parsed.topics };
         done = redo;
       }
-      else {
+      else if (!intent) {
         parsed = { ...parsed, reply: 'Non sono riuscita a farlo davvero, Capo: non ho salvato né eseguito niente. Me lo ridici con i dettagli?', expectReply: true, card: '', actions: [] };
         mood.feel(db, 'confusione', 0.3, ms);
       }
@@ -1126,6 +1178,17 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       const shown = [...new Set(done.failed)].filter(t => !SILENT_FAILS.has(t));
       if (shown.length) parsed = { ...parsed, reply: `${parsed.reply} Attenzione però: non sono riuscito a ${shown.map(failLabel).join(' e a ')}.` };
       logEvent(db, nowIso, 'error', `azioni non riuscite: ${done.failed.join(', ')}`);
+    }
+    if (intent) {
+      const ctxA = { today, nowIso, ms, tz, hadPhoto: false, userText, ambiguous: false, project: proj?.project || null };
+      const outcome = await ex.execute(db, env, deps, { intent, done, parsed, res, parts, ctx: ctxA, history,
+        chatFn: router.chat, buildMessages, parseReply, applyActions, route: (acts) => dispositivo.routeModelActions(acts, origin, userText, t => jarvisCore.isPcNamed(db, t)) });
+      done = outcome.done; parsed = outcome.parsed; if (outcome.key) res = { ...res, key: outcome.key };
+      if (!outcome.ok) mood.feel(db, 'confusione', 0.3, ms);
+    }
+    // Solo azioni senza frase ({"add_meal":{...}}): la frase la scrive il server da quello che è successo davvero.
+    if (!String(parsed.reply || '').trim()) {
+      parsed = { ...parsed, reply: nothing(done) ? 'Non sono riuscita a farlo, Capo: dimmi cosa ti serve e lo rifaccio.' : ex.confirmLine(done, parsed.actions) };
     }
     remembered = parsed.actions.filter(a => a && a.type === 'remember').map(a => memory.slug(a.module) || 'generale');
     const fallbackTopics = (!cleanCmd && (!parsed.topics || !parsed.topics.length) && !remembered.length && !recalled.active.length && !dietOn && !agendaOn)
@@ -1256,6 +1319,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     // Notizie o diagnostiche chieste a voce/chat: se il modello non ha già creato una grafica "show",
     // costruisce in automatico la scheda in sovraimpressione (visual overlay) con i punti principali.
+    done = withRich(done);
+    // Ha detto "ecco la scheda con le foto" ma a schermo non c'è niente (chat del 27/11): lo dice onestamente.
+    parsed = { ...parsed, reply: grafica.honestVisualReply(parsed.reply, done.visual) };
     if (!done.visual && /\b(notizi\w*|news|novit[aà]|ultim'ora|giornale|cronaca|attualit[aà]|diagnostic\w*)\b/i.test(userText) && parsed.reply) {
       const bullets = parsed.reply
         .split(/(?:\.\s+|\n+|;\s+)/)
@@ -1363,13 +1429,13 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     if (done.applied.some(a => DIARY_TOTAL_ACTIONS.includes(a))) {
       try {
         const sum = N.todaySummary(loadDiary(db), today);
-        parsed = { ...parsed, reply: realTotalsReply(parsed.reply, sum), card: parsed.card || `Oggi ${sum.eaten} kcal · restano ${sum.remaining} · bruciate ${sum.burned}` };
+        parsed = { ...parsed, reply: realTotalsReply(parsed.reply, sum, { force: intent?.domain === 'diario' }), card: parsed.card || `Oggi ${sum.eaten} kcal · restano ${sum.remaining} · bruciate ${sum.burned}` };
       } catch { /* diario incompleto: resta la frase del modello */ }
     }
     result = { reply: tidyReply(parsed.reply), expectReply: parsed.expectReply || keepListening, card: parsed.card, visual: done.visual || null, video: done.video || null, analysis: done.analysis || null, sources: webSources.slice(0, 4), clientId, deviceKind, photoRequest: done.photoRequest, model: res.key, switched: res.switched, actions: done.applied, device: done.device, tier, layoutChanged: !!done.ui, rememberedIds: done.rememberedIds, autoLeaves };
     // Unica Voce: se la RTX 5070 è accesa via tunnel, i modelli cloud restano solo operativi
     // e la risposta finale al Capo passa sempre da Kestra Locale (tranne lezioni B2 strette).
-    if (!lessonEn && !res.local && String(env?.LOCAL_BRAIN_URL || '').startsWith('https://')) {
+    if (!lessonEn && !intent && !res.local && String(env?.LOCAL_BRAIN_URL || '').startsWith('https://')) {
       const voiced = await voiceThroughLocalBrain(env, {
         userText,
         operationalReply: result.reply,
@@ -1378,7 +1444,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         fetchFn: deps.fetchFn,
       });
       // La "voce" locale riformula l'esito vero: se ci mette date o elenchi inventati si tiene l'esito com'era.
-      if (voiced && voiced.reply && !localReplyLooksWrong(voiced.reply, `${userText} ${result.reply}`, Number(today.slice(0, 4)))) {
+      // Il cervello del PC non ha eseguito lui l'azione: la sua guardia d'onestà ("non è salvato niente") qui è falsa.
+      if (voiced && voiced.reply && !LOCAL_GUARD_RE.test(voiced.reply) && !localReplyLooksWrong(voiced.reply, `${userText} ${result.reply}`, Number(today.slice(0, 4)))) {
         result.reply = tidyReply(voiced.reply);
         result.model = 'kestra-core-rtx5070';
       }

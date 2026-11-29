@@ -527,21 +527,35 @@ class Shell:
         finally:
             self._apps_refreshing = False
 
-    def launch(self, app_id):
+    def launch(self, app_id, profile=""):
         try:
             if str(app_id).startswith("kestra:"):
                 import webbrowser
                 webbrowser.open(server_base(self._cfg) + "/")
-            else:
-                catalogo.launch(app_id, str(self._cfg.get("chrome_profile") or ""))
             app = next(({**a, "folder": f["name"]} for f in (self._apps_cache or []) for a in f.get("apps", [])
                         if a.get("id") == app_id), None)
+            if not str(app_id).startswith("kestra:"):
+                # si apre e si CONTROLLA che la finestra arrivi (Claude: "dice apro Claude e non succede nulla");
+                # se non arriva si apre il sito, o almeno lo si dice
+                threading.Thread(target=catalogo.launch_checked, daemon=True, kwargs=dict(
+                    app=app or {"id": app_id, "name": ""}, chrome_profile_name=str(self._cfg.get("chrome_profile") or ""),
+                    profile_dir=str(profile or ""), log=log, say=lambda s: self._js("KOS.toast", s))).start()
             if app:
                 self._habits.add("app", app.get("name", ""), app.get("folder", ""))
             return True
         except Exception as e:
             log(f"Apertura non riuscita {app_id}: {e}")
             return False
+
+    def chrome_profiles(self, app_id):
+        """Account di Chrome da scegliere prima di aprirlo dal desktop (vuoto se non è Chrome o c'è un solo account)."""
+        try:
+            if not catalogo.is_chrome(app_id):
+                return []
+            ps = catalogo.chrome_profiles()
+            return ps if len(ps) >= 2 else []
+        except Exception:
+            return []
 
     def move_app(self, key, folder):
         catalogo.save_override(key, folder)
@@ -667,7 +681,7 @@ class Shell:
     def bar_action(self, body: dict):
         act = str((body or {}).get("action") or "")
         if act == "launch":
-            return {"ok": self.launch(body.get("id"))}
+            return {"ok": self.launch(body.get("id"), body.get("profile") or "")}
         if act == "desktop":
             self.show_desktop()
             return {"ok": True}
@@ -1328,7 +1342,18 @@ class Shell:
             self._on_hands, self._on_face, log=log, camera=int(self._cfg.get("os_camera") or 0),
             want_hands=bool(self._cfg.get("os_gesti", True)), want_face=bool(self._cfg.get("os_volto", True))
         )
+        self._vision.on_gaze = self._on_gaze
         self._vision.start()
+
+    def _on_gaze(self, g):
+        """Dove sei davanti alla webcam: lo passo all'app, così gli occhi di Kestra ti seguono. Mando solo i
+        cambi veri (o un segno di vita ogni 2 s), per non tenere occupata la pagina."""
+        last, at = getattr(self, "_gaze_last", None), getattr(self, "_gaze_at", 0.0)
+        now = time.time()
+        moved = (g is None) != (last is None) or (g and last and (abs(g["x"] - last["x"]) > 0.015 or abs(g["y"] - last["y"]) > 0.015))
+        if moved or now - at > 2:
+            self._gaze_last, self._gaze_at = g, now
+            self._js("KOS.gaze", g)
 
     # ── ascolto: Kestra sente tutto dal PC ──
     def _ensure_listening(self):

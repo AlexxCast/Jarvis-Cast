@@ -1172,3 +1172,131 @@ Il portatile girava ancora col codice di prima di PR #127 (nessuna foto della we
   - *Scorrimento*: il joystick ("sposta e tieni") era "scomodissimo". Di base ora la pagina scorre mentre muovi la mano con due dita alzate e si ferma quando ti fermi (mano giù = giù). Le due dita che "sfarfallano" con la mano inclinata non interrompono per 0,3 s. Il joystick resta con `os_calib.scorri = "joystick"`.
   - *Scatto = pulizia*: mano aperta che scatta veloce DI LATO sopra una finestra o una cartella la chiude (`flick` → `_flick_close`; `os_scatto`: "chiudi"/"riduci"; `os_calib.scatto = false` lo spegne). In giù non vale, così abbassare il braccio non chiude niente.
   - *Solo guardando lo schermo*: mentre ci sono mani, YuNet controlla ogni 0,25 s se il volto guarda la webcam (naso rispetto a occhi e bocca, `kestra_visione.facing`). Guardando altrove per più di 0,7 s le mani si fermano. Se la webcam non vede volti da un minuto il controllo si sospende. `os_mani_sguardo: false` lo spegne.
+
+## 2026-11-27 · Modalità sonno con un pulsante, su telefono e PC
+
+Alessio: "per fare dormire Kestra deve funzionare anche sul telefono e sul PC, serve un pulsante da schiacciare". Prima il sonno esisteva solo sul PC, a voce, e solo dentro l'ascolto del PC.
+- **Lo stato sta sul server** (`server/src/sonno.js`, kv `sonno` = `{ on, at, by }`, scritto solo quando cambia). `GET/POST /api/sonno` (`{ on: true|false, by }`); lo stato è anche in `/api/state` e nella risposta del battito dei dispositivi. Il POST chiama `markActive`, così il PC chiede ogni 2 s e se ne accorge subito.
+- **Telefono:** con Kestra addormentata `/api/voice/claim` risponde `granted: false, reason: 'dorme'` a tutti, quindi il telefono non risponde al nome **già con l'APK di adesso** (nessun APK nuovo). Il tocco diretto sul pulsante del microfono nell'app resta un gesto voluto e funziona.
+- **Pulsante ☾ Dormi / ☀ Sveglia** nel dock sopra la sfera della web app (telefono e HUD del PC). Si aggiorna ogni 30 s ad app aperta (`GET /api/sonno`, zero scritture) per i cambi fatti dal PC.
+- **Barra Start del PC** (`kestra_barra.py`): pillola ☾ DORMI / ☀ SVEGLIA accanto allo stato della voce; manda `sonno:on|off` al socket del demone (127.0.0.1:47621). Lo stato della voce mostra anche ☾ DORME.
+- **Demone del PC** (`jarvis_desktop.py`, `sonno_*`): applica lo stato del server arrivato col battito (`Listener.set_sleep(..., notify=False)` o, ad ascolto spento, il file `kestra_dorme.flag`). I cambi fatti sul PC (voce, battimani + "Kestra, svegliati", Ctrl+Alt+K, pulsante della barra) vanno al server con `Listener(on_sleep=...)`; se il server non risponde si riprova al battito dopo, e intanto il battito non riporta lo stato vecchio.
+- **In chat** (scritta o detta al telefono) "Kestra, vai a dormire" / "dormi" / "buonanotte" addormenta senza modello; "svegliati" / "torna al lavoro" sveglia solo se dorme (altrimenti "buongiorno" resta un saluto normale).
+- **Cambia una regola del 25/11:** riavviare il programma del PC non sveglia più Kestra se dorme per tutti (il PC segue il server). Per svegliarla adesso c'è il pulsante ☀, oltre a battimani + "Kestra, svegliati" e Ctrl+Alt+K.
+- Test: `server/test/sonno.test.js`, `desktop/test_ascolto.py` (`test_sonno_condiviso_avvisa_solo_i_cambi_fatti_qui`). `sw.js` `v118`.
+
+## 2026-11-27 · Kestra OS Mobile: estetica Liquid Glass, sfera persistente, tendina da tutta la Home e ricerca app nella barra principale (`sw.js` `v119`)
+Alessio: "nella kestra os per il telefono migliora l'estetica in generale, quando alzo su la tendina nella finestra principale si apre tutte le app non solo toccando in basso, la sfera di Kestra ci sia sempre a ogni scorrimento e posso cercare le app anche dalla barra di ricerca principale di Kestra". Solo web (`web/os_mobile.js`, `web/sw.js`), nessun APK nuovo.
+- **Estetica Liquid Glass coerente con l'app:** barra di stato con pillole vitree e indicatore vocale pulsante; icone app e cartelle sulla Home con contenitori arrotondati vitrei e riflesso superiore; cerchi HUD più profondi con bordo luminoso; cassetto App (`#kos-drawer`) ridisegnato con vetro sfocato, animazione di salita fluida, maniglia superiore per tirare giù e chiudere, ricerca a capsula e tile arrotondati (via i vecchi `clip-path` spigolosi).
+- **Sfera di Kestra sempre presente a ogni scorrimento (`.kos-orb-layer`):** la sfera 3D non sta più dentro la prima pagina ma in un livello persistente sopra le pagine. Su Pagina 1 si allinea al centro del cruscotto tra i 4 cerchi HUD (e si ferma in alto senza uscire dallo schermo se la pagina scorre in verticale); scorrendo verso Pagina 2+ scivola fluida nella corona superiore centrata (`scale 0.76`) con uno spaziatore dedicato sopra le icone così resta sempre visibile, viva e mai coperta.
+- **Tendina Tutte le app da tutta la Home:** il gesto verso l'alto apre il cassetto da qualsiasi punto della finestra principale (fuori da finestre HUD aperte e campo di testo), con sollevamento visivo della maniglia durante il trascinamento; tirando giù in cima al cassetto si richiude.
+- **Ricerca app nella barra principale Liquid Glass (`.kos-quick-apps`):** scrivendo nella barra `"Cerca app o chiedi a Kestra…"` compaiono subito sotto le app installate ordinate per pertinenza (tocco = apre l'app e svuota il campo) più il pulsante rapido per inviare la frase a Kestra (Invio/freccia continuano a mandare a Kestra).
+- **Ottimizzazione fluidità anti-glitch su Android WebView (`sw.js` `v120`):** rimossi tutti i `backdrop-filter: blur(...)` e `filter: drop-shadow(...)` per-elemento (sostituiti da gradienti scuri vitrei e 2 soli `<path>`/`<circle>` tratteggiati per cerchio HUD → ~95% nodi SVG e filtri in meno), sostituito il `perspective/rotateY` 3D nello scroll con transizione 2D leggera + throttle `requestAnimationFrame`, `contain: layout style paint` su pagine/tile/cerchi, e sfera nascosta mentre è aperto il cassetto App.
+
+## Debug del PC del 27/11 sera (zip 18:48, portatile MSI, con la webcam)
+
+Le 423 foto della webcam sono state ripassate con MediaPipe e YuNet nel cloud per vedere cosa faceva davvero la mano.
+- **"Vedete, lo prendo come pugno"** (selezione presa come presa): piegando l'indice il pollice ci si appoggia sopra e per un attimo sembrava un *pizzico*; dal pizzico al pugno la "forma di prima" non era più "punta" e la pressione diventava una presa. Ora con l'indice piegato non è mai un pizzico e il pizzico non cancella la forma di prima. La tenuta per selezionare torna a **0,5 s** ("devo stare fermo così sopra quello per mezzo secondo, un po' di più"), 1,2 s per aprire; si regola con `os_calib.tieni` (0,2-1,5 s).
+- **"Chiude la roba, non fa la rotellina"**: la V era riconosciuta male (anulare e mignolo mezzi su = "altro") e la mano chiusa che scendeva prendeva la finestra e la lanciava fuori, chiudendola. Ora: V tollerante; partito lo scorrimento continua anche a mano aperta o con le dita che cambiano ("la mano può essere così o così"); niente scatto-chiudi per 0,8 s dopo lo scorrimento; una finestra lasciata andare si chiude solo se lanciata **di lato** (in giù/su si posa e scivola).
+- **19 "Mani in pausa: non stai guardando lo schermo"** mentre guardava lo schermo (417 foto su 422 col volto verso lo schermo): il controllo dello sguardo partiva solo dopo il primo fotogramma con la mano. Ora si controlla sempre (ogni 0,25 s) e un'occhiata altrove è tollerata 1,5 s.
+- **Voce**: "Ferma de bag" e "Chiudi i debugg" chiudono il debug; col debug acceso una frase corta col "debug" e il verbo storpiato lo chiude (se il verbo è di avvio dice che è già acceso). "Clicchiamo su crom" / "clicca su X" = apri X.
+- **Account di Chrome** (Alessio: "cercando Google da Start non mi dà la selezione degli account, mi apre direttamente con l'accesso"): dal menu Start e dalle cartelle del desktop, se Chrome ha più account, Kestra OS mostra prima "Con quale account apro Chrome?" (l'ultimo usato in cima, Invio = quello) e apre Chrome con `--profile-directory` del scelto. Chrome non ha un comando per mostrare il suo "Chi usa Chrome?" quando è già aperto, quindi la scelta la fa Kestra. A voce ("apri Chrome") apre ancora l'ultimo usato, senza domande (la richiesta del 26/11).
+- **"Mi risponde con quella, non con il server"**: le risposte erano di `gemini-flash-lite`, cioè il server locale (RTX) non rispondeva in quel momento (PC spento, brain_server fermo o in pausa per un errore). Non è un errore del codice del portatile.
+
+## 2026-11-27 · Sfera 3D olografica con matrice di circuiti stampati PCB e piena KESTRA_PALETTE (`web/orb.js`, `sw.js` `v122`)
+Alessio: "per la sfera fammi delle prove cercando di simulare questa estetica... invece che quelle scale mettici i circuiti stampati dei nodi... applicalo alla sfera già esistente la variante 2 con tutta la palette". Solo web, nessun APK nuovo.
+- **Matrice PCB olografica 3D (`buildPcbMatrix`, `globalCompositeOperation = 'lighter'`):** 3 gusci concentrici di bus paralleli a 1–3 piste curve con gomiti a 45°/90°, salti di layer ("via"), piazzole luminose e impulsi elettrici in corsa, colorati con **tutta la `KESTRA_PALETTE`** (tutti i 10 colori del personaggio Kestra) usando sprite di bagliore pre-calcolati (`makeGlowSprite`, zero allocazioni per frame).
+- **Anelli giroscopici e nucleo incandescente (`GYRO_RINGS`):** 4 anelli plasma inclinati in contro-rotazione attorno a un nucleo volumetrico bianco-tinto guidato dall'umore live (`tintAt(0)`), con iride ellittica orbitante, equalizzatore digitale (parla/ascolta) e onde d'urto olografiche su tocco/highlight/voce.
+- **Nuvola di scintille volumetriche + interazione fluida:** 150 scintille in `KESTRA_PALETTE` + umore (scalate automaticamente in `compact` e azzerate in `KESTRA_CALM` a riposo per non pesare sulla GPU di Kestra OS), trascinamento col dito/mouse per ruotare liberamente la sfera 3D, tocco rapido per aprire i rami reali di `/api/graph` con zoom e tutte le piste PCB, sinapsi, scansioni e pannelli mantenuti.
+
+## Livello grafico: Kestra sceglie da sola la grafica giusta (27/11/2026)
+
+Alessio: "deve essere una cosa generale: se chiedo personaggi di una serie mi dai le foto con i link sotto, se chiedo come sono andato questo mese mi fai l'istogramma, se chiedo che problemi ha il robottino mi fai il disegnino con la parte che non va". Chat reale: cast inventato (John Doe, Jane Roe) e "scheda completa con foto" senza foto.
+
+- **`server/src/grafica.js`**: `visualIntent(frase)` decide il tipo: `entity` (persone, serie, posti, gruppi, argomenti), `data` (i dati del diario: calorie, peso, passi, allenamenti, macro), `diagram` (com'è fatto, che problema ha, come funziona).
+- **Argomenti → `page`**, costruita dal server SOLO da fonti vere: voce di Wikipedia (it, poi en; scartata se non parla del soggetto, `relevant`), dati da Wikidata (rete, date, stagioni, nascita, popolazione...), sezioni con foto e link sotto ogni voce (cast con il personaggio, componenti, autori, figli, opere...), cast anche dal testo "X, interpretato da Y". "foto di X" aggiunge una galleria da Wikimedia Commons. Il modello riceve la pagina come contesto (`pageBlock`): usa solo quei nomi e non aggiunge un altro `show`. Niente voce affidabile → nessuna pagina e regola "non dire di aver mostrato schede o foto".
+- **Dati personali → `bars`/`line`/`pie`** calcolati dal diario (`dataVisual`), mai dal modello; oltre 14 giorni si raggruppa per settimana.
+- **Schemi → `diagram`**: il modello manda le parti (x, y, stato ok/warn/bad/info, nota) e i collegamenti; `visual.js` lo disegna (sagoma robot/pc/auto/corpo, parte guasta che lampeggia, note ordinate per gravità).
+- **Nuovi kind in `visual.js`**: `page`, `gallery`, `timeline`, `diagram` (le sezioni di una pagina riusano anche bars/line/pie). Le foto che non si caricano diventano iniziali, mai immagini finte. I link si aprono fuori (`window.kestraOpenLink`: browser del telefono, del PC dall'HUD). Funziona in app, finestra sopra le app (non toccabile: mostra l'inizio) e HUD del PC (finestrella 120 s).
+- **Onestà**: `honestVisualReply` corregge "ecco la scheda/le foto" se a schermo non c'è niente o non ci sono foto. Con una grafica da costruire il tunnel del modello locale non risponde da solo (non sa fare grafiche).
+- Anteprima con dati veri: `.github/workflows/anteprima-grafica.yml` (release `anteprima-grafica`), perché il server di sviluppo non raggiunge Wikipedia.
+
+## Busto di Kestra: il disegno di Alessio con le luci del video (28/11/2026)
+Alessio ha mandato un video di riferimento (busto fatto di linee di livello blu al neon, volto che brucia d'ambra da dentro, capelli di particelle, anelli quando parla) e ha chiesto lo stesso stile per Kestra. Prima prova (figura 3D inventata con le sue fattezze): bocciata. Ha precisato: "deve essere il mio disegno reso così", **mezzo busto frontale**, che non si gira (al massimo si sposta un poco).
+- `web/kestra-busto-mappa.png` (359x396) viene dalla vista "front with cape" della scheda del personaggio (upload del 24/11, ritaglio 654x720 a 3x, scontornato con grabCut). Rosso = chiaroscuro, verde = tratto a china (blackhat), blu = zona x20 (1 pelle, 2 capelli petrolio, 3 capelli viola, 4 maglia, 5 mantello, 6 armatura, 7 bende, 8 cuoio/altro), alfa = sagoma. Per rifarla da un altro disegno basta lo stesso schema.
+- `web/busto.js` (`createBusto()`, stesse funzioni della sfera): ogni zona diventa linee orizzontali al neon piegate dal chiaroscuro (pelle ambra, maglia blu, mantello viola, armatura acciaio); i tratti a china sono punti di luce (si riconosce il disegno); i capelli sono particelle coi colori delle ciocche e qualcuna si stacca e sale. Punti fissi (volto, bocca, occhi, collo) in pixel del ritaglio x0,55.
+- Movimenti solo piccoli: respiro, palpebre, inclinazione lieve in ascolto, bocca e linee del volto che vibrano parlando, anelli verso di lei in ascolto e da lei quando parla, capelli agitati e scintille quando pensa; trascinarla la sposta di pochi pixel e torna; tocco = cenno di saluto. Umore = colore del volto e degli anelli.
+- Bloom economico, qualità adattiva (`window.KESTRA_BUSTO_Q` la fissa per le prove).
+- Scelta in Altro › Impostazioni › "Volto di Kestra" (localStorage `kestra_volto`: `busto` di base, `sfera`) e pulsante ◎ SFERA / ◇ KESTRA sulla scena. Sfera, overlay e HUD del PC non toccati. Sostituisce l'ologramma a corpo intero (PR #89, mai unita).
+- **Ritocchi (28/11/2026, Alessio: "quasi perfetto")**: occhi vivi (l'iride si sposta dentro l'apertura degli occhi del disegno, `EYES`): su Kestra OS segue il volto dalla webcam (`kestra_visione.gaze_point`, ~5 volte al secondo solo posizione e niente riconoscimento → `KOS.gaze` → `postMessage({kestraOS:'gaze'})` all'app nell'iframe → `busto.look(x, y)`). Altrove segue mouse o dito, altrimenti fa occhiate a caso. Base tagliata a **sfera** (`SPHERE`) col bordo luminoso e testa intera (sopra la riga `SPHERE.from` non si taglia). **Rossetto verde** (`LIPS`). **Mantello più viola**. **Tolti gli anelli** "eco": quando parla si muovono solo la bocca e le linee del volto.
+
+## Esecutore affidabile: quello che chiedi si fa, non si chiede scusa (28/11/2026)
+
+Alessio, dopo la sera del 27/11: "se non lo fa non me lo deve dire, lo deve fare. Devo essere sicuro al 95% che quando gli dico una cosa la fa, senza ricontrollare". Quella sera il manzo (150 g) e la Milka risultavano "aggiunti" ma non erano nel diario, la Milka è finita nella lista della spesa, un pasto è stato letto come JSON grezzo, e le calorie rimaste erano sbagliate. Cause trovate:
+
+- Con il PC acceso rispondeva **solo il modello locale** (regola del 26/11), anche per le azioni e anche per il secondo tentativo del controllo d'onestà: il locale risponde bene a parole ma non mette le azioni nel JSON.
+- Il ponte `/api/core/chat` prendeva anche frasi sul cibo senza la parola "calorie" ("cioccolato", "150gr di manzo"): risposta senza diario e senza azioni.
+- `CLAIM_WORDS` non vedeva "Aggiunta 150 g…" (participio a inizio frase) né "Inserisco…": nessun controllo.
+- `{"add_meal":{...}}` senza `reply` non era capito come azione.
+- 150 g di manzo a 120 kcal: valori del modello accettati perché coerenti con i suoi macro.
+
+Scelte (`server/src/esecutore.js`, generale, non solo per i pasti):
+
+1. **Intento senza modelli** (`intentOf`): verbi del fare (aggiungi, segna, registra, togli, correggi, ricalcola, crea, imposta, ricordami…), "ho mangiato", "150gr di X" detto da solo. Tipo: diario, sport, peso, spesa, agenda, nota, memoria, generico. "Fallo", "perché non lo fai", "non l'hai segnato", "no, al cibo di oggi", "Aggiungi al diario di oggi" riprendono la richiesta di prima. Le domande non sono azioni. Apri/chiama/manda/PC restano alle reti dei dispositivi.
+2. **Le azioni vanno ai modelli cloud** (`cloudOnly`), mai al locale né al ponte; il locale resta per la conversazione. Anche le domande sulla dieta non passano dal ponte. La "voce" locale non riformula l'esito di un'azione verificata. Questo cambia la regola "solo locale" del 26/11 per le richieste di fare.
+3. **Verifica dell'effetto** (`fulfilled`): conta solo l'azione del tipo giusto applicata davvero (il pasto nel diario, non nella spesa). Un pasto finito nella spesa viene tolto da lì.
+4. **Si riprova da soli**: dopo il controllo d'onestà, fino a 2 tentativi con altri modelli cloud (`avoid`), tier smart, temperatura 0,2 e `EXEC_PROMPT` ("FALLO ADESSO", con lo schema dell'azione). Poi, per i pasti, il server segna da solo (`mealFallback`: grammi dalla frase, kcal da `foods.js` o dal "X kcal per 100" detto dal Capo).
+5. **Solo se manca davvero un dato** una domanda precisa ("non l'ho ancora segnato: quante kcal ha per 100 g?"). La richiesta resta aperta (kv `intentoAperto`, 30 min): la risposta ("450 kcal per 100 g") o "fallo" la completano senza ripetere.
+6. Dopo un pasto chiesto si dicono sempre i totali veri dal diario. Kcal lontane più del 50% dalla tabella per quei grammi vengono rifatte (`normalizeMealItem`). Aggiunta la Milka/cioccolato al latte a `foods.js`.
+
+Test: `server/test/esecutore.test.js`, con le frasi vere del 27/11.
+
+**Prossimo dominio: email e contratti.** Stesso schema: intento → modello affidabile → verifica leggendo lo stato (bozza creata, etichetta messa, contratto trovato) → riprova. Leggere, ordinare, riassumere e preparare bozze si fa da sola; **inviare** (mail, messaggi, pagamenti, firme) chiede sempre il sì, perché non si annulla. Serve prima il collegamento agli account (PR #36, non unita).
+
+## Montaggio video con più agenti (28/11/2026)
+
+Alessio: "il montaggio video, tipo vedo che tu oppure Gemini utilizza un qualsiasi editor e ci sono molti agenti che lavorano in contemporanea sull'editing, con visione dello schermo". Poi il video va pubblicato col flusso social, sempre dopo il suo sì.
+
+**Scelta: un tavolo di montaggio di agenti sul PC (`desktop/kestra_montaggio.py`), con ffmpeg come "editor".** Il piano è una timeline vera (tagli, b-roll, testi, musica), ma la rende il codice invece di un editor comandato a clic: è veloce, ripetibile, usa la GPU NVIDIA (h264_nvenc, con riserva su CPU) e non si rompe quando un programma cambia schermata. La "vista" serve dove conta: un revisore guarda il video finito.
+
+- **Fase 1, in parallelo:** VISTA (una per video: cambi di scena, tratti neri), ASCOLTO (una per video: parole con i tempi da Groq Whisper via `/api/montaggio/trascrivi`, a pezzi da 10 minuti; riserva faster-whisper se già installato, modelli in `<dati>\modelli`; riserva copione `video.txt` accanto al video), MUSICA (brani in `E:\kestra_data\musica`), B-ROLL (`E:\kestra_data\broll`).
+- **Fase 2, REGISTA** (`/api/montaggio/agente` ruolo regista, modelli forti, solo cloud come in `esecutore.js`): tagli, gancio, musica, b-roll, sottotitoli, descrizione del post. Riceve anche la proposta automatica (via le pause). Il piano viene ripulito sul server (`cleanPiano`) e ricontrollato sul PC sui file veri (`controlla_piano`). Senza server: piano automatico.
+- **Fase 3, in parallelo:** SOTTOTITOLI parola per parola (quella detta si accende di verde Kestra), GRAFICA (gancio in alto nei primi 2,6 s, box viola), MUSICA (volume, si abbassa da sola sotto la voce con `sidechaincompress`; se la cartella è vuota una base generata).
+- **Fase 4, MONTATORE:** verticale 9:16 con sfondo sfocato per le riprese orizzontali (o "riempi" se il formato è simile), micro-dissolvenze audio a ogni taglio, loudness -14 LUFS da social.
+- **Fase 5, in parallelo:** REVISORE TECNICO (durata, tratti neri, silenzi lunghi, LUFS) e REVISORE VISIVO (`/api/montaggio/agente` ruolo revisore, modello con la vista sul foglio dei fotogrammi: gancio + centro di ogni taglio). Le correzioni tornano al piano (vocabolario fisso: sottotitoli, gancio, inquadratura, rimuovi_clip, musica, taglia, copri) e il montatore rifà il render, al massimo 2 giri in più. Uno schermo nero **mentre si parla** non si taglia (si perderebbe la voce): si copre col b-roll.
+- **Fase 6, consegna:** `finale.mp4`, `copertina.jpg`, `piano.json`, `rapporto.md`, `stato.json` (chi ha lavorato e quando) in `E:\kestra_data\montaggio\lavori\<data>`. Il PC apre il video; il server mette nella posta "è pronto, vuoi che lo pubblichi?".
+
+**Mai su C:.** Cartella dati: `kestra_data` in `config.local.json`, altrimenti `E:\kestra_data`, poi `D:\kestra_data`; C: rifiutato. TMP/TEMP/HF_HOME dei programmi lanciati puntano lì. ffmpeg, se manca, si scarica una volta in `<dati>\strumenti\ffmpeg`.
+
+**Da Kestra:** "montami un video per TikTok di 30 secondi" → riflesso a zero token (`montaggio.richiesta`) → comando `montaggio` al PC. Video da `<dati>\montaggio\da_montare`, da una cartella detta nella frase, o gli ultimi 3 della cartella Video (leggere da C: va bene). Il modello può usare anche `pc_action {kind:"montaggio"}`. Stato: `GET /api/montaggio` (kv `montaggio`, una scrittura per fase).
+
+**Pubblicazione, sempre col sì:** "pubblicalo su TikTok" (o "pubblicalo" → "Dove?" → "su TikTok") entro 24 ore dal video pronto → comando `montaggio_pubblica` → l'agente del PC apre la pagina di caricamento nel browser, sceglie il file, incolla la descrizione dal piano e chiede conferma prima di Pubblica. Il flusso dal telefono (Monomythos, `SocialPoster`) resta per i post di Centro social.
+
+Limiti noti: mai provato sul PC vero; il regista e il revisore visivo sono provati solo con modelli finti (test), l'anteprima del 28/11 è stata fatta senza server (piano automatico, copione al posto della trascrizione). Il caricamento dal browser dipende dalle pagine di TikTok/Instagram/YouTube. Prossimi passi possibili: esportare il piano come progetto per un editor vero (Shotcut/DaVinci) per ritoccarlo a mano, e i brani/b-roll scelti da internet solo con licenza libera.
+
+Test: `server/test/montaggio.test.js`, `desktop/test_montaggio.py` (la prova completa monta davvero due video finti con ffmpeg).
+
+## Modelli che si bloccavano: limiti veri di Gemini e catalogo pulito (28/11/2026)
+
+Diagnosi dal PC del Capo (`/api/models`) e dalle schermate di AI Studio: oggi rispondevano solo Cerebras gpt-oss-120b, Cerebras Qwen e Groq Qwen.
+- **Gemini Flash (3.8 e 3.6) gratis: 5 richieste al minuto e 20 al giorno**, non 10 e 250 come nel catalogo. Kestra li superava ogni giorno (23-32) e prendeva 429 a raffica. Ora il catalogo ha i numeri veri. Il router li lascia a 16 al giorno e poi passa ai Lite (15/min), a Cerebras e a Groq.
+- Quota **del giorno** finita (429 con "PerDay"): il modello resta fermo fino all'azzeramento di Google (mezzanotte del Pacifico ≈ 08:00 UTC), non qualche minuto.
+- Tolti (`RETIRED_MODELS`, spariscono anche da un elenco personalizzato salvato):
+  - gli alias `gemini-flash-latest` e `flash-lite-latest`, che hanno la stessa quota del modello vero;
+  - `gemini-3.1-pro-preview`, che il piano gratis non copre;
+  - Groq muse-spark, che non c'è più per questo account;
+  - SambaNova e DeepSeek, che chiedono un pagamento;
+  - Mistral, che non ha più API gratis.
+- I limiti del catalogo vincono anche sugli elenchi personalizzati salvati.
+- Groq (6-7.500 token al minuto) con prompt da circa 5.000 token dava "Request too large": resta riserva, non prima scelta (penalità di rank, più forte sui ragionamenti).
+- `/api/models` mostra 150 eventi (prima 40), per vedere giorni interi.
+- Da fare dal Capo: nuovo `GITHUB_MODELS_TOKEN` (fine-grained, Account permissions › Models: Read-only).
+- Da fare dopo: il prompt medio è di circa 4.800 token in entrata per 95 in uscita (17,9 M token in 28 giorni). Accorciarlo fa durare di più tutti i provider.
+
+Test: `server/test/limiti_gemini.test.js`.
+
+## 2026-11-28 · Ristrutturazione layout telefono (`web/os_mobile.js`, `web/app.js`, `web/style.css`, `sw.js` `v129`)
+Alessio (schizzo su carta): togliere la barra info generale in alto, spostare le sezioni (`Kestra`, `Oggi`, `Progetti`, `Altro`) in cima, aprire la ricerca app sopra la barra di scrittura quando si apre la tastiera e mostrare le prime 4 app più utilizzate sotto la barra di scrittura e in cima al cassetto `Tutte le app`. Solo web, nessun APK nuovo.
+- **Testata pulita e tab in alto:** rimosse `header.top` (su telefono) e `kos-status` (in Home), spostata `nav.tabs` in cima allo schermo con indicatore di ascolto discreto sull'icona `Kestra`; `fit()` usa `window.visualViewport` e non sottrae più la barra quando è in alto.
+- **Ricerca sopra la barra a tastiera aperta (`.kos-kbd-open`):** toccando la barra di scrittura la finestra di ricerca si apre immediatamente sopra la barra (con le 4 app più usate a campo vuoto e risultati live + "Chiedi a Kestra" digitando), la barra resta ancorata sopra la tastiera senza perdere il fuoco del `textarea` e la sfera `PRONTO` rimane visibile sopra la ricerca.
+- **Prime 4 app più usate (`kestra_os_app_usage`):** conteggio locale in `localStorage` aggiornato a ogni apertura (anche da comando vocale `open_app`), mostrato come prima fila di 4 icone sotto la barra di scrittura in Home e nella sezione `⚡ Più usate` in cima al cassetto `Tutte le app` (con ripiego sulle preferite finché non ci sono ancora aperture).

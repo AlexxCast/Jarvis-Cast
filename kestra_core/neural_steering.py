@@ -448,11 +448,16 @@ class LocalSteeredLLM:
             else None
         )
         self._tokenizer = AutoTokenizer.from_pretrained(self.config.model_id)
-        self._model = AutoModelForCausalLM.from_pretrained(
-            self.config.model_id,
-            quantization_config=quant_cfg,
-            device_map="auto",
-        )
+        try:  # attenzione memory-efficient: prompt lunghi senza out of memory (diagnosi 27/11)
+            self._model = AutoModelForCausalLM.from_pretrained(
+                self.config.model_id, quantization_config=quant_cfg, device_map="auto", attn_implementation="sdpa",
+            )
+        except (TypeError, ValueError, ImportError):
+            self._model = AutoModelForCausalLM.from_pretrained(
+                self.config.model_id,
+                quantization_config=quant_cfg,
+                device_map="auto",
+            )
         # I vettori si calibrano sul modello base, poi si inietta il carattere addestrato (LoRA).
         self.steering.calibrate_or_load_vectors(self._model, self._tokenizer)
         self.active_lora = attach_active_lora(self._model, self.config.models_dir, self.config.model_id)

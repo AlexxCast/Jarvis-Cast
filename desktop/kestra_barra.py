@@ -49,7 +49,25 @@ VOICE_STYLE = {
     "SPEAKING": ("◉ PARLA", NEON, "#0C292C"),
     "WAITING": ("◆ PRONTO", MUTED, BG_BTN),
     "OFF": ("○ MUTO", "#6E5B78", BG_BTN),
+    "SLEEP": ("☾ DORME", "#8B7BB8", BG_BTN),
 }
+
+
+def sonno_al_demone(action: str = "toggle") -> None:
+    """Pulsante ☾/☀: lo dice al demone di Kestra Desktop (socket 127.0.0.1:47621), che addormenta o sveglia
+    l'ascolto sul PC e avvisa il server, così vale anche per il telefono (jarvis_desktop.sonno_comando)."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", 47621), timeout=0.6) as s:
+            s.settimeout(3)
+            s.sendall(f"sonno:{action}\n".encode("utf-8"))
+            s.recv(256)
+    except Exception:
+        pass
+
+
+def sonno_attivo() -> bool:
+    return (DIR / "kestra_dorme.flag").exists()
 
 
 def bar_height_px() -> int:
@@ -959,6 +977,8 @@ class StartMenu:
         for w in self.app_frame.winfo_children():
             w.destroy()
         mono = _font_name()
+        if self.search_entry:
+            self.search_entry.bind("<Return>", self._launch_first)  # dopo la scelta dell'account Chrome
         q = self.search_var.get() if self.search_var else ""
         apps = filter_apps(self.bar.folders, q, self.selected_folder)
         if len(q.strip()) >= 2:
@@ -1030,8 +1050,51 @@ class StartMenu:
             self._launch(apps[0].get("id", ""))
 
     def _launch(self, app_id: str):
+        # Chrome con più account: prima si sceglie con quale (Alessio 27/11: "cercando Google da Start non mi dà la
+        # selezione degli account, mi apre direttamente con l'accesso"). A voce invece apre l'ultimo usato, come prima.
+        try:
+            import kestra_app_catalogo as catalogo
+            profiles = catalogo.chrome_profiles() if catalogo.is_chrome(app_id) else []
+        except Exception:
+            profiles = []
+        if self.bar.demo and app_id == "chrome":
+            profiles = [{"dir": "Default", "name": "Alessio", "email": "alessio@example.com"},
+                        {"dir": "Profile 1", "name": "Università", "email": "studente@example.com"}]
+        if len(profiles) >= 2 and self.app_frame:
+            self._choose_profile(app_id, profiles)
+            return
         self.close()
         self.bar.send_action("launch", {"id": app_id})
+
+    def _choose_profile(self, app_id: str, profiles: list):
+        """Al posto dell'elenco delle app: gli account di Chrome, clic = apre Chrome con quello."""
+        self._file_seq = getattr(self, "_file_seq", 0) + 1  # la ricerca file in corso non riempie più l'elenco
+        for w in self.app_frame.winfo_children():
+            w.destroy()
+        mono = _font_name()
+        self.tk.Label(self.app_frame, text="CON QUALE ACCOUNT APRO CHROME?", bg=BG, fg=VIOLA, font=(mono, 8, "bold"),
+                      anchor="w", padx=10, pady=6).pack(fill="x")
+        for i, p in enumerate(profiles[:10]):
+            label = p.get("name") or p.get("dir")
+            if p.get("email"):
+                label += f"  ·  {p['email']}"
+            self.tk.Button(
+                self.app_frame, text=f"{'◉' if i == 0 else '○'}  {label}", anchor="w", bg=BG, fg=TEXT,
+                activebackground=BG_BTN_HOVER, activeforeground=NEON, bd=0, relief="flat", font=(mono, 9),
+                padx=10, pady=7, cursor="hand2",
+                command=lambda d=p.get("dir", ""): self._launch_profile(app_id, d)).pack(fill="x", pady=1)
+        self.tk.Button(
+            self.app_frame, text="←  Torna alle app", anchor="w", bg=BG, fg=MUTED, activebackground=BG_BTN_HOVER,
+            activeforeground=NEON, bd=0, relief="flat", font=(mono, 8), padx=10, pady=5, cursor="hand2",
+            command=self._render_apps).pack(fill="x", pady=(8, 1))
+        if self.search_entry:  # Invio = il primo (l'ultimo usato), Esc = chiudi
+            self.search_entry.bind("<Return>", lambda _e: self._launch_profile(app_id, profiles[0].get("dir", "")))
+
+    def _launch_profile(self, app_id: str, profile_dir: str):
+        if self.search_entry:
+            self.search_entry.bind("<Return>", self._launch_first)
+        self.close()
+        self.bar.send_action("launch", {"id": app_id, "profile": profile_dir})
 
     def _act(self, action: str):
         self.close()
@@ -1450,7 +1513,17 @@ class KestraBar:
             hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
             font=(mono, 8, "bold"), height=pill_h, padx=11, radius=pill_h // 2, gloss=0.14
         )
-        self.voice_btn.pack(side="left", padx=(0, 8), pady=5)
+        self.voice_btn.pack(side="left", padx=(0, 6), pady=5)
+
+        # 2b. Pulsante sonno (Alessio 27/11: "serve un pulsante da schiacciare"): ☾ DORMI / ☀ SVEGLIA, vale anche sul telefono
+        self.sleep_btn = PillButton(
+            main, text="☾ DORMI", command=self._toggle_sleep,
+            bg=BG_BTN, fg=LILLA, border=BORDER,
+            hover_bg=BG_BTN_HOVER, hover_fg=NEON, hover_border=NEON,
+            font=(mono, 8, "bold"), height=pill_h, padx=11, radius=pill_h // 2, gloss=0.14
+        )
+        self.sleep_btn.pack(side="left", padx=(0, 8), pady=5)
+        self._sleep_shown = None
 
         # 3. Lato destro: Mostra Desktop, Orologio, Tray Liquid Glass, Personalizza, CPU/RAM/Batteria
         desk_strip = tk.Frame(main, bg="#382564", width=6, cursor="hand2")
@@ -1703,6 +1776,11 @@ class KestraBar:
         except Exception:
             pass
 
+    def _toggle_sleep(self):
+        if self.demo:
+            return
+        threading.Thread(target=sonno_al_demone, args=("off" if sonno_attivo() else "on",), daemon=True).start()
+
     def send_action(self, action: str, extra: dict = None):
         if self.demo:
             if action == "quit" and self.root:
@@ -1788,6 +1866,13 @@ class KestraBar:
         self.date_lbl.config(text=time.strftime("%d/%m/%Y"))
 
         self._paint_tray()
+
+        # Pulsante sonno: mostra cosa fa il prossimo clic
+        asleep = sonno_attivo() or self.voice == "SLEEP"
+        if asleep != self._sleep_shown:
+            self._sleep_shown = asleep
+            self.sleep_btn.set(text="☀ SVEGLIA" if asleep else "☾ DORMI", fg=NEON if asleep else LILLA,
+                               border=NEON if asleep else BORDER)
 
         # Stato voce Kestra
         txt, fg, bg = VOICE_STYLE.get(self.voice, VOICE_STYLE["WAITING"])

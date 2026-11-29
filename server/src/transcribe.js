@@ -50,7 +50,8 @@ export function cleanTranscript(raw, prompt = DEFAULT_PROMPT) {
  * Trascrive un buffer audio con Groq whisper-large-v3-turbo.
  * Ritorna { ok, text, model, provider, duration, error?, status? }.
  */
-export async function transcribeAudio(env, fetchFn, { bytes, mimeType = 'audio/wav', language = 'it', prompt = '' } = {}) {
+// words: true → anche i tempi di ogni parola e i segmenti (per i sottotitoli del montaggio video, montaggio.js).
+export async function transcribeAudio(env, fetchFn, { bytes, mimeType = 'audio/wav', language = 'it', prompt = '', words = false } = {}) {
   if (!env?.GROQ_API_KEY) {
     return { ok: false, status: 503, error: 'GROQ_API_KEY non configurata sul server' };
   }
@@ -73,6 +74,7 @@ export async function transcribeAudio(env, fetchFn, { bytes, mimeType = 'audio/w
     form.append('language', lang);
     form.append('temperature', '0');
     form.append('response_format', 'verbose_json');
+    if (words) { form.append('timestamp_granularities[]', 'word'); form.append('timestamp_granularities[]', 'segment'); }
     if (fullPrompt) form.append('prompt', fullPrompt);
     return fetchFn(GROQ_STT_URL, {
       method: 'POST',
@@ -120,6 +122,12 @@ export async function transcribeAudio(env, fetchFn, { bytes, mimeType = 'audio/w
       model: `groq:${model}`,
       provider: 'groq',
       duration: Number(data?.duration) || 0,
+      ...(words ? {
+        words: (Array.isArray(data?.words) ? data.words : []).map(w => ({ word: String(w?.word || '').trim(), start: Number(w?.start) || 0, end: Number(w?.end) || 0 })).filter(w => w.word),
+        segments: (Array.isArray(data?.segments) ? data.segments : [])
+          .filter(sg => !(Number(sg?.no_speech_prob) > 0.72 && Number(sg?.avg_logprob ?? 0) < -0.9))
+          .map(sg => ({ text: String(sg?.text || '').trim(), start: Number(sg?.start) || 0, end: Number(sg?.end) || 0 })).filter(sg => sg.text),
+      } : {}),
     };
   } catch (e) {
     return { ok: false, status: 502, error: `Groq STT non raggiungibile: ${e?.message || e}` };

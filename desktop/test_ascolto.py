@@ -470,6 +470,18 @@ class Sonno(unittest.TestCase):
         self.assertFalse(lst.asleep)
         self.assertFalse(lst.session)
 
+    def test_sonno_condiviso_avvisa_solo_i_cambi_fatti_qui(self):
+        lst = self.make([])[0]
+        seen = []
+        lst.on_sleep = seen.append
+        lst.set_sleep(True)                 # voce o battimani sul PC: va detto al server
+        lst.set_sleep(True)                 # già addormentata: niente doppio avviso
+        lst.set_sleep(False, notify=False)  # arrivato dal pulsante del telefono: non si rimanda indietro
+        self.assertEqual(seen, [True])
+        self.assertFalse(lst.asleep)
+        lst._on_toggle()                    # Ctrl+Alt+K da sveglia = sessione, non sonno
+        self.assertEqual(seen, [True])
+
     def test_nome_capito_male_ma_frase_chiara(self):
         self.assertTrue(ka.is_wakeup("Questra, svegliati!"))
         self.assertFalse(ka.is_wakeup("Svegliati."))  # il nome serve (regola di Alessio)

@@ -153,13 +153,15 @@ test('models.js pulito e router.rank evita il ping-pong verso modelli lite', () 
     'groq:llama-3.3-70b-versatile', 'groq:minimaxai/minimax-m2.7', 'groq:llama-3.1-8b-instant',
     'nvidia:z-ai/glm-5.3', 'nvidia:nvidia/nemotron-3-super-120b-a12b', 'nvidia:moonshotai/kimi-k3', 'nvidia:deepseek-ai/deepseek-v4.1-flash',
     'workersai:@cf/zai-org/glm-5.3',
+    // 28/11/2026: alias con la stessa quota, Pro non gratuito, modelli che chiedono pagamento o non esistono più, Mistral senza API gratis.
+    'gemini:gemini-flash-latest', 'gemini:gemini-flash-lite-latest', 'gemini:gemini-3.1-pro-preview', 'groq:meta-models/muse-spark-open',
+    'sambanova:Meta-Llama-3.3-70B-Instruct', 'deepseek:deepseek-chat', 'deepseek:deepseek-reasoner', 'mistral:mistral-small-latest',
   ]) {
     assert.equal(keys.includes(dead), false, `modello morto ancora presente: ${dead}`);
   }
-  for (const keep of ['gemini:gemini-flash-latest', 'gemini:gemini-3.1-pro-preview', 'nvidia:moonshotai/kimi-k3.1-pro']) {
+  for (const keep of ['gemini:gemini-3.8-flash', 'gemini:gemini-3.5-flash-lite', 'nvidia:moonshotai/kimi-k3.1-pro']) {
     assert.ok(keys.includes(keep), `modello atteso mancante: ${keep}`);
   }
-  assert.equal(DEFAULT_MODELS.find(m => m.provider === 'sambanova').free, false);
 
   const db = makeDb();
   // Coerenza tra modelli vicini (gemini-3.8-flash prio 11 resta preferito rispetto a prio 10),
@@ -167,7 +169,7 @@ test('models.js pulito e router.rank evita il ping-pong verso modelli lite', () 
   const rankedClose = router.rank(db, { GEMINI_API_KEY: 'g', CEREBRAS_API_KEY: 'c' }, { tier: 'fast', preferKey: 'gemini:gemini-3.8-flash', needsActions: false, ms: T0 });
   assert.equal(rankedClose[0].key, 'gemini:gemini-3.8-flash');
   const rankedRecover = router.rank(db, { GEMINI_API_KEY: 'g', CEREBRAS_API_KEY: 'c' }, { tier: 'fast', preferKey: 'cerebras:gpt-oss-120b', needsActions: false, ms: T0 });
-  assert.equal(rankedRecover[0].key, 'gemini:gemini-flash-latest');
+  assert.equal(rankedRecover[0].key, 'gemini:gemini-3.8-flash');
 });
 
 test('lessons: scarta auto-correzioni e filtra vecchie lezioni rumorose da ASR', () => {

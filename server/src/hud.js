@@ -96,8 +96,8 @@ export function cardFromChat(question, out) {
   const sources = Array.isArray(out.sources) ? out.sources.slice(0, 4) : [];
   // Le risposte di una riga senza grafica né fonti (es. "Fatto, Capo") restano solo a voce.
   if (!visual && !sources.length && !out.video && String(out.reply).length < 90) return { type: 'say', text: out.reply };
-  return { type: 'card', title: String(question || '').slice(0, 80), text: String(out.reply).slice(0, 1200), visual, sources, seconds: visual ? 45 : 25 };
+  return { type: 'card', title: String(question || '').slice(0, 80), text: String(out.reply).slice(0, 1200), visual, sources, seconds: visual ? (['page', 'gallery', 'diagram'].includes(visual.kind) ? 120 : 45) : 25 };
 }
 
 /** Regola per il modello quando la richiesta arriva dal PC. */
-export const PC_HUD_RULE = 'LA RICHIESTA ARRIVA DAL PC: la tua risposta compare in una finestrella HUD sopra lo schermo mentre il Capo lavora. Tienila breve (2-4 frasi). Per ricerche, confronti, numeri o andamenti aggiungi SEMPRE un\'azione show (list, bars, line o pie con i dati veri; image con un url https di un\'immagine presa dalle fonti). Per musica o video NON aprire app: partono nel lettore dell\'HUD.';
+export const PC_HUD_RULE = 'LA RICHIESTA ARRIVA DAL PC: la tua risposta compare in una finestrella HUD sopra lo schermo mentre il Capo lavora. Tienila breve (2-4 frasi). Per ricerche, confronti, numeri o andamenti aggiungi SEMPRE un\'azione show (list, bars, line, pie o timeline con i dati veri; diagram per schemi e guasti; image con un url https di un\'immagine presa dalle fonti). Per musica o video NON aprire app: partono nel lettore dell\'HUD.';

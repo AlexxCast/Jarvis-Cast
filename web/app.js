@@ -2,6 +2,7 @@
 // (dove window.JarvisNative dà accesso a microfono, voce, contapassi e ai dati della vecchia app).
 
 import { createOrb } from './orb.js';
+import { createBusto } from './busto.js';
 import { renderVisual, VISUAL_CSS } from './visual.js';
 import { cacheGet, cacheSet, queue, enqueue, dequeue, pendingMessages, REPLAYABLE, localAnswer, OFFLINE_HELP } from './offline.js';
 import { createMobileOS, OS_MOBILE_CSS } from './os_mobile.js';
@@ -14,6 +15,8 @@ const visualOf = (m) => { if (!m?.visual) return null; if (!visuals.has(m)) visu
 const native = window.JarvisNative || null;
 const nativeCall = (name, ...args) => { try { return native && typeof native[name] === 'function' ? native[name](...args) : null; } catch { return null; } };
 const nativeJson = (name, ...args) => { try { return JSON.parse(nativeCall(name, ...args) || 'null'); } catch { return null; } };
+// I link sotto le foto delle schede (visual.js): nel browser del telefono, oppure in una nuova scheda.
+window.kestraOpenLink = (url) => { if (native && nativeCall('openUrl', url) !== null) return; window.open(url, '_blank', 'noopener'); };
 const mobileOS = createMobileOS({ native, nativeCall, nativeJson, toast: (m) => toast(m), onRender: () => render(), ask: (q) => send(q) });
 
 const CLIENT_ID = (() => {
@@ -37,6 +40,17 @@ const store = {
 
 // La sfera vive fuori dal ridisegno della pagina, così l'animazione non riparte a ogni aggiornamento.
 const orb = createOrb();
+// Il volto di Kestra: il busto (stile del video scelto da Alessio, con le fattezze di Kestra) o la sfera dei ricordi.
+// Si sceglie in Impostazioni o col pulsante in alto sulla scena; entrambi ricevono sempre stato e umore.
+const busto = createBusto();
+const FACES = { busto: 'Kestra', sfera: 'Sfera' };
+store.face = (() => { try { const v = localStorage.getItem('kestra_volto'); return FACES[v] ? v : 'busto'; } catch { return 'busto'; } })();
+const faceEl = () => (store.face === 'sfera' ? orb.el : busto.el);
+function setFace(v) {
+  store.face = FACES[v] ? v : 'busto';
+  try { localStorage.setItem('kestra_volto', store.face); } catch {}
+  render();
+}
 let speakTimer = 0;
 function orbState() {
   if (store.sending || store.voice === 'THINKING') return 'thinking';
@@ -51,7 +65,7 @@ const aura = Object.assign(document.createElement('div'), { id: 'kx-aura' });
 aura.setAttribute('aria-hidden', 'true');
 aura.append(Object.assign(document.createElement('i'), { className: 'beam' }), Object.assign(document.createElement('i'), { className: 'edge' }));
 document.body.append(aura);
-function updateOrb() { const s = orbState(); orb.setState(s); if (document.body.dataset.k !== s) document.body.dataset.k = s; }
+function updateOrb() { const s = orbState(); orb.setState(s); busto.setState(s); if (document.body.dataset.k !== s) document.body.dataset.k = s; }
 let lastTabDrawn = '';
 
 // Umore di Kestra: colora solo i raggi che partono dal centro (i nodi hanno ognuno il suo colore).
@@ -73,6 +87,7 @@ function applyMood(m) {
   const strength = Math.min(1, Math.max(...Object.keys(MOOD_RGB).map(k => Math.abs((Number(m[k]) || MOOD_BASE[k]) - MOOD_BASE[k]))) * 2.5 + 0.15);
   const parts = Object.keys(w).sort((a, b) => w[b] - w[a]).filter(k => w[k] > 0.01).map(k => ({ rgb: MOOD_RGB[k], w: w[k] }));
   orb.setTint(rgb, strength, parts);
+  busto.setTint(rgb, strength, parts);
 }
 
 // I rami della sfera sono i moduli di memoria di Jarvis (più dieta, agenda e compiti).
@@ -106,6 +121,8 @@ function syncCompact() {
   // Chat chiusa: la sfera occupa lo schermo. Chat aperta: la sfera si rimpicciolisce (se non c'è un ramo aperto).
   orb.el.classList.toggle('full', !store.chatOpen || !!orb.focused);
   orb.el.classList.toggle('compact', store.chatOpen && !orb.focused);
+  busto.el.classList.toggle('full', !store.chatOpen);
+  busto.el.classList.toggle('compact', store.chatOpen);
 }
 // Toccare un ramo lo apre (zoom); toccarlo di nuovo, o toccare altrove, torna alla vista intera.
 orb.onPick((id) => { orb.focus(id && id !== orb.focused ? id : null); syncCompact(); if (store.hudOpen.topo && !store.chatOpen) render(); });
@@ -124,13 +141,22 @@ window.jarvisVoiceEnroll = (done, msg) => {
   render();
 };
 window.jarvisStatus = (status) => { store.voice = String(status || 'OFF'); updateOrb(); };
+// Per la diagnostica e le prove: il busto (stato, qualità, apparizione).
+window.kestraBusto = busto;
+// Su Kestra OS (PC) la pagina madre ci dice dove sei davanti alla webcam: gli occhi di Kestra ti seguono.
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window.parent || window.parent === window || !d || d.kestraOS !== 'gaze') return;
+  if (d.gaze && Number.isFinite(+d.gaze.x)) busto.look(+d.gaze.x, +d.gaze.y);
+});
 
 /** Azioni che solo il telefono può eseguire (aprire un'app o un indirizzo). */
 function runDeviceActions(list) {
   for (const a of list || []) {
     if (a.type === 'open_app') {
       if (!native) { toast(`Per aprire ${a.name} serve l'app Android di Kestra.`); continue; }
-      if (nativeCall('openApp', a.name) !== true) toast(`Non trovo l'app "${a.name}" su questo telefono.`);
+      if (nativeCall('openApp', a.name) === true) mobileOS.recordUseByName?.(a.name);
+      else toast(`Non trovo l'app "${a.name}" su questo telefono.`);
     } else if (a.type === 'open_url' && /^https:\/\//i.test(a.url)) {
       if (native) nativeCall('openUrl', a.url); else window.open(a.url, '_blank', 'noopener');
     } else if (a.type === 'call') {
@@ -405,9 +431,47 @@ async function boot() {
   scrollChat();
 }
 
+/** Modalità sonno condivisa (27/11/2026): ☾ addormenta Kestra su telefono e PC, ☀ la sveglia. Stato sul server. */
+function sleepButton() {
+  const on = !!store.state?.sonno?.on;
+  return h('button', {
+    type: 'button',
+    class: 'hud-pill' + (on ? ' active' : ''),
+    title: on ? 'Kestra dorme: tocca per svegliarla (telefono e PC)' : 'Fai dormire Kestra su telefono e PC: non risponde al nome finché non la svegli',
+    'aria-pressed': on ? 'true' : 'false',
+    disabled: store.sleepBusy ? true : undefined,
+    onclick: () => toggleSleep(),
+  }, on ? '☀ Sveglia' : '☾ Dormi');
+}
+
+async function toggleSleep() {
+  if (store.sleepBusy) return;
+  const want = !store.state?.sonno?.on;
+  store.sleepBusy = true; render();
+  try {
+    const out = await api('POST', '/sonno', { on: want, by: store.deviceKind });
+    if (store.state) store.state.sonno = out.sonno;
+    toast(out.sonno?.on ? 'Kestra dorme su telefono e PC. Tocca ☀ per svegliarla.' : 'Kestra è sveglia.');
+  } catch (e) {
+    toast('Non riesco a cambiare il sonno: ' + (e.message || 'errore'));
+  } finally {
+    store.sleepBusy = false; render();
+  }
+}
+
+/** Il sonno si cambia anche dal PC (voce, battimani, Barra Start): ogni 30 s, ad app aperta, il pulsante si aggiorna. */
+async function pollSleep() {
+  if (!store.token || document.hidden || store.offline || !store.state || store.sleepBusy) return;
+  try {
+    const out = await api('GET', '/sonno');
+    if (!!out.sonno?.on !== !!store.state.sonno?.on) { store.state.sonno = out.sonno; render(); }
+  } catch {}
+}
+
 function startLoops() {
   if (loopsStarted) return;
   loopsStarted = true;
+  setInterval(pollSleep, 30_000);
   // Timer interno di ~1.5 minuti (90s): controlla attività in corso, messaggi in arrivo e stato generale.
   setInterval(async () => {
     if (!store.token || store.sending || store.offline) return;
@@ -503,6 +567,7 @@ async function send(text) {
   try {
     const out = await api('POST', '/chat', { text, image, files, clientId: store.clientId, deviceKind: store.deviceKind });
     store.mind = null; store.memory = null;
+    if (out.sonno && store.state) store.state.sonno = out.sonno; // "Kestra, vai a dormire" scritto in chat
     // Prima la mappa aggiornata (possono essere nati rami e nodi nuovi), poi si accendono.
     loadGraph(false).then(() => orb.highlight(out.touched || [], out.touchedLeaves || []));
     if ((out.device || []).some(d => d.type === 'phone_task')) {
@@ -1558,6 +1623,7 @@ function renderHudStage(lastReply, caption, composer = null) {
   // Dock rapido olografico sopra la sfera: pillole interattive per aprire/chiudere finestre al volo o spazzare via tutto.
   const dock = t ? h('div', { class: 'hud-dock', role: 'toolbar', 'aria-label': 'Controlli rapidi HUD' },
     mobileOS.dockButton(h),
+    sleepButton(),
     h('button', {
       type: 'button',
       class: 'hud-pill kos-dup' + (store.hudOpen.diet && !store.hudSwept ? ' active' : ''),
@@ -1634,7 +1700,12 @@ function renderHudStage(lastReply, caption, composer = null) {
   if (composer && mobileOS.homeMode()) {
     const toggle = (k, id) => () => { store.hudSwept = false; store.hudOpen[k] = !store.hudOpen[k]; delete store.hudMin[id]; render(); };
     const nextDue = nextTimed ? nextTimed.dueMs : nextRem?.dueMs;
-    const brain = h('div', { class: 'kos-brain2' }, h('div', { class: 'hud-core fui-core-frame' }, orb.el));
+    // Alessio 28/11: "aggiungi alle OS l'avatar olografico" → in alto c'è Kestra (il busto), come nell'app; il
+    // pulsante ◎ SFERA la scambia con la sfera dei ricordi (stessa scelta di Impostazioni, kestra_volto).
+    const brain = h('div', { class: 'kos-brain2 face-' + store.face }, h('div', { class: 'hud-core fui-core-frame' },
+      h('button', { class: 'face-switch', title: 'Cambia volto di Kestra', 'aria-label': store.face === 'sfera' ? 'Mostra Kestra' : 'Mostra la sfera dei ricordi',
+        onclick: (e) => { e.stopPropagation(); setFace(store.face === 'sfera' ? 'busto' : 'sfera'); } }, store.face === 'sfera' ? '◇ KESTRA' : '◎ SFERA'),
+      faceEl()));
     return mobileOS.home(h, {
       brain, caption, composer, banner: codeBanner(),
       // Il prossimo impegno ha già il suo cerchio: niente finestra doppia.
@@ -1667,7 +1738,9 @@ function renderHudStage(lastReply, caption, composer = null) {
       h('div', { class: 'fui-corner-bar top', 'aria-hidden': 'true' },
         h('span', {}, `SYS // ${store.offline ? 'CACHE' : 'ONLINE'}`),
         h('span', {}, `CH:${store.deviceKind.toUpperCase()}`)),
-      orb.el,
+      h('button', { class: 'face-switch', title: 'Cambia volto di Kestra', 'aria-label': store.face === 'sfera' ? 'Mostra Kestra' : 'Mostra la sfera dei ricordi',
+        onclick: () => setFace(store.face === 'sfera' ? 'busto' : 'sfera') }, store.face === 'sfera' ? '◇ KESTRA' : '◎ SFERA'),
+      faceEl(),
       caption),
     rightWins.length ? h('div', { class: 'hud-wing right' }, rightWins) : null));
 }
@@ -1746,7 +1819,7 @@ function viewChat() {
   document.getElementById('app')?.classList.toggle('hud-mode', !store.chatOpen);
   document.getElementById('app')?.classList.toggle('kos-home-on', !store.chatOpen && mobileOS.homeMode());
   return store.chatOpen
-    ? [wsPanel, orb.el, list, attachBar, recBar, composer]
+    ? [wsPanel, faceEl(), list, attachBar, recBar, composer]
     : mobileOS.homeMode()
       ? [wsPanel, attachBar, recBar, renderHudStage(lastReply, caption, composer)]
       : [wsPanel, renderHudStage(lastReply, caption), mobileOS.favStrip(h), attachBar, recBar, composer];
@@ -2790,6 +2863,12 @@ function viewImpostazioni() {
     viewIniziativa(),
     viewAutotest(),
     viewMonomythos(),
+    h('div', { class: 'card' }, h('h2', {}, 'Volto di Kestra'),
+      h('div', { class: 'row wrap' }, Object.entries(FACES).map(([id, label]) =>
+        h('button', { class: 'btn' + (store.face === id ? ' primary' : ''), onclick: () => setFace(id) }, label))),
+      h('div', { class: 'muted small' }, store.face === 'sfera'
+        ? 'Sfera: la rete dei tuoi argomenti e ricordi. Tocca un ramo per aprirlo.'
+        : 'Kestra: il disegno di Alessio a mezzo busto, reso con linee di luce, col volto che si accende da dentro. Respira, sbatte le palpebre e ti segue con gli occhi (sul PC con la webcam di Kestra OS, altrove il dito o il mouse), inclina appena la testa quando ascolta, i capelli si agitano quando pensa, muove la bocca quando parla e prende il colore del suo umore. Toccala per farti salutare; resta sempre frontale.')),
     viewRoutines(),
     h('div', { class: 'card' }, h('h2', {}, 'Dati'),
       h('p', { class: 'muted' }, store.state.legacyImported ? `Dati della vecchia app importati il ${store.state.legacyImported.replace('T', ' alle ')}.` : 'I dati vivono sul tuo server Cloudflare.'),
@@ -2856,6 +2935,7 @@ function render() {
   const scroll = document.querySelector('main')?.scrollTop;
   app.replaceChildren();
   app.classList.remove('kos-home-on');
+  app.classList.toggle('phone-nav-top', !!native || mobileOS.homeMode());
   // Le animazioni che girano sempre ripartono dallo stesso punto del tempo a ogni ridisegno: niente scatti.
   document.documentElement.style.setProperty('--kt', -(performance.now() / 1000).toFixed(2) + 's');
   // Cambiando scheda i riquadri entrano uno dopo l'altro; nei ridisegni normali restano fermi.
@@ -2883,10 +2963,13 @@ function render() {
   if (store.tab === 'chat') app.append(...viewChat().filter(Boolean));
   else app.append(h('main', {}, { progetti: viewProgetti, oggi: viewOggi, cucina: viewCucina, attivita: viewAttivita, altro: viewAltro }[store.tab]()));
   app.append(h('nav', { class: 'tabs', 'aria-label': 'Sezioni' }, TABS.map(([id, label]) =>
-    h('button', { 'aria-current': store.tab === id ? 'page' : null, onclick: () => go(id) }, icon(ICONS[id]), label))));
+    h('button', { 'aria-current': store.tab === id ? 'page' : null, onclick: () => go(id) },
+      icon(ICONS[id]),
+      (id === 'chat' && native) ? h('i', { class: 'tab-listen-dot' + (listening ? ' on' : ''), 'aria-hidden': 'true' }) : null,
+      label))));
   if (keep) { const ta = document.querySelector('.composer textarea'); if (ta) ta.value = keep; }
   if (scroll) { const m = document.querySelector('main'); if (m) m.scrollTop = scroll; }
-  updateOrb(); orb.sync();
+  updateOrb(); orb.sync(); busto.sync();
   syncVideoFrames();
 }
 

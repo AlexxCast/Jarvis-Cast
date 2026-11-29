@@ -83,6 +83,7 @@ attachDragHandle($('orb'));
 attachDragHandle($('player').querySelector('.pbar'));
 
 const openLink = (url) => (window.pywebview?.api?.open ? window.pywebview.api.open(url) : window.open(url, '_blank', 'noopener'));
+window.kestraOpenLink = openLink; // i link delle schede (visual.js) si aprono nel browser del PC
 const embed = (id, extra = '') => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0&enablejsapi=1${extra}`;
 
 let cardSeq = 0;

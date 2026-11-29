@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldUseLocalBrainTunnel, tryLocalBrainTunnel, voiceThroughLocalBrain } from '../src/brain.js';
+import { shouldUseLocalBrainTunnel, tryLocalBrainTunnel, voiceThroughLocalBrain, LOCAL_GUARD_RE } from '../src/brain.js';
+import { localModel, LOCAL_CTX_DEFAULT } from '../src/local_llm.js';
 
 test('shouldUseLocalBrainTunnel si attiva solo con LOCAL_BRAIN_URL https e chat normale', () => {
   assert.equal(shouldUseLocalBrainTunnel({}, { userText: 'ciao' }), false);
@@ -52,4 +53,17 @@ test('tryLocalBrainTunnel instrada al Cervello Unico e ripiega a null se offline
     { userText: 'segna pranzo pasta', operationalReply: 'Pranzo registrato: 600 kcal.', actions: ['add_meal'], fetchFn: okFetch }
   );
   assert.deepEqual(voiced, { reply: 'Risposta dalla RTX 5070.', mood: 'calma' });
+});
+
+// Debug 27/11: "70gr" salvato davvero dal cloud, la voce del PC diceva "non è salvato niente".
+test('la guardia del PC dopo un\'azione vera del cloud non arriva al Capo', () => {
+  assert.ok(LOCAL_GUARD_RE.test('Attenzione Capo: da qui non ho eseguito nessuna azione, quindi non è salvato niente.'));
+  assert.ok(!LOCAL_GUARD_RE.test('Fatto, Capo: 70 grammi di pretzel segnati.'));
+});
+
+// Diagnosi 27/11: con 16000 token di contesto la RTX 5070 andava in out of memory e rispondevano i cloud.
+test('contesto del modello locale dentro quello che regge la RTX 5070', () => {
+  assert.equal(localModel({}).ctx, LOCAL_CTX_DEFAULT);
+  assert.ok(LOCAL_CTX_DEFAULT <= 5000);
+  assert.equal(localModel({ LOCAL_LLM_CTX: '8000' }).ctx, 8000);
 });
