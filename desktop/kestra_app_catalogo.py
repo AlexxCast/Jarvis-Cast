@@ -347,6 +347,14 @@ def launch_checked(app: dict, chrome_profile_name: str = "", profile_dir: str = 
         import kestra_finestre as fin
         windows_fn = windows_fn or fin.app_windows
         focus_fn = focus_fn or fin.focus
+    url0 = web_fallback(name)
+    if url0 and name.lower() in _rotte():
+        # già vista non aprirsi (Alessio 28/11: "non si apriva nemmeno se lo cliccavo io"): subito il sito, senza
+        # aspettare. Se il collegamento cambia (app reinstallata) si riprova l'app.
+        if _rotte().get(name.lower()) == _lnk_stamp(name, app_id):
+            log(f"{name}: l'app del PC non si apre, vado diretta al sito {url0}")
+            (open_url or _open_url_chrome)(url0, chrome_profile_name, profile_dir)
+            return "sito"
     before_list = windows_fn()
     before = {h for h, _ in before_list}
     already = window_for(name, set(), before_list)
@@ -367,6 +375,7 @@ def launch_checked(app: dict, chrome_profile_name: str = "", profile_dir: str = 
     url = web_fallback(name)
     if url:
         log(f"{name}: nessuna finestra dopo {wait_s:.0f} s, apro il sito {url}")
+        _segna_rotta(name, _lnk_stamp(name, app_id))
         try:
             (open_url or _open_url_chrome)(url, chrome_profile_name, profile_dir)
             return "sito"
@@ -376,6 +385,35 @@ def launch_checked(app: dict, chrome_profile_name: str = "", profile_dir: str = 
     if say:
         say(f"{name} non si è aperta. Provo di nuovo se me lo chiedi, oppure aprila dal menu Start.")
     return "niente"
+
+
+ROTTE = Path(__file__).resolve().parent / "os_app_rotte.json"
+
+
+def _rotte() -> dict:
+    try:
+        d = json.loads(ROTTE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _segna_rotta(name: str, stamp: str) -> None:
+    try:
+        d = _rotte()
+        d[name.lower()] = stamp
+        ROTTE.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _lnk_stamp(name: str, app_id: str = "") -> str:
+    """Impronta del collegamento: cambia se l'app viene reinstallata (allora si riprova ad aprirla)."""
+    try:
+        lnk = shortcut_for(name, app_id) if os.name == "nt" else ""
+        return f"{app_id}|{int(os.path.getmtime(lnk))}" if lnk else app_id
+    except Exception:
+        return app_id
 
 
 def _open_url_chrome(url: str, chrome_profile_name: str = "", profile_dir: str = "") -> None:
