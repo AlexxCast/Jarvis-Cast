@@ -157,3 +157,42 @@ test('API /api/missioni e inclusione in /api/export', async () => {
   assert.equal(exp.missions.length, 1);
   assert.equal(exp.missions[0].id, 'monomythos');
 });
+
+test('syncFromCentroSocial importa metriche direttamente da hub-dati di Centro social (senza PC)', async () => {
+  const db = makeDb();
+  const fetchFn = async (url) => {
+    const u = String(url);
+    if (u.includes('statistiche.json')) {
+      return new Response(JSON.stringify({
+        aggiornato: '2026-11-29T18:00:00Z',
+        piattaforme: {
+          tiktok: {
+            stato: 'ok',
+            video: [
+              { id: 'tt-1', titolo: 'Mito di Prometeo', data: '2026-11-28T18:00:00Z', durata: 22, visualizzazioni: 1850, like: 140, commenti: 12, condivisioni: 19, tempo_medio: 14.5 },
+              { id: 'tt-2', titolo: 'Mito di Icaro', data: '2026-11-29T12:00:00Z', durata: 48, visualizzazioni: 410, like: 25, commenti: 2, tempo_medio: 8.2 },
+            ],
+          },
+          instagram: {
+            stato: 'ok',
+            video: [
+              { id: 'ig-1', titolo: 'Mito di Prometeo', data: '2026-11-28T18:05:00Z', durata: 22, visualizzazioni: 920, like: 88, salvataggi: 31 },
+            ],
+          },
+        },
+      }), { status: 200 });
+    }
+    if (u.includes('pubblicazioni.json')) return new Response(JSON.stringify([]), { status: 200 });
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+
+  const out = await missioni.syncFromCentroSocial(db, { fetchFn, now: () => T }, T);
+  assert.equal(out.ok, true);
+  assert.equal(out.fonte, 'centro-social');
+  assert.equal(out.added, 3);
+  const m = missioni.get(db, 'monomythos');
+  assert.equal(m.metriche.length, 3);
+  assert.equal(m.metriche[0].numeri.views, 1850);
+  assert.equal(m.metriche[0].numeri.watchTimeSec, 14.5);
+  assert.equal(m.metriche[2].numeri.salvataggi, 31);
+});

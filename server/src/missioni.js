@@ -9,6 +9,7 @@
 import { kvGet, kvSet, pushInbox, logEvent } from './db.js';
 import { nowIso } from './clock.js';
 import * as router from './router.js';
+import * as social from './social.js';
 
 export const KV_KEY = 'missioni';
 export const STATES = Object.freeze([
@@ -554,14 +555,96 @@ function fallbackDiagnosis(summary) {
 }
 
 /**
+ * Sincronizza automaticamente i dati reali di Monomythos gestiti dall'app Centro social
+ * (ramo hub-dati di AlexxCast/Monomytos: statistiche.json e pubblicazioni.json).
+ * Funziona 24/7 sul Worker Cloudflare senza PC acceso e senza nuove chiavi API.
+ */
+export async function syncFromCentroSocial(db, deps = {}, ms = Date.now(), tz = 'Europe/Rome') {
+  ensureMonomythos(db, ms, tz);
+  let data;
+  try {
+    data = await social.load(deps, ms);
+  } catch (e) {
+    return { ok: false, error: `Centro social non raggiungibile: ${e?.message || e}` };
+  }
+  const samples = [];
+  const platforms = data?.stat?.piattaforme || {};
+  for (const [plat, info] of Object.entries(platforms)) {
+    const videos = Array.isArray(info?.video) ? info.video : [];
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      if (!v || typeof v !== 'object') continue;
+      const id = String(v.id || v.link || `${plat}-${v.data || i}-${String(v.titolo || '').slice(0, 24)}`).slice(0, 100);
+      samples.push({
+        id,
+        titolo: String(v.titolo || v.title || id).slice(0, 120),
+        piattaforma: plat,
+        data: String(v.data || v.publishedAt || ''),
+        fonte: 'centro-social',
+        parametri: {
+          durata: cleanNum(v.durata ?? v.duration ?? v.durata_sec),
+          tipoGancio: String(v.gancio || v.tipo_gancio || '').slice(0, 60),
+          tema: String(v.tema || v.argomento || '').slice(0, 60),
+          orario: String(v.data || '').slice(11, 16),
+        },
+        numeri: {
+          views: cleanNum(v.visualizzazioni ?? v.views ?? v.plays),
+          like: cleanNum(v.like ?? v.likes ?? v.mi_piace),
+          commenti: cleanNum(v.commenti ?? v.comments),
+          salvataggi: cleanNum(v.salvataggi ?? v.saves),
+          condivisioni: cleanNum(v.condivisioni ?? v.shares),
+          watchTimeSec: cleanNum(v.watch_time_sec ?? v.tempo_medio ?? v.avg_watch_time),
+          completionPct: cleanNum(v.completamento ?? v.completion_pct),
+        },
+      });
+    }
+  }
+  // Eventuali numeri presenti direttamente in pubblicazioni.json (se statistiche.json è parziale).
+  for (const p of Array.isArray(data?.pubb) ? data.pubb : []) {
+    if (!p || p.prova || !p.piattaforme) continue;
+    for (const [plat, e] of Object.entries(p.piattaforme)) {
+      if (!e || typeof e !== 'object') continue;
+      const views = cleanNum(e.visualizzazioni ?? e.views ?? e.plays);
+      const like = cleanNum(e.like ?? e.likes);
+      if (!views && !like) continue;
+      samples.push({
+        id: String(e.id || p.id || `${plat}-${p.data || ''}`).slice(0, 100),
+        titolo: String(p.titolo || p.id || plat).slice(0, 120),
+        piattaforma: plat,
+        data: String(p.data || ''),
+        fonte: 'centro-social',
+        parametri: {
+          durata: cleanNum(p.durata ?? e.durata),
+          tema: String(p.tema || p.categoria || '').slice(0, 60),
+          orario: String(p.data || '').slice(11, 16),
+        },
+        numeri: {
+          views,
+          like,
+          commenti: cleanNum(e.commenti ?? e.comments),
+          salvataggi: cleanNum(e.salvataggi ?? e.saves),
+          condivisioni: cleanNum(e.condivisioni ?? e.shares),
+        },
+      });
+    }
+  }
+  if (!samples.length) return { ok: true, added: 0, updated: 0, totale: get(db, 'monomythos')?.metriche?.length || 0, fonte: 'centro-social' };
+  return { ...recordMetrics(db, 'monomythos', samples, ms, tz), fonte: 'centro-social' };
+}
+
+/**
  * Ciclo adattivo completo:
  * 1) verifica eventuale esperimento in corso (0 token);
  * 2) se libero e ci sono >=3 metriche, formula diagnosi + 1 esperimento (1-2 variabili) con prompt snello <1.500 token;
  * 3) aggiorna il Playbook della missione.
  */
 export async function analizzaEAdatta(db, env, deps = {}, missionId, ms = Date.now(), tz = 'Europe/Rome') {
+  const targetId = slug(missionId, '');
+  if (targetId === 'monomythos' && deps.syncCentro === true) {
+    await syncFromCentroSocial(db, deps, ms, tz).catch(() => null);
+  }
   const all = loadAll(db);
-  const idx = all.findIndex(m => m.id === slug(missionId, ''));
+  const idx = all.findIndex(m => m.id === targetId);
   if (idx < 0) return { ok: false, error: 'missione non trovata' };
   const mission = all[idx];
   const at = nowIso(ms, tz);

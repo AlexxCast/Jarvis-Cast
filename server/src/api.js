@@ -990,7 +990,7 @@ export async function handleApi(db, env, deps, request) {
         : missioni.create(db, b, ms, tz);
       return json({ ok: true, mission: m, report: missioni.buildReport(m) });
     }
-    const mm = /^\/api\/missioni\/([^/]+)(?:\/(metriche|adatta|report|stato))?$/.exec(path);
+    const mm = /^\/api\/missioni\/([^/]+)(?:\/(metriche|adatta|report|stato|sync))?$/.exec(path);
     if (mm) {
       const mid = decodeURIComponent(mm[1]);
       const sub = mm[2] || '';
@@ -1004,6 +1004,12 @@ export async function handleApi(db, env, deps, request) {
         if (!m) return bad('missione non trovata', 404);
         return json({ ok: true, report: missioni.buildReport(m) });
       }
+      if (sub === 'sync' && method === 'POST') {
+        if (mid !== 'monomythos') return bad('sync Centro social disponibile per la missione monomythos');
+        const out = await missioni.syncFromCentroSocial(db, deps, ms, tz);
+        if (!out.ok) return bad(out.error, 502);
+        return json(out);
+      }
       if (sub === 'metriche' && method === 'POST') {
         const b = await body(request);
         const samples = b.metriche || b.samples || (Array.isArray(b) ? b : [b]);
@@ -1013,7 +1019,7 @@ export async function handleApi(db, env, deps, request) {
       }
       if (sub === 'adatta' && method === 'POST') {
         const b = await body(request);
-        const out = await missioni.analizzaEAdatta(db, env, { ...deps, noModel: b.noModel === true }, mid, ms, tz);
+        const out = await missioni.analizzaEAdatta(db, env, { ...deps, noModel: b.noModel === true, syncCentro: b.syncCentro === true }, mid, ms, tz);
         if (!out.ok) return bad(out.error, 404);
         return json(out);
       }
