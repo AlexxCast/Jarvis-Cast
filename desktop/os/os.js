@@ -215,6 +215,7 @@ function under(x, y) {
   const el = document.elementFromPoint(x, y); hand.style.display = '';
   return el?.closest('.fold, .app, .win, button, .hud-pill, label, input, textarea, .addslot') || null;
 }
+let desktopVisible = true;
 const KOS = {
   hand({ x, y, pinch, shape, grab, snap }) {
     const h = $('hand'), px = x * innerWidth, py = y * innerHeight;
@@ -237,7 +238,10 @@ const KOS = {
   openSettings() { renderSettings(); $('settings').hidden = false; },
   folders(list) { if (Array.isArray(list)) { store.folders = list; renderFolders(); } },
   visible(v) {
-    try { $('kapp').contentWindow?.postMessage({ kestraOS: 'visible', visible: !!v }, '*'); } catch (e) {}
+    const was = desktopVisible;
+    desktopVisible = !!v;
+    try { $('kapp').contentWindow?.postMessage({ kestraOS: 'visible', visible: desktopVisible }, '*'); } catch (e) {}
+    if (desktopVisible && !was) { tick(); stats(); }
   },
   closeLayers() { for (const id of ['folder', 'settings', 'wgal']) $(id).hidden = true; closeCalib(); setEditing(false); },
   calibOpen({ calib }) { openCalib(calib || {}); },
@@ -653,7 +657,7 @@ function renderSistema(s) {
 }
 
 async function boot() {
-  tick(); setInterval(tick, 1000 * 10);
+  tick(); setInterval(() => { if (desktopVisible) tick(); }, 1000 * 10);
   const info = await api('info') || {};
   store.cfg = info.cfg || {}; store.face = info.face || {}; store.vision = info.vision;
   $('pc').textContent = info.pc ? `· ${info.pc}` : '';
@@ -664,10 +668,10 @@ async function boot() {
   await loadWidgets();
   store.folders = await api('apps') || []; renderFolders();
   store.wins = await api('windows') || []; renderWins();
-  stats(); setInterval(stats, 5000);
+  stats(); setInterval(() => { if (desktopVisible) stats(); }, 5000);
   setInterval(() => { if (store.debug.active) { store.debug.elapsed += 1; renderDebug(); } }, 1000);
-  setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 10000);
-  refreshData(); setInterval(refreshData, 20 * 1000);
+  setInterval(async () => { if (!desktopVisible) return; const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 10000);
+  refreshData(); setInterval(() => { if (desktopVisible) refreshData(); }, 20 * 1000);
   setTimeout(askProposal, 20 * 1000); setInterval(askProposal, 10 * 60 * 1000);
 }
 // pywebview prepara window.pywebview.api poco dopo il caricamento della pagina

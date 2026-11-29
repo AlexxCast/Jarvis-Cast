@@ -186,8 +186,15 @@ class _Hands:
         return out
 
 
+def idle_frame_interval(active: bool, misses: int) -> float:
+    """Intervallo tra fotogrammi della webcam (s): 20 fps con mani, ~7 fps appena sparite, ~4 fps a riposo profondo."""
+    if active:
+        return 0.05
+    return 0.25 if int(misses or 0) >= 40 else 0.14
+
+
 class Vision(threading.Thread):
-    """on_hands(mani) adattivo (20 fps con mani, ~7 fps a riposo su 320x180), on_face ogni 1-2,5 s."""
+    """on_hands(mani) adattivo (20 fps con mani, 7→4 fps a riposo su 320x180), on_face ogni 1-2,5 s."""
 
     def __init__(self, on_hands, on_face, log=print, camera: int = 0, want_hands: bool = True, want_face: bool = True):
         super().__init__(daemon=True, name="kestra-visione")
@@ -208,15 +215,27 @@ class Vision(threading.Thread):
         self.look_checked = 0.0   # sguardo: ultimo controllo, ultima volta che guardava lo schermo, ultimo volto visto
         self.look_ok = 0.0
         self.face_seen = 0.0
-        self.on_gaze = None       # on_gaze({x, y} | None): dove sei, ~5 volte al secondo (occhi del busto di Kestra)
+        self.on_gaze = None       # on_gaze({x, y} | None): dove sei, ~4 volte al secondo (occhi del busto di Kestra)
+        self.desktop_visible = True
+
+    def set_desktop_visible(self, visible: bool) -> None:
+        """Quando una finestra massimizzata copre il desktop, salta il calcolo dello sguardo per gli occhi del busto."""
+        self.desktop_visible = bool(visible)
 
     def looking(self, now: float = None) -> bool:
         return attention_allows(time.time() if now is None else now, self.look_checked, self.look_ok, self.face_seen)
 
-    def _look(self, frame, det, now) -> None:
+    def _look_and_gaze(self, frame, det, now: float) -> None:
+        """Una sola inferenza YuNet a 320x180 aggiorna sia l'attenzione per le mani sia lo sguardo del busto (~70% CPU in meno)."""
+        import cv2
         h, w = frame.shape[:2]
-        det.setInputSize((w, h))
-        _, faces = det.detect(frame)
+        if w > 320:
+            sw, sh = 320, max(1, int(h * 320 / w))
+            small = cv2.resize(frame, (sw, sh), interpolation=cv2.INTER_AREA)
+        else:
+            small, sw, sh = frame, w, h
+        det.setInputSize((sw, sh))
+        _, faces = det.detect(small)
         faces = [] if faces is None else list(faces)
         self.look_checked = now
         if faces:
@@ -224,6 +243,8 @@ class Vision(threading.Thread):
             big = max(faces, key=lambda f: f[2] * f[3])
             if facing(big):
                 self.look_ok = now
+        if self.on_gaze and self.desktop_visible:
+            self.on_gaze(gaze_point(faces, sw, sh))
 
     def enroll(self, n: int = 5) -> None:
         """Le prossime n impronte del volto più grande diventano quelle del Capo."""
@@ -288,9 +309,9 @@ class Vision(threading.Thread):
                     self.hands_status = f"MediaPipe non parte: {e}"
             if not self.want_hands:
                 self.hands_status = "spente nelle impostazioni"
-            if self.want_face and det and self.want_hands and now - self.look_checked >= LOOK_EVERY_S:
+            if self.want_face and det and (self.want_hands or (self.on_gaze and self.desktop_visible)) and now - self.look_checked >= LOOK_EVERY_S:
                 try:
-                    self._look(frame, det, now)  # prima delle mani: così sanno già se il Capo guarda
+                    self._look_and_gaze(frame, det, now)  # una sola inferenza YuNet 320x180 per sguardo + occhi del busto
                 except Exception as e:
                     self.log(f"Kestra OS: errore sguardo {e}")
             if self.want_hands and hands:
@@ -328,19 +349,9 @@ class Vision(threading.Thread):
                     self._face(frame, det, rec)
                 except Exception as e:
                     self.log(f"Kestra OS: errore volto {e}")
-            # Sguardo per gli occhi del busto di Kestra: solo dove sei (niente riconoscimento), ~5 volte al secondo
-            if self.on_gaze and det is not None and now - last_gaze > 0.2:
-                last_gaze = now
-                try:
-                    small = cv2.resize(frame, (320, int(frame.shape[0] * 320 / frame.shape[1])), interpolation=cv2.INTER_AREA)
-                    det.setInputSize((small.shape[1], small.shape[0]))
-                    _, faces = det.detect(small)
-                    self.on_gaze(gaze_point(faces, small.shape[1], small.shape[0]))
-                except Exception as e:
-                    self.log(f"Kestra OS: errore sguardo {e}")
-            # Frequenza adattiva: 20 fps quando ci sono mani o calibrazione, ~7 fps a riposo (risparmia ~70% CPU)
+            # Frequenza adattiva: 20 fps con mani/calibrazione, ~7 fps appena sparite, ~4 fps a riposo profondo (risparmio batteria portatile)
             active = bool(self.preview or found or (now - last_hand_seen < 1.5))
-            target_dt = 0.05 if active else 0.14
+            target_dt = idle_frame_interval(active, self._misses)
             rem = target_dt - (time.time() - t_loop)
             if rem > 0.004:
                 self.stop_evt.wait(rem)

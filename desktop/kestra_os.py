@@ -1283,25 +1283,29 @@ class Shell:
         ctypes.windll.user32.SetWindowPos(self._hwnd, 0, x, y, w, h, 0x4 | 0x10)
 
     def _keeper(self):
-        last_win, last_state = 0.0, None
-        last_wins_sig, last_visible = None, True
+        last_win, last_state, last_theme = 0.0, None, 0.0
+        last_wins_sig, last_visible, last_active = None, True, None
         while not self._closing:
             try:
+                now = time.time()
                 fin.keep_bottom(self._hwnd)
                 if not self._cfg.get("os_taskbar", False):
                     fin.ensure_taskbar_hidden()
                     # Riavvia la Barra Start se fosse uscita inaspettatamente
                     if self._bar_proc and self._bar_proc.poll() is not None:
                         self._start_bar()
-                # Contorno e barra titolo stile Kestra su Chrome e su tutte le finestre aperte (con cache DWM)
+                # Contorno e barra titolo stile Kestra solo quando cambia la finestra attiva o ogni 2,5 s (meno chiamate Win32/DWM)
                 mine = self._mine()
-                fin.theme_all_windows(mine, fin.active_window(mine))
+                act = fin.active_window(mine)
+                if act != last_active or now - last_theme > 2.5:
+                    last_active = act
+                    last_theme = now
+                    fin.theme_all_windows(mine, act)
                 # stato della voce (ascolta, pensa, parla) solo quando cambia
                 st = self.state()
                 if st != last_state:
                     last_state = st
                     self._js("KOS.state", st)
-                now = time.time()
                 if now - last_win > 2.0:  # finestre aperte: invia alla pagina SOLO se cambiano
                     last_win = now
                     wins = self.windows()
@@ -1309,15 +1313,17 @@ class Shell:
                     if sig != last_wins_sig:
                         last_wins_sig = sig
                         self._js("KOS.windows", wins)
-                    # Pausa 0% GPU/CPU della sfera 3D quando una finestra massimizzata copre il desktop
-                    visible = not fin.has_maximized_window(self._mine())
+                    # Pausa 0% GPU/CPU della sfera 3D e dello sguardo webcam quando una finestra massimizzata copre il desktop
+                    visible = not fin.has_maximized_window(mine)
                     if visible != last_visible:
                         last_visible = visible
                         self._js("KOS.visible", visible)
+                        if self._vision and hasattr(self._vision, "set_desktop_visible"):
+                            self._vision.set_desktop_visible(visible)
                 self._face_rules()
             except Exception:
                 pass
-            time.sleep(0.4)
+            time.sleep(0.65)
 
     def _js(self, fn: str, data) -> None:
         if self._win is None:

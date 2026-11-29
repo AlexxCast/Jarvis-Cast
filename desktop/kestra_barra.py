@@ -713,12 +713,14 @@ def _start_win_key_hook(on_tap, stop_flag):
         if not hook:
             return
         msg = wintypes.MSG()
+        QS_ALLINPUT = 0x04FF
         try:
             while not stop_flag():
                 while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
                     user32.TranslateMessage(ctypes.byref(msg))
                     user32.DispatchMessageW(ctypes.byref(msg))
-                time.sleep(0.005)
+                # Attesa passiva Win32 (0 ms di latenza sui tasti, ~6 sveglie/s invece di 200/s)
+                user32.MsgWaitForMultipleObjects(0, None, False, 150, QS_ALLINPUT)
         finally:
             user32.UnhookWindowsHookEx(hook)
 
@@ -1654,7 +1656,8 @@ class KestraBar:
                 self.send_action("drop_focus", {"id": int(hit)})
         except Exception:
             pass
-        self.root.after(80, self._tick_drag)
+        # Frequenza adattiva: 80 ms solo durante il trascinamento, 140 ms a riposo
+        self.root.after(80 if down else 140, self._tick_drag)
 
     def _on_win_key_async(self) -> None:
         if self.root and not self._stop:
@@ -1806,7 +1809,7 @@ class KestraBar:
                     if self.root:
                         self.root.after(0, self.root.destroy)
                     return
-                if not self.folders or time.time() - apps_at > 30:
+                if not self.folders or time.time() - apps_at > 120:
                     ad = _http_json("/os/barra/apps", timeout=2.0)
                     if isinstance(ad, list):
                         self.folders = ad
@@ -1817,10 +1820,10 @@ class KestraBar:
                     if self.root:
                         self.root.after(0, self.root.destroy)
                     return
-            time.sleep(0.65)
+            time.sleep(1.0)
 
     def _tray_loop(self):
-        """Wi-Fi e volume nelle icone: volume ogni 3 s (pycaw è istantaneo), rete ogni 15 s (netsh)."""
+        """Wi-Fi e volume nelle icone: volume ogni 5 s (pycaw è istantaneo), rete ogni 30 s (netsh)."""
         import kestra_sistema as sis
         n = 0
         while not self._stop:
@@ -1828,13 +1831,13 @@ class KestraBar:
                 a = sis.audio_master()
                 if a.get("ok"):
                     self.tray_info["vol"], self.tray_info["muted"] = a.get("master"), a.get("muted")
-                if n % 5 == 0:
+                if n % 6 == 0:
                     cur = sis.parse_interfaces(sis._run(["netsh", "wlan", "show", "interfaces"]))
                     self.tray_info["ssid"] = cur["ssid"] if cur["connected"] else ""
             except Exception:
                 pass
             n += 1
-            time.sleep(3)
+            time.sleep(5)
 
     def refresh_tray(self):
         def work():
@@ -1861,9 +1864,15 @@ class KestraBar:
     def _tick_ui(self):
         if self._stop:
             return
-        # Orologio e data
-        self.time_lbl.config(text=time.strftime("%H:%M"))
-        self.date_lbl.config(text=time.strftime("%d/%m/%Y"))
+        # Orologio e data (aggiorna i widget Tk solo quando cambia minuto/giorno)
+        hm = time.strftime("%H:%M")
+        dm = time.strftime("%d/%m/%Y")
+        if hm != getattr(self, "_last_hm", None):
+            self._last_hm = hm
+            self.time_lbl.config(text=hm)
+        if dm != getattr(self, "_last_dm", None):
+            self._last_dm = dm
+            self.date_lbl.config(text=dm)
 
         self._paint_tray()
 
@@ -1897,12 +1906,15 @@ class KestraBar:
             self._last_wins_sig = sig
             self._render_wins()
 
-        # Mantieni sempre sopra
-        try:
-            self.root.attributes("-topmost", True)
-        except Exception:
-            pass
-        self.root.after(500, self._tick_ui)
+        # Mantieni sempre sopra (ogni ~3 s invece di 2 volte al secondo: meno ricomposizioni DWM)
+        now = time.time()
+        if now - getattr(self, "_topmost_at", 0.0) >= 3.0:
+            self._topmost_at = now
+            try:
+                self.root.attributes("-topmost", True)
+            except Exception:
+                pass
+        self.root.after(800, self._tick_ui)
 
     def _icon_for_title(self, title: str):
         """Trova il logo PNG vero dell'app da os_icone/ (in cache) confrontando il titolo con le app installate."""

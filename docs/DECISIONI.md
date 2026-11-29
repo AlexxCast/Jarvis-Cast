@@ -1357,3 +1357,11 @@ Alessio vuole un sistema autonomo *goal-driven* scalabile a qualsiasi progetto, 
   - Gira nel Chrome reale già autenticato, con allowlist stretta di domini e azioni tipizzate (`read_metrics`, `prepare_upload`, `read_page_data`); non clicca mai su Pubblica/Invia.
   - Architettura a plug-in (`adapters/registry.js`, `tiktok_studio.js`, `meta_suite.js`): scalabile a qualunque sito/progetto aggiungendo un solo file adattatore.
 - Piano completo in `docs/PIANO-MISSIONI.md`. Test: `server/test/missioni.test.js`, `desktop/test_kestra_bridge.py`.
+
+## Ottimizzazione leggera di Kestra OS per PC fisso e portatile (29/11/2026)
+Dopo la diagnostica completa di dischi, RAM e CPU su Windows, Kestra OS è stato alleggerito su tutti i punti di consumo in background (valido sia sul fisso sia sul portatile a batteria):
+- **Barra Start (`desktop/kestra_barra.py`):** sostituito il busy-loop `time.sleep(0.005)` (200 sveglie/s) dell'hook tasto Windows con `MsgWaitForMultipleObjects(..., 150, QS_ALLINPUT)` (0 ms di latenza sui tasti, ~6 sveglie/s); `_tick_ui` portato a 800 ms con diff su orologio/data e `-topmost` ogni 3 s; `_tick_drag` adattivo (80 ms durante il trascinamento, 140 ms a riposo); `_poll_loop` a 1,0 s (`apps` ogni 120 s) e `_tray_loop` con `audio_master` ogni 5 s e `netsh` ogni 30 s.
+- **Visione e webcam (`desktop/kestra_visione.py`):** unificate le due inferenze YuNet separate (`_look` a 640×360 + `on_gaze` a 320×180) in una sola `_look_and_gaze` a 320×180 (~70% CPU in meno sul portatile); callback `on_gaze` sospeso quando il desktop è coperto (`set_desktop_visible(False)`); frequenza adattiva profonda (`idle_frame_interval`: 20 fps con mani → 7 fps appena sparite → 4 fps dopo 40 fotogrammi a riposo).
+- **Desktop OS (`desktop/kestra_os.py`, `desktop/os/os.js`):** `_keeper` a 0,65 s con `theme_all_windows` chiamato solo al cambio di finestra attiva o ogni 2,5 s; quando una finestra massimizzata copre il desktop (`KOS.visible(false)`), i timer di `os.js` (`tick`, `stats`, `info`, `refreshData`) e `on_gaze` vanno in pausa a costo zero e si aggiornano subito al ritorno sul desktop.
+- **HUD PC (`desktop/kestra_hud.py`):** 10 fps a riposo (`WAITING`/`SLEEP`) invece di 25 fps, `-topmost` ogni 2 s invece di 25 volte al secondo, e loop a 1 s (controllo Kestra OS ogni 5 s) quando nascosto.
+- Test: `desktop/test_kestra_os_perf.py`.
