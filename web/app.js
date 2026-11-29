@@ -3150,10 +3150,32 @@ function render() {
   syncVideoFrames();
 }
 
+/** Etichetta leggibile per una modifica salvata in coda sul telefono. */
+function describeQueuedOp(op) {
+  if (op.kind === 'chat') return `Chat: ${(op.text || '').slice(0, 60)}`;
+  if (op.kind === 'history') return `Cronologia (${(op.messages || []).length} msg)`;
+  if (op.kind === 'actions') {
+    return (op.actions || []).map(a => {
+      if (a.type === 'add_meal') {
+        const desc = (a.items || []).map(i => `${i.name}${i.grams ? ` ${i.grams}g` : ''}${i.kcal ? ` (${i.kcal} kcal)` : ''}`).join(', ') || a.description || 'pasto';
+        return `Pasto (${a.meal || 'spuntino'}): ${desc}`;
+      }
+      if (a.type === 'delete_meal') return 'Elimina pasto';
+      if (a.type === 'add_activity') return `Attività: ${a.activity_type || ''} ${a.description || ''}`.trim();
+      if (a.type === 'delete_activity') return 'Elimina attività';
+      if (a.type === 'add_weight') return `Peso: ${a.kg} kg`;
+      if (a.type === 'set_steps') return `Passi: ${a.steps}`;
+      return a.type;
+    }).join(' · ');
+  }
+  return op.kind || 'modifica';
+}
+
 /** Striscia in alto quando il server è bloccato: cosa succede e quante modifiche aspettano sul telefono. */
 function offlineBanner() {
   const reason = store.offline?.reason || (store.state?.server?.writesBlocked ? 'scritture' : '');
-  const waiting = queue().length;
+  const ops = queue();
+  const waiting = ops.length;
   if (!reason && !waiting) return null;
   const saved = cacheGet('/state')?.at;
   const when = saved ? new Date(saved).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -3163,10 +3185,18 @@ function offlineBanner() {
     server: `Il server non risponde: vedi i dati salvati sul telefono${when ? ` (${when})` : ''}.`,
     scritture: `Scritture gratuite di Cloudflare finite${until ? ` fino alle ${until}` : ''}: leggo tutto, le modifiche le tiene il telefono.`,
   }[reason] || 'Server di nuovo raggiungibile.';
-  return h('div', { class: 'offline-banner', role: 'status' },
-    h('span', {}, text, waiting ? ` ${waiting === 1 ? 'Una modifica' : waiting + ' modifiche'} in attesa.` : ''),
-    reason && reason !== 'scritture' ? h('button', { class: 'btn ghost', onclick: guard(async () => { await window.jarvisRefresh(); flushQueue(); }) }, 'Riprova') : null,
-    !reason && waiting ? h('button', { class: 'btn ghost', onclick: () => flushQueue() }, 'Invia ora') : null);
+  return h('div', { class: 'offline-banner', role: 'status', style: 'flex-direction:column;align-items:stretch;gap:6px' },
+    h('div', { class: 'row wrap', style: 'gap:6px;align-items:center' },
+      h('span', { class: 'grow' }, text, waiting ? ` ${waiting === 1 ? 'Una modifica' : waiting + ' modifiche'} in attesa.` : ''),
+      waiting ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { store.queueOpen = !store.queueOpen; render(); } }, store.queueOpen ? 'Nascondi coda' : `Coda (${waiting})`) : null,
+      reason && reason !== 'scritture' ? h('button', { class: 'btn ghost', onclick: guard(async () => { await window.jarvisRefresh(); flushQueue(); }) }, 'Riprova') : null,
+      !reason && waiting ? h('button', { class: 'btn ghost', onclick: () => flushQueue() }, 'Invia ora') : null),
+    store.queueOpen && waiting ? h('div', { class: 'list', style: 'margin-top:2px' }, ops.map(op => {
+      const at = op.at ? new Date(op.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '';
+      return h('div', { class: 'item', style: 'padding:6px 8px;background:rgba(0,0,0,.35);border-radius:8px' },
+        h('div', { class: 'grow small' }, describeQueuedOp(op), at ? h('span', { class: 'muted' }, ` · ${at}`) : null),
+        h('button', { type: 'button', class: 'btn icon ghost danger', 'aria-label': 'Rimuovi dalla coda', onclick: () => { dequeue([op.id]); toast('Rimossa dalla coda.'); render(); } }, icon(ICONS.trash)));
+    })) : null);
 }
 
 // ------------------------------------------------------------------ Video Call Live (Visione dal vivo)
