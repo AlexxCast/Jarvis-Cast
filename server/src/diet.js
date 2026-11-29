@@ -49,6 +49,10 @@ export function normalizeMealItem(i, d = null) {
   let grams = n(i?.grams);
   if (grams <= 0) grams = gramsOf(i?.qty || i?.quantity || name, food) || (food?.piece || 0);
   let kcal = n(i?.kcal), protein = n(i?.protein), carbs = n(i?.carbs), fat = n(i?.fat);
+  // Inserimento manuale diretto dall'utente: se ha indicato le kcal esatte (es. da etichetta), si rispettano.
+  if (i?.manual && kcal > 0) {
+    return { name, grams: Math.round(grams), kcal: Math.round(kcal), protein, carbs, fat };
+  }
   const atwater = Math.round(protein * 4 + carbs * 4 + fat * 9);
   const macrosMissing = protein === 0 && carbs === 0 && fat === 0;
   const inconsistent = kcal > 0 && atwater > 0 && Math.abs(kcal - atwater) / Math.max(kcal, atwater) > 0.25;
