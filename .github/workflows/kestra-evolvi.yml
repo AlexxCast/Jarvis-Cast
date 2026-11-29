@@ -99,7 +99,7 @@ jobs:
           echo "riassunto=$RIASSUNTO" >> "$GITHUB_OUTPUT"
 
       - name: Notifica Kestra (callback verso Worker Cloudflare)
-        if: always() && secrets.KESTRA_SERVER_URL != '' && secrets.JARVIS_TOKEN != ''
+        if: always()
         env:
           SERVER_URL: ${{ secrets.KESTRA_SERVER_URL }}
           TOKEN: ${{ secrets.JARVIS_TOKEN }}
@@ -109,9 +109,13 @@ jobs:
           RIASSUNTO: ${{ steps.pr.outputs.riassunto }}
           OUTCOME: ${{ job.status }}
         run: |
+          if [ -z "$SERVER_URL" ] || [ -z "$TOKEN" ]; then
+            echo "Callback saltato: KESTRA_SERVER_URL o JARVIS_TOKEN non impostati."
+            exit 0
+          fi
           OK_BOOL="false"
           if [ "$OUTCOME" = "success" ] && [ -n "$PR_URL" ]; then OK_BOOL="true"; fi
-          PAYLOAD=$(node -e "console.log(JSON.stringify({task_id:process.env.TASK_ID,ok:process.env.OK_BOOL==='true',branch:process.env.BRANCH,pr_url:process.env.PR_URL,riassunto:process.env.RIASSUNTO,errore:process.env.OK_BOOL==='true'?'':'Workflow terminato con stato '+process.env.OUTCOME}))" OK_BOOL="$OK_BOOL")
+          PAYLOAD=$(OK_BOOL="$OK_BOOL" node -e "console.log(JSON.stringify({task_id:process.env.TASK_ID,ok:process.env.OK_BOOL==='true',branch:process.env.BRANCH,pr_url:process.env.PR_URL,riassunto:process.env.RIASSUNTO,errore:process.env.OK_BOOL==='true'?'':'Workflow terminato con stato '+process.env.OUTCOME}))")
           curl -fsS -X POST "${SERVER_URL%/}/api/evolvi/callback" \
             -H "Authorization: Bearer ${TOKEN}" \
             -H "Content-Type: application/json" \
