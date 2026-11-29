@@ -57,7 +57,8 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          show_full_output: true
+          claude_args: "--allowedTools Edit,Write,Read,Bash,Glob,Grep"
           prompt: |
             Sei Claude Code al servizio di Kestra sul repository AlexxCast/Jarvis-Cast.
             1. Leggi prima AGENTS.md e docs/DECISIONI.md e rispetta TUTTE le regole senza eccezioni (lingua italiana, niente perdita dati, non togliere controlli di onestà né conferme, aumenta la cache in web/sw.js se tocchi web/, aggiungi test se tocchi server/src/, aggiorna docs/DECISIONI.md).
@@ -116,7 +117,7 @@ jobs:
           OK_BOOL="false"
           if [ "$OUTCOME" = "success" ] && [ -n "$PR_URL" ]; then OK_BOOL="true"; fi
           PAYLOAD=$(OK_BOOL="$OK_BOOL" node -e "console.log(JSON.stringify({task_id:process.env.TASK_ID,ok:process.env.OK_BOOL==='true',branch:process.env.BRANCH,pr_url:process.env.PR_URL,riassunto:process.env.RIASSUNTO,errore:process.env.OK_BOOL==='true'?'':'Workflow terminato con stato '+process.env.OUTCOME}))")
-          curl -fsS -X POST "${SERVER_URL%/}/api/evolvi/callback" \
+          curl -sS -w "\nHTTP %{http_code}\n" -X POST "${SERVER_URL%/}/api/evolvi/callback" \
             -H "Authorization: Bearer ${TOKEN}" \
             -H "Content-Type: application/json" \
-            -d "$PAYLOAD"
+            -d "$PAYLOAD" || true
