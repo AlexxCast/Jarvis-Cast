@@ -46,6 +46,16 @@ class Sito(unittest.TestCase):
 
 
 class LaunchChecked(unittest.TestCase):
+    def setUp(self):  # le prove non toccano il file vero delle app rotte
+        import tempfile, pathlib
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = cat.ROTTE
+        cat.ROTTE = pathlib.Path(self.tmp.name) / "rotte.json"
+
+    def tearDown(self):
+        cat.ROTTE = self.old
+        self.tmp.cleanup()
+
     def run_it(self, frames, name="Claude"):
         frames = list(frames)
         seen, focused, opened, said = [], [], [], []
