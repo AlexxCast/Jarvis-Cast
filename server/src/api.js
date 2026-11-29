@@ -41,6 +41,7 @@ import * as web from './web.js';
 import * as transcribe from './transcribe.js';
 import * as montaggio from './montaggio.js';
 import * as missioni from './missioni.js';
+import * as evolvi from './evolvi.js';
 import * as vocabolario from './vocabolario.js';
 import * as sonno from './sonno.js';
 import * as accounts from './accounts.js';
@@ -1073,6 +1074,21 @@ export async function handleApi(db, env, deps, request) {
         const rep = missioni.buildReport(m);
         await social.commentAnalisiAi(env, deps, `### Aggiornamento Playbook Kestra (v${m.playbook.versione})\n${rep.testo}`).catch(() => null);
       }
+      return json(out, out.ok ? 200 : 400);
+    }
+
+    // Auto-evoluzione 24/7 via GitHub Actions + Claude Code (anche a PC spento).
+    if (path === '/api/evolvi' && method === 'GET') {
+      return json({ ok: true, enabled: evolvi.enabled(env), items: evolvi.lista(db) });
+    }
+    if (path === '/api/evolvi' && method === 'POST') {
+      const b = await body(request);
+      const out = await evolvi.avvia(db, env, deps, b, ms, tz);
+      return json(out, out.ok ? 200 : 400);
+    }
+    if (path === '/api/evolvi/callback' && method === 'POST') {
+      const b = await body(request);
+      const out = evolvi.riceviEsito(db, b, ms, tz);
       return json(out, out.ok ? 200 : 400);
     }
 

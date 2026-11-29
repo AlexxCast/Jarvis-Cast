@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as missioni from '../src/missioni.js';
 import * as montaggio from '../src/montaggio.js';
 import * as social from '../src/social.js';
+import * as evolvi from '../src/evolvi.js';
 import { handleApi } from '../src/api.js';
 import { makeDb, fakeFetch, deps } from './helpers.js';
 
@@ -251,4 +252,34 @@ test('Accesso diretto Centro social: workflow allowlist + conferme, decisioni.js
   const cmOut = await social.commentAnalisiAi(envWithToken, d, 'Nuovo Playbook v3 pronto.');
   assert.equal(cmOut.ok, true);
   assert.equal(cmOut.issueNumber, 7);
+});
+
+test('Auto-evoluzione 24/7: avvia workflow kestra-evolvi.yml e riceve callback con PR in inbox', async () => {
+  const db = makeDb();
+  let dispatched = null;
+  const fetchFn = async (url, opts = {}) => {
+    if (String(url).includes('/kestra-evolvi.yml/dispatches')) {
+      dispatched = JSON.parse(opts.body);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+  const envGh = { ...ENV, GITHUB_TOKEN: 'ghp_repo', GITHUB_REPO: 'AlexxCast/Jarvis-Cast' };
+  const start = await evolvi.avvia(db, envGh, { fetchFn }, { richiesta: 'Sistema il margine della barra mobile', area: 'web' }, T);
+  assert.equal(start.ok, true);
+  assert.equal(dispatched.ref, 'main');
+  assert.equal(dispatched.inputs.task_id, start.item.id);
+
+  const cb = evolvi.riceviEsito(db, {
+    task_id: start.item.id,
+    ok: true,
+    pr_url: 'https://github.com/AlexxCast/Jarvis-Cast/pull/999',
+    riassunto: 'Ho sistemato il margine della barra mobile e aggiornato sw.js.',
+  }, T + 60_000);
+  assert.equal(cb.ok, true);
+  assert.equal(cb.item.stato, 'pronto');
+  assert.match(cb.item.prUrl, /pull\/999/);
+  const inbox = db.all('SELECT kind, text FROM inbox ORDER BY id DESC LIMIT 1');
+  assert.equal(inbox[0].kind, 'evolvi');
+  assert.match(inbox[0].text, /pull\/999/);
 });
