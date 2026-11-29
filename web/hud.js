@@ -191,17 +191,19 @@ async function handle(ev) {
 
 // Si parte dall'ultimo evento: al riavvio non si rivedono le finestrelle vecchie.
 let after = -1;
+let pollTimer = 0;
 async function poll() {
-  let wait = 1500;
+  clearTimeout(pollTimer);
+  let wait = 8000;
   if (token) {
     try {
       const f = await api('GET', `/hud/feed?device=${encodeURIComponent(device)}&after=${Math.max(0, after)}`);
       if (after < 0) after = f.last;
       else for (const ev of f.events) { after = Math.max(after, ev.id); await handle(ev); }
-      wait = f.nextInMs || 1500;
-    } catch { wait = 6000; }
+      wait = f.nextInMs || 8000;
+    } catch { wait = 15000; }
   }
-  setTimeout(poll, wait);
+  pollTimer = setTimeout(poll, wait);
 }
 poll();
 
@@ -217,7 +219,7 @@ $('ask').onsubmit = async (e) => {
   if (!text) return;
   $('q').value = ''; toggleAsk(false);
   $('orb').classList.add('busy'); coreState('THINKING'); nativeState('THINKING');
-  try { await api('POST', '/chat', { text, session: 'main', source: 'app', clientId: 'desktop-hud', deviceKind: 'pc', deviceId: device === 'pc' ? '' : device }); }
+  try { await api('POST', '/chat', { text, session: 'main', source: 'app', clientId: 'desktop-hud', deviceKind: 'pc', deviceId: device === 'pc' ? '' : device }); poll(); }
   catch { addCard({ title: 'Kestra', text: 'Il server non risponde.', seconds: 6 }); }
   finally { $('orb').classList.remove('busy'); coreState('WAITING'); nativeState('WAITING'); }
 };
