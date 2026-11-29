@@ -2,8 +2,10 @@ package com.jarvisfit.app.voice
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -126,7 +128,37 @@ class JarvisService : LifecycleService(), SensorEventListener {
     private var guard: MicGuard? = null
     private var sessionActive = false   // il nostro riconoscitore è acceso
     private var yielded = false         // in pausa perché il microfono serve a un'altra app
+    private var screenPaused = false    // in pausa a schermo spento per risparmio batteria (Deep Sleep)
     private var freeChecks = 0
+
+    /** A schermo spento, se il risparmio batteria è attivo, spegne microfono e wakelock per far dormire la CPU. */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> if (Settings.batterySaver) main.post { pauseForScreenOff() }
+                Intent.ACTION_SCREEN_ON -> main.post { resumeFromScreenOff() }
+            }
+        }
+    }
+
+    private fun pauseForScreenOff() {
+        if (!Settings.batterySaver || !Settings.listeningEnabled) return
+        screenPaused = true
+        if (!busy && !Speaker.isSpeaking()) {
+            stopSession(cancel = true)
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+            JarvisState.status.value = JarvisState.Status.WAITING
+            updateNotification("In pausa (schermo spento · risparmio batteria)")
+        }
+    }
+
+    private fun resumeFromScreenOff() {
+        if (!screenPaused) return
+        screenPaused = false
+        if (!Settings.listeningEnabled || !foreground) return
+        if (wakeLock?.isHeld != true) wakeLock?.acquire()
+        if (!busy && !yielded && !sessionActive && !Speaker.isSpeaking()) startWakeWord()
+    }
     private var lastRecognizerActivityMs = System.currentTimeMillis()
     private var yieldedSinceMs = 0L
     private var busySinceMs = 0L
@@ -191,6 +223,10 @@ class JarvisService : LifecycleService(), SensorEventListener {
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JarvisFit::listen").apply { setReferenceCounted(false) }
         guard = MicGuard(this, main) { onRecordingChanged() }.also { it.start() }
+        runCatching {
+            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+            registerReceiver(screenReceiver, filter)
+        }
         ticker.postDelayed(inboxPoll, 20_000)
         ticker.postDelayed(healthPoll, 60_000)
         ticker.postDelayed(watchdogRunnable, 10_000)
@@ -247,6 +283,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
         Speaker.removeListener(speechListener)
         shutdown()
         (getSystemService(SENSOR_SERVICE) as SensorManager).unregisterListener(this)
+        runCatching { unregisterReceiver(screenReceiver) }
         guard?.stop()
         ticker.removeCallbacksAndMessages(null)
         tone?.release()
@@ -259,7 +296,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("In ascolto di \"Kestra\""), type)
         foreground = true
-        if (!force || wakeLock?.isHeld != true) wakeLock?.acquire()
+        if (!screenPaused && (!force || wakeLock?.isHeld != true)) wakeLock?.acquire()
     }
 
     private fun shutdown() {
@@ -506,7 +543,12 @@ class JarvisService : LifecycleService(), SensorEventListener {
     private val watchdogRunnable = object : Runnable {
         override fun run() {
             try {
-                if (Settings.listeningEnabled && !VoiceId.enrolling && !Speaker.isSpeaking()) {
+                if (screenPaused) {
+                    if (!busy && !Speaker.isSpeaking()) {
+                        if (sessionActive || KestraKws.running) stopSession(cancel = true)
+                        if (wakeLock?.isHeld == true) wakeLock?.release()
+                    }
+                } else if (Settings.listeningEnabled && !VoiceId.enrolling && !Speaker.isSpeaking()) {
                     val now = System.currentTimeMillis()
                     if (yielded && guard?.inCall() != true && now - yieldedSinceMs > 18_000L) {
                         yielded = false
@@ -540,6 +582,10 @@ class JarvisService : LifecycleService(), SensorEventListener {
 
     private fun startWakeWord() {
         if (!Settings.listeningEnabled || busy || yielded) return
+        if (screenPaused) {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+            return
+        }
         if (VoiceId.enrolling) { restartWakeWordDelayed(1500); return } // il microfono serve alla registrazione della voce
         if (Speaker.isSpeaking()) {
             restartWakeWordDelayed(500)

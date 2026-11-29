@@ -2,8 +2,10 @@ package com.jarvisfit.app.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
@@ -14,6 +16,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -96,6 +100,7 @@ class JarvisBridge(
         put("strongWakeReady", com.jarvisfit.app.voice.KestraKws.ready(activity) || com.jarvisfit.app.voice.KestraKws.silenced())
         put("strongWakeInfo", strongWakeInfo())
         put("micGuard", Settings.micGuard)
+        put("batterySaver", Settings.batterySaver)
         put("overlay", Settings.overlay)
         put("overlayAllowed", com.jarvisfit.app.device.Overlay.allowed(activity))
         put("voiceEnrolled", com.jarvisfit.app.voice.VoiceId.enrolled)
@@ -161,6 +166,9 @@ class JarvisBridge(
 
     @JavascriptInterface
     fun setMicGuard(on: Boolean) { Settings.micGuard = on }
+
+    @JavascriptInterface
+    fun setBatterySaver(on: Boolean) { Settings.batterySaver = on }
 
     /** Diagnosi del riconoscimento forte, in parole semplici, per Impostazioni. */
     private fun strongWakeInfo(): String {
@@ -523,7 +531,40 @@ fun WebShell(onDisconnect: () -> Unit) {
         }
     }
     DisposableEffect(Unit) {
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    webView.onResume()
+                    webView.evaluateJavascript(
+                        "window.KESTRA_VISIBLE=true;window.dispatchEvent(new CustomEvent('kestra-visible',{detail:true}));",
+                        null
+                    )
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    webView.evaluateJavascript(
+                        "window.KESTRA_VISIBLE=false;window.dispatchEvent(new CustomEvent('kestra-visible',{detail:false}));",
+                        null
+                    )
+                    webView.onPause()
+                }
+                else -> {}
+            }
+        }
+        val memCallbacks = object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) {}
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() { activity.runOnUiThread { runCatching { webView.clearCache(false) } } }
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                    activity.runOnUiThread { runCatching { webView.clearCache(false) } }
+                }
+            }
+        }
+        activity.lifecycle.addObserver(lifecycleObserver)
+        ctx.applicationContext.registerComponentCallbacks(memCallbacks)
         onDispose {
+            activity.lifecycle.removeObserver(lifecycleObserver)
+            ctx.applicationContext.unregisterComponentCallbacks(memCallbacks)
             fileCallback?.onReceiveValue(null)
             webView.removeJavascriptInterface("JarvisNative")
             webView.destroy()

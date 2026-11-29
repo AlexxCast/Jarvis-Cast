@@ -85,6 +85,11 @@ object Settings {
         get() = prefs.getBoolean("overlay", true)
         set(v) = prefs.edit().putBoolean("overlay", v).apply()
 
+    /** Risparmio batteria: mette in pausa microfono e wakelock a schermo spento per permettere il Deep Sleep. */
+    var batterySaver: Boolean
+        get() = prefs.getBoolean("battery_saver", true)
+        set(v) = prefs.edit().putBoolean("battery_saver", v).apply()
+
     // Contapassi: il sensore restituisce passi totali dall'ultimo riavvio
     var stepBaseDate: String
         get() = prefs.getString("step_base_date", "") ?: ""

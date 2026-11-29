@@ -316,7 +316,8 @@ export function createOrb() {
   let auraGrad = null, auraR = 0;
 
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, window.KESTRA_CALM ? 1 : 1.5);  // Nitido ma leggero sulla GPU
+    const isAndroid = typeof window.JarvisNative !== 'undefined';
+    const dpr = Math.min(window.devicePixelRatio || 1, window.KESTRA_CALM ? 1 : (isAndroid ? 1.25 : 1.5));  // Nitido ma leggero sulla GPU
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
     w = r.width; hgt = r.height;
@@ -368,13 +369,17 @@ export function createOrb() {
 
   function frame(now) {
     if (!el.isConnected) { raf = 0; return; }
+    if (document.hidden || window.KESTRA_VISIBLE === false) { raf = 0; return; }
     raf = requestAnimationFrame(frame);
-    if (document.hidden) return;
     if (!w) resize();
     if (!w) return;
-    // Kestra OS (Alessio, 24/11/2026: "utilizza troppa GPU"): 15 immagini al secondo a riposo, 30 quando ascolta,
-    // pensa o parla. Sul telefono resta tutto com'era.
-    if (window.KESTRA_CALM && now - last < (mode === 'idle' ? 66 : 33)) return;
+    // Kestra OS: 15 fps a riposo, 30 attivo. Su telefono Android (schermi 90/120 Hz): ~28 fps a riposo, ~50 attivo/tocco
+    // per eliminare scatti, calore e consumo GPU/batteria (moto g54 5G).
+    const isAndroid = typeof window.JarvisNative !== 'undefined';
+    const minMs = window.KESTRA_CALM
+      ? (mode === 'idle' ? 66 : 33)
+      : (isAndroid ? (!dragOn && (mode === 'idle' || mode === 'off') ? 36 : 20) : 0);
+    if (minMs && now - last < minMs) return;
     const dt = Math.max(0, Math.min(0.07, (now - last) / 1000 || 0.016));
     last = now;
     const target = MODES[mode];

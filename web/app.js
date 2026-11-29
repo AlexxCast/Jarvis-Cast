@@ -2857,6 +2857,7 @@ function viewImpostazioni() {
       toggle('Ascolto continuo di "Kestra" (anche a schermo spento)', 'listening', 'setListening'),
       toggle('Leggi le risposte ad alta voce', 'speakReplies', 'setSpeakReplies'),
       toggle('Lascia il microfono alle altre app (Gemini, vocali, chiamate)', 'micGuard', 'setMicGuard'),
+      cfg.batterySaver === undefined ? null : toggle('Risparmio batteria (pausa microfono a schermo spento)', 'batterySaver', 'setBatterySaver'),
       cfg.strongWake === undefined ? null : h('div', {},
         toggle('Riconoscimento forte di "Kestra" (offline, ascolta solo il suo nome)', 'strongWake', 'setStrongWake'),
         h('div', { class: 'muted small' }, cfg.strongWakeReady
