@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Kestra Bridge",
+  "version": "1.0.0",
+  "description": "Ponte sicuro a plug-in tra il tuo Chrome reale e Kestra (estrazione metriche e preparazione bozze con conferma).",
+  "permissions": ["activeTab", "storage", "alarms"],
+  "host_permissions": [
+    "https://www.tiktok.com/tiktokstudio*",
+    "https://business.facebook.com/*",
+    "https://www.instagram.com/*",
+    "http://127.0.0.1:47622/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Kestra Bridge"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.tiktok.com/tiktokstudio*",
+        "https://business.facebook.com/*",
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "adapters/registry.js",
+        "adapters/tiktok_studio.js",
+        "adapters/meta_suite.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

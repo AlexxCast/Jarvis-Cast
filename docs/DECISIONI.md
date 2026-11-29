@@ -1344,3 +1344,16 @@ Alessio (schizzo su carta): togliere la barra info generale in alto, spostare le
 
 ## Una frase, una risposta (29/11/2026)
 Il 28/11 alle 11:08 "i piani di oggi" ha avuto 4 risposte: la frase arrivava da telefono e PC insieme, e Alessio la ripeteva mentre Kestra pensava. Ora (server/src/doppioni.js, solo per la voce) le copie arrivate mentre la prima sta ancora rispondendo restano in silenzio, e anche la stessa frase sentita da un altro dispositivo nei 15 secondi dopo la risposta. Una frase con una parola in più ("aggiungi pasta" → "aggiungi pasta e pollo") passa sempre, e anche la stessa frase ripetuta allo stesso dispositivo dopo la risposta. In /api/sync un messaggio rimandato dal telefono che il server aveva già ricevuto (stesso testo, ±10 minuti) non si rifà più: prima compariva due volte, la seconda con "(Messaggio del Capo... scritto mentre il server non rispondeva)".
+
+## Missioni a ciclo chiuso, Playbook vivo e Kestra Bridge Chrome (29/11/2026)
+Alessio vuole un sistema autonomo *goal-driven* scalabile a qualsiasi progetto, partendo da **Monomythos** (leggere l'andamento reale dei video, capire cosa non rende e modificare i prossimi video di conseguenza), superando i blocchi di Meta Developers ("dispositivo non usato abbastanza") e il limite di sole bozze delle API TikTok.
+- **Motore Missioni generico (`server/src/missioni.js`, kv `missioni`):**
+  - *Passo 0:* prompt operativo snello (`<1.500` token) separato dalla chat generale.
+  - *Strato 2:* contratto unico `normalizeToolResult` (`{ ok, effect, evidence, retryable }`), idempotenza via `runKey` e guardrail sulle azioni irreversibili (senza `confirmed: true` il nodo resta in `WAITING_USER`).
+  - *Strato 3:* albero nodi (max 3 livelli), stati asincroni (`READY`, `RUNNING`, `WAITING_DEVICE`, `WAITING_USER`, `WAITING_EXTERNAL`, `DONE`, `FAILED`), **Playbook vivo** con ciclo *Osserva → Diagnostica → Adatta 1–2 variabili → Verifica su 3–5 cicli* (conferma automatica se delta ≥ +10%, rollback automatico in `scartate` altrimenti) e report esecutivo.
+  - *API e backup (`server/src/api.js`):* `GET/POST /api/missioni`, `GET /api/missioni/:id(/report)`, `POST /api/missioni/:id/(metriche|adatta|stato)`; incluso in `/api/export`.
+- **Collegamento al REGISTA (`server/src/montaggio.js`):** il ruolo `regista` riceve automaticamente `missioni.playbookForPrompt(...)`, applicando nei nuovi `piano.json` le regole confermate e l'esperimento in test.
+- **Estensione Chrome `Kestra Bridge` (`desktop/kestra_bridge/`) + server PC (`desktop/kestra_bridge_server.py`, avviato dal demone `desktop/jarvis_desktop.py` su `127.0.0.1:47622`):**
+  - Gira nel Chrome reale già autenticato, con allowlist stretta di domini e azioni tipizzate (`read_metrics`, `prepare_upload`, `read_page_data`); non clicca mai su Pubblica/Invia.
+  - Architettura a plug-in (`adapters/registry.js`, `tiktok_studio.js`, `meta_suite.js`): scalabile a qualunque sito/progetto aggiungendo un solo file adattatore.
+- Piano completo in `docs/PIANO-MISSIONI.md`. Test: `server/test/missioni.test.js`, `desktop/test_kestra_bridge.py`.

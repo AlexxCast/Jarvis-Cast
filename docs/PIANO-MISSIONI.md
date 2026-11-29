@@ -1,6 +1,6 @@
 # Piano: Kestra a ciclo chiuso (Missioni)
 
-Discussione del 29/11/2026 tra Alessio, Claude e Antigravity. **Stato: in discussione, niente codice ancora.** Alessio vuole prima un piano chiaro e operativo.
+Discussione del 29/11/2026 tra Alessio, Claude e Antigravity. **Stato: MVP implementato** (`server/src/missioni.js`, integrazione in `montaggio.js` e `api.js`, `desktop/kestra_bridge_server.py`, estensione Chrome `desktop/kestra_bridge/`).
 
 ## L'obiettivo finale (parole di Alessio)
 

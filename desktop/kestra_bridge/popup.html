@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <title>Kestra Bridge</title>
+  <style>
+    body { margin: 0; padding: 14px; width: 310px; background: #090712; color: #e9e4f5; font: 13px/1.4 'Cascadia Code', Consolas, monospace; }
+    h1 { margin: 0 0 8px; font-size: 14px; color: #a855f7; letter-spacing: .06em; }
+    .box { border: 1px solid #3b1d5e; border-left: 3px solid #39ff14; background: #120d1f; padding: 8px 10px; margin-bottom: 10px; }
+    .row { display: flex; justify-content: space-between; gap: 8px; margin: 3px 0; }
+    .ok { color: #39ff14; }
+    .warn { color: #f59e0b; }
+    .err { color: #ff4fd8; }
+    button { width: 100%; padding: 9px 10px; margin-top: 6px; border: 1px solid #a855f7; background: #261242; color: #fff; font: inherit; cursor: pointer; }
+    button.primary { background: #14361d; border-color: #39ff14; color: #39ff14; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    #log { margin-top: 10px; font-size: 11px; color: #c4b5fd; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>◆ KESTRA BRIDGE</h1>
+  <div class="box">
+    <div class="row"><span>Demone PC:</span><strong id="pc-st">verifica…</strong></div>
+    <div class="row"><span>Adattatore:</span><strong id="ad-st">—</strong></div>
+    <div class="row"><span>Missione:</span><strong id="mi-st">—</strong></div>
+  </div>
+  <button id="btn-read" class="primary" disabled>Estrai metriche ora</button>
+  <button id="btn-adapt" disabled>Estrai + aggiorna Playbook</button>
+  <div id="log">Apri TikTok Studio o Meta Business Suite (Contenuti / Analytics) per estrarre i dati reali.</div>
+  <script src="popup.js"></script>
+</body>
+</html>
