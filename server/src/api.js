@@ -41,6 +41,7 @@ import * as web from './web.js';
 import * as transcribe from './transcribe.js';
 import * as montaggio from './montaggio.js';
 import * as missioni from './missioni.js';
+import * as evolvi from './evolvi.js';
 import * as vocabolario from './vocabolario.js';
 import * as sonno from './sonno.js';
 import * as accounts from './accounts.js';
@@ -990,7 +991,7 @@ export async function handleApi(db, env, deps, request) {
         : missioni.create(db, b, ms, tz);
       return json({ ok: true, mission: m, report: missioni.buildReport(m) });
     }
-    const mm = /^\/api\/missioni\/([^/]+)(?:\/(metriche|adatta|report|stato))?$/.exec(path);
+    const mm = /^\/api\/missioni\/([^/]+)(?:\/(metriche|adatta|report|stato|sync))?$/.exec(path);
     if (mm) {
       const mid = decodeURIComponent(mm[1]);
       const sub = mm[2] || '';
@@ -1004,6 +1005,12 @@ export async function handleApi(db, env, deps, request) {
         if (!m) return bad('missione non trovata', 404);
         return json({ ok: true, report: missioni.buildReport(m) });
       }
+      if (sub === 'sync' && method === 'POST') {
+        if (mid !== 'monomythos') return bad('sync Centro social disponibile per la missione monomythos');
+        const out = await missioni.syncFromCentroSocial(db, deps, ms, tz);
+        if (!out.ok) return bad(out.error, 502);
+        return json(out);
+      }
       if (sub === 'metriche' && method === 'POST') {
         const b = await body(request);
         const samples = b.metriche || b.samples || (Array.isArray(b) ? b : [b]);
@@ -1013,7 +1020,12 @@ export async function handleApi(db, env, deps, request) {
       }
       if (sub === 'adatta' && method === 'POST') {
         const b = await body(request);
-        const out = await missioni.analizzaEAdatta(db, env, { ...deps, noModel: b.noModel === true }, mid, ms, tz);
+        const out = await missioni.analizzaEAdatta(db, env, {
+          ...deps,
+          noModel: b.noModel === true,
+          syncCentro: b.syncCentro === true,
+          publishCentro: b.publishCentro === true,
+        }, mid, ms, tz);
         if (!out.ok) return bad(out.error, 404);
         return json(out);
       }
@@ -1032,6 +1044,52 @@ export async function handleApi(db, env, deps, request) {
         return json({ ok: true, mission: m, report: missioni.buildReport(m) });
       }
       return bad('operazione missione non valida', 404);
+    }
+
+    // Accesso diretto completo a Centro social / AlexxCast/Monomytos (workflow, decisioni, analisi-ai, playbook.json).
+    if (path === '/api/social/centro' && method === 'GET') {
+      return json(await social.centroOverview(env, deps, ms));
+    }
+    if (path === '/api/social/centro/workflow' && method === 'POST') {
+      const b = await body(request);
+      const out = await social.dispatchWorkflow(env, deps, b.workflow, b.inputs || {}, { confirmed: b.confirmed === true });
+      return json(out, out.ok ? 200 : (out.needsConfirmation ? 409 : 400));
+    }
+    if (path === '/api/social/centro/decisione' && method === 'POST') {
+      const b = await body(request);
+      const out = await social.decideInCentro(env, deps, b.key, { stato: b.stato, testo: b.testo, nota: b.nota }, { confirmed: b.confirmed === true });
+      return json(out, out.ok ? 200 : (out.needsConfirmation ? 409 : 400));
+    }
+    if (path === '/api/social/centro/analisi' && method === 'POST') {
+      const b = await body(request);
+      const out = await social.commentAnalisiAi(env, deps, b.text);
+      return json(out, out.ok ? 200 : 400);
+    }
+    if (path === '/api/social/centro/playbook' && method === 'POST') {
+      const b = await body(request);
+      const m = missioni.ensureMonomythos(db, ms, tz);
+      const summary = missioni.summarizeMetrics(m.metriche, m.metricaChiave);
+      const out = await social.publishPlaybookToCentro(env, deps, m.playbook, summary);
+      if (out.ok && b.commentIssue === true) {
+        const rep = missioni.buildReport(m);
+        await social.commentAnalisiAi(env, deps, `### Aggiornamento Playbook Kestra (v${m.playbook.versione})\n${rep.testo}`).catch(() => null);
+      }
+      return json(out, out.ok ? 200 : 400);
+    }
+
+    // Auto-evoluzione 24/7 via GitHub Actions + Claude Code (anche a PC spento).
+    if (path === '/api/evolvi' && method === 'GET') {
+      return json({ ok: true, enabled: evolvi.enabled(env), items: evolvi.lista(db) });
+    }
+    if (path === '/api/evolvi' && method === 'POST') {
+      const b = await body(request);
+      const out = await evolvi.avvia(db, env, deps, b, ms, tz);
+      return json(out, out.ok ? 200 : 400);
+    }
+    if (path === '/api/evolvi/callback' && method === 'POST') {
+      const b = await body(request);
+      const out = evolvi.riceviEsito(db, b, ms, tz);
+      return json(out, out.ok ? 200 : 400);
     }
 
     if (path === '/api/export' && method === 'GET') {

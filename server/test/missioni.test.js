@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as missioni from '../src/missioni.js';
 import * as montaggio from '../src/montaggio.js';
+import * as social from '../src/social.js';
+import * as evolvi from '../src/evolvi.js';
 import { handleApi } from '../src/api.js';
 import { makeDb, fakeFetch, deps } from './helpers.js';
 
@@ -156,4 +158,128 @@ test('API /api/missioni e inclusione in /api/export', async () => {
   assert.equal(Array.isArray(exp.missions), true);
   assert.equal(exp.missions.length, 1);
   assert.equal(exp.missions[0].id, 'monomythos');
+});
+
+test('syncFromCentroSocial importa metriche direttamente da hub-dati di Centro social (senza PC)', async () => {
+  const db = makeDb();
+  const fetchFn = async (url) => {
+    const u = String(url);
+    if (u.includes('statistiche.json')) {
+      return new Response(JSON.stringify({
+        aggiornato: '2026-11-29T18:00:00Z',
+        piattaforme: {
+          tiktok: {
+            stato: 'ok',
+            video: [
+              { id: 'tt-1', titolo: 'Mito di Prometeo', data: '2026-11-28T18:00:00Z', durata: 22, visualizzazioni: 1850, like: 140, commenti: 12, condivisioni: 19, tempo_medio: 14.5 },
+              { id: 'tt-2', titolo: 'Mito di Icaro', data: '2026-11-29T12:00:00Z', durata: 48, visualizzazioni: 410, like: 25, commenti: 2, tempo_medio: 8.2 },
+            ],
+          },
+          instagram: {
+            stato: 'ok',
+            video: [
+              { id: 'ig-1', titolo: 'Mito di Prometeo', data: '2026-11-28T18:05:00Z', durata: 22, visualizzazioni: 920, like: 88, salvataggi: 31 },
+            ],
+          },
+        },
+      }), { status: 200 });
+    }
+    if (u.includes('pubblicazioni.json')) return new Response(JSON.stringify([]), { status: 200 });
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+
+  const out = await missioni.syncFromCentroSocial(db, { fetchFn, now: () => T }, T);
+  assert.equal(out.ok, true);
+  assert.equal(out.fonte, 'centro-social');
+  assert.equal(out.added, 3);
+  const m = missioni.get(db, 'monomythos');
+  assert.equal(m.metriche.length, 3);
+  assert.equal(m.metriche[0].numeri.views, 1850);
+  assert.equal(m.metriche[0].numeri.watchTimeSec, 14.5);
+  assert.equal(m.metriche[2].numeri.salvataggi, 31);
+});
+
+test('Accesso diretto Centro social: workflow allowlist + conferme, decisioni.json, playbook.json e analisi-ai', async () => {
+  const calls = [];
+  const fetchFn = async (url, opts = {}) => {
+    const u = String(url);
+    const method = opts.method || 'GET';
+    calls.push({ method, url: u, body: opts.body ? JSON.parse(opts.body) : null });
+    if (u.endsWith('/repos/AlexxCast/Monomytos')) return new Response(JSON.stringify({ default_branch: 'main' }), { status: 200 });
+    if (u.includes('/dispatches')) return new Response(null, { status: 204 });
+    if (u.includes('/contents/decisioni.json?ref=hub-dati') || u.includes('/contents/playbook.json?ref=hub-dati')) {
+      return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+    }
+    if (u.includes('/contents/decisioni.json') || u.includes('/contents/playbook.json')) {
+      return new Response(JSON.stringify({ content: { sha: 'abc' } }), { status: 200 });
+    }
+    if (u.includes('/issues?labels=analisi-ai')) {
+      return new Response(JSON.stringify([{ number: 7, title: 'Analisi AI', updated_at: '2026-11-29T18:00:00Z', body: 'Testo', comments: 0 }]), { status: 200 });
+    }
+    if (u.includes('/issues/7/comments')) return new Response(JSON.stringify({ id: 99 }), { status: 201 });
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+  const envWithToken = { ...ENV, MONOMYTOS_TOKEN: 'ghp_test' };
+  const d = { fetchFn, now: () => T };
+
+  // Workflow non in allowlist bloccato.
+  const badWf = await social.dispatchWorkflow(envWithToken, d, 'elimina-tutto.yml', {});
+  assert.equal(badWf.ok, false);
+
+  // promo-video.yml reale bloccato senza confirmed=true.
+  const needConf = await social.dispatchWorkflow(envWithToken, d, 'promo-video.yml', { prova: 'false' });
+  assert.equal(needConf.ok, false);
+  assert.equal(needConf.needsConfirmation, true);
+
+  // social-statistiche.yml (sola lettura) parte subito senza conferma.
+  const statOk = await social.dispatchWorkflow(envWithToken, d, 'social-statistiche.yml', {});
+  assert.equal(statOk.ok, true);
+
+  // promo-video.yml con confirmed=true parte.
+  const pubOk = await social.dispatchWorkflow(envWithToken, d, 'promo-video.yml', { prova: 'false' }, { confirmed: true });
+  assert.equal(pubOk.ok, true);
+
+  // decisioni.json: approvata richiede conferma, annullata passa subito.
+  const decNeed = await social.decideInCentro(envWithToken, d, 'vid-1', { stato: 'approvata' });
+  assert.equal(decNeed.needsConfirmation, true);
+  const decOk = await social.decideInCentro(envWithToken, d, 'vid-1', { stato: 'annullata' });
+  assert.equal(decOk.ok, true);
+
+  // playbook.json scritto in hub-dati + commento su issue analisi-ai.
+  const pbOut = await social.publishPlaybookToCentro(envWithToken, d, { versione: 3, regoleAttive: ['Durata < 25s'] });
+  assert.equal(pbOut.ok, true);
+  assert.equal(pbOut.versione, 3);
+  const cmOut = await social.commentAnalisiAi(envWithToken, d, 'Nuovo Playbook v3 pronto.');
+  assert.equal(cmOut.ok, true);
+  assert.equal(cmOut.issueNumber, 7);
+});
+
+test('Auto-evoluzione 24/7: avvia workflow kestra-evolvi.yml e riceve callback con PR in inbox', async () => {
+  const db = makeDb();
+  let dispatched = null;
+  const fetchFn = async (url, opts = {}) => {
+    if (String(url).includes('/kestra-evolvi.yml/dispatches')) {
+      dispatched = JSON.parse(opts.body);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+  const envGh = { ...ENV, GITHUB_TOKEN: 'ghp_repo', GITHUB_REPO: 'AlexxCast/Jarvis-Cast' };
+  const start = await evolvi.avvia(db, envGh, { fetchFn }, { richiesta: 'Sistema il margine della barra mobile', area: 'web' }, T);
+  assert.equal(start.ok, true);
+  assert.equal(dispatched.ref, 'main');
+  assert.equal(dispatched.inputs.task_id, start.item.id);
+
+  const cb = evolvi.riceviEsito(db, {
+    task_id: start.item.id,
+    ok: true,
+    pr_url: 'https://github.com/AlexxCast/Jarvis-Cast/pull/999',
+    riassunto: 'Ho sistemato il margine della barra mobile e aggiornato sw.js.',
+  }, T + 60_000);
+  assert.equal(cb.ok, true);
+  assert.equal(cb.item.stato, 'pronto');
+  assert.match(cb.item.prUrl, /pull\/999/);
+  const inbox = db.all('SELECT kind, text FROM inbox ORDER BY id DESC LIMIT 1');
+  assert.equal(inbox[0].kind, 'evolvi');
+  assert.match(inbox[0].text, /pull\/999/);
 });
