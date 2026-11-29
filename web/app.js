@@ -352,16 +352,78 @@ async function loadHistory() {
   // In fondo, quello che è ancora solo sul telefono (detto mentre il server era bloccato).
   store.messages = [...((await api('GET', '/history')).messages || []), ...pendingMessages()];
 }
+/** Applica subito sul telefono le modifiche manuali al diario (anche offline / a scritture bloccate) e aggiorna /state in cache. */
+function applyLocalDiaryActions(actions) {
+  const s = store.state;
+  if (!s?.diary || !s?.today) return;
+  const d = s.diary, t = s.today;
+  const today = t.date;
+  let changed = false;
+  for (const a of actions) {
+    if (a.type === 'add_meal') {
+      const id = 'local_m_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const items = (Array.isArray(a.items) ? a.items : []).map(i => ({
+        name: String(i.name || '').trim(),
+        grams: Math.round(Number(i.grams) || 0),
+        kcal: Math.round(Number(i.kcal) || 0),
+        protein: Number(i.protein) || 0,
+        carbs: Number(i.carbs) || 0,
+        fat: Number(i.fat) || 0,
+      })).filter(i => i.name);
+      d.meals = Array.isArray(d.meals) ? d.meals : [];
+      d.meals.push({ id, date: a.date || today, meal: a.meal || 'spuntino', description: a.description || '', items, loggedAt: new Date().toISOString(), offline: true });
+      changed = true;
+    } else if (a.type === 'delete_meal' && a.id) {
+      d.meals = (d.meals || []).filter(m => m.id !== a.id);
+      changed = true;
+    } else if (a.type === 'add_activity') {
+      const id = 'local_a_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const dur = Math.round(Number(a.duration_min) || 0) || 25;
+      const kcal = Math.round(Number(a.kcal_burned) || 0) || Math.max(15, Math.round(dur * 6));
+      d.activities = Array.isArray(d.activities) ? d.activities : [];
+      d.activities.push({ id, date: a.date || today, type: a.activity_type || 'allenamento', description: a.description || '', durationMin: dur, kcalBurned: kcal, offline: true });
+      changed = true;
+    } else if (a.type === 'delete_activity' && a.id) {
+      d.activities = (d.activities || []).filter(x => x.id !== a.id);
+      changed = true;
+    } else if (a.type === 'add_weight' && Number(a.kg) > 20) {
+      d.weights = Array.isArray(d.weights) ? d.weights : [];
+      d.weights.push({ date: a.date || today, kg: Number(a.kg) });
+      changed = true;
+    } else if (a.type === 'set_steps' && Number(a.steps) >= 0) {
+      d.steps = d.steps || {};
+      d.steps[a.date || today] = Math.trunc(Number(a.steps));
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const todayMeals = (d.meals || []).filter(m => m.date === today);
+  const allItems = todayMeals.flatMap(m => m.items || []);
+  t.eaten = Math.round(allItems.reduce((x, i) => x + (Number(i.kcal) || 0), 0));
+  t.protein = Math.round(allItems.reduce((x, i) => x + (Number(i.protein) || 0), 0));
+  t.carbs = Math.round(allItems.reduce((x, i) => x + (Number(i.carbs) || 0), 0));
+  t.fat = Math.round(allItems.reduce((x, i) => x + (Number(i.fat) || 0), 0));
+  t.burned = Math.round((d.activities || []).filter(x => x.date === today).reduce((x, a) => x + (Number(a.kcalBurned) || 0), 0));
+  if (d.steps && d.steps[today] !== undefined) t.steps = Number(d.steps[today]) || 0;
+  t.remaining = (Number(t.target) || 0) - t.eaten;
+  cacheSet('/state', s);
+}
+
 async function act(...actions) {
+  let online = true;
   try {
     store.state = (await api('POST', '/actions', { actions })).state;
+    cacheSet('/state', store.state);
   } catch (e) {
     const keep = actions.filter(a => REPLAYABLE.has(a.type));
     if (!e.offline || !keep.length) throw e;
+    online = false;
     enqueue({ kind: 'actions', actions: keep });
+    applyLocalDiaryActions(keep);
     toast('Salvato sul telefono: lo mando al server appena torna.');
   }
   render();
+  return online;
 }
 
 /** Manda al server quello che è rimasto in coda. Si ferma al primo errore: riprova al giro dopo. */
@@ -2075,7 +2137,7 @@ function manualMealForm(date) {
     const protein = Number(pIn.value) || 0;
     const carbs = Number(cIn.value) || 0;
     const fat = Number(fIn.value) || 0;
-    await act({
+    const online = await act({
       type: 'add_meal',
       date,
       meal: mealSel.value,
@@ -2083,7 +2145,8 @@ function manualMealForm(date) {
       items: [{ name, grams, kcal, protein, carbs, fat, manual: kcal > 0 }],
     });
     store.addMealOpen = false;
-    toast('Pasto salvato (senza modelli).');
+    render();
+    if (online) toast('Pasto salvato (senza modelli).');
   });
   return h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin:10px 0 6px;padding:10px;border:1px solid rgba(57,255,20,.22);border-radius:10px' },
     h('div', { class: 'row wrap' }, mealSel, nameIn),
@@ -2105,9 +2168,10 @@ function manualActivityForm(date) {
     const kcal_burned = Number(kcalIn.value) || 0;
     const description = descIn.value.trim() || typeSel.value;
     if (!duration_min && !kcal_burned && !descIn.value.trim()) return toast('Inserisci almeno durata o descrizione.');
-    await act({ type: 'add_activity', date, activity_type: typeSel.value, description, duration_min, kcal_burned });
+    const online = await act({ type: 'add_activity', date, activity_type: typeSel.value, description, duration_min, kcal_burned });
     store.addActOpen = false;
-    toast('Attività salvata (senza modelli).');
+    render();
+    if (online) toast('Attività salvata (senza modelli).');
   });
   return h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin:10px 0 6px;padding:10px;border:1px solid rgba(57,255,20,.22);border-radius:10px' },
     h('div', { class: 'row wrap' }, typeSel, descIn),
@@ -2120,9 +2184,9 @@ function weightCard(t) {
   const sInput = h('input', { type: 'number', inputmode: 'numeric', placeholder: t?.steps ? `Passi (${fmt(t.steps)})` : 'Passi di oggi', 'aria-label': 'Passi di oggi' });
   return h('div', { class: 'card' }, h('h2', {}, 'Peso e Passi'),
     h('div', { class: 'row', style: 'margin-bottom:8px' }, wInput,
-      h('button', { class: 'btn', onclick: guard(async () => { const kg = Number(wInput.value); if (!(kg > 20)) return toast('Inserisci un peso valido.'); await act({ type: 'add_weight', kg, date: store.state.today.date }); toast('Peso registrato.'); }) }, 'Salva peso')),
+      h('button', { class: 'btn', onclick: guard(async () => { const kg = Number(wInput.value); if (!(kg > 20)) return toast('Inserisci un peso valido.'); if (await act({ type: 'add_weight', kg, date: store.state.today.date })) toast('Peso registrato.'); }) }, 'Salva peso')),
     h('div', { class: 'row' }, sInput,
-      h('button', { class: 'btn', onclick: guard(async () => { const steps = Math.trunc(Number(sInput.value)); if (!(steps >= 0 && steps < 200000)) return toast('Inserisci un numero di passi valido.'); await act({ type: 'set_steps', steps, date: store.state.today.date }); toast('Passi aggiornati.'); }) }, 'Salva passi')));
+      h('button', { class: 'btn', onclick: guard(async () => { const steps = Math.trunc(Number(sInput.value)); if (!(steps >= 0 && steps < 200000)) return toast('Inserisci un numero di passi valido.'); if (await act({ type: 'set_steps', steps, date: store.state.today.date })) toast('Passi aggiornati.'); }) }, 'Salva passi')));
 }
 
 // ------------------------------------------------------------------ cucina
