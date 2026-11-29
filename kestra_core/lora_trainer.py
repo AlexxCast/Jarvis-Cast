@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import random
 import re
@@ -574,7 +575,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
               " Addestra_Carattere_Kestra.bat) oppure usa --forza.")
         return 2
 
+    lock = DEFAULT_DATA_DIR / "addestramento.lock"
     try:
+        # Lucchetto: il supervisore non riaccende il Cervello Unico mentre la GPU addestra (diagnosi 28/11).
+        try:
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            lock.write_text(str(os.getpid()), encoding="utf-8")
+        except OSError:
+            pass
         train(
             samples,
             model_id=args.modello,
@@ -589,6 +597,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("[LoRA] ERRORE durante l'addestramento (l'adattatore di prima resta attivo):")
         traceback.print_exc(file=sys.stdout)
         return 1
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
     return 0
 
 

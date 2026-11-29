@@ -166,6 +166,18 @@ object Cloud {
         }
     }
 
+    /** Battiti letti da Health Connect (ms → bpm) per il server, che decide se avvisare (salute.js). */
+    suspend fun sendHeart(samples: List<Pair<Long, Long>>, steps10min: Long?): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            request("POST", "/api/salute", buildJsonObject {
+                put("source", "health-connect")
+                put("samples", JsonArray(samples.map { (at, bpm) -> buildJsonObject { put("at", at); put("bpm", bpm) } }))
+                if (steps10min != null) put("steps10min", steps10min)
+            }, readTimeoutMs = 20_000)
+            true
+        }.getOrDefault(false)
+    }
+
     /** Avvisi da consegnare e tra quanti ms scade il prossimo promemoria (null se non ce ne sono). */
     data class Inbox(val items: List<String>, val nextInMs: Long?)
 

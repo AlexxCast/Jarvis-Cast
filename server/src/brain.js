@@ -8,6 +8,8 @@ import * as jarvisCore from './jarvis_core.js';
 import * as workspace from './workspace.js';
 import * as projects from './projects.js';
 import * as initiative from './initiative.js';
+import * as smistamento from './smistamento.js';
+import * as salute from './salute.js';
 import * as lessons from './lessons.js';
 import * as semantic from './semantic.js';
 import * as continuity from './continuity.js';
@@ -17,6 +19,7 @@ import * as videoSiti from './video_siti.js';
 import * as passi from './passi.js';
 import * as hud from './hud.js';
 import * as dispositivo from './dispositivo.js';
+import * as accounts from './accounts.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
 import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
@@ -557,7 +560,11 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // il nome può essere un falso allarme e la frase dopo è ancora la TV.
   // Solo con un video/musica sul telefono (media): senza, la 2.45 scartava anche richieste vere di Alessio
   // ("eccomi" e poi niente, 20/11). Con la TV nella stanza il nome sentito risponde come prima.
-  if ((followup || (afterWake && media)) && !image && !fileList.length) {
+  // Eccezione (28/11, voto a Kestra): senza video sul telefono, una frase LUNGA che non è una richiesta ("sparano alla
+  // famiglia e il testimone chiama ma David ha già avvisato suo padre...") è quasi sempre la TV: decide il modello.
+  // Le frasi corte dopo il nome restano libere come prima (20/11).
+  const tvNarrative = afterWake && !followup && !media && longNarrative(userText);
+  if ((followup || (afterWake && media) || tvNarrative) && !image && !fileList.length) {
     const addressed = await isFollowupAddressed(db, env, deps, userText, sessionId, { afterWake: afterWake && !followup, media, inCall });
     if (!addressed) {
       const heard = kvGet(db, 'ignoredHeard', []);
@@ -717,6 +724,14 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       ...(rxScan.showList || rx.applied.some(a => a.startsWith('shopping')) ? { shopping: spesa.list(db) } : {}),
     };
   }
+  // Mail o evento in attesa di conferma: "sì" lo esegue davvero (e si dice cosa è successo), "no" annulla.
+  if (!image && !fileList.length) {
+    const conf = await accounts.handleConfirmation(db, env, deps.fetchFn, userText, { ms, tz });
+    if (conf) return local(conf.reply, { actions: conf.applied, touched: [], layoutChanged: false });
+  }
+  // Posta, agende e documenti collegati: vanno al modello con i dati veri, mai agli automatismi del PC/telefono.
+  const accountTopic = (accounts.ACCOUNT_WORDS.test(userText) || accounts.DOC_WORDS.test(userText)) && accounts.hasAccounts(db);
+  const wantsConnect = /\b(collega\w*|connett\w*|accesso diretto|accedi)\b/i.test(userText) && accounts.ACCOUNT_WORDS.test(userText);
 
   // Se l'utente chiede di ridurre, sistemare o pulire il grafo (es. "il grafo della dieta è troppo grande, riducilo"),
   // l'agente locale GraphAgent lo compatta subito, così l'operazione avviene davvero anche se il modello non emette clean_graph.
@@ -735,7 +750,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const coreText = dispositivo.coreText(userText, origin, { isPcTarget: s => jarvisCore.isPcTarget(db, s), parseStreamingAsk: jarvisCore.parseStreamingAsk });
   const coreHit = cookStep
     ? { reply: cookStep, expectReply: true, actions: ['recipe_step'], device: [], touched: ['cucina'], touchedLeaves: [] }
-    : (!image && !fileList.length && !lessonEn) ? jarvisCore.handleCoreIntent(db, coreText, ms, env, sessionId, tz, origin) : null;
+    : (!image && !fileList.length && !lessonEn && !accountTopic && !wantsConnect) ? jarvisCore.handleCoreIntent(db, coreText, ms, env, sessionId, tz, origin) : null;
   if (coreHit) {
     if (coreHit.scheduleAt) deps.schedule?.(coreHit.scheduleAt);
     if (coreHit.reply) {
@@ -854,7 +869,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   }
 
   // 2. Gatekeeper procedurale locale: attività già fatte sul telefono vanno in automatico, zero modelli esterni.
-  const localHit = lessonEn ? null : flows.gatekeepChat(db, userText, { hasImage: !!image || fileList.length > 0, hasPendingPhone: !!phone.pendingContext(db, ms) });
+  const localHit = (lessonEn || accountTopic || wantsConnect) ? null : flows.gatekeepChat(db, userText, { hasImage: !!image || fileList.length > 0, hasPendingPhone: !!phone.pendingContext(db, ms) });
   if (localHit) {
     addMessage(db, sessionId, 'user', userText, nowIso, image ? { image: true } : null);
     addMessage(db, sessionId, 'assistant', localHit.reply, nowIso, { model: 'local-gatekeeper' });
@@ -939,7 +954,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
+    rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), smistamento.pendingContext(db, ms), (accountTopic || wantsConnect || accounts.ACCOUNT_WORDS.test(userText)) ? accounts.ACCOUNT_ACTIONS_PROMPT + '\n' + accounts.accountsPrompt(db) : '', accounts.pendingContext(db, ms), salute.HEART_WORDS.test(userText) ? salute.context(db, ms) : '', lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',
@@ -948,6 +963,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     weather: WEATHER_WORDS.test(userText) ? await weatherContext(db, deps.fetchFn, userText) : '',
     // Domande su fatti recenti: la ricerca parte subito, senza aspettare che il modello la chieda.
     web: firstWeb !== undefined ? web.webBlock(userText, firstWeb) : '',
+    // Posta e agende collegate: lette subito quando la domanda è chiaramente su quello (un giro di modello in meno).
+    accounts: accountTopic ? await accounts.prefetch(db, env, deps.fetchFn, userText, { ms, tz }) : '',
     summary: sess.summary,
     continuity: continuity.block(db, { ms, tz, sessionId, userText }),
     history,
@@ -1035,6 +1052,11 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
           if (!extra.length) parts.rules = [parts.rules, 'MEMORIA: il cassetto richiesto è vuoto o non esiste; rispondi con quello che sai senza inventare.'].filter(Boolean).join('\n\n');
           continue;
         }
+        // Posta, agende e documenti collegati (accounts.js): letti davvero e ridati al modello.
+        if (accounts.READ_TYPES.has(a.type)) {
+          parts.accounts = [parts.accounts, ...await accounts.runReads(db, env, deps.fetchFn, [a], { ms, tz })].filter(Boolean).join('\n\n');
+          continue;
+        }
         const q = a.type === 'read_url' ? String(a.url || '') : String(a.query || userText);
         const got = a.type === 'read_url' ? await web.readUrl(deps.fetchFn, q) : await web.search(env, deps.fetchFn, q, today);
         if (got?.sources) webSources.push(...got.sources);
@@ -1071,6 +1093,16 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       parsed = { ...parsed, reply: 'Non sono riuscita a completare la ricerca adesso, Capo. Me la richiedi tra un attimo o mi dai qualche dettaglio in più?', expectReply: true };
     }
     if (lessonEn) parsed.actions = parsed.actions.filter(a => a && !LESSON_BLOCKED.has(a.type) && !DIET_ACTIONS.has(a.type) && !(a.type === 'remember' && !projects.isProjectMemory(proj.project, a.module)));
+    // Mail da inviare o eventi da mettere: mai subito, prima la conferma del Capo con i dettagli esatti.
+    const writes = parsed.actions.filter(a => accounts.WRITE_TYPES.has(a?.type));
+    // Mail o evento messi in attesa del "sì": la richiesta è presa in carico, l'esecutore non deve riprovarla.
+    const accountQueued = writes.length > 0;
+    parsed.actions = parsed.actions.filter(a => !accounts.READ_TYPES.has(a?.type) && !accounts.WRITE_TYPES.has(a?.type));
+    if (writes.length) {
+      const q = accounts.hasAccounts(db) ? accounts.queueWrite(db, writes[0], { ms, tz }) : { say: 'Per farlo devi prima collegare l\'account in Impostazioni › Account.' };
+      parsed.reply = q.say;
+      parsed.expectReply = true;
+    }
     if (!lessonEn && !parsed.actions.some(a => a && a.type === 'remember')) {
       const explicitMem = agents.MemoryAgent.extractExplicit(userText);
       if (explicitMem) parsed.actions.push({ type: 'remember', module: explicitMem.module, text: explicitMem.text });
@@ -1179,7 +1211,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       if (shown.length) parsed = { ...parsed, reply: `${parsed.reply} Attenzione però: non sono riuscito a ${shown.map(failLabel).join(' e a ')}.` };
       logEvent(db, nowIso, 'error', `azioni non riuscite: ${done.failed.join(', ')}`);
     }
-    if (intent) {
+    if (intent && !accountQueued) {
       const ctxA = { today, nowIso, ms, tz, hadPhoto: false, userText, ambiguous: false, project: proj?.project || null };
       const outcome = await ex.execute(db, env, deps, { intent, done, parsed, res, parts, ctx: ctxA, history,
         chatFn: router.chat, buildMessages, parseReply, applyActions, route: (acts) => dispositivo.routeModelActions(acts, origin, userText, t => jarvisCore.isPcNamed(db, t)) });
@@ -1397,6 +1429,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     const autoLeaves = [];
     if (done.device.some(d => d.type === 'phone_task')) {
+      // Risposta a un messaggio in attesa: il "rispondi" del Capo vale come conferma, il telefono non la richiede.
+      smistamento.approveFromChat(db, userText, done.device.filter(d => d.type === 'phone_task').map(d => d.goal), ms);
       kvSet(db, 'phonePending', null);
       agents.FlowAgent.prune(db);
       for (const d of done.device) {
@@ -1526,7 +1560,7 @@ export async function isAddressed(db, env, deps, text) {
 }
 
 // Frasi chiaramente dette in una call/riunione o rivolte ad altre persone (mai a Kestra senza il suo nome).
-const CALL_OR_OTHERS_RE = /\b(?:mi\s+sentite|non\s+(?:ti|vi)\s+sento|ti\s+sento\s+(?:male|basso|a\s+scatti)|vi\s+sento(?:\s+male|\s+bene)?|sei\s+mut[oa]|sei\s+mutat[oa]|siete\s+mut[ai]|togli\s+il\s+muto|hai\s+il\s+microfono\s+spento|condivid[oei]\s+(?:lo\s+)?schermo|ved(?:i|ete)\s+(?:lo\s+)?schermo|sono\s+in\s+(?:call|chiamata|riunione)|entra(?:te)?\s+in\s+(?:call|chiamata)|su\s+(?:teams|meet|zoom|discord|slack|webex)|ciao\s+(?:ragazzi|ragazze|a\s+tutti)|buongiorno\s+a\s+tutti|buonasera\s+a\s+tutti|ci\s+sentiamo\s+dopo|a\s+dopo\s+ragazzi|ti\s+richiamo|parlavo\s+con|stavo\s+dicendo\s+a|aspetta\s+un\s+(?:secondo|attimo)|scusa\s+un\s+(?:secondo|attimo)|ragazzi|ragazze|colleghi)\b/;
+const CALL_OR_OTHERS_RE = /\b(?:mi\s+sentite|non\s+(?:ti|vi)\s+sento|ti\s+sento\s+(?:male|basso|a\s+scatti)|vi\s+sento(?:\s+male|\s+bene)?|sei\s+mut[oa]|sei\s+mutat[oa]|siete\s+mut[ai]|togli\s+il\s+muto|hai\s+il\s+microfono\s+spento|condivid[oei]\s+(?:lo\s+)?schermo|ved(?:i|ete)\s+(?:lo\s+)?schermo|sono\s+in\s+(?:call|chiamata|riunione)|entra(?:te)?\s+in\s+(?:call|chiamata)|su\s+(?:teams|meet|zoom|discord|slack|webex)|ciao\s+(?:ragazzi|ragazze|a\s+tutti)|buongiorno\s+a\s+tutti|buonasera\s+a\s+tutti|ci\s+sentiamo\s+dopo|a\s+dopo\s+ragazzi|ti\s+richiamo|parlavo\s+con|stavo\s+dicendo\s+a|aspetta\s+un\s+(?:secondo|attimo)|scusa\s+un\s+(?:secondo|attimo)|ragazzi|ragazze|colleghi|grazie\s+a\s+tutti|ci\s+vediamo\s+(?:alla\s+prossima|nel\s+prossimo\s+video)|iscriviti\s+al\s+canale|lasciate?\s+un\s+like|attiva(?:te)?\s+la\s+campanella)\b/;
 const SECOND_PERSON_RE = /\b(?:come\s+ti\s+senti|ti\s+senti\s+(?:bene|meglio|male|ora|oggi|adesso)|come\s+stai|come\s+va|cosa\s+stai\s+facendo|che\s+(?:cosa\s+)?stai\s+facendo|stai\s+(?:facendo|dicendo|pensando)|(?:mi\s+)?hai\s+(?:capito|sentito|fatto|aperto|chiuso)|sei\s+(?:sicura|pronta|ancora\s+l[iì]|sveglia)|mi\s+(?:spieghi|dici|rispondi)|rispondimi|ripetimi|spiegami)\b/;
 const CALL_HINT_RE = /\b(?:voi|tutti|schermo|call|riunione|meet|teams|zoom|discord|microfono|telecamera|muto|mutato|slide)\b/;
 
@@ -1536,6 +1570,14 @@ const CALL_HINT_RE = /\b(?:voi|tutti|schermo|call|riunione|meet|teams|zoom|disco
  */
 // Debug del 25/11 ("risponde troppo", "Hai ragione, mi sono dilungata"): a voce si risponde corto.
 const VOICE_SHORT_RULE = 'RISPOSTA A VOCE: il Capo ti sta parlando, non leggendo. Rispondi in una o due frasi brevi (massimo 25 parole), senza elencare dettagli (durate, visualizzazioni, bitrate, opzioni). Se ti ha chiesto di fare una cosa, dì solo cosa fai. Più lungo solo se ti chiede di spiegare.';
+
+/** Frase lunga (10+ parole) senza segni di richiesta: candidata a essere audio di TV/video. */
+export function longNarrative(text) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  // Il controllo sulle richieste guarda l'inizio della frase (le prime 12 parole): "quanto cioccolato posso..." è una domanda anche se lunga.
+  return words.length >= 10 && followupVerdict(words.slice(0, 12).join(' '), '', { afterWake: true }) === 'ask'
+    && !/\b(?:kestra|posso|puoi|devo|dimmi|fammi|mi\s+(?:dici|serve)|aggiungi|segna|registra|ricordami)\b/i.test(text);
+}
 
 export function followupVerdict(text, lastAssistant = '', { afterWake = false, inCall = false } = {}) {
   const t = String(text || '').toLowerCase().replace(/[^a-z0-9àèéìòóù' ]/g, ' ').replace(/\s+/g, ' ').trim();

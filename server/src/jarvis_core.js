@@ -15,6 +15,7 @@ import * as router from './router.js';
 import * as agents from './agents.js';
 import * as selfHeal from './self_heal.js';
 import * as initiative from './initiative.js';
+import * as pcSalute from './pc_salute.js';
 import { loadDiary } from './diet.js';
 import * as N from './nutrition.js';
 import { today as todayOf, nowIso as nowIsoOf } from './clock.js';
@@ -390,7 +391,7 @@ export function selfInterrogate(db, env = {}, nowMs = Date.now(), tz = 'Europe/R
 
   // 3a. Motore di iniziativa: errori ripetuti, modelli esauriti, compiti falliti, scadenze, obiettivi (zero crediti).
   try {
-    const sent = initiative.tick(db, nowMs, tz);
+    const sent = [...(initiative.tick(db, nowMs, tz) || []), ...pcSalute.tick(db, nowMs, tz)];
     if (sent?.length) actionsTaken.push(`iniziativa: ${sent.length} avvisi`);
   } catch { /* non bloccare */ }
 

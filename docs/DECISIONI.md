@@ -119,6 +119,7 @@ docs/     guide
 - **Modelli opzionali:** `CEREBRAS_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`.
 - **Jarvis programmatore:** `GITHUB_TOKEN` (fine-grained, Contents e Pull requests in lettura e scrittura) e `GITHUB_REPO`.
 - **Fuso orario:** `TZ_NAME`.
+- **Account collegati:** `ACCOUNTS_KEY` (cifra gli accessi, non cambiarla), `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `MS_CLIENT_ID`/`MS_CLIENT_SECRET`. Istruzioni in `docs/ACCOUNT.md`.
 
 ---
 
@@ -1294,6 +1295,46 @@ Diagnosi dal PC del Capo (`/api/models`) e dalle schermate di AI Studio: oggi ri
 - Da fare dopo: il prompt medio è di circa 4.800 token in entrata per 95 in uscita (17,9 M token in 28 giorni). Accorciarlo fa durare di più tutti i provider.
 
 Test: `server/test/limiti_gemini.test.js`.
+
+## Verso l'8: agente del PC, TV e cervello locale (28/11/2026)
+
+Alessio ha chiesto un voto onesto (telefono 6, PC 4,5) e poi "almeno 8, puntando al 10". Primo passo, dalle chat vere:
+- **Agente del PC**: "fammi vedere come lavora la gpu" finiva in "Non ho capito come proseguire su questa finestra". Ora `pc_agent.parseMove` capisce le mosse scritte con altre parole (`action`/`azione`, `press`, `apri`, `element`, JSON dentro ```json```), e prima di arrendersi riprova una volta con un modello più forte e il promemoria del formato; se ancora niente, prima guarda lo schermo (`look`). `ctrl+shift+esc` diventa "apri Gestione attività"; nel prompt c'è come vedere GPU/CPU (scheda Prestazioni). Le risposte illeggibili finiscono negli eventi (`pc.step mossa illeggibile`).
+- **TV**: senza video sul telefono, una frase lunga (10+ parole) che non è una richiesta, detta subito dopo il nome, passa dal filtro TV del modello. Le frasi corte restano libere (decisione del 20/11). Saluti dei video ("grazie a tutti per avermi seguito", "iscriviti al canale") a conversazione aperta = non per Kestra.
+- **Cervello locale**: durante l'addestramento LoRA il supervisore lo riaccendeva subito e si spegneva sulla GPU occupata (log 28/11 11:37). Ora c'è il lucchetto `E:\kestra_data\addestramento.lock` (lo scrivono i .bat e `lora_trainer`): il supervisore aspetta, poi lo riaccende lui; i .bat lo avviano solo se il supervisore non c'è.
+## Posta, agende e documenti collegati (19/11/2026)
+- Alessio vuole che Kestra acceda direttamente alle sue app: Outlook delle università di Udine e Klagenfurt, più
+  account Gmail (gratuiti e privati), l'agenda Google condivisa con la famiglia, i documenti.
+- **Scelta:** API ufficiali invece di far aprire Outlook/Google sul PC o sul telefono. Prima la richiesta
+  "collegati alle mie email" faceva partire l'automatismo "google su PC" e non leggeva nulla. Le API ufficiali sono
+  gratuite, veloci e restituiscono dati veri che si possono verificare.
+- `server/src/accounts.js`: Google (Gmail, Calendar, Drive) e Microsoft Graph (Outlook, calendario, OneDrive) con
+  OAuth; i refresh token stanno nella tabella `accounts`, cifrati con AES-GCM (`ACCOUNTS_KEY`). I token brevi
+  restano in memoria: nessuna scrittura a ogni richiesta (regola del limite di scritture). Fanno eccezione i
+  refresh token Microsoft, che cambiano a ogni rinnovo, quindi al massimo una scrittura all'ora.
+- Ritorno dal login su `/oauth/<servizio>/callback`, senza token di Kestra: lo protegge uno `state` monouso valido
+  15 minuti (kv `oauthStates`). Il login si apre nel browser esterno, perché Google blocca il login dentro le
+  WebView.
+- **Lettura**: azioni `mail_search`, `mail_read`, `calendar_list`, `docs_search`, `doc_read`, con un secondo
+  giro del modello come per `web_search`. Se la domanda è chiaramente su posta o agenda, i dati vengono letti
+  subito (`prefetch`), con un giro di modello in meno.
+- **Scrittura**: `mail_send` e `event_add` non partono mai subito. Vanno in kv `accountPending` (10 minuti) e la
+  risposta ripete i dettagli e chiede "Confermi?". Solo "sì" li esegue e la risposta riporta l'esito vero
+  dell'API; "no" annulla. Kestra non elimina e non sposta mai le mail.
+- Le domande su posta, agenda e documenti saltano Jarvis Core e gli automatismi del telefono e del PC, quando c'è
+  almeno un account collegato o la frase chiede di collegarne uno.
+- Dati minimi al modello: anteprime di 180 caratteri, testo intero solo su richiesta; codici di verifica, numeri
+  di carta e IBAN mascherati (`scrub`).
+- Gli account delle università possono richiedere l'approvazione dell'amministratore. Come ripiego c'è un
+  calendario `.ics` pubblicato da Outlook, in sola lettura, con ripetizioni giornaliere e settimanali.
+- Schermata: Impostazioni › Account (`viewAccounts` in `web/app.js`). Non serve un nuovo APK.
+
+## Posta e messaggi gestiti da Kestra, avvisi imprevisti (28/11/2026)
+Alessio: "mi legge, mi dà il riassunto, poi gli dico rispondi; se sono cose semplici e ha il mio contesto risponde da sola, ma bene. E si attiva da sola: battito troppo veloce, PC che smette di funzionare". Scelta sulle mail: **tutti e due** i modi.
+- **Collegamento diretto** (PR #36 del 19/11, ora unito qui): `server/src/accounts.js`, Gmail/Calendar/Drive e Outlook/OneDrive via OAuth, invio e eventi solo dopo il "sì". Servono i segreti di `docs/ACCOUNT.md`. Le istruzioni delle azioni mail entrano nel prompt solo quando si parla di posta (il nucleo restava troppo lungo per i modelli piccoli).
+- **Dal telefono** (`server/src/smistamento.js`): ogni messaggio/mail nuova di una persona (dalle notifiche, niente promo né codici) la smista un modello veloce in background. Importante (tirocinio, università, aziende, soldi, urgenze) → avviso subito con riassunto e risposta proposta (kv `rispostaProposta`, 3 ore); al "rispondi" il phone_task è già approvato (kv `risposteAutorizzate`, 30 min, letto da `phone.step`), il telefono non richiede conferma. Semplice (saluti, grazie, conferme) di una persona che ha già scritto almeno due volte → risponde da sola e lo dice. Mai da sola: mail, gruppi, sconosciuti, lavoro/tirocinio/università, soldi, orari, appuntamenti, dati (`NEVER_ALONE`). Impostazione in Iniziativa: "Rispondi da sola ai messaggi semplici" (`autoReplies`, default acceso).
+- **Battito** (`server/src/salute.js`): ingresso unico `POST /api/salute {source, samples:[{at,bpm}], activity?}` per Health Connect, orologio Wear OS, sensore ESP32. Alto (≥120) o molto alto (≥150) da fermo per 10 minuti, o basso (<40) → avviso urgente anche di notte, con possibili cause e quando chiamare il 112, mai una diagnosi. Alessio non ha ancora un orologio: manca solo il lettore Health Connect nell'app Android (prossimo APK).
+- **Salute del PC** (`desktop/kestra_salute_pc.py` + `server/src/pc_salute.js`): nel battito del PC disco libero su C:, temperatura GPU (nvidia-smi) e, una volta dopo l'avvio, il motivo dell'ultimo spegnimento dal Registro eventi (41 Kernel-Power, 6008, 1001 schermata blu; 1074 = normale, niente avviso). Avvisi: C: sotto 5 GB, GPU ≥87°, riacceso dopo uno spegnimento imprevisto, PC muto mentre Kestra ci stava lavorando. Spegnerlo dal menu Start non fa scattare niente.
 
 ## 2026-11-28 · Ristrutturazione layout telefono (`web/os_mobile.js`, `web/app.js`, `web/style.css`, `sw.js` `v129`)
 Alessio (schizzo su carta): togliere la barra info generale in alto, spostare le sezioni (`Kestra`, `Oggi`, `Progetti`, `Altro`) in cima, aprire la ricerca app sopra la barra di scrittura quando si apre la tastiera e mostrare le prime 4 app più utilizzate sotto la barra di scrittura e in cima al cassetto `Tutte le app`. Solo web, nessun APK nuovo.

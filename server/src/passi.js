@@ -15,7 +15,8 @@
 export const MAX_ROUNDS = 3;
 
 /** Azioni che servono a informarsi: si eseguono subito e il modello riprende la parola con i risultati. */
-export const INFO_TYPES = new Set(['web_search', 'read_url', 'recall']);
+// Anche le letture di posta/agende/documenti collegati (accounts.js READ_TYPES).
+export const INFO_TYPES = new Set(['web_search', 'read_url', 'recall', 'mail_search', 'mail_read', 'calendar_list', 'docs_search', 'doc_read']);
 
 // "Ti preparo la ricerca", "cerco subito", "controllo e ti dico", "un attimo che verifico", "ora ti elenco"...
 const ANNOUNCE_RE = /\b(?:(?:ti|te\s+l[oa]|me\s+l[oa]|lo|la|li|le)\s+)?(?:preparo|cerco|ricerco|controllo|verifico|guardo|recupero|raccolgo|analizzo|calcolo|confronto|elaboro|approfondisco|trovo|leggo|scopro|individuo|faccio\s+(?:una|la|subito\s+una)\s+(?:ricerca|verifica|lista|analisi|stima|proposta)|do\s+un['’]?\s*occhiata|vado\s+a\s+(?:cercare|vedere|controllare|guardare|leggere)|sto\s+(?:cercando|controllando|preparando|verificando|guardando|elaborando|analizzando|raccogliendo))\b|\b(?:un\s+(?:attimo|momento|secondo)|dammi\s+un\s+(?:attimo|momento|secondo)|ora\s+ti\s+(?:dico|mostro|preparo|elenco|propongo|trovo)|adesso\s+ti\s+(?:dico|mostro|preparo|elenco|propongo|trovo)|ti\s+faccio\s+sapere|te\s+lo\s+dico\s+subito|arrivo\s+subito)\b/i;
@@ -95,6 +96,7 @@ export function infoLabel(a) {
   if (!a) return '';
   if (a.type === 'read_url') return `lettura di ${String(a.url || '').slice(0, 80)}`;
   if (a.type === 'recall') return `memoria "${String(a.module || a.query || '').slice(0, 40)}"`;
+  if (/^(?:mail|calendar|doc)/.test(a.type)) return `${a.type.replace('_', ' ')} ${String(a.query || a.id || '').slice(0, 60)}`.trim();
   return `ricerca "${String(a.query || '').slice(0, 80)}"`;
 }
 

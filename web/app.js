@@ -2750,6 +2750,13 @@ function viewIniziativa() {
     h('div', { class: 'muted small' }, st.level === 'off' ? 'Spenta: solo i messaggi urgenti arrivano lo stesso.' : st.level === 'bassa' ? 'Bassa: al massimo 3 avvisi al giorno.' : 'Normale: al massimo 8 avvisi al giorno.'),
     h('div', { class: 'row wrap', style: 'margin-top:8px' }, h('span', { class: 'small' }, 'Silenzio dalle'), sel(st.quietFrom, v => save({ quietFrom: v }), 'Inizio silenzio'), h('span', { class: 'small' }, 'alle'), sel(st.quietTo, v => save({ quietTo: v }), 'Fine silenzio')),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.notifications, onchange: (e) => save({ notifications: e.target.checked }) }), 'Usa le notifiche del telefono ("chi mi ha scritto?", messaggi urgenti)'),
+    st.notifications ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.autoReplies !== 'mai', onchange: (e) => save({ autoReplies: e.target.checked ? 'semplici' : 'mai' }) }), 'Rispondi da sola ai messaggi semplici di persone che conosco (saluti, grazie, conferme). Lavoro, tirocinio, università, soldi, impegni e mail: sempre prima a me.') : null,
+    native && typeof native.healthStatus === 'function' ? (() => {
+      const hs = native.healthStatus();
+      const msg = { assente: 'Battito dall\'orologio: serve l\'app Health Connect (e un orologio o braccialetto collegato a Samsung Health, Fitbit, Mi Fitness, Garmin…).', 'da-autorizzare': 'Battito dall\'orologio: Health Connect c\'è, manca il permesso.', attivo: 'Battito dall\'orologio: attivo. Se resta troppo alto o troppo basso a riposo ti avviso subito, anche di notte.' }[hs] || '';
+      return h('div', { class: 'row wrap' }, h('span', { class: 'small grow' }, msg),
+        hs !== 'attivo' ? h('button', { class: 'btn', onclick: () => { native.requestHealth(); setTimeout(render, 4000); } }, hs === 'assente' ? 'Installa Health Connect' : 'Consenti battito') : null);
+    })() : null,
     native && typeof native.openNotificationAccess === 'function' && st.notifications ? h('div', { class: 'row wrap' },
       h('p', { class: 'grow small' }, notifOk ? 'Accesso alle notifiche attivo. I codici di verifica e le pubblicità non vengono mai salvati.' : 'Per leggere le notifiche attiva "Kestra: legge le notifiche" nelle impostazioni di Android.'),
       notifOk ? null : h('button', { class: 'btn', onclick: () => { nativeCall('openNotificationAccess'); setTimeout(render, 4000); } }, 'Attiva')) : null,
@@ -2810,6 +2817,38 @@ function viewRoutines() {
       h('button', { class: 'btn primary', onclick: add }, 'Aggiungi')));
 }
 
+/** Account collegati: Gmail, agenda Google (anche quella di famiglia), Outlook delle università, documenti. */
+function viewAccounts() {
+  if (!store.accounts) { api('GET', '/accounts').then(r => { store.accounts = r; render(); }).catch(() => {}); return h('div', { class: 'card' }, h('h2', {}, 'Account'), h('p', { class: 'empty' }, 'Carico…')); }
+  const { accounts = [], ready = {} } = store.accounts;
+  const reload = async () => { store.accounts = await api('GET', '/accounts'); render(); };
+  const openOut = (url) => { if (native) nativeCall('openUrl', url); else window.open(url, '_blank', 'noopener'); };
+  const connect = (provider) => guard(async () => {
+    const r = await api('POST', '/accounts/connect', { provider });
+    openOut(r.url);
+    toast('Accedi nel browser, poi torna qui: l\'account comparirà da solo.');
+    let n = 0; const t = setInterval(async () => { if (++n > 20) return clearInterval(t); const before = accounts.length; await reload(); if ((store.accounts.accounts || []).length > before) { clearInterval(t); toast('Account collegato.'); } }, 6000);
+  });
+  const icsUrl = h('input', { type: 'url', placeholder: 'Link .ics del calendario (https o webcal)', 'aria-label': 'Link del calendario .ics' });
+  const icsLabel = h('input', { type: 'text', placeholder: 'Nome (es. Lezioni Klagenfurt)', 'aria-label': 'Nome del calendario' });
+  const icon = { google: 'G', microsoft: 'M', ics: '📅' };
+  return h('div', { class: 'card' }, h('h2', {}, 'Account'),
+    h('p', { class: 'muted small' }, 'Kestra legge posta, agende e documenti degli account collegati. Prima di inviare una mail o mettere un evento ti chiede sempre conferma. I codici di verifica non vengono mai letti ad alta voce.'),
+    accounts.length ? h('div', { class: 'list' }, accounts.map(a => h('div', { class: 'item row' },
+      h('span', { class: 'num' }, icon[a.provider] || '•'),
+      h('div', { class: 'grow' }, h('div', {}, a.label), h('div', { class: 'muted small' }, `${a.email}${a.status === 'reconnect' ? ' · da ricollegare' : ''}`)),
+      a.status === 'reconnect' && a.provider !== 'ics' ? h('button', { class: 'btn', onclick: connect(a.provider) }, 'Ricollega') : null,
+      h('button', { class: 'btn ghost danger', onclick: guard(async () => { await api('DELETE', `/accounts/${encodeURIComponent(a.id)}`); await reload(); }) }, 'Scollega')))) : h('p', { class: 'empty' }, 'Nessun account collegato.'),
+    h('div', { class: 'row wrap', style: 'margin-top:8px' },
+      h('button', { class: 'btn primary', disabled: !ready.google || !ready.key, onclick: connect('google') }, 'Collega Google (Gmail, Calendar, Drive)'),
+      h('button', { class: 'btn primary', disabled: !ready.microsoft || !ready.key, onclick: connect('microsoft') }, 'Collega Microsoft (Outlook, OneDrive)')),
+    (!ready.google || !ready.microsoft || !ready.key) ? h('p', { class: 'muted small' }, `Per attivare i pulsanti mancano su Cloudflare: ${[!ready.key && 'ACCOUNTS_KEY', !ready.google && 'GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET', !ready.microsoft && 'MS_CLIENT_ID e MS_CLIENT_SECRET'].filter(Boolean).join(', ')}. Le istruzioni sono in docs/ACCOUNT.md.`) : null,
+    h('details', {}, h('summary', { class: 'small' }, 'L\'università non permette il collegamento? Aggiungi il calendario con un link'),
+      h('p', { class: 'muted small' }, 'In Outlook sul web: Impostazioni › Calendario › Calendari condivisi › Pubblica un calendario › copia il link ICS. Kestra lo legge soltanto.'),
+      icsUrl, icsLabel,
+      h('button', { class: 'btn', disabled: !ready.key, onclick: guard(async () => { await api('POST', '/accounts/ics', { url: icsUrl.value.trim(), label: icsLabel.value.trim() }); await reload(); toast('Calendario aggiunto.'); }) }, 'Aggiungi calendario')));
+}
+
 function viewImpostazioni() {
   const cfg = nativeJson('getConfig');
   const toggle = (label, key, method) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg[key], onchange: (e) => { nativeCall(method, e.target.checked); setTimeout(render, 300); } }), label);
@@ -2860,6 +2899,7 @@ function viewImpostazioni() {
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn', onclick: guard(async () => { store.state.legacyImported = null; await importLegacyIfNeeded(); render(); }) }, 'Reimporta i dati del telefono'),
         h('button', { class: 'btn ghost danger', onclick: () => nativeCall('disconnectCloud') }, 'Torna all\'app classica'))) : null,
+    viewAccounts(),
     viewIniziativa(),
     viewAutotest(),
     viewMonomythos(),

@@ -28,6 +28,21 @@ LOG_DIR = Path(os.environ.get("KESTRA_LOG_DIR", r"E:\kestra_data\logs"))
 MAX_LOG_BYTES = 5 * 1024 * 1024
 STABLE_S = 600.0
 MAX_WAIT_S = 300.0
+# Durante l'addestramento LoRA la scheda video serve tutta a lui. Diagnosi 28/11: il .bat spegneva il cervello,
+# il supervisore lo riaccendeva subito, il modello si caricava sulla GPU insieme all'addestramento e si spegneva
+# dopo ~5 minuti (codice -1), in giro. Finché c'è il lucchetto il supervisore aspetta invece di riaccenderlo.
+TRAIN_LOCK = Path(os.environ.get("KESTRA_TRAIN_LOCK", r"E:\kestra_data\addestramento.lock"))
+TRAIN_LOCK_MAX_AGE_S = 3 * 3600.0
+TRAIN_POLL_S = 30.0
+
+
+def training_running(lock: Path = TRAIN_LOCK, now: Optional[float] = None) -> bool:
+    """True se c'è un addestramento in corso (lucchetto recente: uno vecchio di ore è rimasto da un crash)."""
+    try:
+        age = (time.time() if now is None else now) - lock.stat().st_mtime
+    except OSError:
+        return False
+    return age < TRAIN_LOCK_MAX_AGE_S
 
 
 def next_wait(prev_wait: float, ran_for_s: float) -> float:
@@ -61,6 +76,7 @@ def run_forever(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.time,
     max_runs: Optional[int] = None,
+    is_training: Callable[[], bool] = training_running,
 ) -> int:
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "cervello.log"
@@ -70,6 +86,12 @@ def run_forever(
     runs = 0
     while max_runs is None or runs < max_runs:
         rotate(log_path)
+        if is_training():
+            with open(log_path, "a", encoding="utf-8", errors="replace") as log:
+                log.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} addestramento in corso: il cervello aspetta ===\n")
+            while is_training():
+                sleep(TRAIN_POLL_S)
+            wait = 0.0
         started = clock()
         with open(log_path, "a", encoding="utf-8", errors="replace") as log:
             log.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} avvio cervello: {' '.join(args)} ===\n")
