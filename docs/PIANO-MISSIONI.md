@@ -66,9 +66,10 @@ Prima di far girare missioni ricorsive, va risolto il collo di bottiglia emerso 
 ### Strato 1: strumenti diretti, il "server interno" (idea di Alessio)
 Kestra fa le cose senza schermo e senza HUD, più veloce e senza errori di clic.
 - **PC:** comandi diretti eseguiti dal programma di Kestra sul PC: file, cartelle, programmi, impostazioni e script dedicati. **Regola di sicurezza:** esporre solo **azioni tipizzate e parametrizzate** (es. `fs.find`, `fs.read`, `app.launch`, `montaggio.run`), mai esecuzione libera di script PowerShell/Python scritti dal modello (rischio di danni o prompt injection da contenuti esterni). Funziona anche con il cervello locale.
+- **Browser reale sul PC (Estensione Chrome "Kestra Bridge" a plug-in):** per i siti che bloccano o limitano le API ufficiali (es. Meta Business Suite, TikTok Studio, portali web/lavoro), una **singola estensione Chrome** collegata al demone PC (`localhost`) lavora dentro il tuo Chrome già autenticato. È scalabile a qualsiasi progetto perché il nucleo è generico e ogni sito ha il suo piccolo **adattatore isolato** (solo su domini in allowlist, 0 token per estrarre dati, sempre ferma prima del clic finale irreversibile).
 - **Telefono:** funzioni di Android dirette: SMS, chiamate, sveglie, calendario, contatti, musica, aprire una chat WhatsApp con il testo già scritto. Serve un nuovo APK.
 - **Posta e agenda:** le interfacce ufficiali di Gmail e Outlook, già costruite (`accounts.js`).
-- **Regola:** prima lo strumento diretto. Le mani sullo schermo solo dove non esiste altra via, per esempio il tasto Invia di WhatsApp.
+- **Regola:** prima l'API o lo strumento diretto; poi l'Estensione Chrome sui siti senza API utili; le mani sullo schermo (clic/Accessibilità) solo come ultima risorsa, per esempio il tasto Invia di WhatsApp.
 
 ### Strato 2: esecutore affidabile
 Ogni azione ha una verifica dell'effetto e un **contratto unico di ritorno** (`{ ok, effect, evidence, retryable }`). Se non è successa, Kestra prova un'altra strada, poi chiede. Una parte c'è già (PR #139): va estesa a tutti gli strumenti dello strato 1.
@@ -89,18 +90,17 @@ Le azioni irreversibili passano sempre dal Capo: inviare, pagare, pubblicare.
 
 ## Prima missione pilota proposta: Monomythos
 
-Monomythos è il candidato migliore per provare subito il ciclo chiuso completo (anche adattivo) senza dipendere da un nuovo APK né dalle chiavi Gmail/Outlook:
-- **Dati già disponibili:** `server/src/social.js` legge già `pubblicazioni.json` e `statistiche.json` (aggiornato ogni 6 ore) dal ramo `hub-dati` di `AlexxCast/Monomytos`.
+Monomythos è il candidato migliore per provare subito il ciclo chiuso completo (anche adattivo) senza dipendere da un nuovo APK né dalle chiavi Meta/TikTok (bloccate su Meta per dispositivo nuovo e limitate a sole bozze su TikTok):
+- **Estrazione dati e pubblicazione da PC (`Kestra Bridge`):** l'estensione sul Chrome reale del PC legge una volta al giorno le statistiche vere da **TikTok Studio** e **Meta Business Suite / Instagram** (inclusi *watch time* e *% di completamento*, integrando `pubblicazioni.json`/`statistiche.json` già letti da `server/src/social.js`) e prepara il caricamento di `finale.mp4` + didascalia fermandosi prima di "Pubblica" per il sì del Capo.
 - **Leva di modifica già presente:** il flusso di montaggio (`server/src/montaggio.js` + `desktop/kestra_montaggio.py`, ruolo REGISTA) lavora già su un `piano.json` strutturato (gancio iniziale, durata, tagli, sottotitoli, musica, descrizione).
 - **Come si chiude il ciclo:**
   1. Per ogni video pubblicato, la Missione salva i parametri usati (`durata`, `tipo_gancio`, `tema`, `ritmo`, `orario`).
-  2. A 24h e 72h legge i numeri reali da `statistiche.json` e li confronta con la media degli ultimi 10–15 post.
+  2. A 24h e 72h riceve i numeri reali da `Kestra Bridge` / `statistiche.json` e li confronta con la media degli ultimi 10–15 post.
   3. Su finestre di 3–5 video, aggiorna il **Playbook di Monomythos** (es. durata target, stile del gancio, temi forti, orari) testando 1–2 variabili alla volta.
   4. Il REGISTA del montaggio riceve il Playbook attivo quando prepara il `piano.json` dei video successivi.
   5. Dopo 3–5 video, la Missione verifica se l'esperimento ha alzato i risultati (conferma o rollback della regola) e invia il report al Capo.
-- **Limite da verificare prima di partire:** controllare quali metriche contiene oggi `statistiche.json`. Con sole `views`/`like` si ottimizzano bene tema, durata, formato, titolo e orario; per ottimizzare il gancio dei primi 3 secondi servono anche *watch time* / *retention* (o la lettura degli screenshot analytics già prevista in `social.js`).
 
-Lo stesso schema a Playbook vivo si applica poi identico a **Inglese B2** (errori ricorrenti → adatta esercizi → verifica calo errori) e **Tirocinio** (risposte alle candidature → adatta CV/email → verifica tasso di risposta).
+**Scalabilità ad altri progetti:** lo stesso motore (Playbook vivo + stati asincroni) e la stessa estensione `Kestra Bridge` funzionano identici su qualsiasi ambito cambiando solo il piccolo adattatore del sito: **Tirocinio** (adattatore LinkedIn/portali + email → adatta CV/messaggi sul tasso di risposta), **Inglese B2** (dati da `project_log` → adatta esercizi sugli errori ricorrenti), portali universitari o monitoraggi web.
 
 **Ordine consigliato (taglio verticale):**
 1. Passo 0 (prompt snello per le missioni).
