@@ -2029,28 +2029,100 @@ function viewOggi() {
         h('div', { class: 'stat' }, h('span', { class: 'muted small' }, 'Passi'), h('b', {}, fmt(t.steps))),
         h('div', { class: 'stat' }, h('span', { class: 'muted small' }, 'Bonus passi'), h('b', {}, `+${fmt(t.stepBonus)} kcal`)),
         h('div', { class: 'stat' }, h('span', { class: 'muted small' }, 'Allenamenti'), h('b', {}, `${fmt(t.burned)} kcal`)))),
-    h('div', { class: 'card' }, h('h2', {}, 'Pasti di oggi'),
+    h('div', { class: 'card' },
+      h('div', { class: 'row' },
+        h('h2', { class: 'grow', style: 'margin:0' }, 'Pasti di oggi'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { store.addMealOpen = !store.addMealOpen; render(); } }, store.addMealOpen ? 'Chiudi' : '+ Aggiungi')),
+      store.addMealOpen ? manualMealForm(t.date) : null,
       meals.length ? h('div', { class: 'list' }, meals.map(m => h('div', { class: 'item' },
         h('div', { class: 'grow' },
           h('div', { style: 'font-weight:600;text-transform:capitalize' }, m.meal),
           h('div', { class: 'muted small item-desc' }, (m.items || []).map(i => `${i.name}${i.grams ? ` (${i.grams}g)` : ''}`).join(', ') || m.description)),
         h('span', { class: 'num item-kcal' }, fmt(kcalOf(m)) + ' kcal'),
         h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina ' + m.meal, onclick: guard(() => act({ type: 'delete_meal', id: m.id })) }, icon(ICONS.trash)))))
-        : h('p', { class: 'empty' }, 'Nessun pasto registrato. Di\' a Kestra cosa hai mangiato.')),
-    acts.length ? h('div', { class: 'card' }, h('h2', {}, 'Attività di oggi'), h('div', { class: 'list' }, acts.map(a => h('div', { class: 'item' },
-      h('div', { class: 'grow' },
-        h('div', { style: 'font-weight:600' }, a.type),
-        h('div', { class: 'muted small item-desc' }, `${fmt(a.durationMin)} min · ${a.description}`)),
-      h('span', { class: 'num item-kcal' }, fmt(a.kcalBurned) + ' kcal'),
-      h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina attività', onclick: guard(() => act({ type: 'delete_activity', id: a.id })) }, icon(ICONS.trash)))))) : null,
-    weightCard(),
+        : h('p', { class: 'empty' }, 'Nessun pasto registrato. Puoi aggiungerlo a mano qui sopra o dirlo a Kestra.')),
+    h('div', { class: 'card' },
+      h('div', { class: 'row' },
+        h('h2', { class: 'grow', style: 'margin:0' }, 'Attività di oggi'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { store.addActOpen = !store.addActOpen; render(); } }, store.addActOpen ? 'Chiudi' : '+ Aggiungi')),
+      store.addActOpen ? manualActivityForm(t.date) : null,
+      acts.length ? h('div', { class: 'list' }, acts.map(a => h('div', { class: 'item' },
+        h('div', { class: 'grow' },
+          h('div', { style: 'font-weight:600' }, a.type),
+          h('div', { class: 'muted small item-desc' }, `${fmt(a.durationMin)} min · ${a.description}`)),
+        h('span', { class: 'num item-kcal' }, fmt(a.kcalBurned) + ' kcal'),
+        h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina attività', onclick: guard(() => act({ type: 'delete_activity', id: a.id })) }, icon(ICONS.trash)))))
+        : h('p', { class: 'empty' }, 'Nessuna attività registrata oggi.')),
+    weightCard(t),
   ];
 }
 
-function weightCard() {
-  const input = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'kg', 'aria-label': 'Peso in kg' });
-  return h('div', { class: 'card' }, h('h2', {}, 'Peso'), h('div', { class: 'row' }, input,
-    h('button', { class: 'btn', onclick: guard(async () => { const kg = Number(input.value); if (!(kg > 20)) return toast('Inserisci un peso valido.'); await act({ type: 'add_weight', kg, date: store.state.today.date }); toast('Peso registrato.'); }) }, 'Registra')));
+function manualMealForm(date) {
+  const mealSel = h('select', { 'aria-label': 'Tipo di pasto' },
+    [['colazione', 'Colazione'], ['pranzo', 'Pranzo'], ['cena', 'Cena'], ['spuntino', 'Spuntino']]
+      .map(([v, l]) => h('option', { value: v }, l)));
+  const nameIn = h('input', { placeholder: 'Alimento o piatto (es. Pollo, Pasta…)', 'aria-label': 'Alimento o descrizione' });
+  const gramsIn = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'Grammi', 'aria-label': 'Grammi', style: 'max-width:96px' });
+  const kcalIn = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'kcal (auto)', 'aria-label': 'Calorie', style: 'max-width:104px' });
+  const pIn = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'Prot g', 'aria-label': 'Proteine grammi', style: 'max-width:80px' });
+  const cIn = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'Carb g', 'aria-label': 'Carboidrati grammi', style: 'max-width:80px' });
+  const fIn = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'Grassi g', 'aria-label': 'Grassi grammi', style: 'max-width:80px' });
+  const save = guard(async () => {
+    const name = nameIn.value.trim();
+    if (!name) return toast('Scrivi almeno il nome dell\'alimento.');
+    const grams = Number(gramsIn.value) || 0;
+    const kcal = Number(kcalIn.value) || 0;
+    const protein = Number(pIn.value) || 0;
+    const carbs = Number(cIn.value) || 0;
+    const fat = Number(fIn.value) || 0;
+    await act({
+      type: 'add_meal',
+      date,
+      meal: mealSel.value,
+      description: name,
+      items: [{ name, grams, kcal, protein, carbs, fat, manual: kcal > 0 }],
+    });
+    store.addMealOpen = false;
+    toast('Pasto salvato (senza modelli).');
+  });
+  return h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin:10px 0 6px;padding:10px;border:1px solid rgba(57,255,20,.22);border-radius:10px' },
+    h('div', { class: 'row wrap' }, mealSel, nameIn),
+    h('div', { class: 'row wrap' }, gramsIn, kcalIn, pIn, cIn, fIn),
+    h('div', { class: 'row' },
+      h('span', { class: 'muted small grow' }, 'Se lasci kcal/macro vuote, vengono stimate dal server senza AI.'),
+      h('button', { type: 'button', class: 'btn primary', onclick: save }, 'Salva pasto')));
+}
+
+function manualActivityForm(date) {
+  const typeSel = h('select', { 'aria-label': 'Tipo di attività' },
+    ['Allenamento', 'Palestra', 'Corsa', 'Camminata', 'Bici', 'Nuoto', 'Altro']
+      .map(v => h('option', { value: v.toLowerCase() }, v)));
+  const descIn = h('input', { placeholder: 'Descrizione (es. Petto e spalle)', 'aria-label': 'Descrizione attività' });
+  const minIn = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'Minuti', 'aria-label': 'Durata in minuti', style: 'max-width:96px' });
+  const kcalIn = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'kcal (auto)', 'aria-label': 'Calorie bruciate', style: 'max-width:108px' });
+  const save = guard(async () => {
+    const duration_min = Number(minIn.value) || 0;
+    const kcal_burned = Number(kcalIn.value) || 0;
+    const description = descIn.value.trim() || typeSel.value;
+    if (!duration_min && !kcal_burned && !descIn.value.trim()) return toast('Inserisci almeno durata o descrizione.');
+    await act({ type: 'add_activity', date, activity_type: typeSel.value, description, duration_min, kcal_burned });
+    store.addActOpen = false;
+    toast('Attività salvata (senza modelli).');
+  });
+  return h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin:10px 0 6px;padding:10px;border:1px solid rgba(57,255,20,.22);border-radius:10px' },
+    h('div', { class: 'row wrap' }, typeSel, descIn),
+    h('div', { class: 'row wrap' }, minIn, kcalIn,
+      h('button', { type: 'button', class: 'btn primary', onclick: save }, 'Salva attività')));
+}
+
+function weightCard(t) {
+  const wInput = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'Peso in kg', 'aria-label': 'Peso in kg' });
+  const sInput = h('input', { type: 'number', inputmode: 'numeric', placeholder: t?.steps ? `Passi (${fmt(t.steps)})` : 'Passi di oggi', 'aria-label': 'Passi di oggi' });
+  return h('div', { class: 'card' }, h('h2', {}, 'Peso e Passi'),
+    h('div', { class: 'row', style: 'margin-bottom:8px' }, wInput,
+      h('button', { class: 'btn', onclick: guard(async () => { const kg = Number(wInput.value); if (!(kg > 20)) return toast('Inserisci un peso valido.'); await act({ type: 'add_weight', kg, date: store.state.today.date }); toast('Peso registrato.'); }) }, 'Salva peso')),
+    h('div', { class: 'row' }, sInput,
+      h('button', { class: 'btn', onclick: guard(async () => { const steps = Math.trunc(Number(sInput.value)); if (!(steps >= 0 && steps < 200000)) return toast('Inserisci un numero di passi valido.'); await act({ type: 'set_steps', steps, date: store.state.today.date }); toast('Passi aggiornati.'); }) }, 'Salva passi')));
 }
 
 // ------------------------------------------------------------------ cucina
