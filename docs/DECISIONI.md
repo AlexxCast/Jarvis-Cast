@@ -1360,3 +1360,13 @@ Alessio vuole un sistema autonomo *goal-driven* scalabile a qualsiasi progetto, 
   - Gira nel Chrome reale già autenticato, con allowlist stretta di domini e azioni tipizzate (`read_metrics`, `prepare_upload`, `read_page_data`); non clicca mai su Pubblica/Invia.
   - Architettura a plug-in (`adapters/registry.js`, `tiktok_studio.js`, `meta_suite.js`): scalabile a qualunque sito/progetto aggiungendo un solo file adattatore.
 - Piano completo in `docs/PIANO-MISSIONI.md`. Test: `server/test/missioni.test.js`, `desktop/test_kestra_bridge.py`.
+
+
+### Ottimizzazione RAM, GPU, fluidità e batteria Android (29/11/2026)
+
+Dalla diagnostica diretta via ADB sul moto g54 5G di Alessio (`dumpsys meminfo`, `gfxinfo`, `batterystats`, `power`) sono emersi tre colli di bottiglia reali: doppia istanza di `MainActivity`+`WebView` (~620 MB PSS totali, 262 MB GPU), 58,5% di frame scattosi (mediana 57 ms tentando 120 Hz), e ~660 mAh di consumo per wakelock/microfono permanenti.
+
+- **Singola istanza `MainActivity` (`app/src/main/AndroidManifest.xml`):** `launchMode="singleTask"` al posto di `singleTop`, così `HOME` (launcher) e `LAUNCHER` (icona) condividono sempre una sola Activity e una sola WebView.
+- **Ciclo di vita WebView e memoria (`app/src/main/java/com/jarvisfit/app/ui/WebShell.kt`):** `LifecycleEventObserver` mette in pausa `WebView` e invia `kestra-visible` (`false`/`true`) a `orb.js` su `ON_PAUSE`/`ON_RESUME`; `ComponentCallbacks2.onTrimMemory` svuota solo la cache RAM (`clearCache(false)`) su pressione memoria senza toccare dati o diario.
+- **Sfera fluida su Android (`web/orb.js`):** su Android WebView DPR limitato a `1.25` e frame-rate limitato a ~28 fps in `idle` / ~50 fps attivo/trascinamento, evitando di saturare schermi 90/120 Hz.
+- **Risparmio batteria a schermo spento (`Settings.batterySaver`, `JarvisService.kt`, `web/app.js`):** attivo di default e disattivabile da Impostazioni; su `ACTION_SCREEN_OFF` sospende il microfono/KWS e rilascia il `PARTIAL_WAKE_LOCK` (`JarvisFit::listen`) per permettere il Deep Sleep di Android, riprendendo subito su `ACTION_SCREEN_ON`.
