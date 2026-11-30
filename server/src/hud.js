@@ -6,18 +6,21 @@
 // si consuma in fretta con un HUD che chiede ogni 2 secondi). Se il server si riavvia si perdono solo
 // le finestrelle non ancora mostrate.
 
-import { pickDesktop } from './devices.js';
+import { pickDesktop, isActive } from './devices.js';
 
-const feeds = new Map();   // radice db → Map(dispositivo → { seq, events, seen })
+const feeds = new Map();   // radice db → Map(dispositivo → { seq, events, seen, lastPush })
 const KEEP = 30;
-export const ONLINE_MS = 30_000;
+export const ONLINE_MS = 45_000;
+export const HUD_FAST_MS = 1500;
+export const HUD_IDLE_MS = 8000;
+const HUD_ACTIVE_MS = 2 * 60_000;
 
 function slot(db, device) {
   const root = db.root || db;
   if (!feeds.has(root)) feeds.set(root, new Map());
   const m = feeds.get(root);
   const key = String(device || 'pc');
-  if (!m.has(key)) m.set(key, { seq: 0, events: [], seen: 0 });
+  if (!m.has(key)) m.set(key, { seq: 0, events: [], seen: 0, lastPush: 0 });
   return m.get(key);
 }
 
@@ -26,14 +29,17 @@ export function push(db, device, ev, nowMs = Date.now()) {
   const s = slot(db, device);
   const e = { ...ev, id: ++s.seq, at: nowMs };
   s.events = [...s.events.slice(-(KEEP - 1)), e];
+  s.lastPush = nowMs;
   return e;
 }
 
-/** Eventi dopo l'id dato; segna l'HUD come acceso. */
+/** Eventi dopo l'id dato; segna l'HUD come acceso. Polling adattivo (1,5s attivo, 8s a riposo) per il free tier Cloudflare. */
 export function feed(db, device, after = 0, nowMs = Date.now()) {
   const s = slot(db, device);
   s.seen = nowMs;
-  return { events: s.events.filter(e => e.id > Number(after || 0)), last: s.seq, nextInMs: 1500 };
+  const events = s.events.filter(e => e.id > Number(after || 0));
+  const fast = events.length > 0 || (s.lastPush > 0 && nowMs - s.lastPush < HUD_ACTIVE_MS) || isActive(db, nowMs);
+  return { events, last: s.seq, nextInMs: fast ? HUD_FAST_MS : HUD_IDLE_MS };
 }
 
 /** L'HUD di quel dispositivo ha chiesto eventi negli ultimi 30 secondi. */
