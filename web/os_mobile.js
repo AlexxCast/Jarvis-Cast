@@ -729,35 +729,66 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   // ── Grafici: cerchi di caricamento con la percentuale dentro ──
   const NS = 'http://www.w3.org/2000/svg';
   const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-  // Anelli HUD leggeri: segmenti puliti senza filtri drop-shadow per-elemento (60fps su Android WebView).
-  function ring(svg, r, pct, color, width = 5, from = -90, span = 360) {
-    const segs = Math.max(12, Math.round((r * span) / 360 * 0.95));
-    const step = span / segs;
-    const gap = step * 0.28;
-    const v = Math.max(0, Math.min(1, pct / 100));
-    const on = Math.round(segs * v);
-    const arc = (a0, a1) => {
-      const p0 = [50 + r * Math.cos((a0 * Math.PI) / 180), 50 + r * Math.sin((a0 * Math.PI) / 180)];
-      const p1 = [50 + r * Math.cos((a1 * Math.PI) / 180), 50 + r * Math.sin((a1 * Math.PI) / 180)];
-      return `M${p0[0].toFixed(1)} ${p0[1].toFixed(1)} A${r} ${r} 0 0 1 ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
-    };
-    let dOff = '', dOn = '';
-    for (let i = 0; i < segs; i++) {
-      const seg = arc(from + i * step, from + (i + 1) * step - gap);
-      if (i < on) dOn += seg; else dOff += seg;
+  // Anelli Radial PCB identici al desktop: arco continuo arrotondato + 8 via-holes/pad discreti + piste a 45° (60fps su Android WebView).
+  function ring(svg, r, pct, color, width = 4.5, from = -90, span = 360) {
+    const v = Math.max(0, Math.min(1, (Number(pct) || 0) / 100));
+    const rAdj = r >= 40 ? 36 : r;
+    const wAdj = Math.min(width, 4.6);
+    if (span >= 359) {
+      const c = 2 * Math.PI * rAdj;
+      svg.append(svgEl('circle', { cx: 50, cy: 50, r: rAdj, fill: 'none', stroke: 'rgba(184,143,247,.16)', 'stroke-width': wAdj }));
+      if (v > 0) {
+        svg.append(svgEl('circle', {
+          cx: 50, cy: 50, r: rAdj, fill: 'none', stroke: color, 'stroke-width': wAdj,
+          'stroke-linecap': 'round', 'stroke-dasharray': `${(v * c).toFixed(1)} ${c.toFixed(1)}`,
+          transform: `rotate(${from} 50 50)`
+        }));
+      }
+      // 8 via-holes/pad radiali sull'orbita esterna per l'anello principale (uguale a Kestra OS PC)
+      if (r >= 40) {
+        const activePads = Math.round(v * 8);
+        for (let i = 0; i < 8; i++) {
+          const a = (-90 + i * 45) * Math.PI / 180;
+          const x = (50 + 44.5 * Math.cos(a)).toFixed(1);
+          const y = (50 + 44.5 * Math.sin(a)).toFixed(1);
+          const on = i < activePads;
+          svg.append(svgEl('circle', { cx: x, cy: y, r: 2.6, fill: '#160B29', stroke: on ? color : 'rgba(184,143,247,.34)', 'stroke-width': on ? 1.5 : 1 }));
+          if (on) svg.append(svgEl('circle', { cx: x, cy: y, r: 1.0, fill: color }));
+        }
+      }
+      return;
     }
-    if (dOff) svg.append(svgEl('path', { d: dOff, fill: 'none', stroke: 'rgba(216,180,254,.14)', 'stroke-width': width }));
-    if (dOn) svg.append(svgEl('path', { d: dOn, fill: 'none', stroke: color, 'stroke-width': width }));
-    if (on > 0) {
-      const ae = ((from + on * step - gap / 2) * Math.PI) / 180;
-      svg.append(svgEl('circle', { cx: (50 + r * Math.cos(ae)).toFixed(1), cy: (50 + r * Math.sin(ae)).toFixed(1), r: width * 0.42, fill: '#fff' }));
+    // Emicicli (es. Passi sopra / Attività sotto) con arco continuo arrotondato
+    const arcPath = (a0, a1) => {
+      const rad0 = (a0 * Math.PI) / 180, rad1 = (a1 * Math.PI) / 180;
+      const x0 = (50 + rAdj * Math.cos(rad0)).toFixed(1), y0 = (50 + rAdj * Math.sin(rad0)).toFixed(1);
+      const x1 = (50 + rAdj * Math.cos(rad1)).toFixed(1), y1 = (50 + rAdj * Math.sin(rad1)).toFixed(1);
+      const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+      return `M${x0} ${y0} A${rAdj} ${rAdj} 0 ${large} 1 ${x1} ${y1}`;
+    };
+    svg.append(svgEl('path', { d: arcPath(from, from + span), fill: 'none', stroke: 'rgba(184,143,247,.16)', 'stroke-width': wAdj, 'stroke-linecap': 'round' }));
+    if (v > 0.01) {
+      svg.append(svgEl('path', { d: arcPath(from, from + span * v), fill: 'none', stroke: color, 'stroke-width': wAdj, 'stroke-linecap': 'round' }));
+    }
+    const pads = 4;
+    const activePads = Math.round(v * pads);
+    for (let i = 0; i < pads; i++) {
+      const a = (from + (i + 0.5) * (span / pads)) * Math.PI / 180;
+      const x = (50 + 44.5 * Math.cos(a)).toFixed(1);
+      const y = (50 + 44.5 * Math.sin(a)).toFixed(1);
+      const on = i < activePads;
+      svg.append(svgEl('circle', { cx: x, cy: y, r: 2.5, fill: '#160B29', stroke: on ? color : 'rgba(184,143,247,.34)', 'stroke-width': on ? 1.5 : 1 }));
+      if (on) svg.append(svgEl('circle', { cx: x, cy: y, r: 0.95, fill: color }));
     }
   }
   function hudFrame(svg, color) {
-    // Tacche esterne disegnate con 2 soli cerchi tratteggiati (invece di 60 linee) + cerchio interno: 95% nodi SVG in meno.
-    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 48.2, fill: 'none', stroke: 'rgba(216,180,254,.24)', 'stroke-width': 1.4, 'stroke-dasharray': '0.6 4.45' }));
-    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 47.6, fill: 'none', stroke: color, 'stroke-width': 2.2, 'stroke-dasharray': '0.9 24.02', opacity: 0.85 }));
-    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 19, fill: 'none', stroke: 'rgba(216,180,254,.20)', 'stroke-width': 0.6, 'stroke-dasharray': '0.6 2.2' }));
+    // Topologia Radial PCB identica al desktop: piste a 45° agli angoli, via terminali, orbita tratteggiata e nucleo scuro
+    svg.append(svgEl('path', { d: 'M 7 20 L 20 7 L 32 7', fill: 'none', stroke: 'rgba(184,143,247,.36)', 'stroke-width': 1.1 }));
+    svg.append(svgEl('circle', { cx: 7, cy: 20, r: 1.9, fill: '#160B29', stroke: 'rgba(184,143,247,.52)', 'stroke-width': 1 }));
+    svg.append(svgEl('path', { d: 'M 93 80 L 80 93 L 68 93', fill: 'none', stroke: color, opacity: 0.45, 'stroke-width': 1.1 }));
+    svg.append(svgEl('circle', { cx: 93, cy: 80, r: 1.9, fill: '#160B29', stroke: color, 'stroke-width': 1.1 }));
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 44.5, fill: 'none', stroke: 'rgba(184,143,247,.22)', 'stroke-width': 1, 'stroke-dasharray': '10 6 3 6' }));
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r: 24, fill: 'rgba(22,11,41,.56)', stroke: 'rgba(184,143,247,.22)', 'stroke-width': 0.9 }));
   }
   // Testo dentro il cerchio disegnato nell'SVG: centrato al millimetro e ridotto se non ci sta.
   function txt(svg, y, str, size, color, maxW = 50, weight = 700) {
@@ -784,44 +815,44 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const lbl = document.createElement('span');
     lbl.className = 'kos-w-lbl';
     if (id === 'cal') {
-      // Calorie fuori, proteine e carboidrati negli anelli dentro (stile anelli attività).
+      // Calorie fuori, proteine e carboidrati negli anelli dentro (palette Bio-Sphere).
       const pK = pctOf(t.eaten || 0, t.target || 0);
       const carbT = Math.round(((t.target || 2000) * 0.45) / 4);
-      hudFrame(svg, '#39ff14');
-      ring(svg, 41, pK, '#39ff14', 5);
-      ring(svg, 33, pctOf(t.protein || 0, t.proteinTarget || 0), '#a855f7', 4.5);
-      ring(svg, 26, pctOf(t.carbs || 0, carbT), '#d8b4fe', 4);
-      txt(svg, 46, `${pK}%`, 12, '#39ff14', 36);
-      txt(svg, 57, `${Math.round(t.eaten || 0)} kcal`, 5.4, '#d8b4fe', 34, 500);
-      lbl.innerHTML = `<i style="color:#a855f7">◆</i>P ${Math.round(t.protein || 0)}g <i style="color:#d8b4fe">◆</i>C ${Math.round(t.carbs || 0)}g`;
+      hudFrame(svg, '#62F0C8');
+      ring(svg, 41, pK, '#62F0C8', 5);
+      ring(svg, 33, pctOf(t.protein || 0, t.proteinTarget || 0), '#B88FF7', 4.5);
+      ring(svg, 26, pctOf(t.carbs || 0, carbT), '#DCD0F8', 4);
+      txt(svg, 46, `${pK}%`, 12, '#62F0C8', 36);
+      txt(svg, 57, `${Math.round(t.eaten || 0)} kcal`, 5.4, '#DCD0F8', 34, 500);
+      lbl.innerHTML = `<i style="color:#B88FF7">◆</i>P ${Math.round(t.protein || 0)}g <i style="color:#DCD0F8">◆</i>C ${Math.round(t.carbs || 0)}g`;
       box.onclick = d.onCal;
     } else if (id === 'act') {
       // Passi sopra e attività sotto, in un emiciclo intorno al cerchio; dentro solo le percentuali e barrette che crescono.
       const pS = pctOf(t.steps || 0, 10000);
       const pA = pctOf(t.burned || 0, 300);
-      hudFrame(svg, '#a855f7');
-      ring(svg, 41, pS, '#39ff14', 5, 182, 176);
-      ring(svg, 41, pA, '#a855f7', 5, 2, 176);
+      hudFrame(svg, '#B88FF7');
+      ring(svg, 41, pS, '#62F0C8', 5, 182, 176);
+      ring(svg, 41, pA, '#B88FF7', 5, 2, 176);
       const bars = (d.days || []).slice(0, 7).reverse();
       const max = Math.max(1, ...bars.map(x => x.steps || 0));
       bars.forEach((x, i) => {
         const hgt = 1.5 + 8 * ((x.steps || 0) / max);
-        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.45)' }));
+        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#62F0C8' : 'rgba(98,240,200,.45)' }));
       });
-      txt(svg, 25, 'PASSI', 4.8, '#d8b4fe', 30, 500);
-      txt(svg, 36, `${pS}%`, 10, '#39ff14', 34);
-      txt(svg, 66, `${pA}%`, 10, '#a855f7', 34);
-      txt(svg, 76, 'ATTIVITÀ', 4.8, '#d8b4fe', 32, 500);
+      txt(svg, 25, 'PASSI', 4.8, '#DCD0F8', 30, 500);
+      txt(svg, 36, `${pS}%`, 10, '#62F0C8', 34);
+      txt(svg, 66, `${pA}%`, 10, '#B88FF7', 34);
+      txt(svg, 76, 'ATTIVITÀ', 4.8, '#DCD0F8', 32, 500);
       lbl.textContent = `${Math.round(t.steps || 0)} passi · ${Math.round(t.burned || 0)} kcal`;
       box.onclick = d.onAct;
     } else if (id === 'next') {
       const n = d.nextItem;
       const mins = n?.inMs != null ? Math.max(0, Math.round(n.inMs / 60000)) : null;
-      hudFrame(svg, '#39ff14');
-      ring(svg, 41, mins != null ? 100 - Math.min(100, (mins / (24 * 60)) * 100) : 0, '#39ff14', 5);
+      hudFrame(svg, '#62F0C8');
+      ring(svg, 41, mins != null ? 100 - Math.min(100, (mins / (24 * 60)) * 100) : 0, '#62F0C8', 5);
       const rel = mins == null ? '' : mins < 60 ? `${mins} min` : mins < 24 * 60 ? `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')}` : `${Math.round(mins / 1440)} gg`;
-      txt(svg, 38, n ? 'TRA' : 'AGENDA', 5.4, '#d8b4fe', 34, 500);
-      txt(svg, 52, n ? (rel || '—') : 'libero', 11, '#39ff14', 54);
+      txt(svg, 38, n ? 'TRA' : 'AGENDA', 5.4, '#DCD0F8', 34, 500);
+      txt(svg, 52, n ? (rel || '—') : 'libero', 11, '#62F0C8', 54);
       lbl.textContent = n ? (n.title.length > 22 ? n.title.slice(0, 21) + '…' : n.title) : 'Nessun impegno';
       box.onclick = d.onNext;
     } else {
@@ -829,15 +860,15 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const days = (d.days || []).slice(0, 7).reverse();
       const avg = days.length ? days.reduce((a, x) => a + (x.kcal || 0), 0) / days.length : 0;
       const pW = pctOf(avg, t.target || 0);
-      hudFrame(svg, '#a855f7');
-      ring(svg, 41, pW, '#a855f7', 5);
+      hudFrame(svg, '#B88FF7');
+      ring(svg, 41, pW, '#B88FF7', 5);
       const max = Math.max(1, t.target || 1, ...days.map(x => x.kcal || 0));
       days.forEach((x, i) => {
         const hgt = 2 + 16 * ((x.kcal || 0) / max);
-        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 72 - hgt, width: 3.8, height: hgt, rx: 1, fill: (x.kcal || 0) > (t.target || 1e9) ? '#d8b4fe' : 'rgba(168,85,247,.8)', class: 'kos-bar-grow' }));
+        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 72 - hgt, width: 3.8, height: hgt, rx: 1, fill: (x.kcal || 0) > (t.target || 1e9) ? '#DCD0F8' : 'rgba(184,143,247,.8)', class: 'kos-bar-grow' }));
       });
-      txt(svg, 33, `${pW}%`, 11, '#a855f7', 36);
-      txt(svg, 43, 'MEDIA 7 GG', 4.6, '#d8b4fe', 34, 500);
+      txt(svg, 33, `${pW}%`, 11, '#B88FF7', 36);
+      txt(svg, 43, 'MEDIA 7 GG', 4.6, '#DCD0F8', 34, 500);
       lbl.textContent = `${Math.round(avg)} kcal al giorno`;
       box.onclick = d.onWeek;
     }

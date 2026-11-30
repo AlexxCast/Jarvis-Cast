@@ -661,28 +661,30 @@ body[data-k="listening"] .composer textarea { animation: kx-field 1.6s ease-in-o
    più leggero e arioso (#A47CF3/#DCCBFF), sfondo cosmico morbido (#0B0617), capsule fluide e zero spigoli.
    ══════════════════════════════════════════════════════════════════════════════════════════════════════ */
 :root {
-  --neon: #2EE8B5;
-  --viola: #A47CF3;
-  --lilla: #DCCBFF;
-  --neon-soft: rgba(46, 232, 181, .34);
-  --viola-soft: rgba(164, 124, 243, .30);
-  --bg: #0B0617;
-  --surface: rgba(22, 14, 42, .52);
-  --surface2: rgba(30, 19, 56, .62);
-  --line: rgba(184, 152, 255, .24);
-  --divider: rgba(184, 152, 255, .12);
+  --neon: #62F0C8;
+  --viola: #B88FF7;
+  --lilla: #DCD0F8;
+  --neon-soft: rgba(98, 240, 200, .34);
+  --viola-soft: rgba(184, 143, 247, .30);
+  --bg: #160B29;
+  --surface: rgba(24, 13, 46, .52);
+  --surface2: rgba(36, 18, 66, .62);
+  --line: rgba(184, 143, 247, .24);
+  --divider: rgba(184, 143, 247, .12);
   --text: #F4F1FC;
-  --muted: #B6A9D4;
-  --primary: #A47CF3;
-  --accent: #34F5C5;
+  --muted: #9D8ABF;
+  --primary: #B88FF7;
+  --accent: #62F0C8;
   --error: #FB7185;
   --warn: #E2B887;
   --radius: 22px;
   --bg-art:
-    radial-gradient(64% 52% at 14% 6%, rgba(164, 124, 243, .22), transparent 62%),
-    radial-gradient(54% 48% at 88% 92%, rgba(46, 232, 181, .16), transparent 64%),
-    radial-gradient(48% 42% at 50% 44%, rgba(154, 114, 236, .12), transparent 66%),
-    radial-gradient(circle, rgba(220, 203, 255, .10) 1px, transparent 1px) 0 0 / 48px 48px;
+    radial-gradient(54% 48% at 88% 82%, rgba(98, 240, 200, .17), transparent 64%),
+    radial-gradient(48% 42% at 14% 76%, rgba(46, 232, 181, .14), transparent 64%),
+    radial-gradient(42% 36% at 50% 50%, rgba(98, 240, 200, .06), transparent 66%),
+    radial-gradient(50% 44% at 12% 10%, rgba(184, 143, 247, .18), transparent 62%),
+    radial-gradient(circle, rgba(220, 208, 248, .10) 1px, transparent 1px) 0 0 / 52px 52px,
+    radial-gradient(70% 62% at 50% 46%, #2C1252 0%, #160B29 74%);
 }
 
 /* Niente scanline CRT: sfondo pulito e morbido */
