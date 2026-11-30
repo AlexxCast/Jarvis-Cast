@@ -25,10 +25,11 @@ html.kx-viola {
   --warn: #E2B887;
   --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
   --bg-art:
-    radial-gradient(66% 58% at 50% 48%, rgba(52, 18, 92, .68), rgba(22, 11, 41, .90) 74%),
-    radial-gradient(56% 50% at 88% 84%, rgba(46, 232, 181, .20), transparent 64%),
-    radial-gradient(48% 42% at 14% 78%, rgba(35, 107, 77, .22), transparent 62%),
-    radial-gradient(46% 40% at 12% 10%, rgba(184, 143, 247, .18), transparent 62%);
+    radial-gradient(54% 48% at 88% 82%, rgba(98, 240, 200, .17), transparent 64%),
+    radial-gradient(48% 42% at 14% 76%, rgba(46, 232, 181, .14), transparent 64%),
+    radial-gradient(42% 36% at 50% 50%, rgba(98, 240, 200, .06), transparent 66%),
+    radial-gradient(50% 44% at 12% 10%, rgba(184, 143, 247, .18), transparent 62%),
+    radial-gradient(70% 62% at 50% 46%, #2C1252 0%, #160B29 74%);
 }
 
 html.kx-viola body {
@@ -197,10 +198,9 @@ html.kx-viola .wg[data-w="app"] .wg-app::after { display: none; }
 html.kx-viola .lymph-rail {
   position: absolute;
   left: 0;
-  top: 4px;
-  bottom: 4px;
-  width: 18px;
-  height: calc(100% - 8px);
+  top: 48px;
+  width: 20px;
+  height: 340px;
   pointer-events: none;
   overflow: visible;
 }
@@ -262,16 +262,17 @@ html.kx-viola .fold .hud-win-title {
 }
 html.kx-viola .fold .count {
   position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
+  top: -3px;
+  right: -3px;
+  width: 19px;
+  height: 19px;
+  padding: 0;
   display: grid;
   place-items: center;
   border-radius: 50%;
   font-size: .56rem;
   font-weight: 700;
+  line-height: 1;
   background: linear-gradient(135deg, #62F0C8, #B88FF7);
   color: #100820;
   box-shadow: 0 2px 8px rgba(10, 4, 22, .6);

@@ -19,9 +19,11 @@
   --muted: #9D8ABF;
   --radius: 24px;
   --bg-art:
-    radial-gradient(66% 58% at 50% 48%, rgba(52, 18, 92, .72), rgba(22, 11, 41, .92) 72%),
-    radial-gradient(50% 44% at 10% 12%, rgba(184, 143, 247, .18), transparent 62%),
-    radial-gradient(48% 44% at 90% 88%, rgba(98, 240, 200, .14), transparent 64%);
+    radial-gradient(54% 48% at 88% 82%, rgba(98, 240, 200, .17), transparent 64%),
+    radial-gradient(48% 42% at 14% 76%, rgba(46, 232, 181, .14), transparent 64%),
+    radial-gradient(42% 36% at 50% 50%, rgba(98, 240, 200, .06), transparent 66%),
+    radial-gradient(50% 44% at 12% 10%, rgba(184, 143, 247, .18), transparent 62%),
+    radial-gradient(70% 62% at 50% 46%, #2C1252 0%, #160B29 74%);
 }
 html body {
   background: var(--bg-art), #160B29;
@@ -34,7 +36,7 @@ html body {
   html body #app.hud-mode {
     max-width: none;
     width: 100%;
-    padding: 0 clamp(304px, 22.5vw, 390px) 46px;
+    padding: 0 clamp(330px, 24.5vw, 420px) 46px;
   }
 }
 html body header.top {
