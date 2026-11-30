@@ -269,9 +269,9 @@ class Orb:
 
     def _os_on(self) -> bool:
         """Kestra OS acceso su questo PC? Lì la sfera c'è già al centro: il logo dell'HUD si toglie di mezzo (Alessio,
-        24/11/2026: copriva l'angolo in alto a destra del desktop). Controllo una volta ogni 2 secondi."""
+        24/11/2026: copriva l'angolo in alto a destra del desktop). Controllo una volta ogni 5 secondi."""
         now = time.time()
-        if now - getattr(self, "_os_at", 0) > 2:
+        if now - getattr(self, "_os_at", 0) > 5:
             self._os_at = now
             try:
                 with socket.create_connection(("127.0.0.1", 47840), timeout=0.2):
@@ -288,7 +288,7 @@ class Orb:
                 self.root.withdraw() if hide else self.root.deiconify()
             except Exception:
                 pass
-        if hide:  # niente disegno né topmost mentre è nascosto: meno processore
+        if hide:  # niente disegno né topmost mentre è nascosto: 0% CPU
             with self._lock:
                 calls, self._calls = self._calls, []
             for fn in calls:
@@ -296,7 +296,7 @@ class Orb:
                     fn()
                 except Exception:
                     pass
-            self.root.after(250, self._tick)
+            self.root.after(1000, self._tick)
             return
         self._read_voice()
         with self._lock:
@@ -307,11 +307,16 @@ class Orb:
             except Exception:
                 pass
         try:
-            self.root.attributes("-topmost", True)
+            now = time.time()
+            if now - getattr(self, "_topmost_at", 0.0) >= 2.0:
+                self._topmost_at = now
+                self.root.attributes("-topmost", True)
             self._draw()
         except Exception:
             pass
-        self.root.after(40, self._tick)
+        # Frequenza adattiva: 25 fps quando ascolta/pensa/parla, 10 fps a riposo (~60% CPU in meno)
+        busy = self.current() in ("THINKING", "LISTENING", "SPEAKING")
+        self.root.after(40 if busy else 100, self._tick)
 
     def _draw(self) -> None:
         """Stessa grafica del logo di Kestra Desktop e dell'overlay: celle curve che girano a scatti + simbolo."""
