@@ -29,27 +29,27 @@ import kestra_finestre as fin  # noqa: E402
 PORT = 47840
 BAR_HEIGHT = 44  # altezza fisica (scalata con DPI su schermi HiDPI)
 
-# Palette Futuro-Organico & Solarpunk: sfondo cosmico-indaco leggero, viola-lavanda arioso e verde smeraldo vivo
-BG = "#0B0617"
-BG_PANEL = "#160F2A"
-BG_BTN = "#1E1438"
-BG_BTN_HOVER = "#2B1E4E"
-BG_ACTIVE = "#0E2E29"
-BORDER = "#5A428A"
-NEON = "#2EE8B5"
-VIOLA = "#A47CF3"
-LILLA = "#DCCBFF"
+# Bio-Taskbar AetherOS / Kestra Bio-Sphere: 65% violaceo crepuscolare (#160B29-#34125C) + 35% verde bio-sintetico (#236B4D / #62F0C8)
+BG = "#140A26"
+BG_PANEL = "#1C0E38"
+BG_BTN = "#251447"
+BG_BTN_HOVER = "#34125C"
+BG_ACTIVE = "#163B30"
+BORDER = "#6A4FA3"
+NEON = "#62F0C8"
+VIOLA = "#B88FF7"
+LILLA = "#DCD0F8"
 TEXT = "#F4F1FC"
-MUTED = "#B6A9D4"
+MUTED = "#9D8ABF"
 DANGER = "#FB7185"
 
 VOICE_STYLE = {
-    "LISTENING": ("● ASCOLTA", "#34F5C5", "#0C2D27"),
-    "THINKING": ("◈ PENSA", LILLA, "#261848"),
-    "SPEAKING": ("◉ PARLA", NEON, "#0C2C2A"),
+    "LISTENING": ("● ASCOLTA", "#62F0C8", "#163B30"),
+    "THINKING": ("◈ PENSA", LILLA, "#2B1652"),
+    "SPEAKING": ("◉ PARLA", NEON, "#193F35"),
     "WAITING": ("◆ PRONTO", MUTED, BG_BTN),
-    "OFF": ("○ MUTO", "#7A6B99", BG_BTN),
-    "SLEEP": ("☾ DORME", "#9B87C4", BG_BTN),
+    "OFF": ("○ MUTO", "#7A6A9B", BG_BTN),
+    "SLEEP": ("☾ DORME", "#9D8ABF", BG_BTN),
 }
 
 
@@ -442,17 +442,18 @@ class AppIconButton:
         c = self.canvas
         c.delete("all")
         w, h = self._w, self._h
-        bg = (BG_ACTIVE if self._active else "#21102e") if not self._hover else ("#143a38" if self._active else "#341948")
-        bd = NEON if (self._active or self._hover) else "#5a2464"
-        self._rrect(1, 1, w - 1, h - 1, 10, fill=bg, outline=bd, width=1)
-        sheen = _blend(bg, "#ffffff", 0.16 if self._hover else 0.12)
-        self._rrect(3, 2, w - 3, max(6, h // 2), 8, fill=sheen, outline="")
+        bg = (BG_ACTIVE if self._active else BG_BTN) if not self._hover else ("#1D4E40" if self._active else BG_BTN_HOVER)
+        bd = NEON if (self._active or self._hover) else BORDER
+        # Icona circolare orbitale in stile Bio-Taskbar
+        d = min(w, h) - 2
+        x0, y0 = (w - d) // 2, (h - d) // 2
+        c.create_oval(x0, y0, x0 + d, y0 + d, fill=bg, outline=bd, width=1.2)
         if self._icon is not None:
             c.create_image(w // 2, h // 2 - 1, image=self._icon)
         else:
             c.create_text(w // 2, h // 2 - 1, text=self._glyph, fill=NEON if self._active else LILLA,
                           font=(_font_name(), 9, "bold"))
-        # Tacca luminosa in basso: lunga petrolio per attiva, pallino prugna per aperta
+        # Tacca luminosa in basso: verde bio-sintetico per attiva, lavanda per aperta
         if self._active:
             c.create_line(w // 2 - 7, h - 3, w // 2 + 7, h - 3, fill=NEON, width=2, capstyle="round")
         else:
@@ -713,12 +714,14 @@ def _start_win_key_hook(on_tap, stop_flag):
         if not hook:
             return
         msg = wintypes.MSG()
+        QS_ALLINPUT = 0x04FF
         try:
             while not stop_flag():
                 while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
                     user32.TranslateMessage(ctypes.byref(msg))
                     user32.DispatchMessageW(ctypes.byref(msg))
-                time.sleep(0.005)
+                # Attesa passiva Win32 (0 ms di latenza sui tasti, ~6 sveglie/s invece di 200/s)
+                user32.MsgWaitForMultipleObjects(0, None, False, 150, QS_ALLINPUT)
         finally:
             user32.UnhookWindowsHookEx(hook)
 
@@ -1654,7 +1657,8 @@ class KestraBar:
                 self.send_action("drop_focus", {"id": int(hit)})
         except Exception:
             pass
-        self.root.after(80, self._tick_drag)
+        # Frequenza adattiva: 80 ms solo durante il trascinamento, 140 ms a riposo
+        self.root.after(80 if down else 140, self._tick_drag)
 
     def _on_win_key_async(self) -> None:
         if self.root and not self._stop:
@@ -1806,7 +1810,7 @@ class KestraBar:
                     if self.root:
                         self.root.after(0, self.root.destroy)
                     return
-                if not self.folders or time.time() - apps_at > 30:
+                if not self.folders or time.time() - apps_at > 120:
                     ad = _http_json("/os/barra/apps", timeout=2.0)
                     if isinstance(ad, list):
                         self.folders = ad
@@ -1817,10 +1821,10 @@ class KestraBar:
                     if self.root:
                         self.root.after(0, self.root.destroy)
                     return
-            time.sleep(0.65)
+            time.sleep(1.0)
 
     def _tray_loop(self):
-        """Wi-Fi e volume nelle icone: volume ogni 3 s (pycaw è istantaneo), rete ogni 15 s (netsh)."""
+        """Wi-Fi e volume nelle icone: volume ogni 5 s (pycaw è istantaneo), rete ogni 30 s (netsh)."""
         import kestra_sistema as sis
         n = 0
         while not self._stop:
@@ -1828,13 +1832,13 @@ class KestraBar:
                 a = sis.audio_master()
                 if a.get("ok"):
                     self.tray_info["vol"], self.tray_info["muted"] = a.get("master"), a.get("muted")
-                if n % 5 == 0:
+                if n % 6 == 0:
                     cur = sis.parse_interfaces(sis._run(["netsh", "wlan", "show", "interfaces"]))
                     self.tray_info["ssid"] = cur["ssid"] if cur["connected"] else ""
             except Exception:
                 pass
             n += 1
-            time.sleep(3)
+            time.sleep(5)
 
     def refresh_tray(self):
         def work():
@@ -1861,9 +1865,15 @@ class KestraBar:
     def _tick_ui(self):
         if self._stop:
             return
-        # Orologio e data
-        self.time_lbl.config(text=time.strftime("%H:%M"))
-        self.date_lbl.config(text=time.strftime("%d/%m/%Y"))
+        # Orologio e data (aggiorna i widget Tk solo quando cambia minuto/giorno)
+        hm = time.strftime("%H:%M")
+        dm = time.strftime("%d/%m/%Y")
+        if hm != getattr(self, "_last_hm", None):
+            self._last_hm = hm
+            self.time_lbl.config(text=hm)
+        if dm != getattr(self, "_last_dm", None):
+            self._last_dm = dm
+            self.date_lbl.config(text=dm)
 
         self._paint_tray()
 
@@ -1897,12 +1907,15 @@ class KestraBar:
             self._last_wins_sig = sig
             self._render_wins()
 
-        # Mantieni sempre sopra
-        try:
-            self.root.attributes("-topmost", True)
-        except Exception:
-            pass
-        self.root.after(500, self._tick_ui)
+        # Mantieni sempre sopra (ogni ~3 s invece di 2 volte al secondo: meno ricomposizioni DWM)
+        now = time.time()
+        if now - getattr(self, "_topmost_at", 0.0) >= 3.0:
+            self._topmost_at = now
+            try:
+                self.root.attributes("-topmost", True)
+            except Exception:
+                pass
+        self.root.after(800, self._tick_ui)
 
     def _icon_for_title(self, title: str):
         """Trova il logo PNG vero dell'app da os_icone/ (in cache) confrontando il titolo con le app installate."""

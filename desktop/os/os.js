@@ -215,6 +215,7 @@ function under(x, y) {
   const el = document.elementFromPoint(x, y); hand.style.display = '';
   return el?.closest('.fold, .app, .win, button, .hud-pill, label, input, textarea, .addslot') || null;
 }
+let desktopVisible = true;
 const KOS = {
   hand({ x, y, pinch, shape, grab, snap }) {
     const h = $('hand'), px = x * innerWidth, py = y * innerHeight;
@@ -237,7 +238,10 @@ const KOS = {
   openSettings() { renderSettings(); $('settings').hidden = false; },
   folders(list) { if (Array.isArray(list)) { store.folders = list; renderFolders(); } },
   visible(v) {
-    try { $('kapp').contentWindow?.postMessage({ kestraOS: 'visible', visible: !!v }, '*'); } catch (e) {}
+    const was = desktopVisible;
+    desktopVisible = !!v;
+    try { $('kapp').contentWindow?.postMessage({ kestraOS: 'visible', visible: desktopVisible }, '*'); } catch (e) {}
+    if (desktopVisible && !was) { tick(); stats(); }
   },
   closeLayers() { for (const id of ['folder', 'settings', 'wgal']) $(id).hidden = true; closeCalib(); setEditing(false); },
   calibOpen({ calib }) { openCalib(calib || {}); },
@@ -575,24 +579,39 @@ async function refreshData() {
 }
 const ring = (p, color = 'var(--neon)', sub = '') => {
   const pct = Math.max(0, Math.min(1, Number(p) || 0));
+  const val = Math.round(pct * 100);
   const c = 188.5;
-  return `<svg viewBox="0 0 84 84">
-  <circle cx="42" cy="42" r="39" fill="none" stroke="rgba(216,180,254,.24)" stroke-width="1" stroke-dasharray="14 8 4 8"/>
-  <circle cx="42" cy="42" r="35" fill="none" stroke="rgba(74,222,128,.22)" stroke-width="1.2" stroke-dasharray="2 7"/>
-  <circle cx="42" cy="42" r="30" fill="none" stroke="rgba(168,85,247,.20)" stroke-width="5.5"/>
-  <circle cx="42" cy="42" r="30" fill="none" stroke="${color}" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="${(pct * c).toFixed(1)} ${c}" transform="rotate(-90 42 42)"/>
-  <circle cx="42" cy="42" r="24" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.10)" stroke-width=".8"/>
-  <text x="42" y="${sub ? 41 : 46}" text-anchor="middle" fill="currentColor" font-family="var(--mono, monospace)" font-size="14" font-weight="600">${Math.round(pct * 100)}%</text>
-  ${sub ? `<text x="42" y="55" text-anchor="middle" fill="var(--muted)" font-family="var(--mono, monospace)" font-size="8.5" letter-spacing="1.2">${esc(sub)}</text>` : ''}</svg>`;
+  const activePads = Math.round(pct * 8);
+  // 8 via-holes / pad discreti lungo la circonferenza PCB (partenza da -90°)
+  const pads = Array.from({ length: 8 }, (_, i) => {
+    const a = (-90 + i * 45) * Math.PI / 180;
+    const x = (46 + 38 * Math.cos(a)).toFixed(1);
+    const y = (46 + 38 * Math.sin(a)).toFixed(1);
+    const on = i < activePads;
+    return `<circle cx="${x}" cy="${y}" r="2.7" fill="#160B29" stroke="${on ? color : 'rgba(184,143,247,.34)'}" stroke-width="${on ? '1.6' : '1'}"/>`
+      + (on ? `<circle cx="${x}" cy="${y}" r="1" fill="${color}"/>` : '');
+  }).join('');
+  return `<svg viewBox="0 0 92 92" class="pcb-ring">
+  <path d="M 10 18 L 18 10 L 28 10" fill="none" stroke="rgba(184,143,247,.32)" stroke-width="1"/>
+  <circle cx="10" cy="18" r="1.8" fill="#160B29" stroke="rgba(184,143,247,.48)" stroke-width="1"/>
+  <path d="M 82 74 L 74 82 L 64 82" fill="none" stroke="rgba(98,240,200,.36)" stroke-width="1"/>
+  <circle cx="82" cy="74" r="1.8" fill="#160B29" stroke="#62F0C8" stroke-width="1"/>
+  <circle cx="46" cy="46" r="38" fill="none" stroke="rgba(184,143,247,.20)" stroke-width="1" stroke-dasharray="10 6 3 6"/>
+  <circle cx="46" cy="46" r="30" fill="none" stroke="rgba(184,143,247,.16)" stroke-width="4.5"/>
+  <circle cx="46" cy="46" r="30" fill="none" stroke="${color}" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${(pct * c).toFixed(1)} ${c}" transform="rotate(-90 46 46)"/>
+  <circle cx="46" cy="46" r="23.5" fill="rgba(22,11,41,.58)" stroke="rgba(184,143,247,.22)" stroke-width=".9"/>
+  ${pads}
+  <text x="46" y="${sub ? 44 : 47}" text-anchor="middle" fill="#F4F1FC" font-family="var(--mono, monospace)" font-size="14" font-weight="700">${val}%</text>
+  <text x="46" y="${sub ? 57 : 59}" text-anchor="middle" fill="var(--muted)" font-family="var(--mono, monospace)" font-size="7" letter-spacing="1.2">${esc(sub || ('CLK//' + val))}</text></svg>`;
 };
 const num = (n) => Number(n || 0).toLocaleString('it-IT');
 function renderOggi() {
   const t = W.data?.today, box = $('w-oggi');
   if (!t) { box.innerHTML = '<p class="empty">Diario non raggiungibile.</p>'; return; }
-  box.innerHTML = `<div class="wg-ring">${ring(t.target ? t.eaten / t.target : 0)}<div class="kv">
-    <div><span>Calorie</span><b>${num(t.eaten)} / ${num(t.target)}</b></div>
-    <div><span>Proteine</span><b>${num(t.protein)} / ${num(t.proteinTarget)} g</b></div>
-    <div><span>Passi</span><b>${num(t.steps)}</b></div></div></div>`;
+  box.innerHTML = `<div class="wg-ring wg-bio-oggi">${ring(t.target ? t.eaten / t.target : 0, 'var(--neon)', 'OGGI')}<div class="bio-orbs">
+    <div class="bio-orb" title="Calorie ${num(t.eaten)} / ${num(t.target)}"><b>${num(t.eaten)}</b><span>KCAL</span></div>
+    <div class="bio-orb" title="Proteine ${num(t.protein)} / ${num(t.proteinTarget)} g"><b>${num(t.protein)}g</b><span>PROT</span></div>
+    <div class="bio-orb" title="Passi oggi"><b>${num(t.steps)}</b><span>PASSI</span></div></div></div>`;
 }
 function renderAgenda() {
   const today = (W.data?.now || '').slice(0, 10);
@@ -644,16 +663,16 @@ for (const b of document.querySelectorAll('[data-media]')) b.onclick = () => api
 function renderSistema(s) {
   if (!visible('sistema')) return;
   const gauges = [];
-  if (s.cpu != null) gauges.push(['CPU', s.cpu / 100, s.cpu > 85 ? 'var(--error)' : '#4ADE80']);
-  if (s.ram != null) gauges.push(['RAM', s.ram / 100, s.ram > 90 ? 'var(--error)' : '#A855F7']);
-  if (s.bat != null) gauges.push([s.plug ? '⚡ BAT' : 'BAT', s.bat / 100, s.bat < 15 && !s.plug ? 'var(--error)' : '#22C55E']);
+  if (s.cpu != null) gauges.push(['CPU', s.cpu / 100, s.cpu > 85 ? 'var(--error)' : '#62F0C8']);
+  if (s.ram != null) gauges.push(['RAM', s.ram / 100, s.ram > 90 ? 'var(--error)' : '#B88FF7']);
+  if (s.bat != null) gauges.push([s.plug ? '⚡ BAT' : 'BAT', s.bat / 100, s.bat < 15 && !s.plug ? 'var(--error)' : '#62F0C8']);
   $('w-sistema').innerHTML = gauges.length
     ? `<div class="wg-gauges">${gauges.map(([lbl, v, col]) => `<div class="hud-gauge">${ring(v, col, lbl)}</div>`).join('')}</div>`
     : '<p class="empty">In lettura…</p>';
 }
 
 async function boot() {
-  tick(); setInterval(tick, 1000 * 10);
+  tick(); setInterval(() => { if (desktopVisible) tick(); }, 1000 * 10);
   const info = await api('info') || {};
   store.cfg = info.cfg || {}; store.face = info.face || {}; store.vision = info.vision;
   $('pc').textContent = info.pc ? `· ${info.pc}` : '';
@@ -664,10 +683,10 @@ async function boot() {
   await loadWidgets();
   store.folders = await api('apps') || []; renderFolders();
   store.wins = await api('windows') || []; renderWins();
-  stats(); setInterval(stats, 5000);
+  stats(); setInterval(() => { if (desktopVisible) stats(); }, 5000);
   setInterval(() => { if (store.debug.active) { store.debug.elapsed += 1; renderDebug(); } }, 1000);
-  setInterval(async () => { const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 10000);
-  refreshData(); setInterval(refreshData, 20 * 1000);
+  setInterval(async () => { if (!desktopVisible) return; const i = await api('info'); if (i) { store.vision = i.vision; renderFace(); if (i.debug) renderDebug(i.debug); } }, 10000);
+  refreshData(); setInterval(() => { if (desktopVisible) refreshData(); }, 20 * 1000);
   setTimeout(askProposal, 20 * 1000); setInterval(askProposal, 10 * 60 * 1000);
 }
 // pywebview prepara window.pywebview.api poco dopo il caricamento della pagina
