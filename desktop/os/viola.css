@@ -140,6 +140,8 @@ html.kx-viola .wcol > .wg > .hud-win-bar {
   gap: 10px;
 }
 html.kx-viola #right > .wg > .hud-win-bar { justify-content: flex-end; }
+html.kx-viola #right > .wg > .hud-win-bar .hud-win-title { margin-right: 0 !important; flex: 0 1 auto !important; text-align: right; }
+html.kx-viola #right .empty { text-align: right; padding-right: 4px; }
 html.kx-viola .wcol > .wg > .hud-win-bar::after {
   content: "";
   position: absolute;
