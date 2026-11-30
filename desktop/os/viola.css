@@ -99,8 +99,8 @@ html.kx-viola #grid > section.wcol {
   scrollbar-width: none;
 }
 html.kx-viola #grid > section.wcol::-webkit-scrollbar { display: none; }
-html.kx-viola #left { grid-column: 1 / 4; align-items: flex-start; }
-html.kx-viola #right { grid-column: 10 / 13; align-items: flex-end; }
+html.kx-viola #left { grid-column: 1 / 4; align-items: flex-start; padding-right: 14px; }
+html.kx-viola #right { grid-column: 10 / 13; align-items: flex-end; padding-left: 22px; }
 html.kx-viola .wcol > .wg,
 html.kx-viola .wcol > .addslot {
   pointer-events: auto;
@@ -132,12 +132,12 @@ html.kx-viola .wcol > .hud-win.wg::after { display: none; }
 /* Testata micro-serigrafia tecnica (Silkscreen PCB, senza barra rettangolare piena) */
 html.kx-viola .wcol > .wg > .hud-win-bar {
   position: relative;
-  padding: 2px 4px 6px;
+  padding: 2px 4px 7px;
   background: transparent;
   border: 0;
   border-radius: 0;
   min-width: 0;
-  gap: 6px;
+  gap: 10px;
 }
 html.kx-viola #right > .wg > .hud-win-bar { justify-content: flex-end; }
 html.kx-viola .wcol > .wg > .hud-win-bar::after {
@@ -145,15 +145,15 @@ html.kx-viola .wcol > .wg > .hud-win-bar::after {
   position: absolute;
   left: 4px;
   bottom: 1px;
-  width: 110px;
+  width: min(68%, 210px);
   height: 1px;
-  background: linear-gradient(90deg, rgba(98, 240, 200, .48), rgba(184, 143, 247, .22) 60%, transparent);
+  background: linear-gradient(90deg, rgba(98, 240, 200, .48), rgba(184, 143, 247, .24) 62%, transparent);
   pointer-events: none;
 }
 html.kx-viola #right > .wg > .hud-win-bar::after {
   left: auto;
   right: 4px;
-  background: linear-gradient(270deg, rgba(98, 240, 200, .48), rgba(184, 143, 247, .22) 60%, transparent);
+  background: linear-gradient(270deg, rgba(98, 240, 200, .48), rgba(184, 143, 247, .24) 62%, transparent);
 }
 html.kx-viola .hud-win-title {
   color: var(--lilla);
@@ -166,6 +166,7 @@ html.kx-viola .hud-win-title {
 }
 html.kx-viola .hud-win-bar .count {
   flex: none;
+  margin-left: 4px;
   color: var(--neon);
   font-family: var(--mono);
   font-weight: 600;
@@ -173,7 +174,7 @@ html.kx-viola .hud-win-bar .count {
   letter-spacing: .06em;
   background: rgba(98, 240, 200, .10);
   border: 1px solid rgba(98, 240, 200, .34);
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
 }
 html.kx-viola .hud-win-bar .count:empty { display: none; }
