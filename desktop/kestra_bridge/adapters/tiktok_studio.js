@@ -12,13 +12,17 @@
   const DATE_RE = /^\d{1,2}\s+[a-z]{3,4}\.?\s+\d{1,2}:\d{2}$/i;
   const NOISE_RE = /^(?:tutti|solo io|amici|fissato|privato|pubblico|everyone|friends|only me|pinned)$/i;
 
+  function tokenizeText(raw) {
+    return String(raw || '').split(/[\n\t]+/).map(s => s.trim()).filter(Boolean);
+  }
+
   function findRowFromBadge(badge) {
     let cur = badge.parentElement;
-    for (let depth = 0; cur && depth < 8; depth++, cur = cur.parentElement) {
+    for (let depth = 0; cur && depth < 16; depth++, cur = cur.parentElement) {
       const rect = cur.getBoundingClientRect();
-      if (rect.width >= 450 && rect.height >= 48 && rect.height <= 260) {
-        const lines = (cur.innerText || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
-        const pureNums = lines.filter(l => NUM_RE.test(l));
+      if (rect.width >= 450 && rect.height >= 44 && rect.height <= 300) {
+        const tokens = tokenizeText(cur.innerText);
+        const pureNums = tokens.filter(l => NUM_RE.test(l));
         if (pureNums.length >= 2) return cur;
       }
     }
@@ -26,7 +30,7 @@
   }
 
   function extractFromRow(row, idx) {
-    const lines = (row.innerText || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
+    const lines = tokenizeText(row.innerText);
     if (lines.length < 3) return null;
 
     const durLine = lines.find(l => DUR_RE.test(l)) || '';
@@ -71,13 +75,56 @@
     };
   }
 
+  /** Fallback indipendente dal DOM: legge i blocchi durata -> titolo -> privacy -> numeri dal testo pagina. */
+  function readFromPageText() {
+    const tokens = tokenizeText(document.body?.innerText || '');
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+      if (!DUR_RE.test(tokens[i])) continue;
+      const durata = parseDurationSec(tokens[i]);
+      const block = [];
+      let j = i + 1;
+      for (; j < Math.min(tokens.length, i + 14); j++) {
+        if (DUR_RE.test(tokens[j])) break;
+        block.push(tokens[j]);
+      }
+      const nums = block.filter(t => NUM_RE.test(t)).map(parseCompactNumber);
+      if (nums.length < 2) continue;
+      const dataLine = block.find(t => DATE_RE.test(t)) || '';
+      const titleCandidates = block.filter(t =>
+        !NUM_RE.test(t) && !DATE_RE.test(t) && !NOISE_RE.test(t) && !/%/.test(t) && t.length >= 4
+      );
+      const titolo = (titleCandidates.sort((a, b) => b.length - a.length)[0] || `TikTok #${out.length + 1}`).slice(0, 120);
+      const slug = titolo.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 28);
+      out.push({
+        id: `tt-${slug || out.length + 1}`,
+        titolo,
+        piattaforma: 'tiktok',
+        data: dataLine || undefined,
+        fonte: 'tiktok-studio-bridge',
+        parametri: { durata },
+        numeri: {
+          views: nums[0] || 0,
+          like: nums[1] || 0,
+          commenti: nums[2] || 0,
+          condivisioni: nums[3] || 0,
+          watchTimeSec: 0,
+          completionPct: 0,
+        },
+      });
+      i = j - 1;
+      if (out.length >= 25) break;
+    }
+    return out;
+  }
+
   function readRows() {
     const rowSet = new Set();
 
     // 1. Metodo semantico principale: parte dai badge durata ("00:08", "00:06") sulle miniature dei post.
-    const candidates = document.querySelectorAll('span, div, time');
+    const candidates = document.querySelectorAll('span, div, time, p');
     for (const el of candidates) {
-      if (el.children.length > 0) continue;
+      if (el.children.length > 1) continue;
       const txt = (el.textContent || '').trim();
       if (!DUR_RE.test(txt)) continue;
       const row = findRowFromBadge(el);
@@ -99,6 +146,8 @@
       samples.push(item);
       if (samples.length >= 25) break;
     }
+    // 3. Fallback globale sul testo visibile della pagina (indipendente dalla profondità React).
+    if (!samples.length) return readFromPageText();
     return samples;
   }
 
