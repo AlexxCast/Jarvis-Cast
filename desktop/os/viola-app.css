@@ -1,31 +1,30 @@
-/* Tema "Kestra Character Liquid Glass" sulla base a tutto schermo di Kestra OS (prugna/magenta + petrolio/smeraldo).
+/* Tema "Futuro-Organico & Solarpunk" sulla base a tutto schermo di Kestra OS (verde smeraldo #2EE8B5 + viola-lavanda leggero #A47CF3).
    Messo nell'<head> prima di style.css: vince con selettori doppi (:root:root, html body).
    I controlli dell'app (testata, pillole HUD, chat, barra tab) stanno ordinati nella fascia centrale libera tra le
-   due colonne di widget laterali, mentre lo sfondo e la sfera 3D respirano a tutto schermo senza riquadri. */
+   due colonne di widget laterali, mentre lo sfondo e la sfera/busto respirano a tutto schermo senza riquadri. */
 :root:root {
-  --neon: #2DD4BF;
-  --accent: #34D399;
-  --neon-soft: rgba(45, 212, 191, .38);
-  --viola: #A838A8;
-  --lilla: #E9B8EE;
-  --primary: #932B96;
-  --viola-soft: rgba(168, 56, 168, .42);
-  --bg: #09050D;
-  --surface: rgba(24, 11, 32, .56);
-  --surface2: rgba(34, 16, 44, .64);
-  --line: rgba(212, 122, 212, .28);
-  --divider: rgba(212, 122, 212, .14);
-  --text: #F6EEF8;
-  --muted: #B098BA;
-  --radius: 20px;
+  --neon: #2EE8B5;
+  --accent: #34F5C5;
+  --neon-soft: rgba(46, 232, 181, .34);
+  --viola: #A47CF3;
+  --lilla: #DCCBFF;
+  --primary: #A47CF3;
+  --viola-soft: rgba(164, 124, 243, .30);
+  --bg: #0B0617;
+  --surface: rgba(22, 14, 42, .52);
+  --surface2: rgba(30, 19, 56, .62);
+  --line: rgba(184, 152, 255, .24);
+  --divider: rgba(184, 152, 255, .12);
+  --text: #F4F1FC;
+  --muted: #B6A9D4;
+  --radius: 24px;
   --bg-art:
-    radial-gradient(62% 52% at 50% 42%, rgba(155, 44, 158, .22), transparent 64%),
-    radial-gradient(56% 48% at 8% 8%, rgba(168, 56, 168, .26), transparent 62%),
-    radial-gradient(54% 48% at 92% 92%, rgba(20, 143, 119, .22), transparent 62%),
-    radial-gradient(40% 34% at 78% 18%, rgba(198, 139, 89, .09), transparent 64%);
+    radial-gradient(62% 54% at 50% 44%, rgba(164, 124, 243, .18), transparent 64%),
+    radial-gradient(56% 48% at 8% 8%, rgba(154, 114, 236, .18), transparent 62%),
+    radial-gradient(54% 48% at 92% 92%, rgba(46, 232, 181, .15), transparent 62%);
 }
 html body {
-  background: var(--bg-art), #09050D;
+  background: var(--bg-art), #0B0617;
   font-family: "Inter", "Segoe UI", system-ui, sans-serif;
 }
 

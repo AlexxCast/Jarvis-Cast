@@ -657,34 +657,32 @@ body[data-k="listening"] .composer textarea { animation: kx-field 1.6s ease-in-o
 .hud-wing:has(.hud-win.maximized) { z-index: 50; }
 
 /* ══════════════════════════════════════════════════════════════════════════════════════════════════════
-   STILE SOFT FUTURISTICO VIOLA & VERDE (26/11/2026): mantiene la palette viola/verde di Kestra ma
-   sostituisce gli angoli tagliati cyberpunk e le scanline con vetri morbidi arrotondati, bagliori diffusi,
-   pillole a capsula e superfici olografiche pulite per app e assistente.
+   STILE FUTURO-ORGANICO & SOLARPUNK (30/11/2026): verde smeraldo bioluminescente (#2EE8B5), viola-lavanda
+   più leggero e arioso (#A47CF3/#DCCBFF), sfondo cosmico morbido (#0B0617), capsule fluide e zero spigoli.
    ══════════════════════════════════════════════════════════════════════════════════════════════════════ */
 :root {
-  --neon: #2DD4BF;
-  --viola: #A838A8;
-  --lilla: #E9B8EE;
-  --neon-soft: rgba(45, 212, 191, .38);
-  --viola-soft: rgba(168, 56, 168, .42);
-  --bg: #09050D;
-  --surface: rgba(24, 11, 32, .56);
-  --surface2: rgba(34, 16, 44, .64);
-  --line: rgba(212, 122, 212, .28);
-  --divider: rgba(212, 122, 212, .14);
-  --text: #F6EEF8;
-  --muted: #B098BA;
-  --primary: #932B96;
-  --accent: #34D399;
+  --neon: #2EE8B5;
+  --viola: #A47CF3;
+  --lilla: #DCCBFF;
+  --neon-soft: rgba(46, 232, 181, .34);
+  --viola-soft: rgba(164, 124, 243, .30);
+  --bg: #0B0617;
+  --surface: rgba(22, 14, 42, .52);
+  --surface2: rgba(30, 19, 56, .62);
+  --line: rgba(184, 152, 255, .24);
+  --divider: rgba(184, 152, 255, .12);
+  --text: #F4F1FC;
+  --muted: #B6A9D4;
+  --primary: #A47CF3;
+  --accent: #34F5C5;
   --error: #FB7185;
-  --warn: #D4A373;
-  --radius: 20px;
+  --warn: #E2B887;
+  --radius: 22px;
   --bg-art:
-    radial-gradient(64% 52% at 12% 4%, rgba(155, 44, 158, .30), transparent 62%),
-    radial-gradient(54% 48% at 90% 94%, rgba(20, 143, 119, .24), transparent 64%),
-    radial-gradient(48% 42% at 50% 42%, rgba(168, 56, 168, .16), transparent 66%),
-    radial-gradient(38% 32% at 78% 18%, rgba(198, 139, 89, .09), transparent 64%),
-    radial-gradient(circle, rgba(233, 184, 238, .10) 1px, transparent 1px) 0 0 / 42px 42px;
+    radial-gradient(64% 52% at 14% 6%, rgba(164, 124, 243, .22), transparent 62%),
+    radial-gradient(54% 48% at 88% 92%, rgba(46, 232, 181, .16), transparent 64%),
+    radial-gradient(48% 42% at 50% 44%, rgba(154, 114, 236, .12), transparent 66%),
+    radial-gradient(circle, rgba(220, 203, 255, .10) 1px, transparent 1px) 0 0 / 48px 48px;
 }
 
 /* Niente scanline CRT: sfondo pulito e morbido */
@@ -870,20 +868,20 @@ nav.tabs button[aria-current="page"]::before { border-radius: 999px; clip-path: 
   box-shadow: 0 12px 30px rgba(4, 2, 12, .65), 0 0 20px rgba(168, 85, 247, .24);
 }
 
-/* VOLTO DI KESTRA: pulsante per passare dal busto alla sfera (in alto sulla scena) */
+/* VOLTO DI KESTRA: capsula organica per passare dal busto alla sfera (in alto sulla scena) */
 .hud-core .face-switch {
   position: absolute; top: 26px; left: 50%; transform: translateX(-50%); z-index: 3;
-  cursor: pointer; font: inherit; font-size: .66rem; letter-spacing: .2em; color: var(--neon, #39ff14);
-  background: rgba(5, 2, 10, .6); border: 1px solid rgba(168, 85, 247, .55);
-  padding: 3px 9px; clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  cursor: pointer; font: inherit; font-size: .66rem; letter-spacing: .2em; color: var(--neon, #2EE8B5);
+  background: rgba(16, 10, 34, .68); border: 1px solid rgba(184, 152, 255, .36); border-radius: 999px;
+  padding: 4px 12px;
 }
-.hud-core .face-switch:active { background: rgba(168, 85, 247, .25); }
+.hud-core .face-switch:active { background: rgba(46, 232, 181, .18); }
 .orb.busto canvas { touch-action: pan-y; }
 
 /* ── Layout telefono (Alessio, 28/11/2026): niente barra info generale in alto, sezioni Kestra/Oggi/Progetti/Altro in cima ── */
 nav.tabs button { position: relative; }
-.tab-listen-dot { position: absolute; top: 8px; right: calc(50% - 16px); width: 6px; height: 6px; border-radius: 50%; background: rgba(176, 152, 186, .45); pointer-events: none; }
-.tab-listen-dot.on { background: #39ff14; box-shadow: 0 0 7px #39ff14; }
+.tab-listen-dot { position: absolute; top: 8px; right: calc(50% - 16px); width: 6px; height: 6px; border-radius: 50%; background: rgba(182, 169, 212, .45); pointer-events: none; }
+.tab-listen-dot.on { background: #2EE8B5; box-shadow: 0 0 7px #2EE8B5; }
 #app.phone-nav-top > header.top { display: none; }
 #app.phone-nav-top > nav.tabs {
   order: -2;

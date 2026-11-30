@@ -35,6 +35,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse(out);
       return true;
     }
+    if (msg?.type === 'KESTRA_PUBLISH_VIDEO') {
+      if (typeof adapter.publishVideo !== 'function') {
+        sendResponse({ ok: false, effect: '', evidence: 'Adattatore senza supporto pubblicazione.', retryable: false });
+        return true;
+      }
+      Promise.resolve(adapter.publishVideo(msg.payload || {}))
+        .then(sendResponse)
+        .catch(e => sendResponse({ ok: false, effect: '', evidence: String(e?.message || e), retryable: true }));
+      return true;
+    }
   } catch (e) {
     sendResponse({ ok: false, effect: '', evidence: String(e?.message || e), retryable: true });
     return true;

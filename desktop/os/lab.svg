@@ -1,29 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
   <defs>
-    <radialGradient id="bg" cx="50%" cy="46%" r="70%">
-      <stop offset="0%" stop-color="#24102e"/>
-      <stop offset="48%" stop-color="#110717"/>
-      <stop offset="100%" stop-color="#07030b"/>
+    <!-- Sfondo Futuro-Organico & Solarpunk: viola cosmico più leggero e arioso con bagliore smeraldo -->
+    <radialGradient id="bg" cx="50%" cy="48%" r="72%">
+      <stop offset="0%" stop-color="#221240"/>
+      <stop offset="46%" stop-color="#130A26"/>
+      <stop offset="100%" stop-color="#090514"/>
     </radialGradient>
-    <radialGradient id="auraC" cx="50%" cy="48%" r="40%">
-      <stop offset="0%" stop-color="#a838a8" stop-opacity=".30"/>
-      <stop offset="50%" stop-color="#148f77" stop-opacity=".14"/>
-      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
+    <radialGradient id="auraC" cx="50%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#A47CF3" stop-opacity=".22"/>
+      <stop offset="52%" stop-color="#2EE8B5" stop-opacity=".08"/>
+      <stop offset="100%" stop-color="#090514" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="auraL" cx="12%" cy="18%" r="44%">
-      <stop offset="0%" stop-color="#9b2c9e" stop-opacity=".32"/>
-      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
+    <radialGradient id="auraL" cx="12%" cy="16%" r="44%">
+      <stop offset="0%" stop-color="#9A72EC" stop-opacity=".20"/>
+      <stop offset="100%" stop-color="#090514" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="auraR" cx="88%" cy="82%" r="44%">
-      <stop offset="0%" stop-color="#148f77" stop-opacity=".26"/>
-      <stop offset="100%" stop-color="#07030b" stop-opacity="0"/>
+    <radialGradient id="auraR" cx="88%" cy="84%" r="44%">
+      <stop offset="0%" stop-color="#2EE8B5" stop-opacity=".16"/>
+      <stop offset="100%" stop-color="#090514" stop-opacity="0"/>
     </radialGradient>
-    <pattern id="dotGrid" width="56" height="56" patternUnits="userSpaceOnUse">
-      <circle cx="28" cy="28" r="1" fill="#e9b8ee" fill-opacity=".13"/>
+    <!-- Spore luminose organiche/stellari leggere -->
+    <pattern id="spores" width="240" height="240" patternUnits="userSpaceOnUse">
+      <circle cx="34" cy="48" r="1.1" fill="#DCCBFF" fill-opacity=".26"/>
+      <circle cx="142" cy="28" r=".9" fill="#2EE8B5" fill-opacity=".24"/>
+      <circle cx="204" cy="112" r="1.2" fill="#DCCBFF" fill-opacity=".20"/>
+      <circle cx="88" cy="176" r=".85" fill="#2EE8B5" fill-opacity=".22"/>
+      <circle cx="172" cy="210" r="1.0" fill="#A47CF3" fill-opacity=".24"/>
     </pattern>
   </defs>
   <rect width="1920" height="1080" fill="url(#bg)"/>
-  <rect width="1920" height="1080" fill="url(#dotGrid)"/>
+  <rect width="1920" height="1080" fill="url(#spores)"/>
   <rect width="1920" height="1080" fill="url(#auraL)"/>
   <rect width="1920" height="1080" fill="url(#auraR)"/>
   <rect width="1920" height="1080" fill="url(#auraC)"/>

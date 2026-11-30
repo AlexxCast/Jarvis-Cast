@@ -23,7 +23,9 @@ DIR = Path(__file__).resolve().parent
 CONFIG_LOCAL = DIR / "config.local.json"
 BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = 47622
-ALLOWED_ACTIONS = frozenset({"read_metrics", "prepare_upload", "read_page_data"})
+ALLOWED_ACTIONS = frozenset({"read_metrics", "prepare_upload", "publish_video", "read_page_data"})
+ALLOWED_VIDEO_EXT = frozenset({".mp4", ".mov", ".webm"})
+MAX_MEDIA_BYTES = 150 * 1024 * 1024
 
 
 def load_cloud_config():
@@ -47,6 +49,7 @@ class BridgeState:
         self._lock = threading.Lock()
         self.tasks = []
         self.results = []
+        self.media = {}  # task_id -> { path, url, name }
         self.last_metrics_at = 0.0
         self.last_metrics_count = 0
         self.forward_fn = forward_fn or forward_to_cloud
@@ -57,12 +60,15 @@ class BridgeState:
         action = str(task.get("action") or "").strip()
         if action not in ALLOWED_ACTIONS:
             return {"ok": False, "error": f"azione non permessa: {action}"}
+        payload = task.get("payload") if isinstance(task.get("payload"), dict) else {}
+        if action == "publish_video" and payload.get("confirmed") is not True:
+            return {"ok": False, "needsConfirmation": True, "error": "Serve conferma esplicita del Capo (confirmed: true) prima di pubblicare."}
         item = {
-            "id": str(task.get("id") or f"t-{int(time.time() * 1000)}"),
+            "id": str(task.get("id") or f"t-{int(time.time() * 1000)}-{len(self.tasks)}"),
             "action": action,
             "missionId": str(task.get("missionId") or "monomythos").strip()[:60],
             "adapter": str(task.get("adapter") or "").strip()[:40],
-            "payload": task.get("payload") if isinstance(task.get("payload"), dict) else {},
+            "payload": payload,
             "createdAt": time.time(),
             "status": "pending",
         }
@@ -70,6 +76,83 @@ class BridgeState:
             self.tasks.append(item)
             self.tasks = self.tasks[-30:]
         return {"ok": True, "task": item}
+
+    def enqueue_publish(self, body):
+        """Accoda pubblicazione reale su TikTok Studio / Meta Suite dopo conferma esplicita del Capo."""
+        if not isinstance(body, dict):
+            return {"ok": False, "error": "richiesta non valida"}
+        if body.get("confirmed") is not True:
+            return {"ok": False, "needsConfirmation": True, "error": "Serve conferma esplicita del Capo (confirmed: true) prima di pubblicare."}
+        vpath = str(body.get("videoPath") or "").strip()
+        vurl = str(body.get("videoUrl") or "").strip()
+        if not vpath and not vurl:
+            return {"ok": False, "error": "serve videoPath o videoUrl"}
+        if vpath:
+            p = Path(vpath)
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_VIDEO_EXT:
+                return {"ok": False, "error": "file video non trovato o estensione non supportata"}
+        if vurl and not vurl.startswith("https://"):
+            return {"ok": False, "error": "videoUrl deve iniziare con https://"}
+
+        plats = body.get("piattaforme") or ["tiktok"]
+        if isinstance(plats, str):
+            plats = [plats]
+        adapter_map = {"tiktok": "tiktok_studio", "instagram": "meta_suite"}
+        created = []
+        for plat in plats:
+            ad = adapter_map.get(str(plat).lower().strip())
+            if not ad:
+                continue
+            tid = f"pub-{ad}-{int(time.time() * 1000)}-{len(created)}"
+            res = self.enqueue_task({
+                "id": tid,
+                "action": "publish_video",
+                "missionId": str(body.get("missionId") or "monomythos"),
+                "adapter": ad,
+                "payload": {
+                    "confirmed": True,
+                    "descrizione": str(body.get("descrizione") or body.get("caption") or "").strip()[:2000],
+                    "fileName": Path(vpath).name if vpath else "monomythos.mp4",
+                },
+            })
+            if res.get("ok"):
+                with self._lock:
+                    self.media[tid] = {"path": vpath, "url": vurl, "name": Path(vpath).name if vpath else "monomythos.mp4"}
+                created.append(res["task"])
+        if not created:
+            return {"ok": False, "error": "nessuna piattaforma valida (usa tiktok o instagram)"}
+        return {"ok": True, "tasks": created}
+
+    def read_media_bytes(self, task_id):
+        with self._lock:
+            info = self.media.get(task_id)
+        if not info:
+            return None, "media non trovato"
+        if info.get("path"):
+            p = Path(info["path"])
+            if not p.is_file() or p.stat().st_size > MAX_MEDIA_BYTES:
+                return None, "file video non disponibile o troppo grande"
+            return p.read_bytes(), None
+        if info.get("url"):
+            try:
+                req = urllib.request.Request(info["url"], headers={"User-Agent": "KestraBridge/1.0"})
+                ctx = ssl.create_default_context()
+                with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+                    data = r.read(MAX_MEDIA_BYTES + 1)
+                if len(data) > MAX_MEDIA_BYTES:
+                    return None, "video remoto troppo grande"
+                return data, None
+            except Exception as e:
+                return None, str(e)[:160]
+        return None, "sorgente media mancante"
+
+    def claim_pending_tasks(self):
+        with self._lock:
+            pending = [t for t in self.tasks if t.get("status") == "pending"]
+            for t in pending:
+                if t.get("action") == "publish_video":
+                    t["status"] = "running"
+            return pending
 
     def pending_tasks(self):
         with self._lock:
@@ -203,7 +286,20 @@ def make_handler(state: BridgeState):
                 })
                 return
             if self.path == "/tasks":
-                self._send(200, {"ok": True, "tasks": state.pending_tasks()})
+                self._send(200, {"ok": True, "tasks": state.claim_pending_tasks()})
+                return
+            if self.path.startswith("/media/"):
+                tid = self.path[len("/media/"):].split("?")[0]
+                data, err = state.read_media_bytes(tid)
+                if err or data is None:
+                    self._send(404, {"ok": False, "error": err or "non trovato"})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(data)))
+                self._cors()
+                self.end_headers()
+                self.wfile.write(data)
                 return
             self._send(404, {"ok": False, "error": "non trovato"})
 
@@ -211,7 +307,11 @@ def make_handler(state: BridgeState):
             body = self._read_json()
             if self.path == "/tasks":
                 out = state.enqueue_task(body)
-                self._send(200 if out.get("ok") else 400, out)
+                self._send(200 if out.get("ok") else (409 if out.get("needsConfirmation") else 400), out)
+                return
+            if self.path == "/publish":
+                out = state.enqueue_publish(body)
+                self._send(200 if out.get("ok") else (409 if out.get("needsConfirmation") else 400), out)
                 return
             if self.path == "/metrics":
                 out = state.ingest_metrics(

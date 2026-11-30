@@ -1,45 +1,154 @@
 // Adattatore Kestra Bridge per TikTok Studio (https://www.tiktok.com/tiktokstudio*).
-// - Estrae metriche reali dei video (views, like, commenti, condivisioni, tempo medio e completamento);
-// - Prepara la descrizione nella pagina di upload ma NON clicca MAI su Pubblica (conferma del Capo).
+// Estrattore semantico: NON dipende dalle classi CSS offuscate di React.
+// - Nella vista Post/Contenuti riconosce ogni riga dal badge durata (es. "00:08") e legge titolo, durata, views, like, commenti;
+// - Nella vista Analitica legge anche tempo medio di visione e % completamento;
+// - In upload compila la descrizione ma NON clicca MAI su Pubblica (conferma del Capo).
 
 (() => {
   const { parseCompactNumber, parseDurationSec, parsePercent } = window.KestraAdapters.util;
 
-  function readRows() {
-    const samples = [];
-    // Selettori generici su tabelle/liste di TikTok Studio (contenuti o analytics).
-    const rows = document.querySelectorAll('table tbody tr, [data-e2e*="post-item"], [class*="PostItem"], [class*="table-row"]');
-    rows.forEach((row, idx) => {
-      const text = (row.innerText || '').trim();
-      if (!text || text.length < 4) return;
-      const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
-      const titolo = (row.querySelector('a, [class*="title"], [class*="desc"]')?.innerText || lines[0] || `TikTok #${idx + 1}`).trim().slice(0, 120);
-      const href = row.querySelector('a[href]')?.getAttribute('href') || '';
-      const idMatch = /(\d{12,22})/.exec(href);
-      const id = idMatch ? idMatch[1] : `tt-${idx + 1}-${titolo.slice(0, 24).replace(/\W+/g, '')}`;
+  const NUM_RE = /^[0-9]+(?:[.,][0-9]+)?\s*[kKmMbB]?$/;
+  const DUR_RE = /^\d{1,2}:\d{2}$/;
+  const DATE_RE = /^\d{1,2}\s+[a-z]{3,4}\.?\s+\d{1,2}:\d{2}$/i;
+  const NOISE_RE = /^(?:tutti|solo io|amici|fissato|privato|pubblico|everyone|friends|only me|pinned)$/i;
 
-      const cells = [...row.querySelectorAll('td, [class*="metric"], [class*="count"]')].map(el => el.innerText.trim()).filter(Boolean);
-      const nums = cells.filter(c => /^[0-9.,]+\s*[kKmM]?$/.test(c)).map(parseCompactNumber);
-      const dur = cells.map(parseDurationSec).find(v => v > 0) || 0;
-      const pct = cells.map(parsePercent).find(v => v > 0) || 0;
+  function tokenizeText(raw) {
+    return String(raw || '').split(/[\n\t]+/).map(s => s.trim()).filter(Boolean);
+  }
 
-      if (!nums.length && !dur && !pct) return;
-      samples.push({
-        id,
+  function findRowFromBadge(badge) {
+    let cur = badge.parentElement;
+    for (let depth = 0; cur && depth < 16; depth++, cur = cur.parentElement) {
+      const rect = cur.getBoundingClientRect();
+      if (rect.width >= 450 && rect.height >= 44 && rect.height <= 300) {
+        const tokens = tokenizeText(cur.innerText);
+        const pureNums = tokens.filter(l => NUM_RE.test(l));
+        if (pureNums.length >= 2) return cur;
+      }
+    }
+    return null;
+  }
+
+  function extractFromRow(row, idx) {
+    const lines = tokenizeText(row.innerText);
+    if (lines.length < 3) return null;
+
+    const durLine = lines.find(l => DUR_RE.test(l)) || '';
+    const durata = durLine ? parseDurationSec(durLine) : 0;
+    const dataLine = lines.find(l => DATE_RE.test(l)) || '';
+
+    // Numeri puri in ordine da sinistra a destra: Visualizzazioni, Mi piace, Commenti (, Condivisioni)
+    const nums = lines.filter(l => NUM_RE.test(l)).map(parseCompactNumber);
+    const pct = lines.map(parsePercent).find(v => v > 0) || 0;
+    const watchSec = lines
+      .filter(l => l !== durLine && (/\d+\s*s\b/i.test(l) || (DUR_RE.test(l) && l !== durLine)))
+      .map(parseDurationSec)
+      .find(v => v > 0) || 0;
+
+    if (!nums.length && !watchSec && !pct) return null;
+
+    const titleCandidates = lines.filter(l =>
+      !NUM_RE.test(l) && !DUR_RE.test(l) && !DATE_RE.test(l) && !NOISE_RE.test(l) && !/%/.test(l) && l.length >= 4
+    );
+    const titolo = (titleCandidates.sort((a, b) => b.length - a.length)[0] || `TikTok #${idx + 1}`).slice(0, 120);
+
+    const href = row.querySelector('a[href]')?.getAttribute('href') || '';
+    const idMatch = /(\d{12,22})/.exec(href);
+    const slug = titolo.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 28);
+    const id = idMatch ? idMatch[1] : `tt-${slug || idx + 1}`;
+
+    return {
+      id,
+      titolo,
+      piattaforma: 'tiktok',
+      data: dataLine || undefined,
+      fonte: 'tiktok-studio-bridge',
+      parametri: { durata },
+      numeri: {
+        views: nums[0] || 0,
+        like: nums[1] || 0,
+        commenti: nums[2] || 0,
+        condivisioni: nums[3] || 0,
+        watchTimeSec: watchSec,
+        completionPct: pct,
+      },
+    };
+  }
+
+  /** Fallback indipendente dal DOM: legge i blocchi durata -> titolo -> privacy -> numeri dal testo pagina. */
+  function readFromPageText() {
+    const tokens = tokenizeText(document.body?.innerText || '');
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+      if (!DUR_RE.test(tokens[i])) continue;
+      const durata = parseDurationSec(tokens[i]);
+      const block = [];
+      let j = i + 1;
+      for (; j < Math.min(tokens.length, i + 14); j++) {
+        if (DUR_RE.test(tokens[j])) break;
+        block.push(tokens[j]);
+      }
+      const nums = block.filter(t => NUM_RE.test(t)).map(parseCompactNumber);
+      if (nums.length < 2) continue;
+      const dataLine = block.find(t => DATE_RE.test(t)) || '';
+      const titleCandidates = block.filter(t =>
+        !NUM_RE.test(t) && !DATE_RE.test(t) && !NOISE_RE.test(t) && !/%/.test(t) && t.length >= 4
+      );
+      const titolo = (titleCandidates.sort((a, b) => b.length - a.length)[0] || `TikTok #${out.length + 1}`).slice(0, 120);
+      const slug = titolo.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 28);
+      out.push({
+        id: `tt-${slug || out.length + 1}`,
         titolo,
         piattaforma: 'tiktok',
+        data: dataLine || undefined,
         fonte: 'tiktok-studio-bridge',
+        parametri: { durata },
         numeri: {
           views: nums[0] || 0,
           like: nums[1] || 0,
           commenti: nums[2] || 0,
           condivisioni: nums[3] || 0,
-          watchTimeSec: dur,
-          completionPct: pct,
+          watchTimeSec: 0,
+          completionPct: 0,
         },
       });
-    });
-    return samples.slice(0, 25);
+      i = j - 1;
+      if (out.length >= 25) break;
+    }
+    return out;
+  }
+
+  function readRows() {
+    const rowSet = new Set();
+
+    // 1. Metodo semantico principale: parte dai badge durata ("00:08", "00:06") sulle miniature dei post.
+    const candidates = document.querySelectorAll('span, div, time, p');
+    for (const el of candidates) {
+      if (el.children.length > 1) continue;
+      const txt = (el.textContent || '').trim();
+      if (!DUR_RE.test(txt)) continue;
+      const row = findRowFromBadge(el);
+      if (row) rowSet.add(row);
+    }
+
+    // 2. Fallback: eventuali tabelle classiche o role="row" (vista Analitica).
+    if (!rowSet.size) {
+      document.querySelectorAll('table tbody tr, [role="row"]').forEach(r => rowSet.add(r));
+    }
+
+    const samples = [];
+    const seenIds = new Set();
+    let idx = 0;
+    for (const row of rowSet) {
+      const item = extractFromRow(row, idx++);
+      if (!item || seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      samples.push(item);
+      if (samples.length >= 25) break;
+    }
+    // 3. Fallback globale sul testo visibile della pagina (indipendente dalla profondità React).
+    if (!samples.length) return readFromPageText();
+    return samples;
   }
 
   function prepareUpload(payload = {}) {
@@ -69,6 +178,87 @@
     };
   }
 
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  function b64ToFile(b64, name) {
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new File([arr], name || 'monomythos.mp4', { type: 'video/mp4' });
+  }
+
+  function hasCaptcha() {
+    return Boolean(document.querySelector('[class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i]'));
+  }
+
+  async function publishVideo(payload = {}) {
+    if (payload.confirmed !== true) {
+      return { ok: false, effect: '', evidence: 'Pubblicazione bloccata: manca conferma esplicita del Capo.', retryable: false };
+    }
+    if (!payload.fileBytesBase64) {
+      return { ok: false, effect: '', evidence: 'File video mancante per il caricamento su TikTok Studio.', retryable: false };
+    }
+    if (hasCaptcha()) {
+      return { ok: false, effect: '', evidence: 'TikTok richiede una verifica di sicurezza (CAPTCHA): completa a mano.', retryable: false };
+    }
+
+    // 1. Trova l'input file video e inietta il file .mp4 tramite DataTransfer.
+    let input = null;
+    for (let i = 0; i < 15; i++) {
+      input = document.querySelector('input[type="file"][accept*="video"], input[type="file"]');
+      if (input) break;
+      await sleep(1000);
+    }
+    if (!input) {
+      return { ok: false, effect: '', evidence: 'Input di caricamento video non trovato su TikTok Studio.', retryable: true };
+    }
+    const dt = new DataTransfer();
+    dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // 2. Attende che appaia il campo descrizione e lo compila.
+    let box = null;
+    for (let i = 0; i < 30; i++) {
+      if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa durante il caricamento: completa a mano.', retryable: false };
+      box = document.querySelector('[contenteditable="true"], textarea[placeholder*="caption" i], textarea[placeholder*="descr" i]');
+      if (box) break;
+      await sleep(1000);
+    }
+    if (box && payload.descrizione) {
+      box.focus();
+      if (box.tagName === 'TEXTAREA') {
+        box.value = payload.descrizione;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        box.textContent = payload.descrizione;
+        box.dispatchEvent(new InputEvent('input', { bubbles: true, data: payload.descrizione }));
+      }
+    }
+
+    // 3. Attende che il pulsante Pubblica/Post sia abilitato e lo clicca (conferma già data dal Capo).
+    let pubBtn = null;
+    for (let i = 0; i < 45; i++) {
+      if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa prima di pubblicare: completa a mano.', retryable: false };
+      pubBtn = [...document.querySelectorAll('button, [role="button"]')].find(b =>
+        /^(?:pubblica|post)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+      );
+      if (pubBtn) break;
+      await sleep(1000);
+    }
+    if (!pubBtn) {
+      return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 45s su TikTok Studio.', retryable: true };
+    }
+    pubBtn.click();
+    await sleep(4000);
+    return {
+      ok: true,
+      effect: 'Video caricato e pubblicato direttamente su TikTok Studio (confermato dal Capo).',
+      evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio.`,
+      retryable: false,
+    };
+  }
+
   window.KestraAdapters.register({
     id: 'tiktok_studio',
     missionId: 'monomythos',
@@ -76,5 +266,6 @@
     match: (url) => /tiktok\.com\/tiktokstudio/i.test(url),
     readMetrics: readRows,
     prepareUpload,
+    publishVideo,
   });
 })();

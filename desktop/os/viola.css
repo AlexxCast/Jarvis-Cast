@@ -1,37 +1,36 @@
-/* Kestra OS · tema "Kestra Character Liquid Glass" (palette presa direttamente dal personaggio:
-   prugna/magenta del mantello #9B2C9E/#C850C0, petrolio/smeraldo di tunica, capelli e guanti #148F77/#2DD4BF/#34D399,
-   riflessi acciaio #CBD5E1 e fondo prugna-ossidiana #09050D).
-   Layout a base intera: #kapp (assistente + sfera 3D) è lo sfondo completo a tutto schermo; le colonne di widget
-   Liquid Glass fluttuano ordinatamente ai lati lasciando il centro completamente aperto e interattivo. */
+/* Kestra OS · tema "Futuro-Organico & Solarpunk" (verde smeraldo bioluminescente #2EE8B5,
+   viola-lavanda etereo più leggero #A47CF3/#DCCBFF, fondo cosmico morbido #0B0617, forme circolari e capsule fluide).
+   Layout a base intera: #kapp (sfera/busto + assistente) è lo sfondo completo; le colonne di widget organici
+   fluttuano ai lati lasciando il centro completamente aperto e interattivo. */
 #lab { display: none; }
 html.kx-viola {
-  --neon: #2DD4BF;
-  --neon-soft: rgba(45, 212, 191, .38);
-  --emerald: #34D399;
-  --viola: #A838A8;
-  --lilla: #E9B8EE;
-  --viola-soft: rgba(168, 56, 168, .42);
-  --cuoio: #C68B59;
-  --bg: #09050D;
-  --surface: rgba(24, 11, 32, .52);
-  --surface2: rgba(34, 16, 44, .60);
-  --line: rgba(200, 96, 200, .30);
-  --divider: rgba(200, 96, 200, .14);
-  --text: #F6EEF8;
-  --muted: #B098BA;
-  --primary: #932B96;
-  --accent: #2DD4BF;
+  --neon: #2EE8B5;
+  --neon-soft: rgba(46, 232, 181, .34);
+  --emerald: #34F5C5;
+  --viola: #A47CF3;
+  --lilla: #DCCBFF;
+  --viola-soft: rgba(164, 124, 243, .30);
+  --cuoio: #D4A373;
+  --bg: #0B0617;
+  --surface: rgba(22, 14, 42, .48);
+  --surface2: rgba(30, 19, 56, .58);
+  --line: rgba(184, 152, 255, .24);
+  --divider: rgba(184, 152, 255, .12);
+  --text: #F4F1FC;
+  --muted: #B6A9D4;
+  --primary: #A47CF3;
+  --accent: #2EE8B5;
   --error: #FB7185;
-  --warn: #D4A373;
+  --warn: #E2B887;
   --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
   --bg-art:
-    radial-gradient(60% 54% at 14% 8%, rgba(155, 44, 158, .32), transparent 62%),
-    radial-gradient(52% 50% at 88% 92%, rgba(20, 143, 119, .24), transparent 64%),
-    radial-gradient(46% 42% at 50% 46%, rgba(45, 212, 191, .10), transparent 66%);
+    radial-gradient(62% 54% at 14% 8%, rgba(164, 124, 243, .22), transparent 62%),
+    radial-gradient(52% 50% at 88% 92%, rgba(46, 232, 181, .16), transparent 64%),
+    radial-gradient(48% 44% at 50% 46%, rgba(46, 232, 181, .07), transparent 66%);
 }
 
 html.kx-viola body {
-  background: #09050D;
+  background: #0B0617;
   color: var(--text);
   font-family: "Inter", "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -43,7 +42,7 @@ html.kx-viola #lab {
   inset: 0;
   z-index: -2;
   pointer-events: none;
-  background: var(--bg-art), url("/os/lab.svg") center / cover no-repeat, #09050D;
+  background: var(--bg-art), url("/os/lab.svg") center / cover no-repeat, #0B0617;
 }
 
 /* Barra in alto nascosta: ora, sistema, Wi-Fi, volume e Bluetooth stanno nella Barra Start in basso */
@@ -97,36 +96,36 @@ html.kx-viola .wcol > .addslot {
 html.kx-viola .wcol::-webkit-scrollbar { width: 4px; }
 html.kx-viola .wcol::-webkit-scrollbar-thumb { background: rgba(200, 96, 200, .30); border-radius: 99px; }
 
-/* Finestre e widget: Liquid Glass prugna + petrolio, leggeri sulla GPU (contain + ombre morbide) */
+/* Finestre e widget: vetro organico leggero con bordi sottili lavanda/smeraldo */
 html.kx-viola .hud-win {
   position: relative;
   contain: layout style paint;
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, .10) 0%, rgba(155, 44, 158, .15) 30%, rgba(16, 8, 22, .56) 66%, rgba(20, 143, 119, .12) 100%),
-    linear-gradient(180deg, rgba(28, 12, 36, .58) 0%, rgba(11, 6, 16, .68) 100%);
-  border: 1px solid rgba(212, 122, 212, .26);
-  border-top-color: rgba(240, 224, 248, .28);
-  border-radius: 20px;
+    linear-gradient(140deg, rgba(255, 255, 255, .07) 0%, rgba(164, 124, 243, .11) 32%, rgba(16, 10, 34, .54) 68%, rgba(46, 232, 181, .09) 100%),
+    linear-gradient(180deg, rgba(24, 15, 46, .52) 0%, rgba(11, 6, 23, .64) 100%);
+  border: 1px solid rgba(184, 152, 255, .24);
+  border-top-color: rgba(236, 226, 255, .26);
+  border-radius: 24px;
   clip-path: none;
   box-shadow:
-    0 10px 24px rgba(5, 2, 10, .48),
-    inset 0 1px 0 rgba(255, 255, 255, .24),
-    inset 0 -1px 0 rgba(45, 212, 191, .14);
+    0 12px 26px rgba(6, 3, 16, .42),
+    inset 0 1px 0 rgba(255, 255, 255, .18),
+    inset 0 -1px 0 rgba(46, 232, 181, .14);
   transition: border-color .16s ease, transform .16s ease;
 }
 html.kx-viola .hud-win:hover {
-  border-color: rgba(45, 212, 191, .45);
-  border-top-color: rgba(255, 255, 255, .38);
+  border-color: rgba(46, 232, 181, .48);
+  border-top-color: rgba(220, 255, 244, .38);
 }
 html.kx-viola .hud-win::before, html.kx-viola .hud-win::after { display: none; }
 
-/* Testata lucida con sottile filo HUD petrolio->prugna */
+/* Testata organica morbida con filamento smeraldo->lavanda */
 html.kx-viola .hud-win-bar {
   position: relative;
-  border-radius: 20px 20px 0 0;
-  padding: 9px 13px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .08) 0%, rgba(155, 44, 158, .12) 60%, rgba(20, 143, 119, .05) 100%);
-  border-bottom: 1px solid rgba(212, 122, 212, .18);
+  border-radius: 24px 24px 0 0;
+  padding: 9px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .06) 0%, rgba(164, 124, 243, .08) 60%, rgba(46, 232, 181, .04) 100%);
+  border-bottom: 1px solid rgba(184, 152, 255, .14);
   min-width: 0;
 }
 html.kx-viola .hud-win-bar::after {
@@ -134,15 +133,15 @@ html.kx-viola .hud-win-bar::after {
   position: absolute;
   left: 16px;
   bottom: -1px;
-  width: 52px;
+  width: 48px;
   height: 2px;
   border-radius: 99px;
   background: linear-gradient(90deg, var(--neon), var(--viola), transparent);
   pointer-events: none;
 }
 html.kx-viola .hud-win-title {
-  color: #f8effa;
-  text-shadow: 0 0 10px rgba(168, 56, 168, .45);
+  color: #F4F1FC;
+  text-shadow: 0 0 10px rgba(164, 124, 243, .36);
   font-family: var(--mono);
   letter-spacing: .13em;
   font-weight: 600;
@@ -155,11 +154,11 @@ html.kx-viola .hud-win-title {
 }
 html.kx-viola .hud-win-bar .count {
   flex: none;
-  color: #f2daf5;
-  font-size: .65rem;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .11), rgba(155, 44, 158, .22));
-  border: 1px solid rgba(212, 122, 212, .28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20);
+  color: #061D17;
+  font-weight: 700;
+  font-size: .64rem;
+  background: linear-gradient(135deg, #2EE8B5, #A47CF3);
+  border: 0;
   padding: 1px 7px;
   border-radius: 999px;
 }
@@ -232,32 +231,32 @@ html.kx-viola #ask {
 html.kx-viola #ask::placeholder { color: rgba(176, 152, 186, .74); }
 html.kx-viola #ask:focus { border-color: var(--neon); outline: none; }
 
-/* Cartelle e icone app: piastrelle Liquid Glass prugna + petrolio */
+/* Cartelle e icone app: nodi organici arrotondati e icone circolari in stile Solarpunk */
 html.kx-viola .fold {
-  border-radius: 15px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, .08) 0%, rgba(155, 44, 158, .15) 36%, rgba(15, 8, 22, .54) 100%);
+  border-radius: 22px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, .06) 0%, rgba(164, 124, 243, .12) 38%, rgba(14, 9, 30, .54) 100%);
 }
 html.kx-viola .fold .hud-win-bar {
-  padding: 7px 10px;
+  padding: 7px 11px;
   gap: 5px;
-  border-radius: 15px 15px 0 0;
+  border-radius: 22px 22px 0 0;
 }
 html.kx-viola .fold .hud-win-bar::after { display: none; }
-html.kx-viola .fold .hud-win-title { letter-spacing: .05em; font-size: .63rem; }
+html.kx-viola .fold .hud-win-title { letter-spacing: .06em; font-size: .63rem; }
 html.kx-viola .fold:hover,
 html.kx-viola .fold.hover {
-  border-color: rgba(45, 212, 191, .64);
+  border-color: rgba(46, 232, 181, .64);
   transform: translateY(-1px);
 }
 html.kx-viola .tile-ic {
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, .16);
-  background: linear-gradient(145deg, rgba(255, 255, 255, .12) 0%, rgba(155, 44, 158, .28) 46%, rgba(20, 44, 44, .52) 100%);
+  border-radius: 50%;
+  border: 1px solid rgba(184, 152, 255, .28);
+  background: linear-gradient(145deg, rgba(46, 232, 181, .12) 0%, rgba(164, 124, 243, .22) 52%, rgba(15, 11, 32, .64) 100%);
   color: var(--text);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20);
 }
-html.kx-viola .tile-ic img { width: 70%; height: 70%; }
-html.kx-viola .app { border-radius: 14px; transition: border-color .16s ease, background .16s ease, transform .16s ease; }
+html.kx-viola .tile-ic img { width: 66%; height: 66%; border-radius: 50%; }
+html.kx-viola .app { border-radius: 18px; transition: border-color .16s ease, background .16s ease, transform .16s ease; }
 html.kx-viola .app:hover,
 html.kx-viola .app.hover {
   border-color: rgba(45, 212, 191, .52);
