@@ -8,7 +8,27 @@ function setLog(text, cls = '') {
   el.textContent = text;
 }
 
+function renderAutoBtn(on) {
+  const b = $('btn-auto');
+  b.textContent = on ? 'ATTIVO' : 'SPENTO';
+  b.className = 'mini ' + (on ? 'ok' : 'warn');
+}
+
 async function init() {
+  const st = await chrome.storage.local.get({ autoSync: true, lastAutoSync: null });
+  renderAutoBtn(st.autoSync !== false);
+  if (st.lastAutoSync?.at) {
+    const ora = new Date(st.lastAutoSync.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+    setLog(`Ultimo sync automatico: ${ora} (${st.lastAutoSync.count || 0} contenuti).`);
+  }
+
+  $('btn-auto').addEventListener('click', async () => {
+    const cur = await chrome.storage.local.get({ autoSync: true });
+    const next = !(cur.autoSync !== false);
+    await chrome.storage.local.set({ autoSync: next });
+    renderAutoBtn(next);
+  });
+
   chrome.runtime.sendMessage({ type: 'BRIDGE_HEALTH' }, (res) => {
     const el = $('pc-st');
     if (res?.ok) {
@@ -45,7 +65,7 @@ function runExtract(autoAdapt) {
   setLog('Lettura metriche dalla pagina in corso…');
   chrome.tabs.sendMessage(activeTabId, { type: 'KESTRA_READ_METRICS', missionId: activeAdapter.missionId }, (res) => {
     if (chrome.runtime.lastError || !res?.ok) {
-      setLog(res?.evidence || 'Nessuna metrica trovata: apri la vista Contenuti o Analytics.', 'warn');
+      setLog(res?.evidence || 'Nessuna metrica trovata: apri la vista Post/Contenuti o Analitica.', 'warn');
       return;
     }
     setLog(`Trovati ${res.samples.length} contenuti. Invio a Kestra…`);

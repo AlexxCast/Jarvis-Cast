@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Kestra Bridge",
-  "version": "1.0.0",
-  "description": "Ponte sicuro a plug-in tra il tuo Chrome reale e Kestra (estrazione metriche e preparazione bozze con conferma).",
-  "permissions": ["activeTab", "storage", "alarms"],
+  "version": "1.1.0",
+  "description": "Ponte sicuro a plug-in tra il tuo Chrome reale e Kestra (estrazione automatica ogni 6h e preparazione bozze con conferma).",
+  "permissions": ["activeTab", "tabs", "storage", "alarms"],
   "host_permissions": [
     "https://www.tiktok.com/tiktokstudio*",
     "https://business.facebook.com/*",

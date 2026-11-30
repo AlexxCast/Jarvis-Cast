@@ -1,6 +1,15 @@
-// Service worker MV3 di Kestra Bridge: parla solo con il demone locale 127.0.0.1:47622.
+// Service worker MV3 di Kestra Bridge:
+// - Parla solo con il demone locale 127.0.0.1:47622;
+// - Ogni 6 ore (se autoSync è attivo) apre in background (active: false) TikTok Studio,
+//   estrae le metriche reali, aggiorna il Playbook e richiude subito la scheda senza disturbare.
 
 const BRIDGE = 'http://127.0.0.1:47622';
+const ALARM_NAME = 'kestra-auto-sync';
+const AUTO_TARGETS = [
+  { url: 'https://www.tiktok.com/tiktokstudio/content', missionId: 'monomythos' },
+];
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 async function postBridge(path, payload) {
   const r = await fetch(`${BRIDGE}${path}`, {
@@ -10,6 +19,92 @@ async function postBridge(path, payload) {
   });
   return r.json();
 }
+
+async function isBridgeOnline() {
+  try {
+    const r = await fetch(`${BRIDGE}/health`);
+    const j = await r.json();
+    return Boolean(j?.ok);
+  } catch {
+    return false;
+  }
+}
+
+function sendTabMessage(tabId, msg) {
+  return new Promise((resolve) => {
+    chrome.tabs.sendMessage(tabId, msg, (res) => {
+      if (chrome.runtime.lastError) resolve(null);
+      else resolve(res || null);
+    });
+  });
+}
+
+async function waitTabComplete(tabId, timeoutMs = 18000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const t = await chrome.tabs.get(tabId);
+      if (t?.status === 'complete') return true;
+    } catch { return false; }
+    await sleep(600);
+  }
+  return false;
+}
+
+/** Esegue un giro silenzioso in background (active: false) e richiude la scheda al termine. */
+async function runAutoSync() {
+  const cfg = await chrome.storage.local.get({ autoSync: true });
+  if (!cfg.autoSync) return { ok: false, skipped: 'disattivato' };
+  if (!(await isBridgeOnline())) return { ok: false, skipped: 'demone offline' };
+
+  let totalSent = 0;
+  for (const target of AUTO_TARGETS) {
+    let tab = null;
+    try {
+      tab = await chrome.tabs.create({ url: target.url, active: false });
+      await waitTabComplete(tab.id, 18000);
+      // Attende che React renderizzi le righe dei post (fino a 3 tentativi).
+      let res = null;
+      for (let i = 0; i < 3; i++) {
+        await sleep(3000);
+        res = await sendTabMessage(tab.id, { type: 'KESTRA_READ_METRICS', missionId: target.missionId });
+        if (res?.ok && res.samples?.length) break;
+      }
+      if (res?.ok && res.samples?.length) {
+        const out = await postBridge('/metrics', {
+          missionId: res.missionId || target.missionId,
+          samples: res.samples,
+          autoAdapt: true,
+        });
+        if (out?.ok) totalSent += res.samples.length;
+      }
+    } catch { /* ignora errore temporaneo */ }
+    finally {
+      if (tab?.id) {
+        try { await chrome.tabs.remove(tab.id); } catch { /* già chiusa */ }
+      }
+    }
+  }
+  const info = { at: new Date().toISOString(), count: totalSent };
+  await chrome.storage.local.set({ lastAutoSync: info });
+  return { ok: true, ...info };
+}
+
+function ensureAlarm() {
+  chrome.alarms.create(ALARM_NAME, { delayInMinutes: 10, periodInMinutes: 360 });
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.storage.local.get({ autoSync: true }, (c) => {
+    chrome.storage.local.set({ autoSync: c.autoSync !== false });
+  });
+  ensureAlarm();
+});
+
+chrome.runtime.onStartup.addListener(ensureAlarm);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm?.name === ALARM_NAME) runAutoSync();
+});
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'BRIDGE_HEALTH') {
@@ -28,6 +123,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'BRIDGE_TASK_RESULT') {
     postBridge('/task-result', { taskId: msg.taskId, result: msg.result })
       .then(sendResponse).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
+    return true;
+  }
+  if (msg?.type === 'BRIDGE_RUN_AUTO') {
+    runAutoSync().then(sendResponse).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
     return true;
   }
   return false;

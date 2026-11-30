@@ -1,45 +1,105 @@
 // Adattatore Kestra Bridge per TikTok Studio (https://www.tiktok.com/tiktokstudio*).
-// - Estrae metriche reali dei video (views, like, commenti, condivisioni, tempo medio e completamento);
-// - Prepara la descrizione nella pagina di upload ma NON clicca MAI su Pubblica (conferma del Capo).
+// Estrattore semantico: NON dipende dalle classi CSS offuscate di React.
+// - Nella vista Post/Contenuti riconosce ogni riga dal badge durata (es. "00:08") e legge titolo, durata, views, like, commenti;
+// - Nella vista Analitica legge anche tempo medio di visione e % completamento;
+// - In upload compila la descrizione ma NON clicca MAI su Pubblica (conferma del Capo).
 
 (() => {
   const { parseCompactNumber, parseDurationSec, parsePercent } = window.KestraAdapters.util;
 
+  const NUM_RE = /^[0-9]+(?:[.,][0-9]+)?\s*[kKmMbB]?$/;
+  const DUR_RE = /^\d{1,2}:\d{2}$/;
+  const DATE_RE = /^\d{1,2}\s+[a-z]{3,4}\.?\s+\d{1,2}:\d{2}$/i;
+  const NOISE_RE = /^(?:tutti|solo io|amici|fissato|privato|pubblico|everyone|friends|only me|pinned)$/i;
+
+  function findRowFromBadge(badge) {
+    let cur = badge.parentElement;
+    for (let depth = 0; cur && depth < 8; depth++, cur = cur.parentElement) {
+      const rect = cur.getBoundingClientRect();
+      if (rect.width >= 450 && rect.height >= 48 && rect.height <= 260) {
+        const lines = (cur.innerText || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
+        const pureNums = lines.filter(l => NUM_RE.test(l));
+        if (pureNums.length >= 2) return cur;
+      }
+    }
+    return null;
+  }
+
+  function extractFromRow(row, idx) {
+    const lines = (row.innerText || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
+    if (lines.length < 3) return null;
+
+    const durLine = lines.find(l => DUR_RE.test(l)) || '';
+    const durata = durLine ? parseDurationSec(durLine) : 0;
+    const dataLine = lines.find(l => DATE_RE.test(l)) || '';
+
+    // Numeri puri in ordine da sinistra a destra: Visualizzazioni, Mi piace, Commenti (, Condivisioni)
+    const nums = lines.filter(l => NUM_RE.test(l)).map(parseCompactNumber);
+    const pct = lines.map(parsePercent).find(v => v > 0) || 0;
+    const watchSec = lines
+      .filter(l => l !== durLine && (/\d+\s*s\b/i.test(l) || (DUR_RE.test(l) && l !== durLine)))
+      .map(parseDurationSec)
+      .find(v => v > 0) || 0;
+
+    if (!nums.length && !watchSec && !pct) return null;
+
+    const titleCandidates = lines.filter(l =>
+      !NUM_RE.test(l) && !DUR_RE.test(l) && !DATE_RE.test(l) && !NOISE_RE.test(l) && !/%/.test(l) && l.length >= 4
+    );
+    const titolo = (titleCandidates.sort((a, b) => b.length - a.length)[0] || `TikTok #${idx + 1}`).slice(0, 120);
+
+    const href = row.querySelector('a[href]')?.getAttribute('href') || '';
+    const idMatch = /(\d{12,22})/.exec(href);
+    const slug = titolo.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 28);
+    const id = idMatch ? idMatch[1] : `tt-${slug || idx + 1}`;
+
+    return {
+      id,
+      titolo,
+      piattaforma: 'tiktok',
+      data: dataLine || undefined,
+      fonte: 'tiktok-studio-bridge',
+      parametri: { durata },
+      numeri: {
+        views: nums[0] || 0,
+        like: nums[1] || 0,
+        commenti: nums[2] || 0,
+        condivisioni: nums[3] || 0,
+        watchTimeSec: watchSec,
+        completionPct: pct,
+      },
+    };
+  }
+
   function readRows() {
+    const rowSet = new Set();
+
+    // 1. Metodo semantico principale: parte dai badge durata ("00:08", "00:06") sulle miniature dei post.
+    const candidates = document.querySelectorAll('span, div, time');
+    for (const el of candidates) {
+      if (el.children.length > 0) continue;
+      const txt = (el.textContent || '').trim();
+      if (!DUR_RE.test(txt)) continue;
+      const row = findRowFromBadge(el);
+      if (row) rowSet.add(row);
+    }
+
+    // 2. Fallback: eventuali tabelle classiche o role="row" (vista Analitica).
+    if (!rowSet.size) {
+      document.querySelectorAll('table tbody tr, [role="row"]').forEach(r => rowSet.add(r));
+    }
+
     const samples = [];
-    // Selettori generici su tabelle/liste di TikTok Studio (contenuti o analytics).
-    const rows = document.querySelectorAll('table tbody tr, [data-e2e*="post-item"], [class*="PostItem"], [class*="table-row"]');
-    rows.forEach((row, idx) => {
-      const text = (row.innerText || '').trim();
-      if (!text || text.length < 4) return;
-      const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
-      const titolo = (row.querySelector('a, [class*="title"], [class*="desc"]')?.innerText || lines[0] || `TikTok #${idx + 1}`).trim().slice(0, 120);
-      const href = row.querySelector('a[href]')?.getAttribute('href') || '';
-      const idMatch = /(\d{12,22})/.exec(href);
-      const id = idMatch ? idMatch[1] : `tt-${idx + 1}-${titolo.slice(0, 24).replace(/\W+/g, '')}`;
-
-      const cells = [...row.querySelectorAll('td, [class*="metric"], [class*="count"]')].map(el => el.innerText.trim()).filter(Boolean);
-      const nums = cells.filter(c => /^[0-9.,]+\s*[kKmM]?$/.test(c)).map(parseCompactNumber);
-      const dur = cells.map(parseDurationSec).find(v => v > 0) || 0;
-      const pct = cells.map(parsePercent).find(v => v > 0) || 0;
-
-      if (!nums.length && !dur && !pct) return;
-      samples.push({
-        id,
-        titolo,
-        piattaforma: 'tiktok',
-        fonte: 'tiktok-studio-bridge',
-        numeri: {
-          views: nums[0] || 0,
-          like: nums[1] || 0,
-          commenti: nums[2] || 0,
-          condivisioni: nums[3] || 0,
-          watchTimeSec: dur,
-          completionPct: pct,
-        },
-      });
-    });
-    return samples.slice(0, 25);
+    const seenIds = new Set();
+    let idx = 0;
+    for (const row of rowSet) {
+      const item = extractFromRow(row, idx++);
+      if (!item || seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      samples.push(item);
+      if (samples.length >= 25) break;
+    }
+    return samples;
   }
 
   function prepareUpload(payload = {}) {
