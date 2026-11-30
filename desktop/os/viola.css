@@ -25,9 +25,10 @@ html.kx-viola {
   --warn: #E2B887;
   --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
   --bg-art:
-    radial-gradient(66% 58% at 50% 48%, rgba(52, 18, 92, .72), rgba(22, 11, 41, .92) 72%),
-    radial-gradient(50% 44% at 10% 12%, rgba(184, 143, 247, .18), transparent 62%),
-    radial-gradient(48% 44% at 90% 88%, rgba(98, 240, 200, .14), transparent 64%);
+    radial-gradient(66% 58% at 50% 48%, rgba(52, 18, 92, .68), rgba(22, 11, 41, .90) 74%),
+    radial-gradient(56% 50% at 88% 84%, rgba(46, 232, 181, .20), transparent 64%),
+    radial-gradient(48% 42% at 14% 78%, rgba(35, 107, 77, .22), transparent 62%),
+    radial-gradient(46% 40% at 12% 10%, rgba(184, 143, 247, .18), transparent 62%);
 }
 
 html.kx-viola body {
@@ -185,32 +186,23 @@ html.kx-viola .wcol > .wg > .hud-win-body {
   overflow: visible;
 }
 
-/* ── CANALE SINISTRO: DOPPIO BINARIO LINFATICO + 2 COLONNE DI SFERE-CATEGORIA APP (come nel concept) ── */
+/* ── CANALE SINISTRO: DOPPIO BINARIO LINFATICO PCB A 45° + 2 COLONNE DI SFERE-CATEGORIA APP ── */
 html.kx-viola .wg[data-w="app"] .wg-app {
   position: relative;
-  padding-left: 16px;
-  border-left: 1px solid rgba(98, 240, 200, .34);
+  padding-left: 24px;
+  border-left: 0;
 }
-html.kx-viola .wg[data-w="app"] .wg-app::before {
-  content: "";
+html.kx-viola .wg[data-w="app"] .wg-app::before,
+html.kx-viola .wg[data-w="app"] .wg-app::after { display: none; }
+html.kx-viola .lymph-rail {
   position: absolute;
-  left: -3.5px;
+  left: 0;
   top: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--neon);
-  box-shadow: 0 0 8px var(--neon);
-}
-html.kx-viola .wg[data-w="app"] .wg-app::after {
-  content: "";
-  position: absolute;
-  left: 5px;
-  top: 14px;
-  bottom: 14px;
-  width: 1px;
-  background: linear-gradient(180deg, rgba(184, 143, 247, .42), rgba(98, 240, 200, .18), transparent);
+  bottom: 4px;
+  width: 18px;
+  height: calc(100% - 8px);
   pointer-events: none;
+  overflow: visible;
 }
 html.kx-viola #askwrap { max-width: 176px; }
 html.kx-viola #folders {
@@ -334,27 +326,34 @@ html.kx-viola .wg[data-w="musica"] .bio-dial .dial-next {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  width: 30px;
-  height: 30px;
-  padding: 0;
+  flex: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  font-size: .72rem;
-  background: rgba(22, 11, 41, .92);
-  border: 1px solid rgba(184, 143, 247, .52);
+  border-radius: 50% !important;
+  font-size: .7rem;
+  line-height: 1;
+  background: rgba(22, 11, 41, .94);
+  border: 1px solid rgba(184, 143, 247, .55);
   color: var(--lilla);
-  z-index: 2;
+  z-index: 3;
 }
-html.kx-viola .wg[data-w="musica"] .bio-dial .dial-prev { left: -4px; }
-html.kx-viola .wg[data-w="musica"] .bio-dial .dial-next { right: -4px; }
+html.kx-viola .wg[data-w="musica"] .bio-dial .dial-prev { left: -6px; }
+html.kx-viola .wg[data-w="musica"] .bio-dial .dial-next { right: -6px; }
 html.kx-viola .wg[data-w="musica"] .bio-dial .dial-play {
   position: relative;
   z-index: 2;
-  width: 52px;
-  height: 52px;
-  padding: 0;
-  border-radius: 50%;
+  flex: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  width: 52px !important;
+  height: 52px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
   display: flex;
   flex-direction: column;
   align-items: center;

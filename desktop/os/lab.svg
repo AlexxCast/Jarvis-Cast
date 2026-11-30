@@ -15,8 +15,9 @@
       <stop offset="0%" stop-color="#9D8ABF" stop-opacity=".16"/>
       <stop offset="100%" stop-color="#120822" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="auraR" cx="90%" cy="86%" r="42%">
-      <stop offset="0%" stop-color="#62F0C8" stop-opacity=".14"/>
+    <radialGradient id="auraR" cx="88%" cy="84%" r="50%">
+      <stop offset="0%" stop-color="#62F0C8" stop-opacity=".22"/>
+      <stop offset="55%" stop-color="#236B4D" stop-opacity=".14"/>
       <stop offset="100%" stop-color="#120822" stop-opacity="0"/>
     </radialGradient>
     <!-- Spore ambientali a bassa densità per profondità z-axis -->

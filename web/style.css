@@ -679,9 +679,10 @@ body[data-k="listening"] .composer textarea { animation: kx-field 1.6s ease-in-o
   --warn: #E2B887;
   --radius: 22px;
   --bg-art:
-    radial-gradient(66% 56% at 50% 44%, rgba(52, 18, 92, .68), rgba(22, 11, 41, .92) 72%),
-    radial-gradient(50% 44% at 10% 10%, rgba(184, 143, 247, .18), transparent 62%),
-    radial-gradient(48% 44% at 90% 90%, rgba(98, 240, 200, .14), transparent 64%),
+    radial-gradient(66% 56% at 50% 44%, rgba(52, 18, 92, .64), rgba(22, 11, 41, .90) 74%),
+    radial-gradient(56% 50% at 88% 86%, rgba(46, 232, 181, .20), transparent 64%),
+    radial-gradient(48% 42% at 14% 78%, rgba(35, 107, 77, .20), transparent 62%),
+    radial-gradient(46% 40% at 10% 10%, rgba(184, 143, 247, .18), transparent 62%),
     radial-gradient(circle, rgba(220, 208, 248, .10) 1px, transparent 1px) 0 0 / 52px 52px;
 }
 
