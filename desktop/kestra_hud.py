@@ -124,8 +124,8 @@ def hud_url(cfg: dict) -> str:
 ORB_CSS = 92          # lato del logo in pixel logici (a 100% di scala)
 KEY = "#010203"
 STATE_FILE = DIR / "hud_state.json"  # scritto dall'ascolto del PC (jarvis_desktop.hud_state)       # colore chiave: diventa trasparente vero (Tk -transparentcolor)
-NEON, VIOLA, LILLA = "#39ff14", "#a855f7", "#c084fc"
-DISC = "#04060a"  # disco scuro dietro il logo: le sfumature "trasparenti" si fanno mescolando verso lui
+NEON, VIOLA, LILLA = "#62F0C8", "#B88FF7", "#DCD0F8"
+DISC = "#160B29"  # disco scuro crepuscolare dietro il logo: le sfumature si mescolano verso lui
 
 
 def _shade(col: str, f: float, bg: str = DISC) -> str:

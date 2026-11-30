@@ -442,17 +442,18 @@ class AppIconButton:
         c = self.canvas
         c.delete("all")
         w, h = self._w, self._h
-        bg = (BG_ACTIVE if self._active else "#21102e") if not self._hover else ("#143a38" if self._active else "#341948")
-        bd = NEON if (self._active or self._hover) else "#5a2464"
-        self._rrect(1, 1, w - 1, h - 1, 10, fill=bg, outline=bd, width=1)
-        sheen = _blend(bg, "#ffffff", 0.16 if self._hover else 0.12)
-        self._rrect(3, 2, w - 3, max(6, h // 2), 8, fill=sheen, outline="")
+        bg = (BG_ACTIVE if self._active else BG_BTN) if not self._hover else ("#1D4E40" if self._active else BG_BTN_HOVER)
+        bd = NEON if (self._active or self._hover) else BORDER
+        # Icona circolare orbitale in stile Bio-Taskbar
+        d = min(w, h) - 2
+        x0, y0 = (w - d) // 2, (h - d) // 2
+        c.create_oval(x0, y0, x0 + d, y0 + d, fill=bg, outline=bd, width=1.2)
         if self._icon is not None:
             c.create_image(w // 2, h // 2 - 1, image=self._icon)
         else:
             c.create_text(w // 2, h // 2 - 1, text=self._glyph, fill=NEON if self._active else LILLA,
                           font=(_font_name(), 9, "bold"))
-        # Tacca luminosa in basso: lunga petrolio per attiva, pallino prugna per aperta
+        # Tacca luminosa in basso: verde bio-sintetico per attiva, lavanda per aperta
         if self._active:
             c.create_line(w // 2 - 7, h - 3, w // 2 + 7, h - 3, fill=NEON, width=2, capstyle="round")
         else:

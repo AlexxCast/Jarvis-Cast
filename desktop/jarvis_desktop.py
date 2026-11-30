@@ -1034,24 +1034,24 @@ def open_jarvis_webapp(cfg: dict) -> None:
     webbrowser.open(base)
 
 
-# ── Stile cyberpunk (come la web app e l'HUD): solo nero, verde neon e viola, font tecnico ──
-CY_BG = "#030204"
-CY_PANEL = "#06090a"
-CY_NEON = "#39ff14"
-CY_VIOLA = "#a855f7"
-CY_LILLA = "#d8b4fe"
-CY_TEXT = "#e9f7ec"
-CY_MUTED = "#8fd6a6"
-CY_ERR = "#ff4fd8"
+# ── Stile AetherOS / Kestra Bio-Sphere (65% violaceo crepuscolare / 35% verde bio-sintetico) ──
+CY_BG = "#160B29"
+CY_PANEL = "#1E0E38"
+CY_NEON = "#62F0C8"
+CY_VIOLA = "#B88FF7"
+CY_LILLA = "#DCD0F8"
+CY_TEXT = "#F4F1FC"
+CY_MUTED = "#9D8ABF"
+CY_ERR = "#FB7185"
 CY_MONO = "Consolas"  # diventa "Cascadia Code" se è installato (vedi JarvisDesktopApp.__init__)
 
 
 def cy_panel(root, title: str) -> tk.Frame:
-    """Riquadro con barra neon a sinistra, filo verde e titolo tecnico; ritorna l'area interna."""
+    """Riquadro con barra bio-smeraldo a sinistra, filo lavanda e titolo tecnico; ritorna l'area interna."""
     outer = tk.Frame(root, bg=CY_BG, padx=14)
     outer.pack(fill="x", pady=(0, 10))
-    tk.Label(outer, text=f"▍ {title}", font=(CY_MONO, 8, "bold"), fg=CY_LILLA, bg=CY_BG, anchor="w").pack(fill="x")
-    box = tk.Frame(outer, bg=CY_PANEL, highlightbackground="#1d5c12", highlightthickness=1)
+    tk.Label(outer, text=f"● {title}", font=(CY_MONO, 8, "bold"), fg=CY_LILLA, bg=CY_BG, anchor="w").pack(fill="x")
+    box = tk.Frame(outer, bg=CY_PANEL, highlightbackground="#523B82", highlightthickness=1)
     box.pack(fill="x")
     tk.Frame(box, bg=CY_NEON, width=3).pack(side="left", fill="y")
     inner = tk.Frame(box, bg=CY_PANEL, padx=10, pady=8)
@@ -1061,11 +1061,11 @@ def cy_panel(root, title: str) -> tk.Frame:
 
 def cy_button(parent, text: str, command, primary: bool = True, neon: bool = False) -> tk.Button:
     if neon:
-        bg, fg, abg, afg = CY_NEON, "#000000", "#7dff5a", "#000000"
+        bg, fg, abg, afg = CY_NEON, "#091B16", "#8CF5D8", "#091B16"
     elif primary:
-        bg, fg, abg, afg = CY_VIOLA, "#ffffff", "#c084fc", "#000000"
+        bg, fg, abg, afg = CY_VIOLA, "#140A26", "#D2B6FF", "#140A26"
     else:
-        bg, fg, abg, afg = "#000000", CY_NEON, CY_NEON, "#000000"
+        bg, fg, abg, afg = "#140A26", CY_NEON, CY_NEON, "#091B16"
     return tk.Button(parent, text=text, command=command, font=(CY_MONO, 9, "bold"), bg=bg, fg=fg, activebackground=abg,
                      activeforeground=afg, relief="flat", bd=0, padx=12, pady=5, cursor="hand2",
                      highlightthickness=1, highlightbackground=CY_NEON if not primary or neon else CY_LILLA)
@@ -1075,8 +1075,8 @@ def cy_entry(parent, var, width=None, show=None, font=None) -> tk.Entry:
     kw = {"width": width} if width else {}
     if show:
         kw["show"] = show
-    return tk.Entry(parent, textvariable=var, bg="#000000", fg=CY_NEON, insertbackground=CY_NEON, relief="flat", bd=0,
-                    highlightthickness=1, highlightbackground="#1d5c12", highlightcolor=CY_NEON,
+    return tk.Entry(parent, textvariable=var, bg="#140A26", fg=CY_NEON, insertbackground=CY_NEON, relief="flat", bd=0,
+                    highlightthickness=1, highlightbackground="#523B82", highlightcolor=CY_NEON,
                     selectbackground=CY_VIOLA, font=font or (CY_MONO, 9), **kw)
 
 

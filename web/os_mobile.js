@@ -784,44 +784,44 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     const lbl = document.createElement('span');
     lbl.className = 'kos-w-lbl';
     if (id === 'cal') {
-      // Calorie fuori, proteine e carboidrati negli anelli dentro (stile anelli attività).
+      // Calorie fuori, proteine e carboidrati negli anelli dentro (palette Bio-Sphere).
       const pK = pctOf(t.eaten || 0, t.target || 0);
       const carbT = Math.round(((t.target || 2000) * 0.45) / 4);
-      hudFrame(svg, '#39ff14');
-      ring(svg, 41, pK, '#39ff14', 5);
-      ring(svg, 33, pctOf(t.protein || 0, t.proteinTarget || 0), '#a855f7', 4.5);
-      ring(svg, 26, pctOf(t.carbs || 0, carbT), '#d8b4fe', 4);
-      txt(svg, 46, `${pK}%`, 12, '#39ff14', 36);
-      txt(svg, 57, `${Math.round(t.eaten || 0)} kcal`, 5.4, '#d8b4fe', 34, 500);
-      lbl.innerHTML = `<i style="color:#a855f7">◆</i>P ${Math.round(t.protein || 0)}g <i style="color:#d8b4fe">◆</i>C ${Math.round(t.carbs || 0)}g`;
+      hudFrame(svg, '#62F0C8');
+      ring(svg, 41, pK, '#62F0C8', 5);
+      ring(svg, 33, pctOf(t.protein || 0, t.proteinTarget || 0), '#B88FF7', 4.5);
+      ring(svg, 26, pctOf(t.carbs || 0, carbT), '#DCD0F8', 4);
+      txt(svg, 46, `${pK}%`, 12, '#62F0C8', 36);
+      txt(svg, 57, `${Math.round(t.eaten || 0)} kcal`, 5.4, '#DCD0F8', 34, 500);
+      lbl.innerHTML = `<i style="color:#B88FF7">◆</i>P ${Math.round(t.protein || 0)}g <i style="color:#DCD0F8">◆</i>C ${Math.round(t.carbs || 0)}g`;
       box.onclick = d.onCal;
     } else if (id === 'act') {
       // Passi sopra e attività sotto, in un emiciclo intorno al cerchio; dentro solo le percentuali e barrette che crescono.
       const pS = pctOf(t.steps || 0, 10000);
       const pA = pctOf(t.burned || 0, 300);
-      hudFrame(svg, '#a855f7');
-      ring(svg, 41, pS, '#39ff14', 5, 182, 176);
-      ring(svg, 41, pA, '#a855f7', 5, 2, 176);
+      hudFrame(svg, '#B88FF7');
+      ring(svg, 41, pS, '#62F0C8', 5, 182, 176);
+      ring(svg, 41, pA, '#B88FF7', 5, 2, 176);
       const bars = (d.days || []).slice(0, 7).reverse();
       const max = Math.max(1, ...bars.map(x => x.steps || 0));
       bars.forEach((x, i) => {
         const hgt = 1.5 + 8 * ((x.steps || 0) / max);
-        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#39ff14' : 'rgba(57,255,20,.45)' }));
+        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 55 - hgt, width: 3.8, height: hgt, rx: 0.8, fill: i === bars.length - 1 ? '#62F0C8' : 'rgba(98,240,200,.45)' }));
       });
-      txt(svg, 25, 'PASSI', 4.8, '#d8b4fe', 30, 500);
-      txt(svg, 36, `${pS}%`, 10, '#39ff14', 34);
-      txt(svg, 66, `${pA}%`, 10, '#a855f7', 34);
-      txt(svg, 76, 'ATTIVITÀ', 4.8, '#d8b4fe', 32, 500);
+      txt(svg, 25, 'PASSI', 4.8, '#DCD0F8', 30, 500);
+      txt(svg, 36, `${pS}%`, 10, '#62F0C8', 34);
+      txt(svg, 66, `${pA}%`, 10, '#B88FF7', 34);
+      txt(svg, 76, 'ATTIVITÀ', 4.8, '#DCD0F8', 32, 500);
       lbl.textContent = `${Math.round(t.steps || 0)} passi · ${Math.round(t.burned || 0)} kcal`;
       box.onclick = d.onAct;
     } else if (id === 'next') {
       const n = d.nextItem;
       const mins = n?.inMs != null ? Math.max(0, Math.round(n.inMs / 60000)) : null;
-      hudFrame(svg, '#39ff14');
-      ring(svg, 41, mins != null ? 100 - Math.min(100, (mins / (24 * 60)) * 100) : 0, '#39ff14', 5);
+      hudFrame(svg, '#62F0C8');
+      ring(svg, 41, mins != null ? 100 - Math.min(100, (mins / (24 * 60)) * 100) : 0, '#62F0C8', 5);
       const rel = mins == null ? '' : mins < 60 ? `${mins} min` : mins < 24 * 60 ? `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')}` : `${Math.round(mins / 1440)} gg`;
-      txt(svg, 38, n ? 'TRA' : 'AGENDA', 5.4, '#d8b4fe', 34, 500);
-      txt(svg, 52, n ? (rel || '—') : 'libero', 11, '#39ff14', 54);
+      txt(svg, 38, n ? 'TRA' : 'AGENDA', 5.4, '#DCD0F8', 34, 500);
+      txt(svg, 52, n ? (rel || '—') : 'libero', 11, '#62F0C8', 54);
       lbl.textContent = n ? (n.title.length > 22 ? n.title.slice(0, 21) + '…' : n.title) : 'Nessun impegno';
       box.onclick = d.onNext;
     } else {
@@ -829,15 +829,15 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const days = (d.days || []).slice(0, 7).reverse();
       const avg = days.length ? days.reduce((a, x) => a + (x.kcal || 0), 0) / days.length : 0;
       const pW = pctOf(avg, t.target || 0);
-      hudFrame(svg, '#a855f7');
-      ring(svg, 41, pW, '#a855f7', 5);
+      hudFrame(svg, '#B88FF7');
+      ring(svg, 41, pW, '#B88FF7', 5);
       const max = Math.max(1, t.target || 1, ...days.map(x => x.kcal || 0));
       days.forEach((x, i) => {
         const hgt = 2 + 16 * ((x.kcal || 0) / max);
-        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 72 - hgt, width: 3.8, height: hgt, rx: 1, fill: (x.kcal || 0) > (t.target || 1e9) ? '#d8b4fe' : 'rgba(168,85,247,.8)', class: 'kos-bar-grow' }));
+        svg.append(svgEl('rect', { x: 31.5 + i * 5.3, y: 72 - hgt, width: 3.8, height: hgt, rx: 1, fill: (x.kcal || 0) > (t.target || 1e9) ? '#DCD0F8' : 'rgba(184,143,247,.8)', class: 'kos-bar-grow' }));
       });
-      txt(svg, 33, `${pW}%`, 11, '#a855f7', 36);
-      txt(svg, 43, 'MEDIA 7 GG', 4.6, '#d8b4fe', 34, 500);
+      txt(svg, 33, `${pW}%`, 11, '#B88FF7', 36);
+      txt(svg, 43, 'MEDIA 7 GG', 4.6, '#DCD0F8', 34, 500);
       lbl.textContent = `${Math.round(avg)} kcal al giorno`;
       box.onclick = d.onWeek;
     }
