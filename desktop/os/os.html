@@ -9,8 +9,8 @@
   <link rel="stylesheet" href="/web/style.css">
   <link rel="stylesheet" href="/os/os.css">
   <link rel="stylesheet" href="/os/calma.css">
-  <!-- tema Viola Lab (Impostazioni › Tema): solo colori e forme, sotto .kx-viola -->
-  <link rel="stylesheet" href="/os/viola.css">
+  <!-- tema AetherOS / Kestra Bio-Sphere (Impostazioni › Tema): solo colori e forme, sotto .kx-viola -->
+  <link rel="stylesheet" href="/os/viola.css?v=bio2">
 </head>
 <body data-k="idle">
   <div id="lab" aria-hidden="true"></div>
@@ -73,8 +73,19 @@
       </div>
       <div class="hud-win wg" data-w="musica">
         <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Musica</span><i class="count" id="w-musica-n"></i><button class="wx" title="Togli">✕</button></div>
-        <div class="hud-win-body" id="w-musica"><div class="wg-media"><button class="hud-pill" data-media="prev" title="Indietro">⏮</button><button class="hud-pill big" data-media="play" title="Play / pausa">⏯</button><button class="hud-pill" data-media="next" title="Avanti">⏭</button></div>
-          <div id="w-musica-mix" class="wg-mix"></div></div>
+        <div class="hud-win-body" id="w-musica">
+          <div class="wg-media bio-dial">
+            <svg class="dial-svg" viewBox="0 0 112 112" aria-hidden="true">
+              <circle cx="56" cy="56" r="46" fill="rgba(22,11,41,.48)" stroke="rgba(184,143,247,.32)" stroke-width="1.2"/>
+              <circle cx="56" cy="56" r="46" fill="none" stroke="#62F0C8" stroke-width="3" stroke-linecap="round" stroke-dasharray="78 220" transform="rotate(-85 56 56)"/>
+              <circle cx="56" cy="56" r="37" fill="none" stroke="rgba(184,143,247,.18)" stroke-width="1" stroke-dasharray="4 6"/>
+            </svg>
+            <button class="hud-pill dial-prev" data-media="prev" title="Indietro">⏮</button>
+            <button class="hud-pill big dial-play" data-media="play" title="Play / pausa"><span>▶</span><small>432 Hz</small></button>
+            <button class="hud-pill dial-next" data-media="next" title="Avanti">⏭</button>
+          </div>
+          <div id="w-musica-mix" class="wg-mix"></div>
+        </div>
       </div>
       <div class="hud-win wg" data-w="meteo">
         <div class="hud-win-bar"><span class="hud-dot"></span><span class="hud-win-title">Meteo</span><i class="count" id="w-meteo-n"></i><button class="wx" title="Togli">✕</button></div>
@@ -191,6 +202,6 @@
 
   <div id="hand" hidden></div>
   <div id="toast" role="status"></div>
-  <script type="module" src="/os/os.js"></script>
+  <script type="module" src="/os/os.js?v=bio2"></script>
 </body>
 </html>
