@@ -1,0 +1,84 @@
+// Feed Google News (RSS ufficiale Google, zero chiavi API, zero modelli AI, zero scritture su SQLite).
+// Usato dalla schermata Google a sinistra di Kestra OS Mobile (stile Google Discover).
+
+export const NEWS_TOPICS = {
+  top:        { label: 'Principali', url: 'https://news.google.com/rss?hl=it&gl=IT&ceid=IT:it' },
+  italia:     { label: 'Italia',     url: 'https://news.google.com/rss/headlines/section/topic/NATION?hl=it&gl=IT&ceid=IT:it' },
+  mondo:      { label: 'Mondo',      url: 'https://news.google.com/rss/headlines/section/topic/WORLD?hl=it&gl=IT&ceid=IT:it' },
+  tech:       { label: 'Tech',       url: 'https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=it&gl=IT&ceid=IT:it' },
+  sport:      { label: 'Sport',      url: 'https://news.google.com/rss/headlines/section/topic/SPORTS?hl=it&gl=IT&ceid=IT:it' },
+  scienza:    { label: 'Scienza',    url: 'https://news.google.com/rss/headlines/section/topic/SCIENCE?hl=it&gl=IT&ceid=IT:it' },
+  economia:   { label: 'Economia',   url: 'https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=it&gl=IT&ceid=IT:it' },
+  spettacolo: { label: 'Spettacolo', url: 'https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=it&gl=IT&ceid=IT:it' },
+};
+
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const cache = new Map();
+
+function decodeEntities(str) {
+  return String(str || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tag(block, name) {
+  const m = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${name}>`, 'i').exec(block);
+  return m ? decodeEntities(m[1]) : '';
+}
+
+/** Analizza l'XML RSS di Google News e restituisce gli articoli puliti. */
+export function parseGoogleNewsRss(xml, limit = 25) {
+  const items = [];
+  const re = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+  let m;
+  while ((m = re.exec(String(xml || ''))) && items.length < limit) {
+    const block = m[1];
+    let title = tag(block, 'title');
+    const link = tag(block, 'link');
+    const source = tag(block, 'source');
+    const pubDate = tag(block, 'pubDate');
+    if (!title || !link) continue;
+    // Google News mette " - Nome Fonte" alla fine del titolo: lo ripuliamo perché la fonte ha il suo badge.
+    if (source && title.endsWith(' - ' + source)) {
+      title = title.slice(0, -(' - ' + source).length).trim();
+    }
+    const ts = pubDate ? Date.parse(pubDate) : 0;
+    items.push({
+      title,
+      link,
+      source: source || 'Google News',
+      publishedAt: Number.isFinite(ts) && ts > 0 ? ts : 0,
+    });
+  }
+  return items;
+}
+
+export async function fetchGoogleNews({ topic = 'top', q = '', limit = 25, fetchFn = fetch } = {}) {
+  const cleanQ = String(q || '').trim().slice(0, 120);
+  const key = NEWS_TOPICS[topic] ? topic : 'top';
+  const cacheKey = cleanQ ? `q:${cleanQ.toLowerCase()}` : `t:${key}`;
+  const hit = cache.get(cacheKey);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    return { topic: key, q: cleanQ, items: hit.items.slice(0, limit), cached: true, updatedAt: hit.at };
+  }
+  const rssUrl = cleanQ
+    ? `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ)}&hl=it&gl=IT&ceid=IT:it`
+    : NEWS_TOPICS[key].url;
+  const res = await fetchFn(rssUrl, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; KestraNews/1.0)', 'Accept': 'application/rss+xml, application/xml, text/xml' },
+  });
+  if (!res.ok) throw new Error(`Google News HTTP ${res.status}`);
+  const xml = await res.text();
+  const items = parseGoogleNewsRss(xml, Math.max(25, limit));
+  const now = Date.now();
+  cache.set(cacheKey, { at: now, items });
+  return { topic: key, q: cleanQ, items: items.slice(0, limit), cached: false, updatedAt: now };
+}

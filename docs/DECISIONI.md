@@ -1397,3 +1397,9 @@ Dalla diagnostica diretta via ADB sul moto g54 5G di Alessio (`dumpsys meminfo`,
 - **Scorrimento fluido delle pagine app (`web/os_mobile.js`):** aggiunto `content-visibility: auto` su `.kos-page` (evita di rasterizzare tutte le 15 pagine / 242 icone base64 insieme in GPU), rimosse le mutazioni JS di `scale`/`opacity` ad ogni pixel di scroll e aggiunta pausa automatica della sfera durante lo swipe orizzontale (riprende 140 ms dopo la fine dello scorrimento).
 
 - **Persistenza immediata sul telefono anche offline (`web/app.js`):** `act()` ora salva sempre il nuovo `/state` in `localStorage` (`cacheSet('/state', store.state)`) e, quando il server è offline o a scritture bloccate, applica subito ottimisticamente le azioni manuali (`add_meal`, `delete_meal`, `add_activity`, `delete_activity`, `add_weight`, `set_steps`) allo stato locale e alla cache prima della sincronizzazione in coda.
+
+
+### Schermata Google News a sinistra in Kestra OS Mobile (30/11/2026)
+
+- **Feed Google News RSS nel server (`server/src/news.js`, `GET /api/news`):** legge i feed RSS ufficiali di Google News Italia (Principali, Italia, Mondo, Tech, Sport, Scienza, Economia, Spettacolo e ricerca) con cache in memoria da 10 minuti, senza chiavi API, senza modelli AI e senza scritture su SQLite.
+- **Pagina `-1` tutta a sinistra (`web/os_mobile.js`):** scorrendo tutto a sinistra dalla Home di Kestra OS Mobile si apre la schermata Google (logo Google, barra di ricerca, pulsante rapido "Apri Google", categorie e schede notizie classiche di Google News). Le notizie vengono caricate in modo lazy solo quando si scorre sulla pagina sinistra e la sfera di Kestra scivola via dolcemente per lasciare campo libero.
