@@ -1362,7 +1362,7 @@ Con 2 PC accesi (fisso + portatile), l'HUD (`1,5 s` fissi = ~57.000 req/giorno) 
 - **Heartbeat PC (`server/src/devices.js`):** `20 s` a riposo (`IDLE_POLL_MS`), `2 s` per `3 min` (`ACTIVE_MS`) dopo un'azione o richiesta, `ONLINE_TTL_MS` alzato a `70 s`. Taglia circa l'80–85% delle richieste a vuoto. Test: `server/test/polling_quota.test.js`.
 - **Collegamento al REGISTA (`server/src/montaggio.js`):** il ruolo `regista` riceve automaticamente `missioni.playbookForPrompt(...)`, applicando nei nuovi `piano.json` le regole confermate e l'esperimento in test.
 - **Estensione Chrome `Kestra Bridge` (`desktop/kestra_bridge/`) + server PC (`desktop/kestra_bridge_server.py`, avviato dal demone `desktop/jarvis_desktop.py` su `127.0.0.1:47622`):**
-  - Gira nel Chrome reale già autenticato, con allowlist stretta di domini e azioni tipizzate (`read_metrics`, `prepare_upload`, `read_page_data`); non clicca mai su Pubblica/Invia.
+  - Gira nel Chrome reale già autenticato, con allowlist stretta di domini e azioni tipizzate (`read_metrics`, `prepare_upload`, `publish_video`, `read_page_data`); estrae automaticamente ogni 6 ore in scheda silenziosa (`active: false`) e pubblica davvero su TikTok Studio / Meta Business Suite (iniettando `.mp4` da `/media/<id>` + didascalia + clic su Pubblica) **solo dopo conferma esplicita del Capo (`confirmed: true`)**, fermandosi su eventuali CAPTCHA.
   - Architettura a plug-in (`adapters/registry.js`, `tiktok_studio.js`, `meta_suite.js`): scalabile a qualunque sito/progetto aggiungendo un solo file adattatore.
 - Piano completo in `docs/PIANO-MISSIONI.md`. Test: `server/test/missioni.test.js`, `desktop/test_kestra_bridge.py`.
 
