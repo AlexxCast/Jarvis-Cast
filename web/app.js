@@ -352,16 +352,78 @@ async function loadHistory() {
   // In fondo, quello che è ancora solo sul telefono (detto mentre il server era bloccato).
   store.messages = [...((await api('GET', '/history')).messages || []), ...pendingMessages()];
 }
+/** Applica subito sul telefono le modifiche manuali al diario (anche offline / a scritture bloccate) e aggiorna /state in cache. */
+function applyLocalDiaryActions(actions) {
+  const s = store.state;
+  if (!s?.diary || !s?.today) return;
+  const d = s.diary, t = s.today;
+  const today = t.date;
+  let changed = false;
+  for (const a of actions) {
+    if (a.type === 'add_meal') {
+      const id = 'local_m_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const items = (Array.isArray(a.items) ? a.items : []).map(i => ({
+        name: String(i.name || '').trim(),
+        grams: Math.round(Number(i.grams) || 0),
+        kcal: Math.round(Number(i.kcal) || 0),
+        protein: Number(i.protein) || 0,
+        carbs: Number(i.carbs) || 0,
+        fat: Number(i.fat) || 0,
+      })).filter(i => i.name);
+      d.meals = Array.isArray(d.meals) ? d.meals : [];
+      d.meals.push({ id, date: a.date || today, meal: a.meal || 'spuntino', description: a.description || '', items, loggedAt: new Date().toISOString(), offline: true });
+      changed = true;
+    } else if (a.type === 'delete_meal' && a.id) {
+      d.meals = (d.meals || []).filter(m => m.id !== a.id);
+      changed = true;
+    } else if (a.type === 'add_activity') {
+      const id = 'local_a_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const dur = Math.round(Number(a.duration_min) || 0) || 25;
+      const kcal = Math.round(Number(a.kcal_burned) || 0) || Math.max(15, Math.round(dur * 6));
+      d.activities = Array.isArray(d.activities) ? d.activities : [];
+      d.activities.push({ id, date: a.date || today, type: a.activity_type || 'allenamento', description: a.description || '', durationMin: dur, kcalBurned: kcal, offline: true });
+      changed = true;
+    } else if (a.type === 'delete_activity' && a.id) {
+      d.activities = (d.activities || []).filter(x => x.id !== a.id);
+      changed = true;
+    } else if (a.type === 'add_weight' && Number(a.kg) > 20) {
+      d.weights = Array.isArray(d.weights) ? d.weights : [];
+      d.weights.push({ date: a.date || today, kg: Number(a.kg) });
+      changed = true;
+    } else if (a.type === 'set_steps' && Number(a.steps) >= 0) {
+      d.steps = d.steps || {};
+      d.steps[a.date || today] = Math.trunc(Number(a.steps));
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const todayMeals = (d.meals || []).filter(m => m.date === today);
+  const allItems = todayMeals.flatMap(m => m.items || []);
+  t.eaten = Math.round(allItems.reduce((x, i) => x + (Number(i.kcal) || 0), 0));
+  t.protein = Math.round(allItems.reduce((x, i) => x + (Number(i.protein) || 0), 0));
+  t.carbs = Math.round(allItems.reduce((x, i) => x + (Number(i.carbs) || 0), 0));
+  t.fat = Math.round(allItems.reduce((x, i) => x + (Number(i.fat) || 0), 0));
+  t.burned = Math.round((d.activities || []).filter(x => x.date === today).reduce((x, a) => x + (Number(a.kcalBurned) || 0), 0));
+  if (d.steps && d.steps[today] !== undefined) t.steps = Number(d.steps[today]) || 0;
+  t.remaining = (Number(t.target) || 0) - t.eaten;
+  cacheSet('/state', s);
+}
+
 async function act(...actions) {
+  let online = true;
   try {
     store.state = (await api('POST', '/actions', { actions })).state;
+    cacheSet('/state', store.state);
   } catch (e) {
     const keep = actions.filter(a => REPLAYABLE.has(a.type));
     if (!e.offline || !keep.length) throw e;
+    online = false;
     enqueue({ kind: 'actions', actions: keep });
+    applyLocalDiaryActions(keep);
     toast('Salvato sul telefono: lo mando al server appena torna.');
   }
   render();
+  return online;
 }
 
 /** Manda al server quello che è rimasto in coda. Si ferma al primo errore: riprova al giro dopo. */
@@ -2029,28 +2091,102 @@ function viewOggi() {
         h('div', { class: 'stat' }, h('span', { class: 'muted small' }, 'Passi'), h('b', {}, fmt(t.steps))),
         h('div', { class: 'stat' }, h('span', { class: 'muted small' }, 'Bonus passi'), h('b', {}, `+${fmt(t.stepBonus)} kcal`)),
         h('div', { class: 'stat' }, h('span', { class: 'muted small' }, 'Allenamenti'), h('b', {}, `${fmt(t.burned)} kcal`)))),
-    h('div', { class: 'card' }, h('h2', {}, 'Pasti di oggi'),
+    h('div', { class: 'card' },
+      h('div', { class: 'row' },
+        h('h2', { class: 'grow', style: 'margin:0' }, 'Pasti di oggi'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { store.addMealOpen = !store.addMealOpen; render(); } }, store.addMealOpen ? 'Chiudi' : '+ Aggiungi')),
+      store.addMealOpen ? manualMealForm(t.date) : null,
       meals.length ? h('div', { class: 'list' }, meals.map(m => h('div', { class: 'item' },
         h('div', { class: 'grow' },
           h('div', { style: 'font-weight:600;text-transform:capitalize' }, m.meal),
           h('div', { class: 'muted small item-desc' }, (m.items || []).map(i => `${i.name}${i.grams ? ` (${i.grams}g)` : ''}`).join(', ') || m.description)),
         h('span', { class: 'num item-kcal' }, fmt(kcalOf(m)) + ' kcal'),
         h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina ' + m.meal, onclick: guard(() => act({ type: 'delete_meal', id: m.id })) }, icon(ICONS.trash)))))
-        : h('p', { class: 'empty' }, 'Nessun pasto registrato. Di\' a Kestra cosa hai mangiato.')),
-    acts.length ? h('div', { class: 'card' }, h('h2', {}, 'Attività di oggi'), h('div', { class: 'list' }, acts.map(a => h('div', { class: 'item' },
-      h('div', { class: 'grow' },
-        h('div', { style: 'font-weight:600' }, a.type),
-        h('div', { class: 'muted small item-desc' }, `${fmt(a.durationMin)} min · ${a.description}`)),
-      h('span', { class: 'num item-kcal' }, fmt(a.kcalBurned) + ' kcal'),
-      h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina attività', onclick: guard(() => act({ type: 'delete_activity', id: a.id })) }, icon(ICONS.trash)))))) : null,
-    weightCard(),
+        : h('p', { class: 'empty' }, 'Nessun pasto registrato. Puoi aggiungerlo a mano qui sopra o dirlo a Kestra.')),
+    h('div', { class: 'card' },
+      h('div', { class: 'row' },
+        h('h2', { class: 'grow', style: 'margin:0' }, 'Attività di oggi'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { store.addActOpen = !store.addActOpen; render(); } }, store.addActOpen ? 'Chiudi' : '+ Aggiungi')),
+      store.addActOpen ? manualActivityForm(t.date) : null,
+      acts.length ? h('div', { class: 'list' }, acts.map(a => h('div', { class: 'item' },
+        h('div', { class: 'grow' },
+          h('div', { style: 'font-weight:600' }, a.type),
+          h('div', { class: 'muted small item-desc' }, `${fmt(a.durationMin)} min · ${a.description}`)),
+        h('span', { class: 'num item-kcal' }, fmt(a.kcalBurned) + ' kcal'),
+        h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina attività', onclick: guard(() => act({ type: 'delete_activity', id: a.id })) }, icon(ICONS.trash)))))
+        : h('p', { class: 'empty' }, 'Nessuna attività registrata oggi.')),
+    weightCard(t),
   ];
 }
 
-function weightCard() {
-  const input = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'kg', 'aria-label': 'Peso in kg' });
-  return h('div', { class: 'card' }, h('h2', {}, 'Peso'), h('div', { class: 'row' }, input,
-    h('button', { class: 'btn', onclick: guard(async () => { const kg = Number(input.value); if (!(kg > 20)) return toast('Inserisci un peso valido.'); await act({ type: 'add_weight', kg, date: store.state.today.date }); toast('Peso registrato.'); }) }, 'Registra')));
+function manualMealForm(date) {
+  const mealSel = h('select', { 'aria-label': 'Tipo di pasto' },
+    [['colazione', 'Colazione'], ['pranzo', 'Pranzo'], ['cena', 'Cena'], ['spuntino', 'Spuntino']]
+      .map(([v, l]) => h('option', { value: v }, l)));
+  const nameIn = h('input', { placeholder: 'Alimento o piatto (es. Pollo, Pasta…)', 'aria-label': 'Alimento o descrizione' });
+  const gramsIn = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'Grammi', 'aria-label': 'Grammi', style: 'max-width:96px' });
+  const kcalIn = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'kcal (auto)', 'aria-label': 'Calorie', style: 'max-width:104px' });
+  const pIn = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'Prot g', 'aria-label': 'Proteine grammi', style: 'max-width:80px' });
+  const cIn = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'Carb g', 'aria-label': 'Carboidrati grammi', style: 'max-width:80px' });
+  const fIn = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'Grassi g', 'aria-label': 'Grassi grammi', style: 'max-width:80px' });
+  const save = guard(async () => {
+    const name = nameIn.value.trim();
+    if (!name) return toast('Scrivi almeno il nome dell\'alimento.');
+    const grams = Number(gramsIn.value) || 0;
+    const kcal = Number(kcalIn.value) || 0;
+    const protein = Number(pIn.value) || 0;
+    const carbs = Number(cIn.value) || 0;
+    const fat = Number(fIn.value) || 0;
+    const online = await act({
+      type: 'add_meal',
+      date,
+      meal: mealSel.value,
+      description: name,
+      items: [{ name, grams, kcal, protein, carbs, fat, manual: kcal > 0 }],
+    });
+    store.addMealOpen = false;
+    render();
+    if (online) toast('Pasto salvato (senza modelli).');
+  });
+  return h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin:10px 0 6px;padding:10px;border:1px solid rgba(57,255,20,.22);border-radius:10px' },
+    h('div', { class: 'row wrap' }, mealSel, nameIn),
+    h('div', { class: 'row wrap' }, gramsIn, kcalIn, pIn, cIn, fIn),
+    h('div', { class: 'row' },
+      h('span', { class: 'muted small grow' }, 'Se lasci kcal/macro vuote, vengono stimate dal server senza AI.'),
+      h('button', { type: 'button', class: 'btn primary', onclick: save }, 'Salva pasto')));
+}
+
+function manualActivityForm(date) {
+  const typeSel = h('select', { 'aria-label': 'Tipo di attività' },
+    ['Allenamento', 'Palestra', 'Corsa', 'Camminata', 'Bici', 'Nuoto', 'Altro']
+      .map(v => h('option', { value: v.toLowerCase() }, v)));
+  const descIn = h('input', { placeholder: 'Descrizione (es. Petto e spalle)', 'aria-label': 'Descrizione attività' });
+  const minIn = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'Minuti', 'aria-label': 'Durata in minuti', style: 'max-width:96px' });
+  const kcalIn = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'kcal (auto)', 'aria-label': 'Calorie bruciate', style: 'max-width:108px' });
+  const save = guard(async () => {
+    const duration_min = Number(minIn.value) || 0;
+    const kcal_burned = Number(kcalIn.value) || 0;
+    const description = descIn.value.trim() || typeSel.value;
+    if (!duration_min && !kcal_burned && !descIn.value.trim()) return toast('Inserisci almeno durata o descrizione.');
+    const online = await act({ type: 'add_activity', date, activity_type: typeSel.value, description, duration_min, kcal_burned });
+    store.addActOpen = false;
+    render();
+    if (online) toast('Attività salvata (senza modelli).');
+  });
+  return h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin:10px 0 6px;padding:10px;border:1px solid rgba(57,255,20,.22);border-radius:10px' },
+    h('div', { class: 'row wrap' }, typeSel, descIn),
+    h('div', { class: 'row wrap' }, minIn, kcalIn,
+      h('button', { type: 'button', class: 'btn primary', onclick: save }, 'Salva attività')));
+}
+
+function weightCard(t) {
+  const wInput = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: 'Peso in kg', 'aria-label': 'Peso in kg' });
+  const sInput = h('input', { type: 'number', inputmode: 'numeric', placeholder: t?.steps ? `Passi (${fmt(t.steps)})` : 'Passi di oggi', 'aria-label': 'Passi di oggi' });
+  return h('div', { class: 'card' }, h('h2', {}, 'Peso e Passi'),
+    h('div', { class: 'row', style: 'margin-bottom:8px' }, wInput,
+      h('button', { class: 'btn', onclick: guard(async () => { const kg = Number(wInput.value); if (!(kg > 20)) return toast('Inserisci un peso valido.'); if (await act({ type: 'add_weight', kg, date: store.state.today.date })) toast('Peso registrato.'); }) }, 'Salva peso')),
+    h('div', { class: 'row' }, sInput,
+      h('button', { class: 'btn', onclick: guard(async () => { const steps = Math.trunc(Number(sInput.value)); if (!(steps >= 0 && steps < 200000)) return toast('Inserisci un numero di passi valido.'); if (await act({ type: 'set_steps', steps, date: store.state.today.date })) toast('Passi aggiornati.'); }) }, 'Salva passi')));
 }
 
 // ------------------------------------------------------------------ cucina
@@ -3014,10 +3150,32 @@ function render() {
   syncVideoFrames();
 }
 
+/** Etichetta leggibile per una modifica salvata in coda sul telefono. */
+function describeQueuedOp(op) {
+  if (op.kind === 'chat') return `Chat: ${(op.text || '').slice(0, 60)}`;
+  if (op.kind === 'history') return `Cronologia (${(op.messages || []).length} msg)`;
+  if (op.kind === 'actions') {
+    return (op.actions || []).map(a => {
+      if (a.type === 'add_meal') {
+        const desc = (a.items || []).map(i => `${i.name}${i.grams ? ` ${i.grams}g` : ''}${i.kcal ? ` (${i.kcal} kcal)` : ''}`).join(', ') || a.description || 'pasto';
+        return `Pasto (${a.meal || 'spuntino'}): ${desc}`;
+      }
+      if (a.type === 'delete_meal') return 'Elimina pasto';
+      if (a.type === 'add_activity') return `Attività: ${a.activity_type || ''} ${a.description || ''}`.trim();
+      if (a.type === 'delete_activity') return 'Elimina attività';
+      if (a.type === 'add_weight') return `Peso: ${a.kg} kg`;
+      if (a.type === 'set_steps') return `Passi: ${a.steps}`;
+      return a.type;
+    }).join(' · ');
+  }
+  return op.kind || 'modifica';
+}
+
 /** Striscia in alto quando il server è bloccato: cosa succede e quante modifiche aspettano sul telefono. */
 function offlineBanner() {
   const reason = store.offline?.reason || (store.state?.server?.writesBlocked ? 'scritture' : '');
-  const waiting = queue().length;
+  const ops = queue();
+  const waiting = ops.length;
   if (!reason && !waiting) return null;
   const saved = cacheGet('/state')?.at;
   const when = saved ? new Date(saved).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -3027,10 +3185,18 @@ function offlineBanner() {
     server: `Il server non risponde: vedi i dati salvati sul telefono${when ? ` (${when})` : ''}.`,
     scritture: `Scritture gratuite di Cloudflare finite${until ? ` fino alle ${until}` : ''}: leggo tutto, le modifiche le tiene il telefono.`,
   }[reason] || 'Server di nuovo raggiungibile.';
-  return h('div', { class: 'offline-banner', role: 'status' },
-    h('span', {}, text, waiting ? ` ${waiting === 1 ? 'Una modifica' : waiting + ' modifiche'} in attesa.` : ''),
-    reason && reason !== 'scritture' ? h('button', { class: 'btn ghost', onclick: guard(async () => { await window.jarvisRefresh(); flushQueue(); }) }, 'Riprova') : null,
-    !reason && waiting ? h('button', { class: 'btn ghost', onclick: () => flushQueue() }, 'Invia ora') : null);
+  return h('div', { class: 'offline-banner', role: 'status', style: 'flex-direction:column;align-items:stretch;gap:6px' },
+    h('div', { class: 'row wrap', style: 'gap:6px;align-items:center' },
+      h('span', { class: 'grow' }, text, waiting ? ` ${waiting === 1 ? 'Una modifica' : waiting + ' modifiche'} in attesa.` : ''),
+      waiting ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { store.queueOpen = !store.queueOpen; render(); } }, store.queueOpen ? 'Nascondi coda' : `Coda (${waiting})`) : null,
+      reason && reason !== 'scritture' ? h('button', { class: 'btn ghost', onclick: guard(async () => { await window.jarvisRefresh(); flushQueue(); }) }, 'Riprova') : null,
+      !reason && waiting ? h('button', { class: 'btn ghost', onclick: () => flushQueue() }, 'Invia ora') : null),
+    store.queueOpen && waiting ? h('div', { class: 'list', style: 'margin-top:2px' }, ops.map(op => {
+      const at = op.at ? new Date(op.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '';
+      return h('div', { class: 'item', style: 'padding:6px 8px;background:rgba(0,0,0,.35);border-radius:8px' },
+        h('div', { class: 'grow small' }, describeQueuedOp(op), at ? h('span', { class: 'muted' }, ` · ${at}`) : null),
+        h('button', { type: 'button', class: 'btn icon ghost danger', 'aria-label': 'Rimuovi dalla coda', onclick: () => { dequeue([op.id]); toast('Rimossa dalla coda.'); render(); } }, icon(ICONS.trash)));
+    })) : null);
 }
 
 // ------------------------------------------------------------------ Video Call Live (Visione dal vivo)

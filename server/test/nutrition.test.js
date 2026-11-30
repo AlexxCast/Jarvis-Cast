@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as N from '../src/nutrition.js';
-import { EMPTY_DIARY } from '../src/diet.js';
+import { EMPTY_DIARY, normalizeMealItem } from '../src/diet.js';
 
 const diary = (over = {}, prof = {}) => ({ ...EMPTY_DIARY(), ...over, profile: { ...EMPTY_DIARY().profile, name: 'Alex', birthDate: '1996-01-01', sex: 'M', heightCm: 180, weightKg: 80, ...prof } });
 const meal = (id, date, kcal) => ({ id, date, meal: 'pranzo', items: [{ name: 'x', grams: 100, kcal, protein: 50, carbs: 100, fat: 20 }] });
@@ -82,4 +82,15 @@ test('date: aritmetica senza fusi orari', () => {
   assert.equal(N.addDays('2026-10-25', 1), '2026-10-26');
   assert.equal(N.daysBetween('2026-10-01', '2026-11-01'), 31);
   assert.equal(N.parseDate('2026-02-30'), null);
+});
+
+
+test('inserimento manuale pasto: rispetta le kcal esatte indicate dall\'utente', () => {
+  const item = normalizeMealItem({ name: 'Pollo', grams: 150, kcal: 312, protein: 35, carbs: 0, fat: 18, manual: true });
+  assert.equal(item.kcal, 312);
+  assert.equal(item.protein, 35);
+  assert.equal(item.grams, 150);
+  // Se kcal è lasciato vuoto (0), resta attiva la stima automatica senza AI.
+  const auto = normalizeMealItem({ name: 'Pollo', grams: 150, kcal: 0, manual: false });
+  assert.ok(auto.kcal > 100);
 });

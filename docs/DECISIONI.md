@@ -1375,3 +1375,11 @@ Dalla diagnostica diretta via ADB sul moto g54 5G di Alessio (`dumpsys meminfo`,
 - **Ciclo di vita WebView e memoria (`app/src/main/java/com/jarvisfit/app/ui/WebShell.kt`):** `LifecycleEventObserver` mette in pausa `WebView` e invia `kestra-visible` (`false`/`true`) a `orb.js` su `ON_PAUSE`/`ON_RESUME`; `ComponentCallbacks2.onTrimMemory` svuota solo la cache RAM (`clearCache(false)`) su pressione memoria senza toccare dati o diario.
 - **Sfera fluida su Android (`web/orb.js`):** su Android WebView DPR limitato a `1.25` e frame-rate limitato a ~28 fps in `idle` / ~50 fps attivo/trascinamento, evitando di saturare schermi 90/120 Hz.
 - **Risparmio batteria a schermo spento (`Settings.batterySaver`, `JarvisService.kt`, `web/app.js`):** attivo di default e disattivabile da Impostazioni; su `ACTION_SCREEN_OFF` sospende il microfono/KWS e rilascia il `PARTIAL_WAKE_LOCK` (`JarvisFit::listen`) per permettere il Deep Sleep di Android, riprendendo subito su `ACTION_SCREEN_ON`.
+
+
+### Inserimento manuale piano di oggi senza modelli AI + fluidità swipe launcher (29/11/2026)
+
+- **Inserimento manuale nella scheda `Oggi` (`web/app.js`, `server/src/diet.js`):** aggiunti mini-form diretti per **Pasti di oggi** (`+ Aggiungi`), **Attività di oggi** (`+ Aggiungi`) e **Passi di oggi** (accanto al Peso) tramite `POST /api/actions` senza contattare alcun modello LLM. Se l'utente inserisce le calorie esatte (`manual: true`), `normalizeMealItem` rispetta i suoi numeri verbatim; se lascia kcal/macro vuote, il server le stima matematicamente a costo zero.
+- **Scorrimento fluido delle pagine app (`web/os_mobile.js`):** aggiunto `content-visibility: auto` su `.kos-page` (evita di rasterizzare tutte le 15 pagine / 242 icone base64 insieme in GPU), rimosse le mutazioni JS di `scale`/`opacity` ad ogni pixel di scroll e aggiunta pausa automatica della sfera durante lo swipe orizzontale (riprende 140 ms dopo la fine dello scorrimento).
+
+- **Persistenza immediata sul telefono anche offline (`web/app.js`):** `act()` ora salva sempre il nuovo `/state` in `localStorage` (`cacheSet('/state', store.state)`) e, quando il server è offline o a scritture bloccate, applica subito ottimisticamente le azioni manuali (`add_meal`, `delete_meal`, `add_activity`, `delete_activity`, `add_weight`, `set_steps`) allo stato locale e alla cache prima della sincronizzazione in coda.

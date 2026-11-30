@@ -108,7 +108,7 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-pages { position: relative; z-index: 3; flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
   scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .kos-pages::-webkit-scrollbar { display: none; }
-.kos-page { flex: 0 0 100%; min-width: 0; contain: layout style paint; scroll-snap-align: start; scroll-snap-stop: always; overflow-y: auto; overflow-x: hidden;
+.kos-page { flex: 0 0 100%; min-width: 0; contain: layout style paint; content-visibility: auto; contain-intrinsic-size: 100vw 600px; scroll-snap-align: start; scroll-snap-stop: always; overflow-y: auto; overflow-x: hidden;
   padding: 6px 12px 10px; scrollbar-width: none; }
 .kos-page::-webkit-scrollbar { display: none; }
 .kos-page-in { display: flex; flex-direction: column; gap: 10px; transform-origin: center; }
@@ -1168,31 +1168,33 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       orbStage.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
     };
 
-    // Cambio pagina leggero 2D (niente rotateY 3D che glitcha su Android WebView) + throttle rAF a 60fps.
-    let scrollRaf = 0;
+    // Cambio pagina nativo GPU (zero mutazioni scale/opacity per pixel) + pausa temporanea sfera durante lo swipe.
+    let scrollRaf = 0, lastOrbPos = -1, swipePauseTimer = 0, swipePaused = false;
+    const pauseOrbForSwipe = () => {
+      if (!swipePaused && window.KESTRA_VISIBLE !== false) {
+        swipePaused = true;
+        window.dispatchEvent(new CustomEvent('kestra-visible', { detail: false }));
+      }
+      clearTimeout(swipePauseTimer);
+      swipePauseTimer = setTimeout(() => {
+        swipePaused = false;
+        if (window.KESTRA_VISIBLE !== false) {
+          window.dispatchEvent(new CustomEvent('kestra-visible', { detail: true }));
+        }
+      }, 140);
+    };
     const fx = () => {
       scrollRaf = 0;
       const w = pages.clientWidth || 1;
       const pos = pages.scrollLeft / w;
-      const kids = pages.children;
-      for (let i = 0; i < kids.length; i++) {
-        const el = kids[i].firstElementChild;
-        if (!el) continue;
-        const absD = Math.abs(i - pos);
-        if (absD < 1.15) {
-          const sc = 1 - absD * 0.045;
-          el.style.transform = absD < 0.005 ? '' : `scale(${sc.toFixed(3)})`;
-          el.style.opacity = absD < 0.005 ? '' : (1 - absD * 0.28).toFixed(3);
-        } else if (el.style.transform || el.style.opacity) {
-          el.style.transform = '';
-          el.style.opacity = '';
-        }
+      if (pos <= 1.05 || lastOrbPos <= 1.05) {
+        positionOrb();
+        lastOrbPos = pos;
       }
-      positionOrb();
       const cur = Math.round(pos);
       if (cur !== page) { page = cur; [...dots.children].forEach((d, i) => d.className = i === page ? 'on' : ''); }
     };
-    const scheduleFx = () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(fx); };
+    const scheduleFx = () => { pauseOrbForSwipe(); if (!scrollRaf) scrollRaf = requestAnimationFrame(fx); };
     let orbRaf = 0;
     const scheduleOrb = () => { if (!orbRaf) orbRaf = requestAnimationFrame(() => { orbRaf = 0; positionOrb(); }); };
     pages.addEventListener('scroll', scheduleFx, { passive: true });
