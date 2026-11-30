@@ -3,28 +3,28 @@
    I controlli dell'app (testata, pillole HUD, chat, barra tab) stanno ordinati nella fascia centrale libera tra le
    due colonne di widget laterali, mentre lo sfondo e la sfera/busto respirano a tutto schermo senza riquadri. */
 :root:root {
-  --neon: #2EE8B5;
-  --accent: #34F5C5;
-  --neon-soft: rgba(46, 232, 181, .34);
-  --viola: #A47CF3;
-  --lilla: #DCCBFF;
-  --primary: #A47CF3;
-  --viola-soft: rgba(164, 124, 243, .30);
-  --bg: #0B0617;
-  --surface: rgba(22, 14, 42, .52);
-  --surface2: rgba(30, 19, 56, .62);
-  --line: rgba(184, 152, 255, .24);
-  --divider: rgba(184, 152, 255, .12);
+  --neon: #62F0C8;
+  --accent: #62F0C8;
+  --neon-soft: rgba(98, 240, 200, .34);
+  --viola: #B88FF7;
+  --lilla: #DCD0F8;
+  --primary: #B88FF7;
+  --viola-soft: rgba(184, 143, 247, .30);
+  --bg: #160B29;
+  --surface: rgba(24, 13, 46, .52);
+  --surface2: rgba(36, 18, 66, .62);
+  --line: rgba(184, 143, 247, .24);
+  --divider: rgba(184, 143, 247, .12);
   --text: #F4F1FC;
-  --muted: #B6A9D4;
+  --muted: #9D8ABF;
   --radius: 24px;
   --bg-art:
-    radial-gradient(62% 54% at 50% 44%, rgba(164, 124, 243, .18), transparent 64%),
-    radial-gradient(56% 48% at 8% 8%, rgba(154, 114, 236, .18), transparent 62%),
-    radial-gradient(54% 48% at 92% 92%, rgba(46, 232, 181, .15), transparent 62%);
+    radial-gradient(66% 58% at 50% 48%, rgba(52, 18, 92, .72), rgba(22, 11, 41, .92) 72%),
+    radial-gradient(50% 44% at 10% 12%, rgba(184, 143, 247, .18), transparent 62%),
+    radial-gradient(48% 44% at 90% 88%, rgba(98, 240, 200, .14), transparent 64%);
 }
 html body {
-  background: var(--bg-art), #0B0617;
+  background: var(--bg-art), #160B29;
   font-family: "Inter", "Segoe UI", system-ui, sans-serif;
 }
 

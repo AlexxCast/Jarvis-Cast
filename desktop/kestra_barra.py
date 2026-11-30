@@ -29,27 +29,27 @@ import kestra_finestre as fin  # noqa: E402
 PORT = 47840
 BAR_HEIGHT = 44  # altezza fisica (scalata con DPI su schermi HiDPI)
 
-# Palette Futuro-Organico & Solarpunk: sfondo cosmico-indaco leggero, viola-lavanda arioso e verde smeraldo vivo
-BG = "#0B0617"
-BG_PANEL = "#160F2A"
-BG_BTN = "#1E1438"
-BG_BTN_HOVER = "#2B1E4E"
-BG_ACTIVE = "#0E2E29"
-BORDER = "#5A428A"
-NEON = "#2EE8B5"
-VIOLA = "#A47CF3"
-LILLA = "#DCCBFF"
+# Bio-Taskbar AetherOS / Kestra Bio-Sphere: 65% violaceo crepuscolare (#160B29-#34125C) + 35% verde bio-sintetico (#236B4D / #62F0C8)
+BG = "#140A26"
+BG_PANEL = "#1C0E38"
+BG_BTN = "#251447"
+BG_BTN_HOVER = "#34125C"
+BG_ACTIVE = "#163B30"
+BORDER = "#6A4FA3"
+NEON = "#62F0C8"
+VIOLA = "#B88FF7"
+LILLA = "#DCD0F8"
 TEXT = "#F4F1FC"
-MUTED = "#B6A9D4"
+MUTED = "#9D8ABF"
 DANGER = "#FB7185"
 
 VOICE_STYLE = {
-    "LISTENING": ("● ASCOLTA", "#34F5C5", "#0C2D27"),
-    "THINKING": ("◈ PENSA", LILLA, "#261848"),
-    "SPEAKING": ("◉ PARLA", NEON, "#0C2C2A"),
+    "LISTENING": ("● ASCOLTA", "#62F0C8", "#163B30"),
+    "THINKING": ("◈ PENSA", LILLA, "#2B1652"),
+    "SPEAKING": ("◉ PARLA", NEON, "#193F35"),
     "WAITING": ("◆ PRONTO", MUTED, BG_BTN),
-    "OFF": ("○ MUTO", "#7A6B99", BG_BTN),
-    "SLEEP": ("☾ DORME", "#9B87C4", BG_BTN),
+    "OFF": ("○ MUTO", "#7A6A9B", BG_BTN),
+    "SLEEP": ("☾ DORME", "#9D8ABF", BG_BTN),
 }
 
 

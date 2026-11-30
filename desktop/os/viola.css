@@ -1,36 +1,37 @@
-/* Kestra OS · tema "Futuro-Organico & Solarpunk" (verde smeraldo bioluminescente #2EE8B5,
-   viola-lavanda etereo più leggero #A47CF3/#DCCBFF, fondo cosmico morbido #0B0617, forme circolari e capsule fluide).
-   Layout a base intera: #kapp (sfera/busto + assistente) è lo sfondo completo; le colonne di widget organici
-   fluttuano ai lati lasciando il centro completamente aperto e interattivo. */
+/* AetherOS / Kestra Bio-Sphere · FUI Radiale-Organico & Solarpunk (30/11/2026)
+   - De-scatolamento: via il box-model rettangolare dai widget laterali → nodi circolari, binari linfatici,
+     Radial PCB Rings e capsule fluide attorno al nucleo centrale aperto.
+   - Bilanciamento 65% violaceo (#160B29–#34125C, #9D8ABF, #B88FF7) / 35% verde bio-sintetico (#236B4D, #62F0C8).
+   - Griglia a 12 colonne: Colonna Sinistra (3 col) · Nucleo Centrale (6 col) · Colonna Destra (3 col) + fascia Taskbar. */
 #lab { display: none; }
 html.kx-viola {
-  --neon: #2EE8B5;
-  --neon-soft: rgba(46, 232, 181, .34);
-  --emerald: #34F5C5;
-  --viola: #A47CF3;
-  --lilla: #DCCBFF;
-  --viola-soft: rgba(164, 124, 243, .30);
+  --neon: #62F0C8;
+  --neon-soft: rgba(98, 240, 200, .34);
+  --emerald: #236B4D;
+  --viola: #B88FF7;
+  --lilla: #DCD0F8;
+  --viola-soft: rgba(184, 143, 247, .30);
   --cuoio: #D4A373;
-  --bg: #0B0617;
-  --surface: rgba(22, 14, 42, .48);
-  --surface2: rgba(30, 19, 56, .58);
-  --line: rgba(184, 152, 255, .24);
-  --divider: rgba(184, 152, 255, .12);
+  --bg: #160B29;
+  --surface: rgba(24, 13, 46, .48);
+  --surface2: rgba(36, 18, 66, .58);
+  --line: rgba(184, 143, 247, .26);
+  --divider: rgba(184, 143, 247, .12);
   --text: #F4F1FC;
-  --muted: #B6A9D4;
-  --primary: #A47CF3;
-  --accent: #2EE8B5;
+  --muted: #9D8ABF;
+  --primary: #B88FF7;
+  --accent: #62F0C8;
   --error: #FB7185;
   --warn: #E2B887;
   --mono: 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
   --bg-art:
-    radial-gradient(62% 54% at 14% 8%, rgba(164, 124, 243, .22), transparent 62%),
-    radial-gradient(52% 50% at 88% 92%, rgba(46, 232, 181, .16), transparent 64%),
-    radial-gradient(48% 44% at 50% 46%, rgba(46, 232, 181, .07), transparent 66%);
+    radial-gradient(66% 58% at 50% 48%, rgba(52, 18, 92, .72), rgba(22, 11, 41, .92) 72%),
+    radial-gradient(50% 44% at 10% 12%, rgba(184, 143, 247, .18), transparent 62%),
+    radial-gradient(48% 44% at 90% 88%, rgba(98, 240, 200, .14), transparent 64%);
 }
 
 html.kx-viola body {
-  background: #0B0617;
+  background: #160B29;
   color: var(--text);
   font-family: "Inter", "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -42,13 +43,13 @@ html.kx-viola #lab {
   inset: 0;
   z-index: -2;
   pointer-events: none;
-  background: var(--bg-art), url("/os/lab.svg") center / cover no-repeat, #0B0617;
+  background: var(--bg-art), url("/os/lab.svg") center / cover no-repeat, #160B29;
 }
 
-/* Barra in alto nascosta: ora, sistema, Wi-Fi, volume e Bluetooth stanno nella Barra Start in basso */
+/* Barra in alto nascosta: la Bio-Taskbar è ancorata in basso */
 html.kx-viola header.top#bar { display: none; }
 
-/* BASE A TUTTO SCHERMO: #kapp (modello 3D + assistente) occupa tutto lo sfondo senza alcun riquadro */
+/* BASE A TUTTO SCHERMO: #kapp (Sfera Neurale / Busto) occupa lo spazio centrale senza alcun riquadro */
 html.kx-viola #center {
   position: fixed;
   inset: 0;
@@ -69,294 +70,439 @@ html.kx-viola #kapp {
   box-shadow: none;
 }
 
-/* Le colonne dei widget Liquid Glass fluttuano ai lati sopra la base a tutto schermo:
-   il centro resta trasparente ai clic (pointer-events: none su #grid, auto sui widget). */
+/* ── GRIGLIA A 12 COLONNE (3 · 6 · 3) con fascia inferiore fissa per la Bio-Taskbar ── */
 html.kx-viola #grid {
   position: fixed;
   inset: 0;
   z-index: 4;
   height: 100%;
-  padding: 16px 16px 52px;
-  gap: 16px;
-  grid-template-columns: minmax(280px, 20.5%) 1fr minmax(280px, 20.5%);
+  padding: 14px 16px 56px;
+  gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   pointer-events: none;
 }
 html.kx-viola #grid > section.wcol {
   position: relative;
   z-index: 5;
   pointer-events: none;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
 }
-html.kx-viola #left { grid-column: 1; }
-html.kx-viola #right { grid-column: 3; }
+html.kx-viola #grid > section.wcol::-webkit-scrollbar { display: none; }
+html.kx-viola #left { grid-column: 1 / 4; align-items: flex-start; }
+html.kx-viola #right { grid-column: 10 / 13; align-items: flex-end; }
 html.kx-viola .wcol > .wg,
 html.kx-viola .wcol > .addslot {
   pointer-events: auto;
-}
-html.kx-viola .wcol::-webkit-scrollbar { width: 4px; }
-html.kx-viola .wcol::-webkit-scrollbar-thumb { background: rgba(200, 96, 200, .30); border-radius: 99px; }
-
-/* Finestre e widget: vetro organico leggero con bordi sottili lavanda/smeraldo */
-html.kx-viola .hud-win {
-  position: relative;
-  contain: layout style paint;
-  background:
-    linear-gradient(140deg, rgba(255, 255, 255, .07) 0%, rgba(164, 124, 243, .11) 32%, rgba(16, 10, 34, .54) 68%, rgba(46, 232, 181, .09) 100%),
-    linear-gradient(180deg, rgba(24, 15, 46, .52) 0%, rgba(11, 6, 23, .64) 100%);
-  border: 1px solid rgba(184, 152, 255, .24);
-  border-top-color: rgba(236, 226, 255, .26);
-  border-radius: 24px;
-  clip-path: none;
-  box-shadow:
-    0 12px 26px rgba(6, 3, 16, .42),
-    inset 0 1px 0 rgba(255, 255, 255, .18),
-    inset 0 -1px 0 rgba(46, 232, 181, .14);
-  transition: border-color .16s ease, transform .16s ease;
-}
-html.kx-viola .hud-win:hover {
-  border-color: rgba(46, 232, 181, .48);
-  border-top-color: rgba(220, 255, 244, .38);
-}
-html.kx-viola .hud-win::before, html.kx-viola .hud-win::after { display: none; }
-
-/* Testata organica morbida con filamento smeraldo->lavanda */
-html.kx-viola .hud-win-bar {
-  position: relative;
-  border-radius: 24px 24px 0 0;
-  padding: 9px 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .06) 0%, rgba(164, 124, 243, .08) 60%, rgba(46, 232, 181, .04) 100%);
-  border-bottom: 1px solid rgba(184, 152, 255, .14);
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
 }
-html.kx-viola .hud-win-bar::after {
+
+/* ── DE-SCATOLAMENTO: i widget laterali sono nodi aperti senza contenitori rettangolari rigidi ── */
+html.kx-viola .wcol > .hud-win.wg {
+  position: relative;
+  contain: layout style;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  clip-path: none;
+  box-shadow: none;
+  overflow: visible;
+}
+html.kx-viola body.editing .wcol > .hud-win.wg {
+  background: rgba(24, 13, 46, .52);
+  border: 1px dashed rgba(98, 240, 200, .42);
+  border-radius: 22px;
+  padding: 4px;
+}
+html.kx-viola .wcol > .hud-win.wg::before,
+html.kx-viola .wcol > .hud-win.wg::after { display: none; }
+
+/* Testata micro-serigrafia tecnica (Silkscreen PCB, senza barra rettangolare piena) */
+html.kx-viola .wcol > .wg > .hud-win-bar {
+  position: relative;
+  padding: 2px 4px 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  min-width: 0;
+  gap: 6px;
+}
+html.kx-viola #right > .wg > .hud-win-bar { justify-content: flex-end; }
+html.kx-viola .wcol > .wg > .hud-win-bar::after {
   content: "";
   position: absolute;
-  left: 16px;
-  bottom: -1px;
-  width: 48px;
-  height: 2px;
-  border-radius: 99px;
-  background: linear-gradient(90deg, var(--neon), var(--viola), transparent);
+  left: 4px;
+  right: 4px;
+  bottom: 1px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(98, 240, 200, .42), rgba(184, 143, 247, .24) 55%, transparent);
   pointer-events: none;
 }
+html.kx-viola #right > .wg > .hud-win-bar::after {
+  background: linear-gradient(270deg, rgba(98, 240, 200, .42), rgba(184, 143, 247, .24) 55%, transparent);
+}
 html.kx-viola .hud-win-title {
-  color: #F4F1FC;
-  text-shadow: 0 0 10px rgba(164, 124, 243, .36);
+  color: var(--lilla);
   font-family: var(--mono);
-  letter-spacing: .13em;
+  letter-spacing: .18em;
   font-weight: 600;
-  font-size: .67rem;
+  font-size: .62rem;
   text-transform: uppercase;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  opacity: .88;
 }
 html.kx-viola .hud-win-bar .count {
   flex: none;
-  color: #061D17;
+  color: #10241E;
+  font-family: var(--mono);
   font-weight: 700;
-  font-size: .64rem;
-  background: linear-gradient(135deg, #2EE8B5, #A47CF3);
+  font-size: .6rem;
+  background: var(--neon);
   border: 0;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
 }
 html.kx-viola .hud-win-bar .count:empty { display: none; }
-
 html.kx-viola .hud-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   transform: none;
-  background: radial-gradient(circle at 30% 30%, #f5d0fe, var(--viola));
-  box-shadow: 0 0 8px rgba(168, 56, 168, .85);
+  background: var(--neon);
+  box-shadow: 0 0 8px rgba(98, 240, 200, .85);
 }
-html.kx-viola .wg.used .hud-dot,
-html.kx-viola .wg[data-w="musica"] .hud-dot,
-html.kx-viola .wg[data-w="sistema"] .hud-dot {
-  background: radial-gradient(circle at 30% 30%, #ccfbf1, var(--neon));
-  box-shadow: 0 0 10px rgba(45, 212, 191, .9);
+html.kx-viola .wcol > .wg > .hud-win-body {
+  padding: 6px 2px 2px;
+  overflow: visible;
 }
 
-/* Pillole, pulsanti e campi: vetro lucido Liquid Glass prugna + petrolio */
-html.kx-viola .hud-pill {
-  border-radius: 999px;
-  clip-path: none;
-  border: 1px solid rgba(212, 122, 212, .30);
-  border-top-color: rgba(255, 255, 255, .28);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .12) 0%, rgba(155, 44, 158, .20) 50%, rgba(18, 9, 26, .62) 100%);
-  color: var(--lilla);
-  padding: 5px 12px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
-  transition: border-color .16s ease, color .16s ease, background .16s ease;
+/* ── CANALE SINISTRO: BINARIO LINFATICO + SFERE-CATEGORIA APP (con badge circolari) ── */
+html.kx-viola .wg[data-w="app"] .wg-app {
+  position: relative;
+  padding-left: 12px;
+  border-left: 1px solid rgba(98, 240, 200, .28);
 }
-html.kx-viola .hud-pill:hover,
-html.kx-viola .hud-pill.hover {
-  border-color: var(--neon);
-  border-top-color: rgba(204, 251, 241, .65);
-  color: #ffffff;
-  background: linear-gradient(180deg, rgba(204, 251, 241, .16) 0%, rgba(20, 143, 119, .30) 52%, rgba(10, 28, 28, .66) 100%);
+html.kx-viola .wg[data-w="app"] .wg-app::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--neon);
+  box-shadow: 0 0 8px var(--neon);
 }
-
-html.kx-viola .btn {
-  border-radius: 999px;
-  clip-path: none;
-  border: 1px solid rgba(212, 122, 212, .28);
-  border-top-color: rgba(255, 255, 255, .28);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .12) 0%, rgba(155, 44, 158, .18) 50%, rgba(18, 9, 26, .66) 100%);
-  color: var(--text);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
-  transition: border-color .16s ease, background .16s ease;
+html.kx-viola #folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  gap: 10px 8px;
+  overflow: visible;
+  padding: 4px 0;
 }
-html.kx-viola .btn:hover { border-color: var(--neon); }
-html.kx-viola .btn.primary {
-  background: linear-gradient(135deg, #a838a8 0%, #6d1d6e 68%, #148f77 100%);
-  border-color: rgba(233, 184, 238, .58);
-  color: #ffffff;
-  box-shadow: 0 6px 18px rgba(155, 44, 158, .38), inset 0 1px 0 rgba(255, 255, 255, .34);
-}
-
-html.kx-viola input,
-html.kx-viola #ask {
-  border-radius: 999px;
-  clip-path: none;
-  background: rgba(12, 6, 18, .58);
-  border: 1px solid rgba(212, 122, 212, .26);
-  color: var(--text);
-  padding: 8px 14px;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, .32);
-  transition: border-color .16s ease;
-}
-html.kx-viola #ask::placeholder { color: rgba(176, 152, 186, .74); }
-html.kx-viola #ask:focus { border-color: var(--neon); outline: none; }
-
-/* Cartelle e icone app: nodi organici arrotondati e icone circolari in stile Solarpunk */
 html.kx-viola .fold {
-  border-radius: 22px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, .06) 0%, rgba(164, 124, 243, .12) 38%, rgba(14, 9, 30, .54) 100%);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 66px;
+  height: 66px;
+  margin: 0 auto;
+  padding: 6px 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, rgba(184, 143, 247, .22), rgba(22, 11, 41, .78) 72%);
+  border: 1px solid rgba(184, 143, 247, .36);
+  box-shadow: 0 6px 16px rgba(10, 4, 22, .45), inset 0 1px 0 rgba(255, 255, 255, .16);
+  cursor: pointer;
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease;
 }
-html.kx-viola .fold .hud-win-bar {
-  padding: 7px 11px;
-  gap: 5px;
-  border-radius: 22px 22px 0 0;
-}
-html.kx-viola .fold .hud-win-bar::after { display: none; }
-html.kx-viola .fold .hud-win-title { letter-spacing: .06em; font-size: .63rem; }
+html.kx-viola .fold:nth-child(odd) { border-color: rgba(98, 240, 200, .38); }
 html.kx-viola .fold:hover,
 html.kx-viola .fold.hover {
-  border-color: rgba(46, 232, 181, .64);
-  transform: translateY(-1px);
+  transform: translateY(-2px) scale(1.05);
+  border-color: var(--neon);
+  box-shadow: 0 0 18px rgba(98, 240, 200, .32), inset 0 1px 0 rgba(255, 255, 255, .28);
 }
-html.kx-viola .tile-ic {
-  border-radius: 50%;
-  border: 1px solid rgba(184, 152, 255, .28);
-  background: linear-gradient(145deg, rgba(46, 232, 181, .12) 0%, rgba(164, 124, 243, .22) 52%, rgba(15, 11, 32, .64) 100%);
+html.kx-viola .fold .hud-win-bar {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  width: 100%;
+}
+html.kx-viola .fold .hud-win-bar::after { display: none; }
+html.kx-viola .fold .fi { font-size: 1.1rem; line-height: 1; }
+html.kx-viola .fold .hud-win-title {
+  font-size: .52rem;
+  letter-spacing: .06em;
+  max-width: 56px;
+  text-align: center;
   color: var(--text);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20);
 }
-html.kx-viola .tile-ic img { width: 66%; height: 66%; border-radius: 50%; }
-html.kx-viola .app { border-radius: 18px; transition: border-color .16s ease, background .16s ease, transform .16s ease; }
-html.kx-viola .app:hover,
-html.kx-viola .app.hover {
-  border-color: rgba(45, 212, 191, .52);
-  background: rgba(45, 212, 191, .10);
-  transform: translateY(-1px);
+html.kx-viola .fold .count {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: .56rem;
+  font-weight: 700;
+  background: linear-gradient(135deg, #62F0C8, #B88FF7);
+  color: #100820;
+  box-shadow: 0 2px 8px rgba(10, 4, 22, .6);
 }
+html.kx-viola .fold .mini { display: none; }
 
-/* Liste chiave-valore, finestre aperte e widget */
-html.kx-viola .kv > div {
-  padding: 7px 4px;
-  border-bottom: 1px solid rgba(212, 122, 212, .12);
+/* ── CLUSTER VITALE OGGI (Radial PCB Ring + Sfere Metriche Circolari in basso a sinistra) ── */
+html.kx-viola #left > .wg[data-w="oggi"] { margin-top: auto; }
+html.kx-viola .wg-bio-oggi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-html.kx-viola .kv b { color: var(--neon); }
+html.kx-viola .wg-ring svg.pcb-ring { width: 90px; height: 90px; flex: none; overflow: visible; }
+html.kx-viola .bio-orbs { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+html.kx-viola .bio-orb {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  background: radial-gradient(circle at 30% 25%, rgba(184, 143, 247, .18), rgba(22, 11, 41, .76) 72%);
+  border: 1px solid rgba(184, 143, 247, .34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+html.kx-viola .bio-orb:nth-child(2) { border-color: rgba(98, 240, 200, .44); }
+html.kx-viola .bio-orb b { font-family: var(--mono); font-size: .72rem; color: var(--text); line-height: 1; }
+html.kx-viola .bio-orb span { font-family: var(--mono); font-size: .48rem; letter-spacing: .08em; color: var(--neon); }
+
+/* ── SETTORE DESTRO: MUSICA DIAL CIRCOLARE, FINESTRE APERTE A CAPSULA, METEO PCB ── */
+html.kx-viola .wg[data-w="musica"] .wg-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 4px 0 6px;
+}
+html.kx-viola .wg[data-w="musica"] .wg-media .hud-pill {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+html.kx-viola .wg[data-w="musica"] .wg-media .hud-pill.big {
+  width: 50px;
+  height: 50px;
+  font-size: 1.1rem;
+  border-color: var(--neon);
+  background: radial-gradient(circle at 30% 25%, rgba(98, 240, 200, .24), rgba(22, 11, 41, .84) 72%);
+  color: var(--neon);
+  box-shadow: 0 0 18px rgba(98, 240, 200, .24);
+}
+html.kx-viola .wg-mix {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 18px;
+  background: rgba(22, 11, 41, .58);
+  border: 1px solid rgba(184, 143, 247, .22);
+}
+html.kx-viola .wg-mix label {
+  display: grid;
+  grid-template-columns: minmax(52px, 1fr) 2fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: .72rem;
+}
+html.kx-viola .wg-mix b { font-family: var(--mono); color: var(--neon); min-width: 34px; text-align: right; }
+html.kx-viola .wg-mix input[type=range] { accent-color: var(--neon); width: 100%; min-width: 0; }
+
+/* Finestre aperte: capsule orbitali compatte allineate a destra */
+html.kx-viola #wins { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 html.kx-viola .win {
-  border-radius: 12px;
-  padding: 8px 11px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, .05), rgba(20, 10, 28, .48));
-  border: 1px solid rgba(212, 122, 212, .16);
-  transition: background .15s ease, color .15s ease, border-color .15s ease;
+  max-width: 100%;
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: rgba(24, 13, 46, .62);
+  border: 1px solid rgba(184, 143, 247, .26);
+  font-size: .74rem;
+  transition: background .15s ease, color .15s ease, border-color .15s ease, transform .15s ease;
 }
 html.kx-viola .win::before { color: var(--neon); }
 html.kx-viola .win:hover,
 html.kx-viola .win.hover {
   color: #ffffff;
-  background: linear-gradient(135deg, rgba(45, 212, 191, .16), rgba(155, 44, 158, .18));
-  border-color: rgba(45, 212, 191, .48);
+  background: linear-gradient(135deg, rgba(98, 240, 200, .18), rgba(184, 143, 247, .20));
+  border-color: var(--neon);
+  transform: translateX(-2px);
 }
 
-/* Anelli radiali HUD (Sistema, Oggi, Meteo) */
+/* Liste compatte (Agenda / Spesa) in capsule traslucide */
+html.kx-viola .kv {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: 18px;
+  background: rgba(22, 11, 41, .52);
+  border: 1px solid rgba(184, 143, 247, .20);
+}
+html.kx-viola .kv > div { padding: 5px 2px; border-bottom: 1px solid rgba(184, 143, 247, .10); }
+html.kx-viola .kv > div:last-child { border-bottom: 0; }
+html.kx-viola .kv b { color: var(--neon); }
+
+/* Meteo e Sistema: anelli PCB radiali */
 html.kx-viola .wg-gauges {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: 8px;
   align-items: center;
   justify-items: center;
-  padding: 4px 0;
 }
 html.kx-viola .hud-gauge { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-html.kx-viola .hud-gauge svg { width: 80px; height: 80px; overflow: visible; }
-html.kx-viola .wg-ring svg { width: 84px; height: 84px; overflow: visible; }
+html.kx-viola .hud-gauge svg { width: 82px; height: 82px; overflow: visible; }
+html.kx-viola .wg-meteo { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
 html.kx-viola .wg-meteo-ring {
-  width: 70px;
-  height: 70px;
+  width: 68px;
+  height: 68px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   flex: none;
-  background:
-    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, .20), transparent 52%),
-    radial-gradient(circle at 60% 70%, rgba(155, 44, 158, .34), rgba(14, 24, 28, .76));
-  border: 2px solid rgba(45, 212, 191, .62);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32);
+  background: radial-gradient(circle at 30% 25%, rgba(98, 240, 200, .20), rgba(22, 11, 41, .84) 72%);
+  border: 2px solid var(--neon);
+  box-shadow: 0 0 16px rgba(98, 240, 200, .22), inset 0 1px 0 rgba(255, 255, 255, .24);
 }
-html.kx-viola .wg-meteo-ring b { font-size: 1.35rem; color: #f8effa; }
-html.kx-viola .wg-meteo .ic { font-size: 1.45rem; margin-right: 4px; }
+html.kx-viola .wg-meteo-ring b { font-family: var(--mono); font-size: 1.28rem; color: var(--text); }
+html.kx-viola .wg-meteo .ic { font-size: 1.35rem; margin-right: 4px; }
 
-/* Puntatore della mano, avvisi, proposte, modali */
-html.kx-viola #hand { border-color: var(--neon); box-shadow: 0 0 16px rgba(45, 212, 191, .68); }
+/* Pillole, pulsanti, campi di ricerca e modali */
+html.kx-viola .hud-pill {
+  border-radius: 999px;
+  clip-path: none;
+  border: 1px solid rgba(184, 143, 247, .30);
+  background: rgba(24, 13, 46, .66);
+  color: var(--lilla);
+  padding: 5px 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+  transition: border-color .16s ease, color .16s ease, background .16s ease;
+}
+html.kx-viola .hud-pill:hover,
+html.kx-viola .hud-pill.hover {
+  border-color: var(--neon);
+  color: #ffffff;
+  background: linear-gradient(135deg, rgba(98, 240, 200, .20), rgba(35, 107, 77, .34));
+}
+html.kx-viola .btn {
+  border-radius: 999px;
+  clip-path: none;
+  border: 1px solid rgba(184, 143, 247, .30);
+  background: rgba(24, 13, 46, .70);
+  color: var(--text);
+  transition: border-color .16s ease, background .16s ease;
+}
+html.kx-viola .btn:hover { border-color: var(--neon); }
+html.kx-viola .btn.primary {
+  background: linear-gradient(135deg, #62F0C8 0%, #236B4D 100%);
+  border-color: rgba(98, 240, 200, .65);
+  color: #091B16;
+  font-weight: 700;
+}
+html.kx-viola input,
+html.kx-viola #ask {
+  border-radius: 999px;
+  clip-path: none;
+  background: rgba(22, 11, 41, .66);
+  border: 1px solid rgba(184, 143, 247, .28);
+  color: var(--text);
+  padding: 7px 13px;
+  font-size: .78rem;
+  transition: border-color .16s ease;
+}
+html.kx-viola #ask::placeholder { color: rgba(157, 138, 191, .78); }
+html.kx-viola #ask:focus { border-color: var(--neon); outline: none; }
+
+/* Modali (cartella aperta, impostazioni, galleria widget) restano pannelli vetro puliti per leggibilità */
+html.kx-viola .os-layer { background: rgba(14, 7, 28, .72); }
+html.kx-viola .os-layer .hud-win {
+  border-radius: 24px;
+  clip-path: none;
+  background: linear-gradient(150deg, rgba(36, 18, 66, .92), rgba(18, 9, 34, .96));
+  border: 1px solid rgba(184, 143, 247, .32);
+  box-shadow: 0 20px 44px rgba(8, 3, 18, .65);
+}
+html.kx-viola .tile-ic {
+  border-radius: 50%;
+  border: 1px solid rgba(184, 143, 247, .32);
+  background: radial-gradient(circle at 30% 25%, rgba(98, 240, 200, .14), rgba(22, 11, 41, .82) 72%);
+  color: var(--text);
+}
+html.kx-viola .tile-ic img { width: 66%; height: 66%; border-radius: 50%; }
+html.kx-viola .app { border-radius: 18px; transition: border-color .16s ease, background .16s ease, transform .16s ease; }
+html.kx-viola .app:hover,
+html.kx-viola .app.hover { border-color: var(--neon); background: rgba(98, 240, 200, .12); transform: translateY(-1px); }
+
+/* Puntatore mano, toast, proposte, personalizza */
+html.kx-viola #hand { border-color: var(--neon); box-shadow: 0 0 16px rgba(98, 240, 200, .68); }
 html.kx-viola #hand::after { background: var(--neon); }
-html.kx-viola #hand.grab { border-color: var(--viola); background: rgba(168, 56, 168, .28); }
+html.kx-viola #hand.grab { border-color: var(--viola); background: rgba(184, 143, 247, .28); }
 html.kx-viola #toast {
   border-radius: 999px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, .10), rgba(26, 12, 36, .88));
-  border-color: rgba(45, 212, 191, .55);
+  background: rgba(24, 13, 46, .92);
+  border-color: var(--neon);
 }
 html.kx-viola #sugg {
-  border-radius: 20px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, .10) 0%, rgba(20, 143, 119, .18) 36%, rgba(20, 10, 28, .90) 100%);
-  border: 1px solid rgba(45, 212, 191, .56);
-  border-top-color: rgba(204, 251, 241, .45);
+  border-radius: 22px;
+  background: linear-gradient(135deg, rgba(36, 18, 66, .92), rgba(18, 9, 34, .96));
+  border: 1px solid rgba(98, 240, 200, .52);
   z-index: 40;
 }
 html.kx-viola #sugg b { color: var(--neon); }
-html.kx-viola #editbtn { bottom: 54px; right: 18px; z-index: 15; }
-html.kx-viola body.editing #editbtn {
-  background: linear-gradient(135deg, #2dd4bf, #148f77);
-  color: #061414;
-  border-color: #99f6e4;
-}
-html.kx-viola .os-layer { background: rgba(9, 5, 13, .66); }
+html.kx-viola #editbtn { bottom: 56px; right: 18px; z-index: 15; }
+html.kx-viola body.editing #editbtn { background: var(--neon); color: #091B16; border-color: var(--neon); }
 html.kx-viola .wg-gal button {
-  border-radius: 15px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, .08), rgba(26, 12, 36, .62));
-  border: 1px solid rgba(212, 122, 212, .26);
+  border-radius: 16px;
+  background: rgba(24, 13, 46, .72);
+  border: 1px solid rgba(184, 143, 247, .26);
 }
-html.kx-viola .wg-gal button:hover,
-html.kx-viola .wg-gal button.hover { border-color: var(--neon); background: rgba(45, 212, 191, .12); }
+html.kx-viola .wg-gal button:hover { border-color: var(--neon); background: rgba(98, 240, 200, .12); }
 html.kx-viola .wcol .addslot {
-  border-radius: 18px;
-  border-color: rgba(45, 212, 191, .52);
-  background: rgba(45, 212, 191, .07);
+  border-radius: 999px;
+  border-color: rgba(98, 240, 200, .48);
+  background: rgba(98, 240, 200, .06);
   color: var(--neon);
 }
 html.kx-viola .wg .wx { border-radius: 999px; border-color: rgba(251, 113, 133, .55); color: #fda4af; }
-html.kx-viola .wg-mix input[type=range] { accent-color: var(--neon); }
 html.kx-viola #results {
   border-radius: 18px;
-  background: linear-gradient(160deg, rgba(30, 14, 40, .94), rgba(12, 6, 18, .96));
-  border-color: rgba(212, 122, 212, .42);
+  background: rgba(22, 11, 41, .96);
+  border-color: rgba(184, 143, 247, .38);
 }
-html.kx-viola #results button { border-radius: 10px; }
+html.kx-viola #results button { border-radius: 12px; }
 html.kx-viola #results button.sel,
-html.kx-viola #results button:hover { background: rgba(45, 212, 191, .16); color: #f8effa; }
+html.kx-viola #results button:hover { background: rgba(98, 240, 200, .16); color: var(--text); }

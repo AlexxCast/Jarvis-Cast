@@ -1366,10 +1366,11 @@ Con 2 PC accesi (fisso + portatile), l'HUD (`1,5 s` fissi = ~57.000 req/giorno) 
   - Architettura a plug-in (`adapters/registry.js`, `tiktok_studio.js`, `meta_suite.js`): scalabile a qualunque sito/progetto aggiungendo un solo file adattatore.
 - Piano completo in `docs/PIANO-MISSIONI.md`. Test: `server/test/missioni.test.js`, `desktop/test_kestra_bridge.py`.
 
-## Tema Futuro-Organico & Solarpunk unificato su PC, HUD, App e Mobile (30/11/2026)
-Su concept condiviso da Alessio, tutta l'estetica di Kestra (esclusi sfera, busto e loghi, lasciati invariati) è stata uniformata allo stile **Futuro-Organico & Solarpunk** (`sw.js` `v137`):
-- **Palette unificata:** verde smeraldo bioluminescente (`#2EE8B5` / `#34F5C5`) come accento primario, viola-lavanda più leggero e arioso (`#A47CF3` / `#DCCBFF`, bordi sottili `rgba(184, 152, 255, 0.24)`) e sfondo cosmico morbido (`#0B0617`) con spore stellari leggere (`desktop/os/lab.svg`).
-- **Forme organiche senza spigoli:** rimossi i vecchi `clip-path` spigolosi, scanline CRT e glitch da HUD PC (`web/hud.css`), overlay telefono (`web/overlay.html`) e `.face-switch` (`web/style.css`); adottate capsule fluide (`border-radius: 999px` / `20-24px`) e icone circolari (`50%`) in Kestra OS PC (`desktop/os/viola.css`, `desktop/os/viola-app.css`), Barra Start (`desktop/kestra_barra.py`) e Kestra OS Mobile (`web/os_mobile.js`, senza `backdrop-filter` pesanti per restare a 60fps su Android WebView).
+## Tema AetherOS / Kestra Bio-Sphere: Futuro-Organico & Solarpunk (30/11/2026)
+Su specifica architetturale di Alessio, tutta l'estetica di Kestra (mantenendo invariate sfera, busto, loghi e tutte le logiche esistenti) è stata ristrutturata in stile **Futuro-Organico & Solarpunk / Bio-Sphere** (`sw.js` `v138`):
+- **De-scatolamento su griglia 12 colonne (3 · 6 · 3):** in `desktop/os/viola.css` i widget laterali perdono i contenitori rettangolari rigidi (visibili solo in modalità modifica) e diventano nodi aperti attorno al nucleo centrale: binario linfatico con sfere-categoria circolari + badge per le App, cluster circolare `OGGI` ancorato in basso a sinistra, dial circolare Musica, capsule Finestre Aperte e Meteo a destra, con fascia inferiore riservata alla Bio-Taskbar.
+- **Radial PCB Rings (`desktop/os/os.js`):** grafici circolari con piste a 45°, via-holes, bus discreto a 8 nodi attivi e serigrafia tecnica (`CLK//…`).
+- **Bilanciamento 65% violaceo / 35% verde bio-sintetico:** crepuscolo/ametista `#160B29`–`#34125C`, lavanda `#B88FF7`/`#9D8ABF` e verde bio-sintetico `#236B4D`/`#62F0C8` applicati in modo coerente su Kestra OS PC (`lab.svg`, `viola.css`, `viola-app.css`), Bio-Taskbar (`kestra_barra.py`), HUD PC (`web/hud.css`), Overlay (`web/overlay.html`), Web App (`web/style.css`) e Kestra OS Mobile (`web/os_mobile.js`).
 
 
 ### Ottimizzazione RAM, GPU, fluidità e batteria Android (29/11/2026)

@@ -1,11 +1,11 @@
 /* HUD Futuro-Organico & Solarpunk di Kestra sul PC: trasparente attorno agli elementi, sempre sopra.
    Schede in vetro organico scuro-indaco con bordi sottili lavanda e accenti verde smeraldo (#2EE8B5). */
 :root {
-  --neon: #2EE8B5;
-  --viola: #A47CF3;
-  --lilla: #DCCBFF;
-  --glass: rgba(15, 9, 32, .52);
-  --glass-hover: rgba(18, 11, 38, .84);
+  --neon: #62F0C8;
+  --viola: #B88FF7;
+  --lilla: #DCD0F8;
+  --glass: rgba(22, 11, 41, .56);
+  --glass-hover: rgba(34, 16, 62, .86);
   --mono: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace;
 }
 /* Sfondo trasparente puro per WebView2 (DefaultBackgroundColor = Transparent + WinForms TransparencyKey in kestra_hud.py) */
