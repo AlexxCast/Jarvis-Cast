@@ -36,7 +36,7 @@ html body {
   html body #app.hud-mode {
     max-width: none;
     width: 100%;
-    padding: 0 clamp(330px, 24.5vw, 420px) 46px;
+    padding: 0 clamp(340px, 26vw, 440px) 46px;
   }
 }
 html body header.top {
@@ -45,12 +45,13 @@ html body header.top {
   padding-top: 14px;
 }
 html body header.top::after { display: none; }
+html body .composer { border-top: 0 !important; }
 html body .fui-core-frame {
   border: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
 }
-html body .fui-corner-bar { opacity: .65; }
+html body .fui-corner-bar { display: none !important; }
 html .brand-title {
   color: #F6EEF8;
   letter-spacing: .10em;
