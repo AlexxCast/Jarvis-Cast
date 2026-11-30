@@ -5,6 +5,11 @@
 
 const BRIDGE = 'http://127.0.0.1:47622';
 const ALARM_NAME = 'kestra-auto-sync';
+const TASK_ALARM = 'kestra-poll-tasks';
+const UPLOAD_URLS = {
+  tiktok_studio: 'https://www.tiktok.com/tiktokstudio/upload',
+  meta_suite: 'https://business.facebook.com/latest/reels_composer',
+};
 const AUTO_TARGETS = [
   { url: 'https://www.tiktok.com/tiktokstudio/content', missionId: 'monomythos' },
 ];
@@ -90,8 +95,67 @@ async function runAutoSync() {
   return { ok: true, ...info };
 }
 
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/** Esegue i task di pubblicazione confermati dal Capo in coda su 127.0.0.1:47622/tasks (solo locale). */
+async function pollLocalTasks() {
+  let data;
+  try {
+    const r = await fetch(`${BRIDGE}/tasks`);
+    data = await r.json();
+  } catch { return; }
+  const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+  for (const t of tasks) {
+    if (t.action !== 'publish_video' || t.payload?.confirmed !== true) continue;
+    const uploadUrl = UPLOAD_URLS[t.adapter];
+    if (!uploadUrl) {
+      await postBridge('/task-result', { taskId: t.id, result: { ok: false, evidence: `Adattatore sconosciuto: ${t.adapter}`, retryable: false } }).catch(() => {});
+      continue;
+    }
+    let tab = null;
+    try {
+      const mr = await fetch(`${BRIDGE}/media/${encodeURIComponent(t.id)}`);
+      if (!mr.ok) throw new Error(`Impossibile leggere il video locale (HTTP ${mr.status})`);
+      const b64 = arrayBufferToBase64(await mr.arrayBuffer());
+      tab = await chrome.tabs.create({ url: uploadUrl, active: false });
+      await waitTabComplete(tab.id, 20000);
+      await sleep(3000);
+      const res = await sendTabMessage(tab.id, {
+        type: 'KESTRA_PUBLISH_VIDEO',
+        payload: {
+          confirmed: true,
+          fileBytesBase64: b64,
+          fileName: t.payload.fileName || 'monomythos.mp4',
+          descrizione: t.payload.descrizione || '',
+        },
+      });
+      await postBridge('/task-result', {
+        taskId: t.id,
+        result: res || { ok: false, evidence: 'Nessuna risposta dalla pagina di upload.', retryable: true },
+      }).catch(() => {});
+      // Se pubblicato con successo chiude la scheda; se richiede intervento umano (es. CAPTCHA) la lascia aperta in primo piano.
+      if (res?.ok && tab?.id) {
+        try { await chrome.tabs.remove(tab.id); } catch { /* già chiusa */ }
+      } else if (tab?.id) {
+        try { await chrome.tabs.update(tab.id, { active: true }); } catch { /* ignora */ }
+      }
+    } catch (e) {
+      await postBridge('/task-result', { taskId: t.id, result: { ok: false, evidence: String(e?.message || e), retryable: true } }).catch(() => {});
+    }
+  }
+}
+
 function ensureAlarm() {
   chrome.alarms.create(ALARM_NAME, { delayInMinutes: 10, periodInMinutes: 360 });
+  chrome.alarms.create(TASK_ALARM, { delayInMinutes: 0.5, periodInMinutes: 1 });
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -104,6 +168,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(ensureAlarm);
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm?.name === ALARM_NAME) runAutoSync();
+  if (alarm?.name === TASK_ALARM) pollLocalTasks();
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

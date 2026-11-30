@@ -129,6 +129,87 @@
     };
   }
 
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  function b64ToFile(b64, name) {
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new File([arr], name || 'monomythos.mp4', { type: 'video/mp4' });
+  }
+
+  function hasCaptcha() {
+    return Boolean(document.querySelector('[class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i]'));
+  }
+
+  async function publishVideo(payload = {}) {
+    if (payload.confirmed !== true) {
+      return { ok: false, effect: '', evidence: 'Pubblicazione bloccata: manca conferma esplicita del Capo.', retryable: false };
+    }
+    if (!payload.fileBytesBase64) {
+      return { ok: false, effect: '', evidence: 'File video mancante per il caricamento su TikTok Studio.', retryable: false };
+    }
+    if (hasCaptcha()) {
+      return { ok: false, effect: '', evidence: 'TikTok richiede una verifica di sicurezza (CAPTCHA): completa a mano.', retryable: false };
+    }
+
+    // 1. Trova l'input file video e inietta il file .mp4 tramite DataTransfer.
+    let input = null;
+    for (let i = 0; i < 15; i++) {
+      input = document.querySelector('input[type="file"][accept*="video"], input[type="file"]');
+      if (input) break;
+      await sleep(1000);
+    }
+    if (!input) {
+      return { ok: false, effect: '', evidence: 'Input di caricamento video non trovato su TikTok Studio.', retryable: true };
+    }
+    const dt = new DataTransfer();
+    dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // 2. Attende che appaia il campo descrizione e lo compila.
+    let box = null;
+    for (let i = 0; i < 30; i++) {
+      if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa durante il caricamento: completa a mano.', retryable: false };
+      box = document.querySelector('[contenteditable="true"], textarea[placeholder*="caption" i], textarea[placeholder*="descr" i]');
+      if (box) break;
+      await sleep(1000);
+    }
+    if (box && payload.descrizione) {
+      box.focus();
+      if (box.tagName === 'TEXTAREA') {
+        box.value = payload.descrizione;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        box.textContent = payload.descrizione;
+        box.dispatchEvent(new InputEvent('input', { bubbles: true, data: payload.descrizione }));
+      }
+    }
+
+    // 3. Attende che il pulsante Pubblica/Post sia abilitato e lo clicca (conferma già data dal Capo).
+    let pubBtn = null;
+    for (let i = 0; i < 45; i++) {
+      if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa prima di pubblicare: completa a mano.', retryable: false };
+      pubBtn = [...document.querySelectorAll('button, [role="button"]')].find(b =>
+        /^(?:pubblica|post)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+      );
+      if (pubBtn) break;
+      await sleep(1000);
+    }
+    if (!pubBtn) {
+      return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 45s su TikTok Studio.', retryable: true };
+    }
+    pubBtn.click();
+    await sleep(4000);
+    return {
+      ok: true,
+      effect: 'Video caricato e pubblicato direttamente su TikTok Studio (confermato dal Capo).',
+      evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio.`,
+      retryable: false,
+    };
+  }
+
   window.KestraAdapters.register({
     id: 'tiktok_studio',
     missionId: 'monomythos',
@@ -136,5 +217,6 @@
     match: (url) => /tiktok\.com\/tiktokstudio/i.test(url),
     readMetrics: readRows,
     prepareUpload,
+    publishVideo,
   });
 })();

@@ -4,6 +4,7 @@
 
 import json
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 import sys
@@ -64,6 +65,45 @@ class TestKestraBridge(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_publish_richiede_conferma_e_serve_media_locale(self):
+        import tempfile
+
+        st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True})
+        srv, _ = kb.start_bridge_thread(state=st, port=0)
+        port = srv.server_address[1]
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+            tf.write(b"\x00\x00\x00\x18ftypmp42TESTVIDEO")
+            video_path = tf.name
+        try:
+            # Senza confirmed=True deve bloccare (409).
+            req_no = urllib.request.Request(
+                f"http://127.0.0.1:{port}/publish",
+                data=json.dumps({"videoPath": video_path, "descrizione": "Test", "piattaforme": ["tiktok"]}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req_no, timeout=3)
+            self.assertEqual(ctx.exception.code, 409)
+
+            # Con confirmed=True accoda il task e serve i byte del video su /media/<id>.
+            req_ok = urllib.request.Request(
+                f"http://127.0.0.1:{port}/publish",
+                data=json.dumps({"videoPath": video_path, "descrizione": "Promo #monomythos", "piattaforme": ["tiktok"], "confirmed": True}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_ok, timeout=3) as r:
+                out = json.loads(r.read().decode("utf-8"))
+            self.assertTrue(out["ok"])
+            tid = out["tasks"][0]["id"]
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/media/{tid}", timeout=3) as mr:
+                self.assertEqual(mr.read(), b"\x00\x00\x00\x18ftypmp42TESTVIDEO")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            Path(video_path).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
