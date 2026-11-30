@@ -75,7 +75,8 @@ html.kx-viola #grid {
   position: fixed;
   inset: 0;
   z-index: 4;
-  height: 100%;
+  box-sizing: border-box;
+  height: 100vh;
   padding: 14px 16px 56px;
   gap: 12px;
   display: grid;
@@ -219,6 +220,7 @@ html.kx-viola .fold {
   margin: 0 auto;
   padding: 6px 4px;
   border-radius: 50%;
+  overflow: visible !important;
   background: radial-gradient(circle at 30% 25%, rgba(184, 143, 247, .22), rgba(22, 11, 41, .78) 72%);
   border: 1px solid rgba(184, 143, 247, .36);
   box-shadow: 0 6px 16px rgba(10, 4, 22, .45), inset 0 1px 0 rgba(255, 255, 255, .16);
