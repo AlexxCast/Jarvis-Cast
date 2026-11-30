@@ -1,12 +1,11 @@
-/* HUD FUI di Kestra sul PC: 100% trasparente attorno agli elementi, sempre sopra, sul lato destro dello schermo.
-   Schede in vetro scuro trasparente FUI: lasciano sempre vedere il lavoro sotto e si intensificano col mouse sopra. */
+/* HUD Futuro-Organico & Solarpunk di Kestra sul PC: trasparente attorno agli elementi, sempre sopra.
+   Schede in vetro organico scuro-indaco con bordi sottili lavanda e accenti verde smeraldo (#2EE8B5). */
 :root {
-  --neon: #39ff14;
-  --viola: #a855f7;
-  --lilla: #d8b4fe;
-  --cut: 13px;
-  --glass: rgba(4, 10, 7, .36);
-  --glass-hover: rgba(4, 10, 7, .80);
+  --neon: #2EE8B5;
+  --viola: #A47CF3;
+  --lilla: #DCCBFF;
+  --glass: rgba(15, 9, 32, .52);
+  --glass-hover: rgba(18, 11, 38, .84);
   --mono: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace;
 }
 /* Sfondo trasparente puro per WebView2 (DefaultBackgroundColor = Transparent + WinForms TransparencyKey in kestra_hud.py) */
@@ -15,8 +14,8 @@ html, body {
   padding: 0;
   background: transparent !important;
   overflow: hidden;
-  font: 13px/1.36 'Segoe UI', system-ui, sans-serif;
-  color: #e9f7ec;
+  font: 13px/1.36 'Inter', 'Segoe UI', system-ui, sans-serif;
+  color: #F4F1FC;
   font-variant-numeric: tabular-nums;
 }
 * { box-sizing: border-box; }
@@ -70,29 +69,29 @@ body.dragging .pbar { cursor: grabbing; }
   display: block;
 }
 
-/* Barra comando rapida FUI in vetro trasparente con bracket */
+/* Barra comando rapida a capsula organica Solarpunk */
 #ask {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
-  background: var(--glass-hover);
-  border: 1px solid rgba(57, 255, 20, .6);
-  padding: 4px 6px 4px 12px;
+  gap: 6px;
+  background: linear-gradient(135deg, rgba(24, 15, 48, .88), rgba(11, 6, 23, .92));
+  border: 1px solid rgba(46, 232, 181, .52);
+  border-radius: 999px;
+  padding: 5px 8px 5px 14px;
   backdrop-filter: blur(8px);
-  clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px);
-  box-shadow: inset 2px 0 0 var(--neon), 0 0 16px rgba(57, 255, 20, .16);
+  box-shadow: 0 8px 22px rgba(6, 3, 16, .46), 0 0 14px rgba(46, 232, 181, .16);
 }
-#ask::before { content: '>'; font-family: var(--mono); color: var(--neon); font-weight: 700; margin-right: 2px; }
+#ask::before { content: '●'; font-size: 9px; color: var(--neon); margin-right: 2px; }
 #ask input {
   width: 248px;
   background: transparent;
   border: 0;
   outline: 0;
-  color: #e9f7ec;
+  color: #F4F1FC;
   font: 12.5px/1.3 var(--mono);
 }
-#ask input::placeholder { color: rgba(143, 214, 166, .55); }
+#ask input::placeholder { color: rgba(182, 169, 212, .68); }
 #ask button, .pbar button, .card .x {
   background: transparent;
   border: 0;
@@ -112,90 +111,70 @@ body.dragging .pbar { cursor: grabbing; }
   align-items: flex-end;
 }
 
-/* Schede FUI e Mini-Player in trasparenza: vetro stratificato, micro-griglia sub-pixel, angoli smussati e bracket */
+/* Schede e Mini-Player Futuro-Organici: curve morbide, bordi sottili lavanda/smeraldo, zero spigoli */
 .card, #player {
   position: relative;
   width: 100%;
   max-width: 404px;
-  padding: 10px 12px;
-  border: 1px solid rgba(57, 255, 20, .36);
-  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+  padding: 11px 14px;
+  border-radius: 20px;
+  border: 1px solid rgba(184, 152, 255, .28);
+  border-top-color: rgba(236, 226, 255, .30);
   background:
-    linear-gradient(225deg, transparent 8.8px, var(--neon) 8.8px 10.3px, transparent 10.3px) top right / var(--cut) var(--cut) no-repeat,
-    linear-gradient(45deg, transparent 8.8px, var(--viola) 8.8px 10.3px, transparent 10.3px) bottom left / var(--cut) var(--cut) no-repeat,
-    radial-gradient(circle, rgba(143, 214, 166, .12) .65px, transparent .65px) 0 0 / 12px 12px,
+    linear-gradient(145deg, rgba(164, 124, 243, .14) 0%, rgba(16, 10, 34, .64) 60%, rgba(46, 232, 181, .10) 100%),
     var(--glass);
-  backdrop-filter: blur(7px);
-  box-shadow: inset 2.5px 0 0 var(--neon), inset 0 0 18px rgba(57, 255, 20, .06);
-  text-shadow: 0 1px 2px #000, 0 0 7px rgba(0, 0, 0, .92);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 26px rgba(6, 3, 16, .48), inset 0 1px 0 rgba(255, 255, 255, .18);
+  text-shadow: 0 1px 2px rgba(6, 3, 16, .85);
   transition: background .22s ease, border-color .22s ease;
   animation: in .24s cubic-bezier(.22, 1, .36, 1);
 }
 #player {
-  padding: 7px 10px;
-  border-color: rgba(168, 85, 247, .44);
-  box-shadow: inset 2.5px 0 0 var(--viola), inset 0 0 18px rgba(168, 85, 247, .08);
+  padding: 8px 12px;
+  border-radius: 999px;
+  border-color: rgba(46, 232, 181, .36);
 }
 .card:hover, #player:hover {
-  border-color: rgba(57, 255, 20, .78);
+  border-color: rgba(46, 232, 181, .68);
   background:
-    linear-gradient(225deg, transparent 8.8px, var(--neon) 8.8px 10.3px, transparent 10.3px) top right / var(--cut) var(--cut) no-repeat,
-    linear-gradient(45deg, transparent 8.8px, var(--viola) 8.8px 10.3px, transparent 10.3px) bottom left / var(--cut) var(--cut) no-repeat,
-    radial-gradient(circle, rgba(143, 214, 166, .14) .65px, transparent .65px) 0 0 / 12px 12px,
+    linear-gradient(145deg, rgba(164, 124, 243, .18) 0%, rgba(18, 11, 38, .82) 60%, rgba(46, 232, 181, .14) 100%),
     var(--glass-hover);
 }
 .card.out { opacity: 0; transform: translateX(16px); transition: .28s; }
 @keyframes in { from { opacity: 0; transform: translateX(16px); } }
 
-/* Scanline leggerissima + riflesso d'ingresso */
-.card::before, #player::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: repeating-linear-gradient(0deg, rgba(57, 255, 20, .04) 0 1px, transparent 1px 3px);
-}
-.card::after {
-  content: '';
-  position: absolute;
-  left: 0; right: 0; top: -30%; height: 30%;
-  pointer-events: none;
-  background: linear-gradient(180deg, transparent, rgba(57, 255, 20, .14), transparent);
-  animation: sweep 1.05s ease-out .08s both;
-}
-@keyframes sweep { to { top: 110%; } }
+.card::before, #player::before, .card::after { display: none; }
 
 .card .head {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid rgba(168, 85, 247, .24);
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(184, 152, 255, .18);
   cursor: grab;
   touch-action: none;
 }
 .card .title {
   flex: 1;
-  font: 700 11.5px/1.2 var(--mono);
+  font: 600 11.5px/1.2 var(--mono);
   letter-spacing: .08em;
   text-transform: uppercase;
   color: var(--lilla);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  text-shadow: 0 1px 2px #000, 1px 0 rgba(57, 255, 20, .4), -1px 0 rgba(168, 85, 247, .75);
 }
-.card .title::before { content: '▍'; color: var(--neon); margin-right: 4px; }
+.card .title::before { content: '●'; font-size: 8px; vertical-align: middle; color: var(--neon); margin-right: 6px; }
 .card .fui-tag {
   font: 9.5px/1 var(--mono);
   letter-spacing: .08em;
-  color: rgba(143, 214, 166, .72);
-  padding: 2px 5px;
-  border-left: 1px solid rgba(57, 255, 20, .45);
-  border-right: 1px solid rgba(57, 255, 20, .45);
+  color: var(--neon);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(46, 232, 181, .36);
   flex: none;
 }
-.card.new .title { animation: glitch .42s steps(2) 2; }
+.card.new .title { animation: none; }
 @keyframes glitch {
   0% { transform: translateX(0); }
   25% { transform: translateX(-2px); clip-path: inset(0 0 55% 0); }
@@ -216,36 +195,35 @@ body.dragging .pbar { cursor: grabbing; }
   color: var(--neon);
   font: 10.5px/1.3 var(--mono);
   text-decoration: none;
-  background: rgba(0, 0, 0, .35);
-  border: 1px solid rgba(57, 255, 20, .38);
-  padding: 2px 8px;
+  background: rgba(14, 9, 30, .55);
+  border: 1px solid rgba(46, 232, 181, .34);
+  border-radius: 999px;
+  padding: 2px 9px;
   max-width: 185px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 0 100%);
 }
 .card .src a::before { content: '↗ '; color: var(--viola); }
-.card .src a:hover { background: rgba(57, 255, 20, .14); border-color: var(--neon); }
+.card .src a:hover { background: rgba(46, 232, 181, .14); border-color: var(--neon); }
 
 .card .vis { margin-top: 8px; }
 .card .visual {
-  background: rgba(0, 0, 0, .28) !important;
-  border-color: rgba(57, 255, 20, .42);
+  background: rgba(14, 9, 30, .42) !important;
+  border-color: rgba(184, 152, 255, .28);
   box-shadow: none;
-  border-radius: 0;
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  border-radius: 16px;
 }
-.card:hover .visual { background: rgba(0, 0, 0, .58) !important; }
-.card .v-track { background: rgba(21, 42, 21, .48); border-radius: 0; }
-.card .v-fill { border-radius: 0; }
+.card:hover .visual { background: rgba(16, 10, 34, .68) !important; }
+.card .v-track { background: rgba(164, 124, 243, .16); border-radius: 999px; }
+.card .v-fill { border-radius: 999px; }
 .card .visual figcaption { font: 700 .82rem/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--neon); }
 
 .card iframe, #pframe iframe {
   width: 100%;
   aspect-ratio: 16/9;
-  border: 1px solid rgba(57, 255, 20, .48);
-  border-radius: 0;
+  border: 1px solid rgba(184, 152, 255, .32);
+  border-radius: 14px;
   display: block;
   margin-top: 6px;
 }
@@ -253,16 +231,17 @@ body.dragging .pbar { cursor: grabbing; }
 /* Righello hairline di scadenza automatica (si mette in pausa col mouse sopra la scheda) */
 .card .fui-ttl {
   margin-top: 7px;
-  height: 1.5px;
+  height: 2px;
+  border-radius: 999px;
   width: 100%;
-  background: rgba(168, 85, 247, .2);
+  background: rgba(164, 124, 243, .20);
   overflow: hidden;
 }
 .card .fui-ttl > i {
   display: block;
   height: 100%;
   width: 100%;
-  background: var(--neon);
+  background: linear-gradient(90deg, var(--viola), var(--neon));
   transform-origin: left;
   animation: ttl-shrink var(--ttl, 25s) linear forwards;
 }
@@ -274,10 +253,9 @@ body.dragging .pbar { cursor: grabbing; }
 .pbar .clip::before { content: '♪ ▸ '; color: var(--neon); }
 #player.mini #pframe { height: 2px; overflow: hidden; opacity: .01; }
 
-/* Finestrelle in una finestra opaca accanto al logo nativo (kestra_hud.py, embed=1): WebView2 su Windows non è
-   trasparente, quindi qui lo sfondo è il nero di Kestra con la griglia leggera e il logo nella pagina non c'è. */
-html.embed, html.embed body { background: #030204 !important; }
-html.embed body { background-image: linear-gradient(rgba(57,255,20,.04) 1px, transparent 1px), linear-gradient(90deg, rgba(57,255,20,.04) 1px, transparent 1px) !important; background-size: 22px 22px !important; }
+/* Finestrelle in una finestra opaca accanto al logo nativo (kestra_hud.py, embed=1): sfondo cosmico-organico */
+html.embed, html.embed body { background: #0B0617 !important; }
+html.embed body { background-image: radial-gradient(80% 60% at 50% 0%, rgba(164,124,243,.18), transparent 70%), radial-gradient(70% 50% at 100% 100%, rgba(46,232,181,.12), transparent 70%) !important; }
 html.embed #orb { display: none; }
 html.embed #wrap { align-items: stretch; padding: 7px; }
 html.embed #top { justify-content: stretch; }
