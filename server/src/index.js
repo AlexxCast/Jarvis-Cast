@@ -12,6 +12,7 @@ import { forwardToBrain } from './forward.js';
 import * as semantic from './semantic.js';
 import * as coder from './coder.js';
 import * as social from './social.js';
+import * as missioni from './missioni.js';
 import * as routines from './routines.js';
 import * as pensiero from './pensiero.js';
 import * as spesa from './spesa.js';
@@ -89,6 +90,8 @@ export class JarvisDO extends DurableObject {
     try { codeWait = await coder.checkTests(this.db, env, deps); } catch { /* riprova al prossimo battito */ }
     // Monomythos: post nuovi da pubblicare su TikTok e Instagram (ogni ora, ogni 15 minuti dopo la notifica di Centro social).
     try { await social.check(this.db, env, deps); } catch { /* riprova al prossimo battito */ }
+    // Ciclo adattivo 24/7 di Monomythos: 1 volta al giorno sincronizza da Centro social e pubblica hub-dati/playbook.json.
+    try { await missioni.dailyTick(this.db, env, deps, Date.now(), deps.tz); } catch { /* riprova domani */ }
     // Compiti ripetuti sul telefono ("ogni giorno alle 21 ..."): partono, si riprovano, l'esito arriva sempre.
     let routineAt = null;
     try { routineAt = routines.fire(this.db, Date.now(), deps.tz); } catch { /* riprova al prossimo battito */ }

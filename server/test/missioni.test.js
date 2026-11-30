@@ -283,3 +283,28 @@ test('Auto-evoluzione 24/7: avvia workflow kestra-evolvi.yml e riceve callback c
   assert.equal(inbox[0].kind, 'evolvi');
   assert.match(inbox[0].text, /pull\/999/);
 });
+
+test('dailyTick 24/7: gira 1 volta al giorno, sincronizza da Centro social e salta le chiamate successive dello stesso giorno', async () => {
+  const db = makeDb();
+  missioni.ensureMonomythos(db, T);
+  let calls = 0;
+  const fetchFn = async (url) => {
+    calls++;
+    const u = String(url);
+    if (u.includes('statistiche.json')) {
+      return new Response(JSON.stringify({
+        piattaforme: {
+          tiktok: { stato: 'ok', video: [{ id: 'd1', titolo: 'V1', visualizzazioni: 800, durata: 6 }] },
+        },
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify([]), { status: 200 });
+  };
+  const r1 = await missioni.dailyTick(db, ENV, { fetchFn, noModel: true }, T, 'Europe/Rome');
+  assert.equal(r1.ok, true);
+  assert.ok(calls > 0);
+  const callsAfterFirst = calls;
+  const r2 = await missioni.dailyTick(db, ENV, { fetchFn, noModel: true }, T + 30 * 60_000, 'Europe/Rome');
+  assert.equal(r2.skipped, 'gia-fatto-oggi');
+  assert.equal(calls, callsAfterFirst);
+});

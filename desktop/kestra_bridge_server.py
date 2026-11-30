@@ -234,7 +234,7 @@ def forward_to_cloud(mission_id, samples, auto_adapt=False):
     adapt_out = None
     if auto_adapt and res.get("ok"):
         try:
-            adapt_out = _http_post_json(f"{base}/api/missioni/{mission_id}/adatta", token, {})
+            adapt_out = _http_post_json(f"{base}/api/missioni/{mission_id}/adatta", token, {"publishCentro": True})
         except Exception as e:
             adapt_out = {"ok": False, "error": str(e)[:160]}
     return {"ok": True, "cloud": res, "adapt": adapt_out}

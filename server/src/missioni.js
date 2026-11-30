@@ -6,8 +6,8 @@
 //   (Osserva -> Diagnostica -> Adatta 1-2 variabili -> Verifica su 3-5 cicli) e report esecutivo.
 // Stato salvato in kv 'missioni' (nessuna tabella nuova, nessuna migrazione distruttiva).
 
-import { kvGet, kvSet, pushInbox, logEvent } from './db.js';
-import { nowIso } from './clock.js';
+import { kvGet, kvSet, memGet, memSet, pushInbox, logEvent } from './db.js';
+import { nowIso, today as todayOf } from './clock.js';
 import * as router from './router.js';
 import * as social from './social.js';
 
@@ -713,6 +713,35 @@ export async function analizzaEAdatta(db, env, deps = {}, missionId, ms = Date.n
     }
   }
   return { ok: true, summary, expVerdict, newExperiment, model: modelUsed, centroPublished, mission };
+}
+
+/**
+ * Battito giornaliero 24/7 sul Worker Cloudflare (funziona anche a PC spento):
+ * - 0 scritture e 0 chiamate per 23h59m su 24 (controlla il giorno in memoria e nella missione);
+ * - 1 volta al giorno sincronizza i dati da Centro social, aggiorna il Playbook vivo di Monomythos
+ *   e pubblica hub-dati/playbook.json così promo-video.yml su GitHub Actions applica le nuove regole.
+ */
+export async function dailyTick(db, env, deps = {}, ms = Date.now(), tz = 'Europe/Rome') {
+  const day = todayOf(ms, tz);
+  if (memGet(db, 'missioniDailyDay', '') === day) return { skipped: 'gia-fatto-oggi' };
+  const m = get(db, 'monomythos') || getByProject(db, 'monomythos');
+  if (!m) { memSet(db, 'missioniDailyDay', day); return { skipped: 'nessuna-missione-monomythos' }; }
+  if (m.lastDailySyncDay === day) { memSet(db, 'missioniDailyDay', day); return { skipped: 'gia-fatto-oggi' }; }
+
+  memSet(db, 'missioniDailyDay', day);
+  const sync = await syncFromCentroSocial(db, deps, ms, tz).catch(e => ({ ok: false, error: e?.message || String(e) }));
+  const adapt = await analizzaEAdatta(db, env, {
+    ...deps,
+    publishCentro: true,
+  }, 'monomythos', ms, tz).catch(e => ({ ok: false, error: e?.message || String(e) }));
+
+  const all = loadAll(db);
+  const idx = all.findIndex(x => x.id === 'monomythos');
+  if (idx >= 0) {
+    all[idx].lastDailySyncDay = day;
+    saveAll(db, all);
+  }
+  return { ok: true, day, sync, adapt };
 }
 
 /**
