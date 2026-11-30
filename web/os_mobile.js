@@ -195,7 +195,7 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-h2.kos-kbd-open .kos-pages { position: static; overflow: visible; }
 .kos-h2.kos-kbd-open .kos-page { position: static; contain: none; overflow: visible; }
 .kos-h2.kos-kbd-open .kos-page-in { transform: none !important; opacity: 1 !important; }
-.kos-h2.kos-kbd-open .kos-page:not(:first-child) { display: none; }
+.kos-h2.kos-kbd-open .kos-page:not(.kos-home-page) { display: none; }
 .kos-h2.kos-kbd-open .kos-page1 > :not(.kos-glass-wrap) { opacity: 0; pointer-events: none; transition: opacity .15s ease; }
 .kos-h2.kos-kbd-open .kos-dots, .kos-h2.kos-kbd-open .kos-handle { display: none; }
 .kos-h2.kos-kbd-open .kos-glass-wrap { position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px; width: 92%; max-width: 400px; z-index: 30; }
@@ -227,9 +227,38 @@ main > .kos-h2 { flex: 1 1 0; min-height: 0; flex-shrink: 1; }
 .kos-ask { width: 100%; margin-top: 6px; }
 .kos-caption { margin: -2px 8px 0 !important; font-size: .76rem !important; line-height: 1.3; max-height: 2.7em; overflow: hidden; text-align: center;
   color: rgba(238,247,241,.86); }
+
+/* ── Pagina Google News tutta a sinistra (stile Google Discover, 0 blur pesanti) ── */
+.kos-g-page { display: flex; flex-direction: column; gap: 10px; padding-bottom: 18px; }
+.kos-g-head { display: flex; align-items: center; gap: 10px; padding: 6px 2px 2px; }
+.kos-g-logo { font-family: system-ui, -apple-system, sans-serif; font-weight: 800; font-size: 1.28rem; letter-spacing: -.02em; display: inline-flex; align-items: center; gap: 1px; flex: 1; }
+.kos-g-logo .g1 { color: #4285f4; } .kos-g-logo .g2 { color: #ea4335; } .kos-g-logo .g3 { color: #fbbc05; }
+.kos-g-logo .g4 { color: #4285f4; } .kos-g-logo .g5 { color: #34a853; } .kos-g-logo .g6 { color: #ea4335; }
+.kos-g-btn { padding: 6px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,.16); background: rgba(24,26,34,.92);
+  color: #e8eaed; font-size: .74rem; cursor: pointer; font-family: inherit; }
+.kos-g-btn:active { transform: scale(.95); }
+.kos-g-search { display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 14px; border-radius: 999px;
+  background: rgba(30, 32, 40, .96); border: 1px solid rgba(255,255,255,.16); }
+.kos-g-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: #f1f3f4; font-size: .88rem; outline: none; padding: 6px 0; }
+.kos-g-search input::placeholder { color: rgba(232,234,237,.58); }
+.kos-g-search button { flex: none; border: 0; border-radius: 999px; padding: 7px 12px; background: #4285f4; color: #fff; font-size: .76rem; font-weight: 600; cursor: pointer; }
+.kos-g-cats { display: flex; gap: 7px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; flex: none; }
+.kos-g-cats::-webkit-scrollbar { display: none; }
+.kos-g-cat { flex: none; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(24,26,34,.9); color: #d2d6dc; font-size: .76rem; cursor: pointer; }
+.kos-g-cat.on { background: rgba(66,133,244,.22); border-color: #4285f4; color: #8ab4f8; font-weight: 600; }
+.kos-g-list { display: flex; flex-direction: column; gap: 8px; }
+.kos-g-card { display: flex; flex-direction: column; gap: 5px; padding: 12px 14px; border-radius: 16px;
+  background: rgba(24, 26, 34, .92); border: 1px solid rgba(255,255,255,.09); color: #f1f3f4; text-align: left; cursor: pointer; }
+.kos-g-card:active { transform: scale(.985); border-color: rgba(66,133,244,.5); }
+.kos-g-meta { display: flex; align-items: center; gap: 6px; font-size: .7rem; color: #9aa0a6; }
+.kos-g-src { color: #8ab4f8; font-weight: 600; }
+.kos-g-title { font-size: .92rem; line-height: 1.32; font-weight: 500; color: #f1f3f4; }
+.kos-dots i.g-dot { background: rgba(66,133,244,.55); }
+.kos-dots i.g-dot.on { background: linear-gradient(90deg, #4285f4, #34a853); }
 `;
 
-export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender, ask }) {
+export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender, ask, api }) {
   const supported = !!(native && typeof native.getInstalledApps === 'function');
   let apps = [];
   let loaded = false;
@@ -673,7 +702,8 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
   // Barra di stato · pagine di app che scorrono (1ª pagina: cartelle + cruscotto con il grafo al centro, cerchi ai lati,
   // barra Liquid Glass per scrivere) · su = tendina con tutte le app · tenendo premuto si spostano app e widget.
   const LAYOUT_KEY = 'kestra_os_layout_v2';
-  let page = 0;
+  let page = 1; // 0 = Google News a sinistra, 1 = Home Kestra, 2+ = pagine App
+  const gNewsState = { topic: 'top', q: '', items: [], loading: false, error: '', loaded: false, updatedAt: 0 };
   let editMode = false;
   let dragFrom = null;
   const WIDGETS = ['cal', 'act', 'next', 'week'];
@@ -1025,7 +1055,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
         kbdOpen = true;
         root.classList.add('kos-kbd-open');
         p1w.scrollTop = 0;
-        pages.scrollLeft = 0;
+        pages.scrollLeft = pages.clientWidth;
         renderQuickApps(ta.value);
         requestAnimationFrame(() => { fit(); positionOrb(); });
       };
@@ -1097,8 +1127,143 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
     p1.append(glassWrap, mostRow);
     if (banner) p1.append(banner);
     p1.append(wins, bottom);
+    // ── Pagina 0 (tutta a sinistra): schermata Google con ricerca e notizie classiche di Google News ──
+    const gPage = document.createElement('div');
+    gPage.className = 'kos-page';
+    const gIn = document.createElement('div');
+    gIn.className = 'kos-page-in kos-g-page';
+    const openExternal = (url) => {
+      if (native && typeof native.openUrl === 'function') nativeCall('openUrl', url);
+      else window.open(url, '_blank', 'noopener');
+    };
+    const gHead = document.createElement('div');
+    gHead.className = 'kos-g-head';
+    const gLogo = document.createElement('div');
+    gLogo.className = 'kos-g-logo';
+    gLogo.innerHTML = '<span class="g1">G</span><span class="g2">o</span><span class="g3">o</span><span class="g4">g</span><span class="g5">l</span><span class="g6">e</span>';
+    const gRefBtn = document.createElement('button');
+    gRefBtn.type = 'button';
+    gRefBtn.className = 'kos-g-btn';
+    gRefBtn.textContent = '↻ Aggiorna';
+    const gAppBtn = document.createElement('button');
+    gAppBtn.type = 'button';
+    gAppBtn.className = 'kos-g-btn';
+    gAppBtn.textContent = 'Apri Google ↗';
+    gAppBtn.onclick = () => {
+      const opened = native && typeof native.openPackage === 'function' && nativeCall('openPackage', 'com.google.android.googlequicksearchbox');
+      if (!opened) openExternal('https://news.google.com/?hl=it&gl=IT&ceid=IT:it');
+    };
+    gHead.append(gLogo, gRefBtn, gAppBtn);
+
+    const gForm = document.createElement('form');
+    gForm.className = 'kos-g-search';
+    const gInput = document.createElement('input');
+    gInput.type = 'search';
+    gInput.placeholder = 'Cerca su Google o nelle notizie…';
+    gInput.value = gNewsState.q;
+    const gSubmit = document.createElement('button');
+    gSubmit.type = 'submit';
+    gSubmit.textContent = 'Cerca';
+    gForm.append(gInput, gSubmit);
+
+    const G_TOPICS = [
+      ['top', 'Principali'], ['italia', 'Italia'], ['mondo', 'Mondo'], ['tech', 'Tech'],
+      ['sport', 'Sport'], ['scienza', 'Scienza'], ['economia', 'Economia'], ['spettacolo', 'Spettacolo'],
+    ];
+    const gCats = document.createElement('div');
+    gCats.className = 'kos-g-cats';
+    const gList = document.createElement('div');
+    gList.className = 'kos-g-list';
+
+    const relTime = (ms) => {
+      if (!ms) return '';
+      const mins = Math.max(1, Math.round((Date.now() - ms) / 60000));
+      if (mins < 60) return `${mins} min fa`;
+      const hrs = Math.round(mins / 60);
+      return hrs < 24 ? `${hrs} h fa` : `${Math.round(hrs / 24)} g fa`;
+    };
+    const renderGNews = () => {
+      gCats.replaceChildren();
+      for (const [id, label] of G_TOPICS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'kos-g-cat' + (!gNewsState.q && gNewsState.topic === id ? ' on' : '');
+        b.textContent = label;
+        b.onclick = () => { gNewsState.topic = id; gNewsState.q = ''; gInput.value = ''; loadGNews(true); };
+        gCats.append(b);
+      }
+      gList.replaceChildren();
+      if (gNewsState.loading && !gNewsState.items.length) {
+        gList.innerHTML = '<div class="muted small" style="padding:18px 6px;text-align:center">Carico le notizie di Google…</div>';
+        return;
+      }
+      if (gNewsState.error && !gNewsState.items.length) {
+        const err = document.createElement('div');
+        err.className = 'muted small';
+        err.style.cssText = 'padding:16px 8px;text-align:center';
+        err.textContent = 'Notizie non raggiungibili adesso (' + gNewsState.error + ').';
+        gList.append(err);
+        return;
+      }
+      if (!gNewsState.items.length) {
+        gList.innerHTML = '<div class="muted small" style="padding:18px 6px;text-align:center">Nessuna notizia trovata.</div>';
+        return;
+      }
+      for (const it of gNewsState.items) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'kos-g-card';
+        const meta = document.createElement('div');
+        meta.className = 'kos-g-meta';
+        const src = document.createElement('span');
+        src.className = 'kos-g-src';
+        src.textContent = it.source || 'Google News';
+        const age = relTime(it.publishedAt);
+        meta.append(src, age ? document.createTextNode(' · ' + age) : document.createTextNode(''));
+        const title = document.createElement('div');
+        title.className = 'kos-g-title';
+        title.textContent = it.title;
+        card.append(meta, title);
+        card.onclick = () => openExternal(it.link);
+        gList.append(card);
+      }
+    };
+    const loadGNews = async (force = false) => {
+      if (gNewsState.loading) return;
+      if (!force && gNewsState.loaded && Date.now() - gNewsState.updatedAt < 5 * 60 * 1000) { renderGNews(); return; }
+      if (typeof api !== 'function') { gNewsState.error = 'API non disponibile'; renderGNews(); return; }
+      gNewsState.loading = true;
+      gNewsState.error = '';
+      renderGNews();
+      try {
+        const qs = gNewsState.q
+          ? `/news?q=${encodeURIComponent(gNewsState.q)}`
+          : `/news?topic=${encodeURIComponent(gNewsState.topic)}`;
+        const out = await api('GET', qs);
+        gNewsState.items = Array.isArray(out?.items) ? out.items : [];
+        gNewsState.loaded = true;
+        gNewsState.updatedAt = Date.now();
+      } catch (e) {
+        gNewsState.error = e?.message || 'errore rete';
+      } finally {
+        gNewsState.loading = false;
+        renderGNews();
+      }
+    };
+    gRefBtn.onclick = () => loadGNews(true);
+    gForm.onsubmit = (e) => {
+      e.preventDefault();
+      const q = gInput.value.trim();
+      if (!q) { gNewsState.q = ''; loadGNews(true); return; }
+      openExternal('https://www.google.com/search?q=' + encodeURIComponent(q));
+    };
+    renderGNews();
+    gIn.append(gHead, gForm, gCats, gList);
+    gPage.append(gIn);
+    pages.append(gPage);
+
     const p1w = document.createElement('div');
-    p1w.className = 'kos-page';
+    p1w.className = 'kos-page kos-home-page';
     p1w.append(p1);
     pages.append(p1w);
 
@@ -1122,8 +1287,11 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
 
     const dots = document.createElement('div');
     dots.className = 'kos-dots';
-    const nPages = 1 + L.pages.length;
-    for (let i = 0; i < nPages; i++) dots.append(Object.assign(document.createElement('i'), { className: i === page ? 'on' : '' }));
+    const nPages = 2 + L.pages.length;
+    for (let i = 0; i < nPages; i++) {
+      const cls = (i === 0 ? 'g-dot' : '') + (i === page ? (i === 0 ? ' on' : 'on') : '');
+      dots.append(Object.assign(document.createElement('i'), { className: cls }));
+    }
 
     // Posizionamento dinamico della Sfera di Kestra: allineata al cruscotto su Pagina 1,
     // scivola fluida nella corona superiore su Pagina 2+ e resta sempre visibile sopra la ricerca a tastiera aperta.
@@ -1160,8 +1328,19 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       }
       const w = pages.clientWidth || 1;
       const pos = pages.scrollLeft / w;
-      const t = Math.max(0, Math.min(1, pos));
-      // Su Pagina 1 segue la posizione del cruscotto ma non esce mai dallo schermo scorrendo in verticale.
+      if (pos < 0.995) {
+        // Pagina 0 (Google News a sinistra): la sfera scivola via a destra e lascia campo libero alle notizie.
+        const vis = Math.max(0, Math.min(1, pos));
+        const y0 = Math.max(cachedCrownY, cachedY0 - p1w.scrollTop);
+        orbLayer.style.opacity = vis.toFixed(3);
+        orbStage.style.pointerEvents = vis < 0.35 ? 'none' : 'auto';
+        orbStage.style.transform = `translate3d(${((1 - vis) * w * 0.45).toFixed(1)}px, ${y0.toFixed(1)}px, 0) scale(1)`;
+        return;
+      }
+      orbLayer.style.opacity = '1';
+      orbStage.style.pointerEvents = 'auto';
+      const t = Math.max(0, Math.min(1, pos - 1));
+      // Su Pagina 1 (Home) segue la posizione del cruscotto ma non esce mai dallo schermo scorrendo in verticale.
       const y0 = Math.max(cachedCrownY, cachedY0 - p1w.scrollTop);
       const y = y0 * (1 - t) + cachedCrownY * t;
       const sc = 1 * (1 - t) + CROWN_SCALE * t;
@@ -1187,12 +1366,16 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       scrollRaf = 0;
       const w = pages.clientWidth || 1;
       const pos = pages.scrollLeft / w;
-      if (pos <= 1.05 || lastOrbPos <= 1.05) {
+      if (pos <= 2.05 || lastOrbPos <= 2.05) {
         positionOrb();
         lastOrbPos = pos;
       }
       const cur = Math.round(pos);
-      if (cur !== page) { page = cur; [...dots.children].forEach((d, i) => d.className = i === page ? 'on' : ''); }
+      if (cur === 0 && !gNewsState.loaded && !gNewsState.loading) loadGNews(false);
+      if (cur !== page) {
+        page = cur;
+        [...dots.children].forEach((d, i) => d.className = (i === 0 ? 'g-dot' : '') + (i === page ? (i === 0 ? ' on' : 'on') : ''));
+      }
     };
     const scheduleFx = () => { pauseOrbForSwipe(); if (!scrollRaf) scrollRaf = requestAnimationFrame(fx); };
     let orbRaf = 0;
@@ -1217,7 +1400,7 @@ export function createMobileOS({ native, nativeCall, nativeJson, toast, onRender
       const pg = pages.children[page];
       startScrollTop = pg ? pg.scrollTop : 0;
       startOnHandle = !!e.target.closest('.kos-handle, .kos-dots');
-      blockedTarget = !!e.target.closest('.hud-win, textarea, input, .kos-quick-apps');
+      blockedTarget = !!e.target.closest('.hud-win, textarea, input, .kos-quick-apps, .kos-g-page');
     }, { passive: true });
     root.addEventListener('touchmove', (e) => {
       if (sy == null || editMode || blockedTarget || e.touches.length !== 1) return;

@@ -28,6 +28,7 @@ import * as calendario from './calendario.js';
 import * as pensiero from './pensiero.js';
 import * as autotest from './autotest.js';
 import * as claudePonte from './claude_ponte.js';
+import * as news from './news.js';
 import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as mood from './mood.js';
@@ -459,6 +460,13 @@ export async function handleApi(db, env, deps, request) {
       try { return json({ addressed: await isAddressed(db, env, deps, b.text) }); } catch { return json({ addressed: false, error: true }); }
     }
     if (path === '/api/writes' && method === 'GET') return json(writeReport());
+    if (path === '/api/news' && method === 'GET') {
+      return json(await news.fetchGoogleNews({
+        topic: url.searchParams.get('topic') || 'top',
+        q: url.searchParams.get('q') || '',
+        limit: Math.min(40, Math.max(5, Number(url.searchParams.get('limit')) || 25)),
+      }));
+    }
     if (path === '/api/state' && method === 'GET') return json(statePayload(db, ms, tz, env));
 
     if (path === '/api/history' && method === 'GET') {
