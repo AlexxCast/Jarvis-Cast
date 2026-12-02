@@ -250,15 +250,31 @@
     pubBtn.click();
     // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"
     // (mai ritentare: sarebbe un doppione); la conferma vera arriva poi dalle statistiche.
+    // A volte compare una seconda domanda ("Pubblica ora?", "Continua", controllo del contenuto in corso):
+    // si risponde di sì, al massimo due volte. Mai "Annulla" o "Scarta".
     let confirmed = false;
-    for (let i = 0; i < 30 && !confirmed; i++) {
+    const answered = new Set();
+    for (let i = 0; i < 60 && !confirmed; i++) {
       await sleep(1000);
+      const again = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [class*="modal" i] button')].find(b =>
+        !answered.has(b) && /^(pubblica ora|post now|pubblica comunque|post anyway|continua|continue|conferma|confirm|pubblica|post|condividi|share)$/i.test((b.innerText || '').trim()));
+      if (again && answered.size < 2) { answered.add(again); again.click(); continue; }
       const txt = (document.body?.innerText || '').toLowerCase();
       confirmed = /(caricat|pubblicat|in pubblicazione|uploaded|posted|your video|il tuo video|gestisci i post|manage posts|condivis)/.test(txt) && !document.body.contains(pubBtn);
     }
+    if (!confirmed) {
+      // Il clic c'è stato ma la pagina non conferma: la scheda resta aperta e lo si dice (mai ritentare da soli).
+      return {
+        ok: false,
+        verified: '',
+        effect: 'Cliccato Pubblica ma la pagina non conferma',
+        evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio, ma nessuna conferma in 60 s: controlla la scheda aperta.`,
+        retryable: false,
+      };
+    }
     return {
       ok: true,
-      verified: confirmed ? 'pagina' : 'clic',
+      verified: 'pagina',
       effect: 'Video caricato e pubblicato direttamente su TikTok Studio (confermato dal Capo).',
       evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio.`,
       retryable: false,

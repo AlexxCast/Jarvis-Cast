@@ -957,6 +957,7 @@ def run_social_publish(cmd: dict, cfg: dict, log_fn) -> None:
         try:
             api_call(cfg, "POST", "/social/done", {"key": key, "platform": platform, "ok": bool(res["ok"]),
                                                     "note": res.get("note", "")[:200], "via": "pc",
+                                                    "clicked": bool(res.get("clicked")),
                                                     "verified": "browser" if res["ok"] else ""}, timeout=20)
             break
         except Exception:

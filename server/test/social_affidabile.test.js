@@ -254,3 +254,22 @@ test('browser del PC: se non risponde in 25 minuti tocca al telefono; senza Brid
   await social.check(db2, {}, d, { force: true });
   assert.equal(inbox(db2).length, 1, 'Chrome chiuso: subito il telefono');
 });
+
+test('browser del PC: Pubblica premuto ma senza conferma → niente telefono (doppione), il Capo viene avvisato', async () => {
+  const { heartbeat } = await import('../src/devices.js');
+  const db = makeDb();
+  const clock = { ms: at('2026-12-02T20:15:00+01:00') };
+  const p = post('tt_fonderia', '2026-12-02T20:09:00+01:00', { tiktok: { esito: 'ok', stato: 'PROCESSING_UPLOAD' } });
+  const d = depsAt(fakeGithub({ 'pubblicazioni.json': [p], 'decisioni.json': {} }), clock);
+  social.saveSettings(db, { auto: true, statsDaily: false });
+  heartbeat(db, { id: 'desktop-ghideon', kind: 'desktop', bridge: true, poll: false }, clock.ms);
+  await social.check(db, {}, d, { force: true });
+  await social.done(db, {}, d, { key: social.keyOf(p), platform: 'tiktok', ok: false, via: 'pc', clicked: true, note: 'Cliccato "Pubblica" ma nessuna conferma' });
+  assert.match(inbox(db).at(-1), /non ha confermato/);
+  const before = inbox(db).length;
+  clock.ms += 30 * 60_000;
+  await social.check(db, {}, d, { force: true });
+  clock.ms += 4 * 3600_000;
+  await social.check(db, {}, d, { force: true });
+  assert.ok(!inbox(db).slice(before).some(t => /\[SOCIAL_POST:/.test(t)), 'mai mandato al telefono');
+});
