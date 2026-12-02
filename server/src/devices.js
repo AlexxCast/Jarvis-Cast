@@ -95,6 +95,8 @@ export function heartbeat(db, payload = {}, nowMs = Date.now()) {
     lastInputAt: idle != null ? nowMs - idle * 1000 : Number(existing?.lastInputAt || 0),
     // Il microfono del PC è acceso (lo dice solo il demone; la finestra non lo manda e non lo cambia).
     listening: typeof payload.listening === 'boolean' ? payload.listening : !!existing?.listening,
+    // Chrome aperto con l'estensione Kestra Bridge: può pubblicare i post di Centro social dal browser.
+    bridge: typeof payload.bridge === 'boolean' ? payload.bridge : !!existing?.bridge,
   };
   liveOf(db).set(record.id, record);
   if (legacy) liveOf(db).delete(legacy.id);
@@ -266,6 +268,12 @@ export function enqueueCommand(db, targetDevice, cmd, nowMs = Date.now()) {
   const label = `${target === 'android' ? 'Telefono' : 'PC'}: ${entry.kind === 'open_app' ? 'Apri ' + entry.target : entry.target}`;
   flows.registerAutoGoal(db, label, nowMs);
   return entry;
+}
+
+/** Un PC acceso adesso con Chrome e Kestra Bridge pronti (id del dispositivo, o '' se nessuno). */
+export function bridgePc(db, nowMs = Date.now()) {
+  const pc = listDevices(db, nowMs).find(d => d.kind === 'desktop' && d.online && d.bridge);
+  return pc ? pc.id : '';
 }
 
 /** Il PC che riceverà i comandi sa usare le finestre passo passo (agente del PC acceso e aggiornato). */

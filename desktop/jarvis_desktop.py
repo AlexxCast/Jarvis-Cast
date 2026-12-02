@@ -697,6 +697,13 @@ def execute_pc_command(cmd: dict, log_fn, cfg: dict = None) -> None:
             threading.Thread(target=run_montaggio, args=(cmd, cfg, log_fn), daemon=True).start()
         return
 
+    if kind == "social_publish" and target:
+        # Post di Centro social: lo pubblica il browser del PC (Kestra Bridge); l'esito vero torna al server,
+        # che in caso di errore passa al telefono.
+        if cfg:
+            threading.Thread(target=run_social_publish, args=(cmd, cfg, log_fn), daemon=True).start()
+        return
+
     if kind == "montaggio_pubblica" and args:
         # "Pubblicalo su TikTok": l'agente del PC carica il video dal browser e chiede conferma prima di Pubblica.
         if cfg:
@@ -909,6 +916,40 @@ def run_task_and_report(cmd: dict, cfg: dict, log_fn) -> None:
         pass
 
 
+def bridge_ready() -> bool:
+    """Il Bridge gira nel demone e l'estensione Chrome lo ha sentito negli ultimi 3 minuti."""
+    try:
+        import kestra_bridge_server
+        return bool(kestra_bridge_server.STATE and kestra_bridge_server.STATE.extension_alive())
+    except Exception:
+        return False
+
+
+def run_social_publish(cmd: dict, cfg: dict, log_fn) -> None:
+    """Pubblica un post di Centro social dal browser del PC e riporta l'esito a /api/social/done."""
+    import urllib.parse
+    import kestra_bridge_server
+    key, platform = cmd.get("args", ""), cmd.get("target", "")
+    res = {"ok": False, "note": "post non trovato sul server", "clicked": False}
+    try:
+        q = urllib.parse.urlencode({"key": key, "platform": platform})
+        post = api_call(cfg, "GET", f"/social/item?{q}", None, timeout=30)
+        if post.get("video") and post.get("caption"):
+            log_fn(f"Pubblico dal browser su {platform}: {post.get('title', '')}")
+            res = kestra_bridge_server.publish_post_and_wait(kestra_bridge_server.STATE, post["video"], post["caption"], platform)
+    except Exception as e:
+        res = {"ok": False, "note": str(e)[:200], "clicked": False}
+    log_fn(f"Esito pubblicazione dal browser ({platform}): {'ok' if res['ok'] else res['note']}")
+    for attempt in range(3):
+        try:
+            api_call(cfg, "POST", "/social/done", {"key": key, "platform": platform, "ok": bool(res["ok"]),
+                                                    "note": res.get("note", "")[:200], "via": "pc",
+                                                    "verified": "browser" if res["ok"] else ""}, timeout=20)
+            break
+        except Exception:
+            time.sleep(5 * (attempt + 1))
+
+
 def run_montaggio(cmd: dict, cfg: dict, log_fn) -> None:
     """Monta il video chiesto a Kestra; l'esito vero (video pronto o errore) va al server da kestra_montaggio."""
     from kestra_montaggio import avvia_da_kestra
@@ -923,7 +964,7 @@ def run_and_report(cmd: dict, log_fn, cfg: dict) -> None:
     except Exception as e:  # il comando è fallito: lo si riporta invece di tacere
         ok, err = False, str(e)[:200]
         log_fn(f"Comando non riuscito [{cmd.get('kind')}]: {err}")
-    if not cmd.get("id") or (ok and (cmd.get("kind") or "").lower() in ("task", "montaggio_pubblica")):
+    if not cmd.get("id") or (ok and (cmd.get("kind") or "").lower() in ("task", "montaggio_pubblica", "social_publish")):
         return  # il compito passo passo riporta da solo l'esito vero quando finisce
     try:
         api_call(cfg, "POST", "/devices/result", {"id": cmd.get("id"), "ok": ok, "error": err,
@@ -2097,6 +2138,8 @@ def run_background_daemon() -> None:
                         "listening": bool(listener and listener.alive),
                         "profiles": list_chrome_profiles(),
                         "agent": pc_agent_ready(),
+                        # Chrome aperto con l'estensione Kestra Bridge: i post di Centro social si pubblicano prima da qui.
+                        "bridge": bridge_ready(),
                         "apps": apps,
                     },
                 )

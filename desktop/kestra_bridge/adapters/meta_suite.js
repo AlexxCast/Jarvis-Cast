@@ -104,15 +104,13 @@
       if (box) break;
       await sleep(1000);
     }
-    if (box && payload.descrizione) {
-      box.focus();
-      if (box.tagName === 'TEXTAREA') {
-        box.value = payload.descrizione;
-        box.dispatchEvent(new Event('input', { bubbles: true }));
-      } else {
-        box.textContent = payload.descrizione;
-        box.dispatchEvent(new InputEvent('input', { bubbles: true, data: payload.descrizione }));
+    // Mai pubblicare senza la descrizione giusta: si scrive come una persona e si controlla che ci sia.
+    if (payload.descrizione) {
+      if (!box) return { ok: false, effect: 'Video caricato', evidence: 'Campo descrizione non trovato su Meta Business Suite: non pubblico.', retryable: true };
+      if (!window.KestraAdapters.util.setEditableText(box, payload.descrizione)) {
+        return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su Meta Business Suite: non pubblico.', retryable: true };
       }
+      await sleep(800);
     }
 
     let pubBtn = null;
@@ -127,9 +125,17 @@
       return { ok: false, effect: 'Video e didascalia caricati', evidence: 'Pulsante Pubblica non abilitato entro 45s su Meta Business Suite.', retryable: true };
     }
     pubBtn.click();
-    await sleep(4000);
+    // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"
+    // (mai ritentare: sarebbe un doppione); la conferma vera arriva poi dalle statistiche.
+    let confirmed = false;
+    for (let i = 0; i < 30 && !confirmed; i++) {
+      await sleep(1000);
+      const txt = (document.body?.innerText || '').toLowerCase();
+      confirmed = /(caricat|pubblicat|in pubblicazione|uploaded|posted|your video|il tuo video|gestisci i post|manage posts|condivis)/.test(txt) && !document.body.contains(pubBtn);
+    }
     return {
       ok: true,
+      verified: confirmed ? 'pagina' : 'clic',
       effect: 'Video caricato e pubblicato su Meta Business Suite / Instagram (confermato dal Capo).',
       evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su Meta Business Suite.`,
       retryable: false,

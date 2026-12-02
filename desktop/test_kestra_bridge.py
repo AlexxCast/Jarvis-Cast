@@ -106,5 +106,28 @@ class TestKestraBridge(unittest.TestCase):
             Path(video_path).unlink(missing_ok=True)
 
 
+    def test_pubblica_post_aspetta_esito_vero_e_senza_chrome_non_parte(self):
+        st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True})
+        # Chrome chiuso: niente pubblicazione, motivo chiaro.
+        res = kb.publish_post_and_wait(st, "https://example.test/v.mp4", "Testo", "tiktok", timeout=1, sleep_fn=lambda s: None)
+        self.assertFalse(res["ok"])
+        self.assertIn("Chrome", res["note"])
+        st.claim_pending_tasks()  # l'estensione si è fatta sentire
+        self.assertTrue(st.extension_alive())
+
+        def finisce(_s):
+            tid = st.tasks[-1]["id"]
+            st.record_result(tid, {"ok": True, "effect": "pubblicato", "evidence": 'Cliccato "Pubblica"'})
+        res = kb.publish_post_and_wait(st, "https://example.test/v.mp4", "Testo", "tiktok", timeout=60, sleep_fn=finisce)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["clicked"])
+        self.assertEqual(st.tasks[-1]["adapter"], "tiktok_studio")
+
+        clock = iter(range(0, 10000, 100))
+        res = kb.publish_post_and_wait(st, "https://example.test/v.mp4", "Testo", "instagram", timeout=300,
+                                       sleep_fn=lambda s: None, clock=lambda: next(clock))
+        self.assertFalse(res["ok"])
+        self.assertIn("non ha risposto", res["note"])
+
 if __name__ == "__main__":
     unittest.main()

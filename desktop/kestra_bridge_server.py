@@ -51,6 +51,8 @@ class BridgeState:
         self.results = []
         self.media = {}  # task_id -> { path, url, name }
         self.last_metrics_at = 0.0
+        # Ultima volta che l'estensione Chrome ha chiesto i compiti (ogni minuto): dice se Chrome è aperto con il Bridge.
+        self.last_poll_at = 0.0
         self.last_metrics_count = 0
         self.forward_fn = forward_fn or forward_to_cloud
 
@@ -146,8 +148,20 @@ class BridgeState:
                 return None, str(e)[:160]
         return None, "sorgente media mancante"
 
+    def extension_alive(self, max_age=180):
+        """L'estensione Chrome ha chiesto i compiti negli ultimi 3 minuti (Chrome aperto, Bridge attivo)."""
+        return time.time() - self.last_poll_at <= max_age
+
+    def task_result(self, task_id):
+        with self._lock:
+            for t in self.tasks:
+                if t.get("id") == task_id:
+                    return {"status": t.get("status"), "result": t.get("result")}
+        return None
+
     def claim_pending_tasks(self):
         with self._lock:
+            self.last_poll_at = time.time()
             pending = [t for t in self.tasks if t.get("status") == "pending"]
             for t in pending:
                 if t.get("action") == "publish_video":
@@ -330,13 +344,42 @@ def make_handler(state: BridgeState):
     return Handler
 
 
+STATE = None
+
+
 def start_bridge_thread(state=None, port=BRIDGE_PORT):
     """Avvia il server bridge in un thread daemon su 127.0.0.1."""
+    global STATE
     st = state or BridgeState()
+    STATE = st
     srv = ThreadingHTTPServer((BRIDGE_HOST, port), make_handler(st))
     t = threading.Thread(target=srv.serve_forever, daemon=True, name="kestra-bridge")
     t.start()
     return srv, st
+
+
+def publish_post_and_wait(state, video_url, caption, platform, timeout=15 * 60, poll=3.0, sleep_fn=time.sleep, clock=time.time):
+    """
+    Pubblica un post di Centro social dal browser del PC (TikTok Studio o Meta Business Suite) e aspetta l'esito vero.
+    Ritorna { ok, note, clicked }: clicked = Pubblica è stato premuto (mai ritentare dopo, per non pubblicare due volte).
+    """
+    if state is None:
+        return {"ok": False, "note": "Kestra Bridge non avviato sul PC", "clicked": False}
+    if not state.extension_alive():
+        return {"ok": False, "note": "Chrome con l'estensione Kestra Bridge non è aperto", "clicked": False}
+    out = state.enqueue_publish({"confirmed": True, "videoUrl": video_url, "descrizione": caption, "piattaforme": [platform]})
+    if not out.get("ok"):
+        return {"ok": False, "note": out.get("error") or "pubblicazione non accodata", "clicked": False}
+    tid = out["tasks"][0]["id"]
+    end = clock() + timeout
+    while clock() < end:
+        r = state.task_result(tid)
+        if r and r.get("status") in ("done", "failed"):
+            res = r.get("result") or {}
+            clicked = bool(res.get("ok")) or "cliccat" in str(res.get("evidence", "")).lower()
+            return {"ok": bool(res.get("ok")), "note": (res.get("evidence") or res.get("effect") or "")[:200], "clicked": clicked}
+        sleep_fn(poll)
+    return {"ok": False, "note": "l'estensione non ha risposto in tempo", "clicked": False}
 
 
 if __name__ == "__main__":

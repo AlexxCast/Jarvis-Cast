@@ -39,6 +39,48 @@
     return m ? Number(m[1].replace(',', '.')) : 0;
   }
 
+  /** Testo senza emoji, accenti e spazi: per controllare che la descrizione nel campo sia quella giusta. */
+  const flat = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+
+  /** La descrizione nel campo contiene l'inizio del testo voluto (i primi 24 caratteri utili). */
+  function captionMatches(box, text) {
+    const want = flat(text).slice(0, 24);
+    const have = flat(box ? (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT' ? box.value : box.innerText) : '');
+    return !!want && have.includes(want);
+  }
+
+  /**
+   * Scrive nel campo come farebbe una persona: seleziona tutto e inserisce il testo, così anche gli editor
+   * di React (TikTok Studio, Meta) aggiornano il loro stato. Ritorna true se il testo giusto è nel campo.
+   */
+  function setEditableText(box, text) {
+    if (!box || !text) return false;
+    box.focus();
+    if (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT') {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')?.set;
+      if (setter) setter.call(box, text); else box.value = text;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      return captionMatches(box, text);
+    }
+    try {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(box);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.execCommand('insertText', false, text);
+    } catch { /* si prova sotto */ }
+    if (!captionMatches(box, text)) {
+      // Ultima strada: incolla simulato (molti editor ascoltano l'evento paste).
+      try {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      } catch { /* niente */ }
+    }
+    return captionMatches(box, text);
+  }
+
   window.KestraAdapters = {
     register(adapter) {
       if (adapter && adapter.id && typeof adapter.match === 'function') list.push(adapter);
@@ -49,6 +91,6 @@
       }) || null;
     },
     all() { return [...list]; },
-    util: { parseCompactNumber, parseDurationSec, parsePercent },
+    util: { parseCompactNumber, parseDurationSec, parsePercent, setEditableText, captionMatches },
   };
 })();
