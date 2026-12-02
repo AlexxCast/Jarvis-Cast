@@ -217,3 +217,40 @@ test('compiti ripetuti: il telefono che non risponde conta come tentativo, quell
   assert.equal(routines.remove(db, id), true);
   assert.equal(routines.views(db).length, 0);
 });
+
+test('browser del PC prima: con Chrome e Kestra Bridge accesi il post va al PC; se fallisce passa subito al telefono', async () => {
+  const { heartbeat } = await import('../src/devices.js');
+  const db = makeDb();
+  const clock = { ms: at('2026-12-02T20:15:00+01:00') };
+  const p = post('tt_fonderia', '2026-12-02T20:09:00+01:00', { tiktok: { esito: 'ok', stato: 'PROCESSING_UPLOAD' } });
+  const d = depsAt(fakeGithub({ 'pubblicazioni.json': [p], 'decisioni.json': {} }), clock);
+  social.saveSettings(db, { auto: true, statsDaily: false });
+  heartbeat(db, { id: 'desktop-ghideon', kind: 'desktop', bridge: true, poll: false }, clock.ms);
+  await social.check(db, {}, d, { force: true });
+  assert.equal(inbox(db).length, 0, 'niente telefono finché prova il PC');
+  const cmds = heartbeat(db, { id: 'desktop-ghideon', kind: 'desktop', bridge: true }, clock.ms).commands;
+  assert.deepEqual(cmds.map(c => [c.kind, c.target, c.args]), [['social_publish', 'tiktok', social.keyOf(p)]]);
+  await social.done(db, {}, d, { key: social.keyOf(p), platform: 'tiktok', ok: false, via: 'pc', note: 'Campo descrizione non trovato' });
+  await social.check(db, {}, d, { force: true });
+  assert.match(inbox(db).at(-1), /^\[SOCIAL_POST:tt_fonderia@.*\|tiktok\] Nuovo post/, 'subito al telefono');
+  assert.equal(social.status(db, {}).pending[0].tries, 0, 'il fallimento del PC non consuma i tentativi del telefono');
+});
+
+test('browser del PC: se non risponde in 25 minuti tocca al telefono; senza Bridge acceso si va diretti al telefono', async () => {
+  const { heartbeat } = await import('../src/devices.js');
+  const db = makeDb();
+  const clock = { ms: at('2026-12-02T20:15:00+01:00') };
+  const p = post('ig_visione', '2026-12-02T20:10:00+01:00', { instagram: { esito: 'saltata' } });
+  const d = depsAt(fakeGithub({ 'pubblicazioni.json': [p], 'decisioni.json': {} }), clock);
+  social.saveSettings(db, { auto: true, statsDaily: false });
+  heartbeat(db, { id: 'desktop-ghideon', kind: 'desktop', bridge: true, poll: false }, clock.ms);
+  await social.check(db, {}, d, { force: true });
+  clock.ms += 26 * 60_000;
+  await social.check(db, {}, d, { force: true });
+  assert.match(inbox(db).at(-1), /\|instagram\] Nuovo post/);
+  const db2 = makeDb();
+  social.saveSettings(db2, { auto: true, statsDaily: false });
+  heartbeat(db2, { id: 'desktop-ghideon', kind: 'desktop', bridge: false, poll: false }, clock.ms);
+  await social.check(db2, {}, d, { force: true });
+  assert.equal(inbox(db2).length, 1, 'Chrome chiuso: subito il telefono');
+});

@@ -6,6 +6,7 @@
 
 import { kvGet, kvSet, memGet, memSet, pushInbox, logEvent } from './db.js';
 import { nowIso, localParts } from './clock.js';
+import { bridgePc, enqueueCommand } from './devices.js';
 
 export const REPO = 'AlexxCast/Monomytos';
 const RAW = `https://raw.githubusercontent.com/${REPO}/hub-dati/`;
@@ -31,7 +32,10 @@ export const RETRY_MS = 20 * 60_000;
 const STATS_RETRY_MS = 40 * 60_000;
 const DAY = 24 * HOUR;
 
-const DEFAULTS = { enabled: true, auto: false, stats: true, statsDaily: true, statsAt: '21:30' };
+/** Quanto si aspetta l'esito dal browser del PC prima di passare al telefono. */
+export const PC_WAIT_MS = 25 * 60_000;
+
+const DEFAULTS = { enabled: true, auto: false, stats: true, statsDaily: true, statsAt: '21:30', pcFirst: true };
 
 export function settings(db) { return { ...DEFAULTS, ...(kvGet(db, 'socialSettings', {}) || {}) }; }
 export function saveSettings(db, patch = {}) {
@@ -60,7 +64,7 @@ function state(db) {
   return {
     done: s.done || {}, offered: s.offered || {}, log: s.log || [],
     fails: s.fails || {}, gaveUp: s.gaveUp || {}, sent: s.sent || {}, verified: s.verified || {}, warned: s.warned || {},
-    stats: s.stats || {},
+    stats: s.stats || {}, pc: s.pc || {},
   };
 }
 
@@ -72,6 +76,9 @@ export function shouldOffer(st, it, ms) {
   const k = it.key + '|' + it.platform;
   const last = Number(st.offered[k] || 0);
   if (!last) return true;
+  // Mandato al browser del PC: al telefono solo se il PC ha fallito o non ha risposto in tempo.
+  const pc = st.pc[k];
+  if (pc && !pc.phone) return !!pc.failed || ms - Number(pc.at || 0) > PC_WAIT_MS;
   const f = st.fails[k];
   if (f && f.n >= MAX_TRIES) return false;
   if (f && f.at >= last) return ms - f.at >= RETRY_MS;
@@ -147,10 +154,21 @@ export async function check(db, env, deps, { force = false, reason = 'ora' } = {
   const at = nowIso(ms, deps.tz);
   let dirty = false;
   const fresh = items.filter(it => shouldOffer(st, it, ms));
+  const pcId = s.auto && s.pcFirst ? bridgePc(db, ms) : '';
   for (const it of fresh) {
     const k = it.key + '|' + it.platform;
     const f = st.fails[k];
     st.offered[k] = ms;
+    dirty = true;
+    // Prima il browser del PC (Kestra Bridge), se è acceso e il post non ci è già passato.
+    if (pcId && !st.pc[k]) {
+      st.pc[k] = { at: ms, device: pcId };
+      enqueueCommand(db, pcId, { kind: 'social_publish', target: it.platform, args: it.key }, ms);
+      addLog(st, ms, deps.tz, `Mandato al browser del PC: «${it.title}» su ${NAMES[it.platform]}`);
+      memSet(db, 'socialWatchUntil', Math.max(Number(memGet(db, 'socialWatchUntil', 0)), ms + HOUR));
+      continue;
+    }
+    if (st.pc[k] && !st.pc[k].phone) st.pc[k].phone = ms;
     const how = s.auto ? 'Lo pubblico adesso.' : 'Tocca "Pubblica" nella notifica quando vuoi.';
     const text = f && f.at
       ? `${marker(it)} Riprovo a pubblicare «${it.title}» su ${NAMES[it.platform]}${f.deferred ? '' : ` (tentativo ${f.n + 1} di ${MAX_TRIES})`}.`
@@ -178,7 +196,7 @@ export async function check(db, env, deps, { force = false, reason = 'ora' } = {
       pushInbox(db, at, 'social', `Il post «${title}» per ${NAMES[platform] || platform} non è stato pubblicato da me${st.fails[k]?.why ? ` (${st.fails[k].why})` : ''}: se non l'hai fatto tu, pubblicalo da Centro social.`);
       addLog(st, ms, deps.tz, `Non pubblicato su ${NAMES[platform] || platform}: «${title}» (tempo scaduto)`);
     }
-    delete st.offered[k]; delete st.fails[k]; delete st.gaveUp[k];
+    delete st.offered[k]; delete st.fails[k]; delete st.gaveUp[k]; delete st.pc[k];
     dirty = true;
   }
   if (verify(st, data.stat, ms, deps.tz, (text) => pushInbox(db, at, 'social', text))) dirty = true;
@@ -324,13 +342,19 @@ export async function done(db, env, deps, b) {
     st.done[key] = { ...(st.done[key] || {}), [platform]: nowIso(ms, deps.tz) };
     st.sent[k] = { at: ms, title, cap: String(it?.caption || '').slice(0, 120), how: String(b.verified || 'schermo') };
     delete st.fails[k]; delete st.gaveUp[k];
-    addLog(st, ms, deps.tz, `Pubblicato su ${NAMES[platform]}: «${title}»`);
+    addLog(st, ms, deps.tz, `Pubblicato su ${NAMES[platform]}${b.via === 'pc' ? ' dal browser del PC' : ''}: «${title}»`);
     // Quando tutti i social mancanti di questo post sono fatti, lo segno in Centro social.
     const data = key.slice(key.indexOf('@') + 1);
     const stillMissing = (memGet(db, 'socialItems', []) || []).some(x => x.key === key && x.platform !== platform && !st.done[key]?.[x.platform]);
     if (!stillMissing) {
-      try { await markInCentro(env, deps, data, `${NAMES[platform]} dal telefono`); centro = 'segnato'; } catch (e) { centro = e.message; logEvent(db, nowIso(ms, deps.tz), 'error', `Monomythos decisioni: ${e.message}`); }
+      try { await markInCentro(env, deps, data, `${NAMES[platform]} ${b.via === 'pc' ? 'dal browser del PC' : 'dal telefono'}`); centro = 'segnato'; } catch (e) { centro = e.message; logEvent(db, nowIso(ms, deps.tz), 'error', `Monomythos decisioni: ${e.message}`); }
     }
+  } else if (b.via === 'pc') {
+    // Il browser del PC non ce l'ha fatta: passa subito al telefono, senza consumare i suoi 3 tentativi.
+    st.pc[k] = { ...(st.pc[k] || { at: ms }), failed: note };
+    addLog(st, ms, deps.tz, `Dal browser del PC non riuscito su ${NAMES[platform]}: «${title}» (${note}). Passo al telefono.`);
+    memSet(db, 'socialCheckMs', 0);
+    memSet(db, 'socialWatchUntil', Math.max(Number(memGet(db, 'socialWatchUntil', 0)), ms + HOUR));
   } else if (/saltato dal capo/i.test(note)) {
     // "Salta" nella notifica: scelta del Capo, nessun nuovo tentativo.
     st.fails[k] = { n: MAX_TRIES, at: ms, why: 'saltato dal Capo' };
