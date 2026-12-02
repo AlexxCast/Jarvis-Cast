@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Kestra Bridge",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Ponte sicuro a plug-in tra il tuo Chrome reale e Kestra (estrazione automatica ogni 6h e preparazione bozze con conferma).",
   "permissions": ["activeTab", "tabs", "storage", "alarms"],
   "host_permissions": [

@@ -235,34 +235,63 @@
     }
 
     // 3. Attende che il pulsante Pubblica/Post sia abilitato e lo clicca (conferma già data dal Capo).
+    // Solo il pulsante del modulo di caricamento: MAI la voce "Post" del menu a sinistra di TikTok Studio
+    // (2/12/2026: cliccava il menu, finiva sulla lista dei post e lo prendeva per una pubblicazione).
     let pubBtn = null;
-    for (let i = 0; i < 45; i++) {
+    for (let i = 0; i < 90; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa prima di pubblicare: completa a mano.', retryable: false };
-      pubBtn = [...document.querySelectorAll('button, [role="button"]')].find(b =>
-        /^(?:pubblica|post)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
-      );
+      pubBtn = findUploadPostButton();
       if (pubBtn) break;
       await sleep(1000);
     }
     if (!pubBtn) {
-      return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 45s su TikTok Studio.', retryable: true };
+      return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica del modulo di caricamento non abilitato entro 90s su TikTok Studio: non pubblico.', retryable: true };
     }
+    const startUrl = location.href;
     pubBtn.click();
-    // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"
-    // (mai ritentare: sarebbe un doppione); la conferma vera arriva poi dalle statistiche.
+    // Conferma vera: il modulo sparisce e TikTok mostra l'avviso di pubblicazione o la lista dei post con questo video.
+    // Senza conferma NON si dice "pubblicato": il Capo controlla TikTok Studio (mai ritentare da soli: rischio doppione).
+    const want = flatText(payload.descrizione).slice(0, 24);
     let confirmed = false;
-    for (let i = 0; i < 30 && !confirmed; i++) {
+    for (let i = 0; i < 60 && !confirmed; i++) {
       await sleep(1000);
-      const txt = (document.body?.innerText || '').toLowerCase();
-      confirmed = /(caricat|pubblicat|in pubblicazione|uploaded|posted|your video|il tuo video|gestisci i post|manage posts|condivis)/.test(txt) && !document.body.contains(pubBtn);
+      const formGone = !document.body.contains(pubBtn) || location.href !== startUrl;
+      const txt = document.body?.innerText || '';
+      const notice = /(video pubblicato|il tuo video è stato pubblicato|in elaborazione|your video (?:has been|is being) (?:posted|uploaded)|video posted)/i.test(txt);
+      const listed = want && flatText(txt).includes(want) && /tiktokstudio\/content/.test(location.href);
+      confirmed = formGone && (notice || listed);
+    }
+    if (!confirmed) {
+      return {
+        ok: false,
+        effect: 'Pubblica cliccato',
+        evidence: 'Cliccato Pubblica ma TikTok non conferma la pubblicazione: controlla TikTok Studio prima di riprovare.',
+        retryable: false,
+      };
     }
     return {
       ok: true,
-      verified: confirmed ? 'pagina' : 'clic',
-      effect: 'Video caricato e pubblicato direttamente su TikTok Studio (confermato dal Capo).',
-      evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio.`,
+      verified: 'pagina',
+      effect: 'Video caricato e pubblicato su TikTok Studio (confermato dal Capo).',
+      evidence: 'Cliccato Pubblica su TikTok Studio e TikTok conferma la pubblicazione.',
       retryable: false,
     };
+  }
+
+  /** Testo senza emoji, accenti e punteggiatura, per confrontare la didascalia con la lista dei post. */
+  function flatText(t) {
+    return String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
+  }
+
+  /** Il pulsante Pubblica/Post del modulo di caricamento, abilitato; mai voci di menu, link o schede. */
+  function findUploadPostButton() {
+    const enabled = (b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+    const e2e = document.querySelector('button[data-e2e="post_video_button"]');
+    if (e2e && enabled(e2e)) return e2e;
+    return [...document.querySelectorAll('button')].find(b =>
+      /^(?:pubblica|post)$/i.test((b.innerText || '').trim()) && enabled(b) &&
+      !b.closest('nav, aside, a, [role="navigation"], [role="tablist"], [role="menu"], [role="menubar"]')
+    ) || null;
   }
 
   window.KestraAdapters.register({
