@@ -35,6 +35,7 @@ import * as mood from './mood.js';
 import * as jobs from './jobs.js';
 import * as social from './social.js';
 import * as routines from './routines.js';
+import * as schede from './schede.js';
 import * as router from './router.js';
 import * as localLlm from './local_llm.js';
 import * as videoSiti from './video_siti.js';
@@ -94,6 +95,7 @@ function statePayload(db, ms, tz, env = {}) {
     code: coder.enabled(env) ? safe(() => coder.listProposals(db), []).filter(x => ['working', 'ready', 'testing'].includes(x.status)) : null,
     server: serverStatus(),
     sonno: safe(() => sonno.get(db), { on: false, at: 0, by: '' }),
+    schede: safe(() => schede.viewState(db), { topics: [], active: null }),
     missions: safe(() => missioni.list(db).map(m => ({ id: m.id, titolo: m.titolo, progetto: m.progetto, stato: m.stato, versionePlaybook: m.playbook?.versione || 1 })), []),
   };
 }
@@ -788,6 +790,15 @@ export async function handleApi(db, env, deps, request) {
     const rt = /^\/api\/routines\/([\w-]+)$/.exec(path);
     if (rt && method === 'DELETE') { routines.remove(db, rt[1]); return json({ routines: routines.views(db) }); }
     if (rt && method === 'PATCH') { routines.setEnabled(db, rt[1], (await body(request)).enabled !== false); return json({ routines: routines.views(db) }); }
+
+    // ---------------------------------------------------------------- schede statiche, cicliche e storico carichi
+    if (path === '/api/schede' && method === 'GET') return json(schede.viewState(db));
+    if (path === '/api/schede' && method === 'POST') {
+      const b = await body(request);
+      const type = String(b.type || b.op || 'scheda_save');
+      const r = schede.applyAction(db, { ...b, type }, ms, tz);
+      return r.ok ? json({ ...r, schede: schede.viewState(db) }) : bad(r.error || 'azione scheda non valida');
+    }
     if (path === '/api/initiative' && method === 'GET') return json({ settings: initiative.settings(db), history: kvGet(db, 'initiativeHistory', []).slice(-20).reverse() });
     if (path === '/api/initiative' && method === 'POST') return json({ settings: initiative.saveSettings(db, await body(request)) });
     if (path === '/api/lessons' && method === 'GET') return json({ lessons: lessons.list(db).slice().reverse() });
@@ -1108,6 +1119,7 @@ export async function handleApi(db, env, deps, request) {
         places: places.listPlaces(db), topics: db.all('SELECT * FROM topics'), layout: ui.loadLayout(db),
         shopping: spesa.list(db), calendar: calendario.all(db), thoughts: kvGet(db, 'pensieri', []),
         flows: flows.listFlows(db),
+        schede: schede.load(db),
         missions: missioni.list(db),
         // Progetti completi (istruzioni, file, chat, registro dei progressi): servono per capire come lavora Kestra in un progetto.
         projects: db.all('SELECT * FROM projects').map(p => ({ ...p, log: projects.getLog(db, p.id) })),
