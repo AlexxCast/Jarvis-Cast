@@ -78,6 +78,7 @@ export function shouldOffer(st, it, ms) {
   if (!last) return true;
   // Mandato al browser del PC: al telefono solo se il PC ha fallito o non ha risposto in tempo.
   const pc = st.pc[k];
+  if (pc?.unsure) return false;
   if (pc && !pc.phone) return !!pc.failed || ms - Number(pc.at || 0) > PC_WAIT_MS;
   const f = st.fails[k];
   if (f && f.n >= MAX_TRIES) return false;
@@ -349,6 +350,14 @@ export async function done(db, env, deps, b) {
     if (!stillMissing) {
       try { await markInCentro(env, deps, data, `${NAMES[platform]} ${b.via === 'pc' ? 'dal browser del PC' : 'dal telefono'}`); centro = 'segnato'; } catch (e) { centro = e.message; logEvent(db, nowIso(ms, deps.tz), 'error', `Monomythos decisioni: ${e.message}`); }
     }
+  } else if (b.via === 'pc' && b.clicked) {
+    // Pubblica è stato premuto ma la pagina non l'ha confermato: forse è uscito, forse no.
+    // Mai passarlo al telefono (sarebbe un doppione): lo si dice al Capo, che controlla la scheda lasciata aperta.
+    st.pc[k] = { ...(st.pc[k] || { at: ms }), unsure: note };
+    st.fails[k] = { n: MAX_TRIES, at: ms, why: 'pubblicazione dal PC non confermata' };
+    st.gaveUp[k] = ms;
+    addLog(st, ms, deps.tz, `Dal browser del PC: premuto Pubblica su ${NAMES[platform]} ma senza conferma: «${title}»`);
+    pushInbox(db, nowIso(ms, deps.tz), 'social', `Ho premuto Pubblica per «${title}» su ${NAMES[platform]} dal browser del PC, ma la pagina non ha confermato. Controlla la scheda aperta in Chrome: se non è uscito, pubblicalo da lì. Non lo rimando dal telefono per non farlo uscire due volte.`);
   } else if (b.via === 'pc') {
     // Il browser del PC non ce l'ha fatta: passa subito al telefono, senza consumare i suoi 3 tentativi.
     st.pc[k] = { ...(st.pc[k] || { at: ms }), failed: note };

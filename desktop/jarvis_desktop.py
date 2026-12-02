@@ -600,9 +600,22 @@ def capture_and_upload_screen(cfg: dict, log_fn, title: str = "Schermo PC") -> N
         log_fn(f"Errore cattura schermo: {e}")
 
 
+# Dischi dati: C: è quasi pieno, quindi i progetti vanno su D: o E: (G: è un SSD esterno, può mancare).
+DATA_DRIVES = [Path(d) for d in ("D:/", "E:/", "G:/")]
+REPO_DIR = Path(__file__).resolve().parent.parent
+
+
+def projects_root() -> Path:
+    """Dove Kestra scrive i progetti: il primo disco dati presente (mai C:), altrimenti accanto al repo."""
+    for d in DATA_DRIVES:
+        if d.exists():
+            return d / "Progetti_Jarvis"
+    return REPO_DIR.parent / "Progetti_Jarvis"
+
+
 def find_project_path(project_name: str) -> Path:
     clean = (project_name or "Jarvis-Cast").strip()
-    roots = [Path("G:/"), Path.home(), Path.home() / "Desktop", Path.home() / "Documents", Path.home() / "Projects"]
+    roots = [*DATA_DRIVES, Path.home(), Path.home() / "Desktop", Path.home() / "Documents", Path.home() / "Projects"]
     for r in roots:
         if not r.exists():
             continue
@@ -615,7 +628,7 @@ def find_project_path(project_name: str) -> Path:
                     return sub
         except Exception:
             pass
-    return Path("G:/Jarvis-Cast")
+    return REPO_DIR
 
 
 def run_antigravity_task(project: str, task_prompt: str, cfg: dict, log_fn) -> None:
@@ -647,7 +660,7 @@ def run_antigravity_task(project: str, task_prompt: str, cfg: dict, log_fn) -> N
 def write_and_run_project(project_name: str, args_json: str, cfg: dict, log_fn) -> None:
     """Scrive su disco sul PC i file generati dal sistema Multi-Agente di Jarvis (progetti multi-file e GUI) e li avvia."""
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (project_name or "progetto").strip()).strip("-") or "progetto"
-    base_dir = Path("G:/Progetti_Jarvis") / slug
+    base_dir = projects_root() / slug
     base_dir.mkdir(parents=True, exist_ok=True)
     try:
         data = json.loads(args_json or "{}")
@@ -944,6 +957,7 @@ def run_social_publish(cmd: dict, cfg: dict, log_fn) -> None:
         try:
             api_call(cfg, "POST", "/social/done", {"key": key, "platform": platform, "ok": bool(res["ok"]),
                                                     "note": res.get("note", "")[:200], "via": "pc",
+                                                    "clicked": bool(res.get("clicked")),
                                                     "verified": "browser" if res["ok"] else ""}, timeout=20)
             break
         except Exception:
