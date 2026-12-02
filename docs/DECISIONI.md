@@ -1403,3 +1403,11 @@ Dalla diagnostica diretta via ADB sul moto g54 5G di Alessio (`dumpsys meminfo`,
 
 - **Feed Google News RSS nel server (`server/src/news.js`, `GET /api/news`):** legge i feed RSS ufficiali di Google News Italia (Principali, Italia, Mondo, Tech, Sport, Scienza, Economia, Spettacolo e ricerca) con cache in memoria da 10 minuti, senza chiavi API, senza modelli AI e senza scritture su SQLite.
 - **Pagina `-1` tutta a sinistra (`web/os_mobile.js`):** scorrendo tutto a sinistra dalla Home di Kestra OS Mobile si apre la schermata Google (logo Google, barra di ricerca, pulsante rapido "Apri Google", categorie e schede notizie classiche di Google News). Le notizie vengono caricate in modo lazy solo quando si scorre sulla pagina sinistra e la sfera di Kestra scivola via dolcemente per lasciare campo libero.
+
+
+### Schede statiche, sequenze cicliche (A/B/C) e storico carichi (01/12/2026)
+
+- **Modulo dedicato (`server/src/schede.js`, `POST/GET /api/schede`, export in `/api/export`):** salva in SQLite (`kv` chiave `schede`) argomenti con schede pronte statiche o in sequenza ciclica (es. `Allenamento`: `Scheda A → Scheda B → Scheda C → Scheda A`), tenendo traccia del turno (`currentIndex`) e della data dell'ultimo completamento anche a distanza di giorni.
+- **Zero rigenerazione dal modello (`tryLocalCommand` in `brain.js`):** richieste come *"che scheda tocca oggi?"*, *"apri scheda B"*, *"quanto devo caricare?"* (sull'esercizio corrente della scheda aperta o su un esercizio nominato), *"ho fatto 62,5 kg 4x8"* e *"ho completato la scheda"* vengono risolte in modo deterministico a zero token dai dati salvati.
+- **Storico carichi e progressioni per esercizio:** ogni voce mantiene lo storico (`date`, `weightKg`, `sets`, `reps`, `note`) preservato anche quando si modifica o risalva la scheda con gli stessi nomi di esercizi, con calcolo automatico del delta in kg rispetto alla seduta precedente.
+- **Finestra HUD e scheda `Oggi → 📑 Schede` (`web/app.js`, cache `kestra-shell-v144`):** quando una scheda è aperta appare subito come finestra HUD pronta con spunte, campi rapidi peso/serie×reps, storico progressioni espandibile e tasto "Completa → prossima".

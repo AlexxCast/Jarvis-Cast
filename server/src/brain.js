@@ -27,6 +27,7 @@ import * as memory from './memory.js';
 import * as places from './places.js';
 import * as agenda from './agenda.js';
 import * as routines from './routines.js';
+import * as schede from './schede.js';
 import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as cooking from './cooking.js';
@@ -392,6 +393,7 @@ export function applyActions(db, actions, ctx) {
         if (String(a.goal || '').trim()) out.jobs.push({ title: String(a.title || 'Compito').slice(0, 80), goal: String(a.goal).slice(0, 2000) });
       }
       else if (cooking.COOKING_ACTIONS.has(a.type)) { if (!cooking.apply(db, a, ctx.ms)) { out.failed.push(a.type); continue; } }
+      else if (schede.SCHEDE_ACTIONS.has(a.type)) { if (!schede.applyAction(db, a, ctx.ms, ctx.tz).ok) { out.failed.push(a.type); continue; } }
       else if (a.type === 'live_card') { if (!jarvisCore.applyLiveCard(db, a, ctx.ms)) { out.failed.push(a.type); continue; } }
       else if (a.type === 'pc_action') {
         const target = String(a.target || a.name || a.url || '').trim();
@@ -451,7 +453,7 @@ export function applyActions(db, actions, ctx) {
 
 /** Azioni che si possono ripetere più tardi da /api/sync (diario, ricordi, promemoria, cucina): niente telefono né PC. */
 export function isReplayable(type) {
-  return (DIET_ACTIONS.has(type) && type !== 'request_photo') || cooking.COOKING_ACTIONS.has(type) ||
+  return (DIET_ACTIONS.has(type) && type !== 'request_photo') || cooking.COOKING_ACTIONS.has(type) || schede.SCHEDE_ACTIONS.has(type) ||
     ['remember', 'forget', 'add_reminder', 'done_reminder', 'shopping_add', 'shopping_done', 'calendar_add', 'note_add'].includes(type);
 }
 
@@ -742,6 +744,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   jarvisCore.selfInterrogate(db, env, ms, tz);
 
   // 1. JARVIS CORE (IA proprietaria interna): gestisce direttamente controllo multi-dispositivo (PC/Telefono), Antigravity, timer e diagnostica.
+  // Schede statiche, cicliche (A/B/C) e storico carichi: apertura, domanda "quanto devo caricare?" e log a zero token.
+  const schedaHit = (!image && !fileList.length && !lessonEn) ? schede.tryLocalCommand(db, userText, ms, tz) : null;
+  if (schedaHit) return local(schedaHit.reply, { expectReply: !!schedaHit.expectReply, actions: schedaHit.actions, touched: schedaHit.touched || ['sport'], layoutChanged: false });
   // In cucina con le mani occupate: "avanti", "indietro", "ripeti" scorrono i passaggi senza chiamare un modello.
   const cookStep = (!image && !fileList.length && !lessonEn) ? cooking.voiceStep(db, userText, ms) : null;
   // Detto al PC ("apri prime video su helluva boss", "apri steam") senza nominare il telefono: si fa su quel PC,
@@ -954,7 +959,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
-    rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), smistamento.pendingContext(db, ms), (accountTopic || wantsConnect || accounts.ACCOUNT_WORDS.test(userText)) ? accounts.ACCOUNT_ACTIONS_PROMPT + '\n' + accounts.accountsPrompt(db) : '', accounts.pendingContext(db, ms), salute.HEART_WORDS.test(userText) ? salute.context(db, ms) : '', lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
+    rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), (schede.SCHEDE_WORDS.test(userText) || schede.load(db).active) ? schede.schedePrompt(db) : '', dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), smistamento.pendingContext(db, ms), (accountTopic || wantsConnect || accounts.ACCOUNT_WORDS.test(userText)) ? accounts.ACCOUNT_ACTIONS_PROMPT + '\n' + accounts.accountsPrompt(db) : '', accounts.pendingContext(db, ms), salute.HEART_WORDS.test(userText) ? salute.context(db, ms) : '', lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
     memories: recalled.entries.slice(0, projCtx ? 8 : 12).map(m => `- [${m.id}] (${m.module}) ${m.text}`),
     moduleIndex: [mods.length ? 'MODULI DI MEMORIA ESISTENTI: ' + mods.map(m => `${m.name}${m.description ? ` (${m.description})` : ''} [${m.entries}]`).join('; ') : '',

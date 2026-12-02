@@ -907,6 +907,146 @@ function renderCooking() {
       h('span', { class: 'muted small' }, 'A voce: "avanti", "indietro", "ripeti".')) : null);
 }
 
+async function schedaPost(payload, msg = '') {
+  const res = await api('/api/schede', { method: 'POST', body: payload });
+  if (res && res.schede && store.state) store.state.schede = res.schede;
+  if (msg) toast(msg);
+  render();
+  return res;
+}
+
+/** Finestra della scheda attiva (statica, ciclica o allenamento con storico carichi e progressioni). */
+function renderActiveScheda() {
+  const a = store.state?.schede?.active;
+  if (!a) return null;
+  const isWorkout = a.kind === 'allenamento';
+  store.schedaHistOpen = store.schedaHistOpen || {};
+  return h('div', { class: 'card scheda-active', role: 'region', 'aria-label': 'Scheda attiva ' + a.cardName },
+    h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' },
+      h('div', {},
+        h('h2', { style: 'margin:0' }, (isWorkout ? '🏋️ ' : '📑 ') + a.cardName),
+        h('span', { class: 'muted small' }, a.topicName + (a.cyclic ? ' · Sequenza ciclica' : ' · Scheda statica'))),
+      h('div', { class: 'row', style: 'gap:6px' },
+        h('button', { class: 'btn primary', onclick: guard(() => schedaPost({ type: 'scheda_complete', topic: a.topicName, card: a.cardName }, a.cyclic ? 'Scheda completata: passata alla prossima!' : 'Scheda completata!')) }, a.cyclic ? 'Completa → prossima' : 'Completa'),
+        h('button', { class: 'btn ghost', onclick: guard(() => schedaPost({ type: 'scheda_close' })) }, 'Chiudi'))),
+    h('div', { class: 'list', style: 'margin-top:8px;display:flex;flex-direction:column;gap:8px' },
+      (a.items || []).length ? (a.items || []).map((it, idx) => {
+        const current = idx === a.itemIndex && !it.done;
+        const hist = Array.isArray(it.history) ? it.history : [];
+        const histOpen = !!store.schedaHistOpen[it.id];
+        const srTxt = it.sets && it.reps ? `${it.sets}×${it.reps}` : (it.reps || (it.sets ? `${it.sets} serie` : ''));
+        const wTxt = it.weightKg != null ? `${String(it.weightKg).replace('.', ',')} kg` : '';
+        let wInput = null, srInput = null;
+        return h('div', {
+          class: 'item',
+          style: `flex-direction:column;align-items:stretch;gap:6px;padding:8px;border-radius:8px;border:1px solid ${current ? 'rgba(57,255,20,.45)' : 'rgba(255,255,255,.08)'};background:${current ? 'rgba(57,255,20,.06)' : 'rgba(255,255,255,.02)'}`,
+        },
+          h('div', { class: 'row', style: 'align-items:center;gap:8px' },
+            h('input', { type: 'checkbox', checked: !!it.done, onchange: guard(() => schedaPost({ type: 'scheda_toggle', topicId: a.topicId, cardId: a.cardId, itemId: it.id })) }),
+            h('div', { class: 'grow' },
+              h('div', { style: it.done ? 'text-decoration:line-through;color:var(--muted)' : 'font-weight:600' }, it.name),
+              h('div', { class: 'muted small' }, [srTxt, wTxt ? `Ultimo carico: ${wTxt}` : '', it.note].filter(Boolean).join(' · ') || 'Nessun dettaglio')),
+            hist.length ? h('button', {
+              class: 'btn ghost small',
+              title: 'Storico carichi e progressioni',
+              onclick: () => { store.schedaHistOpen[it.id] = !store.schedaHistOpen[it.id]; render(); },
+            }, `📈 ${hist.length}`) : null),
+          isWorkout ? h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;align-items:center' },
+            (wInput = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'kg', value: it.weightKg != null ? String(it.weightKg) : '', style: 'width:74px;padding:4px 6px' })),
+            (srInput = h('input', { type: 'text', placeholder: 'es. 4x8', value: it.sets && it.reps ? `${it.sets}x${it.reps}` : (it.reps || ''), style: 'width:84px;padding:4px 6px' })),
+            h('button', {
+              class: 'btn small',
+              onclick: guard(() => {
+                const rawSr = (srInput.value || '').trim();
+                const m = /^(\d+)\s*[x*×]\s*(.+)$/i.exec(rawSr);
+                return schedaPost({
+                  type: 'scheda_log',
+                  topic: a.topicName,
+                  card: a.cardName,
+                  exercise: it.name,
+                  weightKg: wInput.value.trim() || undefined,
+                  sets: m ? Number(m[1]) : it.sets,
+                  reps: m ? m[2].trim() : (rawSr || it.reps),
+                  done: true,
+                }, `Segnato ${it.name}`);
+              }),
+            }, 'Salva serie')) : null,
+          histOpen && hist.length ? h('div', { class: 'small', style: 'border-top:1px solid rgba(255,255,255,.08);padding-top:6px;display:flex;flex-direction:column;gap:3px' },
+            h('b', { class: 'muted' }, 'Progressione recente:'),
+            hist.slice(-6).reverse().map((e, k, arr) => {
+              const prev = arr[k + 1];
+              const delta = (prev && prev.weightKg != null && e.weightKg != null && e.weightKg !== prev.weightKg)
+                ? Math.round((e.weightKg - prev.weightKg) * 100) / 100 : null;
+              return h('div', { class: 'row', style: 'justify-content:space-between;gap:8px' },
+                h('span', { class: 'muted' }, e.date),
+                h('span', { class: 'num' },
+                  (e.weightKg != null ? `${String(e.weightKg).replace('.', ',')} kg` : '—'),
+                  e.sets && e.reps ? ` · ${e.sets}×${e.reps}` : '',
+                  delta != null ? h('span', { style: `margin-left:6px;color:${delta > 0 ? '#39ff14' : '#f5a524'}` }, `${delta > 0 ? '+' : ''}${String(delta).replace('.', ',')} kg`) : null));
+            })) : null);
+      }) : h('p', { class: 'muted small' }, 'Scheda vuota.')),
+    h('div', { class: 'muted small', style: 'margin-top:8px' },
+      isWorkout
+        ? 'A voce: "quanto devo caricare?", "ho fatto 62,5 kg 4x8", "scheda completata".'
+        : 'A voce: "cambia X nella scheda Y", "scheda completata".'));
+}
+
+/** Vista completa delle Schede salvate (statiche e sequenze cicliche A/B/C). */
+function viewSchede() {
+  const sc = store.state?.schede || { topics: [], active: null };
+  const topics = sc.topics || [];
+  let inTopic = null, inCard = null, inCyclic = null, inItems = null;
+  return [
+    renderActiveScheda(),
+    topics.length ? h('div', { class: 'card' },
+      h('h2', {}, '📑 Schede e Sequenze salvate'),
+      h('div', { class: 'list', style: 'display:flex;flex-direction:column;gap:12px' },
+        topics.map(t => h('div', { style: 'border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px' },
+          h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' },
+            h('div', {},
+              h('b', {}, t.name),
+              h('div', { class: 'muted small' },
+                t.cyclic
+                  ? `Ciclica · Prossima: ${t.nextCardName || '—'}${t.lastDoneAt ? ` · Ultima: ${t.lastDoneAt}` : ''}`
+                  : 'Schede statiche')),
+            h('div', { class: 'row', style: 'gap:6px' },
+              t.cyclic && t.nextCardName ? h('button', { class: 'btn primary small', onclick: guard(() => schedaPost({ type: 'scheda_open', topic: t.name })) }, `Apri prossima (${t.nextCardName})`) : null,
+              h('button', { class: 'btn ghost danger small', title: 'Elimina argomento ' + t.name, onclick: guard(() => schedaPost({ type: 'scheda_delete', topic: t.name }, `Argomento ${t.name} eliminato`)) }, 'Elimina'))),
+          h('div', { class: 'list', style: 'display:flex;flex-direction:column;gap:6px' },
+            (t.cards || []).map(c => {
+              const isNext = t.cyclic && t.nextCardId === c.id;
+              return h('div', { class: 'item', style: isNext ? 'border-left:3px solid #39ff14;padding-left:8px' : '' },
+                h('div', { class: 'grow' },
+                  h('div', {}, c.name, isNext ? h('span', { class: 'tag ok', style: 'margin-left:6px' }, 'Prossima') : null),
+                  h('div', { class: 'muted small' }, `${(c.items || []).length} voci` + ((c.items || []).length ? ' · ' + c.items.slice(0, 3).map(x => x.name).join(', ') + (c.items.length > 3 ? '…' : '') : ''))),
+                h('button', { class: 'btn small', onclick: guard(() => schedaPost({ type: 'scheda_open', topic: t.name, card: c.name })) }, 'Apri'),
+                t.cyclic && !isNext ? h('button', { class: 'btn ghost small', onclick: guard(() => schedaPost({ type: 'scheda_set_next', topic: t.name, card: c.name }, `Prossima impostata: ${c.name}`)) }, 'Imposta prossima') : null,
+                h('button', { class: 'btn icon ghost danger', 'aria-label': 'Elimina scheda ' + c.name, onclick: guard(() => schedaPost({ type: 'scheda_delete', topic: t.name, card: c.name })) }, icon(ICONS.trash)));
+            })))))) : h('div', { class: 'card' },
+      h('h2', {}, '📑 Nessuna scheda salvata'),
+      h('p', { class: 'muted' }, 'Salva qui le tue liste fisse o le sequenze cicliche (es. Allenamento A / B / C): Kestra le riapre sempre uguali senza rigenerarle e ricorda il turno e i carichi.')),
+    h('div', { class: 'card' },
+      h('h2', {}, 'Nuova scheda'),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:8px' },
+        (inTopic = h('input', { type: 'text', placeholder: 'Argomento (es. Allenamento)', class: 'grow' })),
+        (inCard = h('input', { type: 'text', placeholder: 'Nome scheda (es. Scheda A)', class: 'grow' }))),
+      h('label', { class: 'check small', style: 'margin-bottom:8px;cursor:pointer' },
+        (inCyclic = h('input', { type: 'checkbox', checked: true })),
+        h('span', {}, 'Sequenza ciclica (A → B → C → A)')),
+      (inItems = h('textarea', { rows: 5, placeholder: 'Una voce per riga, es:\nPanca piana 4x8 60kg\nSpinte manubri 3x10 22kg\nDip 3x12', style: 'width:100%;margin-bottom:8px' })),
+      h('button', {
+        class: 'btn primary',
+        onclick: guard(() => {
+          const topic = inTopic.value.trim();
+          const card = inCard.value.trim();
+          const items = inItems.value.split(/\n+/).map(x => x.trim()).filter(Boolean);
+          if (!topic || !card || !items.length) { toast('Compila argomento, nome scheda e almeno una voce.'); return; }
+          return schedaPost({ type: 'scheda_save', topic, card, cyclic: inCyclic.checked, items, open: true }, `Scheda "${card}" salvata!`);
+        }),
+      }, 'Salva scheda')),
+  ].filter(Boolean);
+}
+
 /** Ricette salvate: si riaprono come sessione di cucina. */
 function viewRecipesCard() {
   const list = store.state?.recipes || [];
@@ -1604,6 +1744,20 @@ function renderHudStage(lastReply, caption, composer = null) {
         }));
       }
     }
+    // 4a. Finestra Scheda attiva (statica / ciclica / allenamento con storico carichi)
+    if (s?.schede?.active) {
+      const scEl = renderActiveScheda();
+      if (scEl) {
+        leftWins.push(createHudWindow({
+          id: 'hud-scheda-active',
+          title: `${s.schede.active.kind === 'allenamento' ? '🏋️' : '📑'} ${s.schede.active.cardName}`,
+          badge: s.schede.active.topicName,
+          wing: 'left',
+          body: scEl,
+          onClose: () => guard(() => schedaPost({ type: 'scheda_close' }))(),
+        }));
+      }
+    }
     // 4b. Finestra Player Video in-app (aperta sul dispositivo corrente o dal dock)
     if (store.hudOpen.video) {
       leftWins.push(...renderHudVideoWindows());
@@ -2058,11 +2212,12 @@ function renderAdaptiveWorkspace(ws) {
 function viewOggi() {
   const s = store.state, t = s.today, d = s.diary;
   const subBar = h('div', { class: 'subtabs' },
-    [['diario', '📋 Diario Oggi'], ['cucina', '🍳 Cucina & Dispensa'], ['attivita', '⏰ Attività & Timer']].map(([id, label]) =>
+    [['diario', '📋 Diario Oggi'], ['schede', '📑 Schede'], ['cucina', '🍳 Cucina & Dispensa'], ['attivita', '⏰ Attività & Timer']].map(([id, label]) =>
       h('button', {
         class: 'btn' + ((store.oggiSub || 'diario') === id ? ' primary' : ''),
         onclick: () => { store.oggiSub = id; render(); },
       }, label)));
+  if (store.oggiSub === 'schede') return [subBar, ...viewSchede()];
   if (store.oggiSub === 'cucina') return [subBar, ...viewCucina()];
   if (store.oggiSub === 'attivita') return [subBar, ...viewAttivita()];
   if (!t.profileComplete) {
