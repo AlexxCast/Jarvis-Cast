@@ -135,7 +135,7 @@
 
     let box = null;
     for (let i = 0; i < 30; i++) {
-      box = document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i]');
+      box = document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i], textarea[placeholder*="descriv" i], textarea[placeholder*="describe" i], [contenteditable="true"][aria-label*="descri" i]');
       if (box) break;
       await sleep(1000);
     }
@@ -148,16 +148,25 @@
       await sleep(800);
     }
 
-    let pubBtn = null;
-    for (let i = 0; i < 45; i++) {
-      pubBtn = [...document.querySelectorAll('button, [role="button"]')].find(b =>
-        /^(?:pubblica|publish|condividi|share)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
-      );
+    // "Crea reel" ha tre passi: Crea › Modifica › Condividi. Si va avanti con "Avanti" (abilitato quando il video
+    // è caricato) finché compare il pulsante finale. Si prende l'ultimo pulsante che corrisponde: quello in fondo
+    // alla pagina, non la voce "Condividi" dei passi in alto.
+    const enabled = (b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+    const lastButton = (re) => [...document.querySelectorAll('button, [role="button"]')].filter(b => re.test((b.innerText || '').trim()) && enabled(b)).pop();
+    let pubBtn = null, nexts = 0;
+    for (let i = 0; i < 120; i++) {
+      pubBtn = lastButton(/^(?:pubblica|publish|condividi|share|condividi ora|share now)$/i);
       if (pubBtn) break;
+      const next = lastButton(/^(?:avanti|next|continua|continue)$/i);
+      if (next && nexts < 4) { next.click(); nexts++; await sleep(2500); continue; }
       await sleep(1000);
     }
+    // La descrizione deve esserci ancora all'ultimo passo (se il campo è ancora visibile).
+    if (pubBtn && payload.descrizione && box && document.body.contains(box) && !window.KestraAdapters.util.captionMatches?.(box, payload.descrizione)) {
+      return { ok: false, effect: 'Video caricato', evidence: 'La descrizione è sparita prima di Condividi su Meta Business Suite: non pubblico.', retryable: true };
+    }
     if (!pubBtn) {
-      return { ok: false, effect: 'Video e didascalia caricati', evidence: 'Pulsante Pubblica non abilitato entro 45s su Meta Business Suite.', retryable: true };
+      return { ok: false, effect: 'Video e didascalia caricati', evidence: 'Pulsante Condividi non abilitato entro 2 minuti su Meta Business Suite (video ancora in caricamento?).', retryable: true };
     }
     pubBtn.click();
     // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"
@@ -171,8 +180,14 @@
       const again = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [class*="modal" i] button')].find(b =>
         !answered.has(b) && /^(pubblica ora|post now|pubblica comunque|post anyway|continua|continue|conferma|confirm|pubblica|post|condividi|share)$/i.test((b.innerText || '').trim()));
       if (again && answered.size < 2) { answered.add(again); again.click(); continue; }
+      // Conferma vera: il modulo è sparito E la pagina mostra la nostra descrizione (il post nuovo in lista)
+      // oppure un messaggio esplicito di pubblicazione. La parola "post" da sola non basta (è anche nel menu).
       const txt = (document.body?.innerText || '').toLowerCase();
-      confirmed = /(caricat|pubblicat|in pubblicazione|uploaded|posted|your video|il tuo video|gestisci i post|manage posts|condivis)/.test(txt) && !document.body.contains(pubBtn);
+      const flatBody = txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+      const want = String(payload.descrizione || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 24);
+      const ourPost = !!want && flatBody.includes(want);
+      const message = /(video pubblicato|reel condiviso|post pubblicato|pubblicazione in corso|in elaborazione|caricamento in corso|your video (is|has been) (posted|published|being)|reel (shared|published)|il tuo (video|reel) (e stato|è stato|sara|sarà))/.test(txt);
+      confirmed = !document.body.contains(pubBtn) && (ourPost || message);
     }
     if (!confirmed) {
       // Il clic c'è stato ma la pagina non conferma: la scheda resta aperta e lo si dice (mai ritentare da soli).

@@ -238,9 +238,11 @@
     let pubBtn = null;
     for (let i = 0; i < 45; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa prima di pubblicare: completa a mano.', retryable: false };
-      pubBtn = [...document.querySelectorAll('button, [role="button"]')].find(b =>
-        /^(?:pubblica|post)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
-      );
+      // Solo un vero <button> del modulo di caricamento: mai la voce "Post" del menu a sinistra (2/12: cliccata per sbaglio).
+      pubBtn = [...document.querySelectorAll('button')].filter(b =>
+        /^(?:pubblica|post|publish)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+        && !b.closest('nav, aside, [role="navigation"], [class*="sidebar" i], [class*="side-nav" i], a')
+      ).pop();
       if (pubBtn) break;
       await sleep(1000);
     }
@@ -259,8 +261,14 @@
       const again = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [class*="modal" i] button')].find(b =>
         !answered.has(b) && /^(pubblica ora|post now|pubblica comunque|post anyway|continua|continue|conferma|confirm|pubblica|post|condividi|share)$/i.test((b.innerText || '').trim()));
       if (again && answered.size < 2) { answered.add(again); again.click(); continue; }
+      // Conferma vera: il modulo è sparito E la pagina mostra la nostra descrizione (il post nuovo in lista)
+      // oppure un messaggio esplicito di pubblicazione. La parola "post" da sola non basta (è anche nel menu).
       const txt = (document.body?.innerText || '').toLowerCase();
-      confirmed = /(caricat|pubblicat|in pubblicazione|uploaded|posted|your video|il tuo video|gestisci i post|manage posts|condivis)/.test(txt) && !document.body.contains(pubBtn);
+      const flatBody = txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+      const want = String(payload.descrizione || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 24);
+      const ourPost = !!want && flatBody.includes(want);
+      const message = /(video pubblicato|reel condiviso|post pubblicato|pubblicazione in corso|in elaborazione|caricamento in corso|your video (is|has been) (posted|published|being)|reel (shared|published)|il tuo (video|reel) (e stato|è stato|sara|sarà))/.test(txt);
+      confirmed = !document.body.contains(pubBtn) && (ourPost || message);
     }
     if (!confirmed) {
       // Il clic c'è stato ma la pagina non conferma: la scheda resta aperta e lo si dice (mai ritentare da soli).
