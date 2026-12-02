@@ -70,6 +70,30 @@
 
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+  const ADD_VIDEO = /^(aggiungi (un )?video|add (a )?video|carica (un )?video|upload (a )?video|aggiungi contenuti multimediali|add media)$/i;
+  const FROM_PC = /^(carica dal computer|dal computer|carica dal desktop|upload from (desktop|computer)|from (desktop|computer))$/i;
+
+  /** Il campo per il file, anche dentro un riquadro della stessa pagina. */
+  function findFileInput(doc = document) {
+    const own = doc.querySelector('input[type="file"][accept*="video"]') || doc.querySelector('input[type="file"]');
+    if (own) return own;
+    for (const f of doc.querySelectorAll('iframe')) {
+      try { const d = f.contentDocument; if (d) { const x = findFileInput(d); if (x) return x; } } catch { /* altro dominio */ }
+    }
+    return null;
+  }
+
+  function findButton(re, skip) {
+    return [...document.querySelectorAll('button, [role="button"], [role="menuitem"], a')].find(b =>
+      !skip.has(b) && re.test((b.innerText || b.getAttribute('aria-label') || '').trim()) && b.getAttribute('aria-disabled') !== 'true');
+  }
+
+  /** Pagina di accesso invece del composer: inutile aspettare. */
+  function needsLogin() {
+    if (/\/login|checkpoint|loginpage/i.test(location.pathname + location.search)) return true;
+    return Boolean(document.querySelector('input[type="password"]')) && !findFileInput();
+  }
+
   function b64ToFile(b64, name) {
     const bin = atob(b64);
     const arr = new Uint8Array(bin.length);
@@ -85,13 +109,24 @@
       return { ok: false, effect: '', evidence: 'File video mancante per il caricamento su Meta Business Suite.', retryable: false };
     }
     let input = null;
-    for (let i = 0; i < 15; i++) {
-      input = document.querySelector('input[type="file"][accept*="video"], input[type="file"]');
+    const tapped = new Set();
+    for (let i = 0; i < 40; i++) {
+      if (needsLogin()) {
+        return { ok: false, effect: '', evidence: 'Meta Business Suite chiede di accedere: in questo profilo di Chrome non sei collegato. Entra una volta su business.facebook.com e resta connesso.', retryable: false };
+      }
+      input = findFileInput();
       if (input) break;
+      // Il composer dei Reel a volte mostra solo "Aggiungi video": il campo per il file compare dopo il tocco
+      // (e dopo "Carica dal computer" nel menu). Il tocco finto non apre la finestra di Windows, crea solo il campo.
+      if (i >= 4) {
+        const btn = findButton(ADD_VIDEO, tapped) || findButton(FROM_PC, tapped);
+        if (btn) { tapped.add(btn); btn.click(); }
+      }
       await sleep(1000);
     }
     if (!input) {
-      return { ok: false, effect: '', evidence: 'Input di caricamento video non trovato su Meta Business Suite.', retryable: true };
+      const where = (document.title || location.pathname || '').slice(0, 60);
+      return { ok: false, effect: '', evidence: `Input di caricamento video non trovato su Meta Business Suite (pagina: ${where}).`, retryable: true };
     }
     const dt = new DataTransfer();
     dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
