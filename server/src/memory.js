@@ -19,10 +19,25 @@ export function listModules(db) {
   return db.all(`SELECT m.name, m.description, m.created, (SELECT COUNT(*) FROM memories x WHERE x.module = m.name) AS entries FROM modules m ORDER BY m.name`);
 }
 
+/**
+ * Nota da non salvare (backup del 03/12, modulo "note"): "[object Object]", frasi di Kestra stessa
+ * ("Fatto, Capo. Ho aggiunto…", "Ci vediamo in cucina, Capo!") o comandi già eseguiti ("Aggiungi al diario oggi").
+ */
+export function isJunkNote(text) {
+  const t = String(text ?? '').trim();
+  if (t.length < 6 || /\[object \w+\]/i.test(t)) return true;
+  if (/\bCapo\b/.test(t)) return true; // è Kestra che parla al Capo, non una nota del Capo
+  if (/^(?:fatto|ok|perfetto|ricevuto|tranquillo|giusto|eccomi|certo)\b/i.test(t)) return true;
+  if (/^(?:ho\s+(?:aggiunt|registrat|segnat|salvat|corrett|aggiornat|bloccat|interrott)|aggiunt[oaie]\b|registrat[oaie]\b|segnat[oaie]\b)/i.test(t)) return true;
+  if (/^(?:aggiungi|segna|registra|togli|rimetti|cancella|attiva|apri|chiudi)\b[^.]{0,40}$/i.test(t)) return true;
+  return false;
+}
+
 export function remember(db, { module, text, description }, nowIso) {
   const name = slug(module) || 'generale';
   const clean = String(text || '').trim().slice(0, 600);
   if (!clean) return null;
+  if (name === 'note' && isJunkNote(clean)) return null;
   db.run('INSERT INTO modules (name, description, created) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET description = CASE WHEN excluded.description != \'\' THEN excluded.description ELSE modules.description END',
     name, String(description || '').trim().slice(0, 200), nowIso);
   // Evita doppioni identici nello stesso modulo.

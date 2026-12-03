@@ -305,6 +305,16 @@ function cleanNum(v) {
  * Registra una o più metriche reali (es. da Kestra Bridge Chrome, statistiche.json o altri adattatori).
  * Deduplica per (id, piattaforma) così aggiornamenti 24h -> 72h sovrascrivono lo stesso contenuto.
  */
+/**
+ * Riga di tabella letta male dal Bridge (backup del 03/12: "Primary\t0\t0\t0\t44\t135…" da Meta Business Suite,
+ * con salvataggi/condivisioni presi da colonne sbagliate e views 0): non è un video, sporca le medie.
+ */
+export function isJunkMetric(raw) {
+  const titolo = String(raw?.titolo || raw?.title || '');
+  const id = String(raw?.id || '');
+  return /\t/.test(titolo) || /^(?:primary|secondary)\b/i.test(titolo.trim()) || /^ig-\d+-(?:Primary|Secondary)/.test(id);
+}
+
 export function recordMetrics(db, missionId, samples, ms = Date.now(), tz = 'Europe/Rome') {
   const all = loadAll(db);
   const idx = all.findIndex(m => m.id === slug(missionId, ''));
@@ -312,12 +322,13 @@ export function recordMetrics(db, missionId, samples, ms = Date.now(), tz = 'Eur
   const mission = all[idx];
   const at = nowIso(ms, tz);
   const arr = Array.isArray(samples) ? samples : [samples];
-  const list = Array.isArray(mission.metriche) ? [...mission.metriche] : [];
+  // Anche le righe sbagliate già salvate se ne vanno.
+  const list = (Array.isArray(mission.metriche) ? [...mission.metriche] : []).filter(m => !isJunkMetric(m));
 
   let added = 0;
   let updated = 0;
   for (const raw of arr) {
-    if (!raw || typeof raw !== 'object') continue;
+    if (!raw || typeof raw !== 'object' || isJunkMetric(raw)) continue;
     const piattaforma = slug(raw.piattaforma || raw.platform || 'generale', 'generale');
     const itemId = String(raw.id || raw.videoId || raw.titolo || `${piattaforma}-${ms}-${added}`).trim().slice(0, 100);
     const num = raw.numeri && typeof raw.numeri === 'object' ? raw.numeri : raw;
@@ -394,7 +405,7 @@ function avg(nums) {
 
 /** Analisi deterministica a 0 token sulle metriche della missione. */
 export function summarizeMetrics(metriche = [], metricaChiave = 'views') {
-  const list = Array.isArray(metriche) ? metriche : [];
+  const list = (Array.isArray(metriche) ? metriche : []).filter(m => !isJunkMetric(m));
   if (!list.length) return { count: 0, metricaChiave, mediaTotale: 0, mediaRecenti: 0, baseline: 0, deltaPct: 0, top: [], flop: [], perDurata: {}, perGancio: {} };
 
   const vals = list.map(x => metricValue(x, metricaChiave));

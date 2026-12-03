@@ -16,6 +16,8 @@
       const href = row.querySelector('a[href]')?.getAttribute('href') || '';
       const code = /\/(?:reel|p)\/([A-Za-z0-9_-]+)/.exec(href)?.[1];
       const id = code || `ig-${idx + 1}-${titolo.slice(0, 24).replace(/\W+/g, '')}`;
+      // Righe dei grafici ("Primary\t0\t0\t44…"): non sono post. Senza link al post serve un titolo vero.
+      if (!code && (/\t/.test(text.split('\n')[0]) || /^(?:primary|secondary)\b/i.test(titolo) || !/[A-Za-zÀ-ÿ]{3,}/.test(titolo))) return;
 
       const cells = [...row.querySelectorAll('td, [role="gridcell"], [role="cell"], span')].map(el => el.innerText.trim()).filter(Boolean);
       const nums = cells.filter(c => /^[0-9.,]+\s*[kKmM]?$/.test(c)).map(parseCompactNumber);

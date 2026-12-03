@@ -308,7 +308,7 @@ export function apply(db, r, { ms, tz, nowIso }) {
 /** Elenco di voci da un'azione del modello ({items:[..]} o {item:"..."} o {name:"..."}). */
 export function itemsOf(a) {
   const raw = Array.isArray(a?.items) ? a.items : [a?.item ?? a?.name ?? a?.text].filter(Boolean);
-  return raw.map(x => String(x?.name ?? x).trim()).filter(x => x && x.length <= 60).slice(0, 20);
+  return raw.map(x => String(x?.name ?? x).trim()).filter(x => x && x.length <= 60 && !/\[object \w+\]/i.test(x)).slice(0, 20);
 }
 
 /** Un add_reminder del modello è lo stesso impegno che i riflessi hanno già messo in calendario? */

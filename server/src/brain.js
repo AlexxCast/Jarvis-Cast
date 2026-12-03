@@ -22,7 +22,7 @@ import * as dispositivo from './dispositivo.js';
 import * as accounts from './accounts.js';
 import * as router from './router.js';
 import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
-import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
+import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE, kcalCorrectionTarget, applyKcalCorrection } from './diet.js';
 import * as memory from './memory.js';
 import * as places from './places.js';
 import * as agenda from './agenda.js';
@@ -747,6 +747,19 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // Schede statiche, cicliche (A/B/C) e storico carichi: apertura, domanda "quanto devo caricare?" e log a zero token.
   const schedaHit = (!image && !fileList.length && !lessonEn) ? schede.tryLocalCommand(db, userText, ms, tz) : null;
   if (schedaHit) return local(schedaHit.reply, { expectReply: !!schedaHit.expectReply, actions: schedaHit.actions, touched: schedaHit.touched || ['sport'], layoutChanged: false });
+  // "No sono 120 cal", "Le patatine sono 150 cal": si correggono le kcal del pasto appena segnato, a zero token,
+  // senza aggiungerne un altro e senza toccare i grammi (chat del 02-03/12).
+  if (!image && !fileList.length && !lessonEn && !proj && ex.openIntent(db, ms)?.domain !== 'diario') {
+    const dKc = loadDiary(db);
+    const fix = kcalCorrectionTarget(dKc, userText, { nowIso });
+    if (fix && applyKcalCorrection(fix)) {
+      saveDiary(db, dKc);
+      const what = fix.items.length === 1 ? `${fix.items[0].name}${fix.items[0].grams ? ` (${fix.items[0].grams} g)` : ''}` : fix.items.map(i => i.name).join(' e ');
+      const sumKc = N.todaySummary(dKc, today);
+      const tail = sumKc.remaining >= 0 ? `Oggi sei a ${sumKc.eaten} kcal, te ne restano ${sumKc.remaining}.` : `Oggi sei a ${sumKc.eaten} kcal, ${-sumKc.remaining} sopra il tuo obiettivo.`;
+      return local(`Corretto, Capo: ${what} adesso ${fix.kcal} kcal. ${tail}`, { actions: ['update_meal'], touched: ['dieta'], layoutChanged: false, card: `Oggi ${sumKc.eaten} kcal · restano ${sumKc.remaining}` });
+    }
+  }
   // In cucina con le mani occupate: "avanti", "indietro", "ripeti" scorrono i passaggi senza chiamare un modello.
   const cookStep = (!image && !fileList.length && !lessonEn) ? cooking.voiceStep(db, userText, ms) : null;
   // Detto al PC ("apri prime video su helluva boss", "apri steam") senza nominare il telefono: si fa su quel PC,
@@ -891,6 +904,17 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
 
   const sess = session(db, sessionId);
   const diary = loadDiary(db);
+  // Una foto chiesta e mai arrivata non tiene acceso il diario per sempre: dopo 3 ore si lascia perdere
+  // (03/12: "per capire la quantità di patatine al tartufo" caricava la dieta anche per "Chrome" e "Mastodonte").
+  if (diary.pendingPhotoRequest && !image) {
+    const askedAt = Date.parse(String(diary.pendingPhotoAt || '').slice(0, 16) + ':00Z');
+    const nowAt = Date.parse(String(nowIso).slice(0, 16) + ':00Z');
+    if (!Number.isFinite(askedAt) || nowAt - askedAt > 3 * 3_600_000) {
+      diary.pendingPhotoRequest = '';
+      delete diary.pendingPhotoAt;
+      try { saveDiary(db, diary); } catch { /* resta in memoria per questo giro */ }
+    }
+  }
   const webSources = [];
 
   // Moduli attivi: richiamati dal testo oppure ancora "caldi" dai turni precedenti.
@@ -1225,7 +1249,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     // Solo azioni senza frase ({"add_meal":{...}}): la frase la scrive il server da quello che è successo davvero.
     if (!String(parsed.reply || '').trim()) {
-      parsed = { ...parsed, reply: nothing(done) ? 'Non sono riuscita a farlo, Capo: dimmi cosa ti serve e lo rifaccio.' : ex.confirmLine(done, parsed.actions) };
+      // Senza azioni e senza una richiesta da fare (es. solo '{"mood":...}' dopo "Chrome"): una domanda, non una scusa.
+      parsed = { ...parsed, reply: nothing(done) ? (intent ? 'Non sono riuscita a farlo, Capo: dimmi cosa ti serve e lo rifaccio.' : 'Dimmi pure, Capo: cosa ti serve?') : ex.confirmLine(done, parsed.actions), expectReply: nothing(done) ? true : parsed.expectReply };
     }
     remembered = parsed.actions.filter(a => a && a.type === 'remember').map(a => memory.slug(a.module) || 'generale');
     const fallbackTopics = (!cleanCmd && (!parsed.topics || !parsed.topics.length) && !remembered.length && !recalled.active.length && !dietOn && !agendaOn)

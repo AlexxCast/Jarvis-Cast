@@ -28,7 +28,8 @@ export function add(db, items, at, source = 'chat') {
   const added = [];
   for (const raw of items || []) {
     const name = String(raw?.name ?? raw ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
-    if (!name || name.length < 2 || have.has(stem(name))) continue;
+    // "[object Object]" (oggetto del modello senza nome) non è una cosa da comprare.
+    if (!name || name.length < 2 || /\[object \w+\]/i.test(name) || have.has(stem(name))) continue;
     have.add(stem(name));
     cur.push({ name, at, source });
     added.push(name);

@@ -203,9 +203,32 @@ export function actionsOnly(obj) {
   if (!obj || typeof obj !== 'object') return [];
   if (Array.isArray(obj.actions)) return obj.actions.filter(a => a && typeof a.type === 'string');
   if (typeof obj.type === 'string' && /^[a-z][a-z_]{2,30}$/.test(obj.type)) return [obj];
+  // {"action":"add_meal","meal":"pranzo",...} (chat del 02/12 alle 18:59, letta come testo e mai salvata).
+  if (typeof obj.action === 'string' && /^[a-z]+(?:_[a-z]+)+$/.test(obj.action)) {
+    const { action, ...rest } = obj;
+    return [{ ...rest, type: action }];
+  }
   return Object.entries(obj)
     .filter(([k, v]) => !NOT_ACTION_KEYS.has(k) && /^[a-z]+(?:_[a-z]+)+$/.test(k) && v && typeof v === 'object' && !Array.isArray(v))
     .map(([k, v]) => ({ ...v, type: k }));
+}
+
+/** Il primo oggetto JSON completo del testo (parentesi bilanciate): regge le graffe in più alla fine. */
+export function firstJsonObject(text) {
+  const t = String(text || '');
+  const start = t.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) {
+      try { const o = JSON.parse(t.slice(start, i + 1)); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; }
+    }
+  }
+  return null;
 }
 
 export function parseReply(raw) {
@@ -220,6 +243,8 @@ export function parseReply(raw) {
     const a = text.indexOf('{'), b = text.lastIndexOf('}');
     if (a >= 0 && b > a) obj = tryParse(text.slice(a, b + 1));
   }
+  // Una graffa in più in fondo (02/12: '{"action":"add_meal",...}}'): si prende il primo oggetto intero.
+  if (!obj && /^\s*(?:```(?:json)?\s*)?\{\s*"/.test(text)) obj = firstJsonObject(text);
   if (!obj) {
     // Alcuni modelli (es. gpt-oss) rispondono con un dizionario Python ({'reply': ..., True}): lo si converte in JSON
     // invece di leggere ad alta voce le parentesi (chat reali del 23/11).
@@ -231,6 +256,14 @@ export function parseReply(raw) {
     // si esegue l'azione e la frase la scrive il server dopo averla verificata.
     const acts = actionsOnly(obj);
     if (acts.length) return { reply: '', expectReply: false, card: '', actions: acts, topics: [], parsed: true, actionsOnly: true };
+    // Solo il tono, senza frase né azioni (29/11: '{"mood": {...}}' letto al Capo): mai mostrare il JSON.
+    const salvaged = typeof obj.reply === 'undefined' ? salvage(text) : null;
+    if (!salvaged && /^\s*(?:```(?:json)?\s*)?\{/.test(text)) {
+      const md = obj.mood && typeof obj.mood === 'object' ? obj.mood : null;
+      const emo = md && (md.emozione ?? md.emotion);
+      return { reply: '', expectReply: true, card: '', actions: [], topics: [], parsed: true, emptyJson: true,
+        mood: typeof emo === 'string' ? { emozione: emo.slice(0, 30), intensita: Number(md.intensita ?? md['intensità']) || 0.4 } : null };
+    }
   }
   if (!obj || typeof obj.reply !== 'string') {
     // JSON tagliato a metà (risposta troppo lunga): recupera la frase e le azioni arrivate intere.
