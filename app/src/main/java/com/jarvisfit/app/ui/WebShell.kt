@@ -621,7 +621,7 @@ fun CloudSetupDialog(onDismiss: () -> Unit, onConnected: () -> Unit) {
                         checking = false
                         if (error == null) {
                             Settings.serverUrl = clean
-                            Settings.serverToken = token
+                            Settings.serverToken = token.trim()
                             onConnected()
                         } else {
                             message = "Collegamento non riuscito: $error"

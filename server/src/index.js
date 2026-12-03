@@ -4,6 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { wrapDurableSql, migrate, friendlyError, WRITE_LIMIT_RE, kvGet, kvSet, setWriteSource, restoreWriteStats, writeStats } from './db.js';
 import { handleApi } from './api.js';
+import { tokenFromHeader } from './auth.js';
 import * as agenda from './agenda.js';
 import * as jobs from './jobs.js';
 import * as jarvisCore from './jarvis_core.js';
@@ -122,7 +123,7 @@ export default {
       return Response.json({ ok: true, tokenConfigured: !!env.JARVIS_TOKEN, providers: Object.values(PROVIDERS).filter(p => env[p.env]).length });
     }
     if (!env.JARVIS_TOKEN) return Response.json({ error: 'Server non configurato: imposta il segreto JARVIS_TOKEN.' }, { status: 503 });
-    const given = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    const given = tokenFromHeader(request.headers.get('authorization'));
     if (!given || !sameToken(given, env.JARVIS_TOKEN)) return Response.json({ error: 'Token non valido.' }, { status: 401 });
 
     // La prova completa gira in un Durable Object a parte, con un database suo (autotest.js).
