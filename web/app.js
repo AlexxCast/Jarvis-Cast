@@ -283,7 +283,7 @@ async function api(method, path, body) {
     // Nell'app Android il token salvato nell'app può essere vecchio (token cambiato sul server): se qui è stato
     // inserito a mano un token diverso che funzionava, si riprova con quello invece di tornare al login.
     const saved = (() => { try { return localStorage.getItem('jarvis_token') || ''; } catch { return ''; } })();
-    if (saved && saved !== store.token) { store.token = saved; return api(method, path, body); }
+    if (saved && saved !== store.token) { store.token = saved; const out = await api(method, path, body); syncNativeToken(saved); return out; }
     logout(false); throw new Error('Token non valido');
   }
   if (!res.ok) {
@@ -302,6 +302,12 @@ async function api(method, path, body) {
 }
 const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message || 'Errore'); } };
 
+// Il token che funziona va anche alla parte nativa dell'app (voce, overlay, notifiche): dopo una reinstallazione
+// Android può rimettere il token vecchio dal backup, e allora scrivendo va ma a voce "Token non valido".
+function syncNativeToken(t) {
+  if (!native || !t || typeof native.setServerToken !== 'function') return;
+  if ((nativeJson('getConfig') || {}).token !== t) nativeCall('setServerToken', t);
+}
 function logout(clear = true) {
   if (clear) localStorage.removeItem('jarvis_token');
   store.token = ''; store.state = null; render();
@@ -3235,6 +3241,7 @@ function viewLogin() {
     if (!store.token) return;
     try { await refresh(); } catch (e) { store.token = ''; throw e; }
     localStorage.setItem('jarvis_token', store.token);
+    syncNativeToken(store.token);
     await Promise.all([loadHistory(), loadGraph(false)]); render(); scrollChat();
   });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });

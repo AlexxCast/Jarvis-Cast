@@ -381,6 +381,14 @@ class JarvisBridge(
     @JavascriptInterface
     fun syncPlaces(json: String) = Places.sync(activity, json)
 
+    /** Token che la web app ha verificato col server: lo usa anche la voce (Cloud.kt). Vuoto = ignorato. */
+    @JavascriptInterface
+    fun setServerToken(token: String): Boolean {
+        if (token.isBlank()) return false
+        Settings.serverToken = token
+        return true
+    }
+
     @JavascriptInterface
     fun disconnectCloud() = activity.runOnUiThread { onDisconnect() }
 }
