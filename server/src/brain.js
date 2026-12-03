@@ -21,8 +21,8 @@ import * as hud from './hud.js';
 import * as dispositivo from './dispositivo.js';
 import * as accounts from './accounts.js';
 import * as router from './router.js';
-import { CORE_PROMPT, buildMessages, parseReply } from './context.js';
-import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE } from './diet.js';
+import { CORE_PROMPT, LOCAL_CORE_PROMPT, buildMessages, parseReply } from './context.js';
+import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE, kcalCorrectionTarget, applyKcalCorrection } from './diet.js';
 import * as memory from './memory.js';
 import * as places from './places.js';
 import * as agenda from './agenda.js';
@@ -461,10 +461,14 @@ export function isReplayable(type) {
  * Gestisce un messaggio dell'utente.
  * deps: { now, fetchFn, tz, defer(promise), startJob({title, goal}) }
  */
-export function shouldUseLocalBrainTunnel(env, { proj = null, lessonEn = false, image = null, pdfBase64 = null, fileList = [], needsActions = false, userText = '' } = {}) {
+export function shouldUseLocalBrainTunnel(env, { proj = null, lessonEn = false, image = null, pdfBase64 = null, fileList = [], needsActions = false, userText = '', afterQuestion = false } = {}) {
   const url = String(env?.LOCAL_BRAIN_URL || '').trim();
   if (!url || !url.startsWith('https://')) return false;
   if (proj || lessonEn || image || pdfBase64 || fileList.length || needsActions) return false;
+  // Il ponte riceve solo la frase, senza gli scambi di prima: una risposta a una domanda di Kestra o un seguito
+  // ("Non e vero", "no avete", "sì", "e chi dovrebbe essere") lì non ha senso (backup 03/12: "Dimmi pure come posso
+  // assisterti oggi!" a "Non e vero"). Questi vanno al cloud, che ha la conversazione.
+  if (afterQuestion || isFollowUp(userText)) return false;
   const low = String(userText || '').toLowerCase();
   if (/(dieta|colazione|pranzo|cena|spuntino|calorie|peso|spesa|calendario|promemoria|meteo|video|musica|chiama|progetto|claude)/i.test(low)) {
     return false;
@@ -474,6 +478,16 @@ export function shouldUseLocalBrainTunnel(env, { proj = null, lessonEn = false, 
   // al cloud, che li ha.
   if (LOCAL_NEEDS_DATA_RE.test(low)) return false;
   return true;
+}
+
+/** Frase che si capisce solo con quella prima: corta, o che riprende/contraddice la risposta precedente. */
+export function isFollowUp(text) {
+  const t = String(text || '').trim().toLowerCase();
+  if (!t) return true;
+  // Saluti e chiacchiere brevi ("come va", "ciao come stai?") restano al locale; una o due parole sole no.
+  if (/^(?:ciao|ehi|hey|buon\w*|salve|come\s+(?:va|stai)|tutto\s+bene|grazie)\b/.test(t)) return false;
+  if (t.split(/\s+/).length <= 2) return true;
+  return /^(?:no|s[iì]|non|ma|e|è|ed|per[oò]|anche|invece|quindi|allora|ok|quello|quella|questo|questa|lui|lei|loro|chi\s+(?:è|e|dovrebbe)|perch[eé]|cio[eè]|intendo|intendevo|in\s+realt[aà]|alla\s+fine)(?=[\s,.!?]|$)/.test(t);
 }
 
 const LOCAL_NEEDS_DATA_RE = /\b(?:oggi|ieri|domani|stamattina|stasera|giornata|settimana|che\s+(?:ore|ora|giorno)|data\s+di\s+oggi|informazion\w*|riepilogo|resoconto|situazione|agenda|impegn\w*|appuntament\w*|allenament\w*|palestra|passi|mangiat\w*|kcal|proteine|notizie|news|pc|computer|telefono|app|apri|aprimi|chiudi|cerca|trova)\b/i;
@@ -495,7 +509,35 @@ export function localReplyLooksWrong(reply, userText = '', year = new Date().get
   const commas = (r.match(/,/g) || []).length;
   const words = r.split(/\s+/).filter(Boolean).length;
   if (commas >= 12 && commas / Math.max(1, words) > 0.25) return true;
+  // Risposte che non rispondono (backup 03/12): "Non capisco completamente la tua richiesta, signore",
+  // "Dimmi pure come posso assisterti oggi!", JSON o parentesi lette al Capo.
+  if (/\b(?:non\s+capisco|puoi\s+chiarir|potresti\s+chiarir|come\s+posso\s+(?:assisterti|aiutarti)|in\s+cosa\s+posso)\b/i.test(r)) return true;
+  if (/^\s*[{[]/.test(r)) return true;
   return false;
+}
+
+const contentWords = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+const numbersOf = (t) => (String(t || '').match(/\d+(?:[.,]\d+)?/g) || []).map(x => x.replace(',', '.'));
+/**
+ * La "voce" locale riferisce l'esito senza cambiarlo? Stessi numeri (nessuno perso, nessuno inventato), lunghezza
+ * simile e le parole importanti dell'esito. Backup 03/12: "Ogni passo fa parte dei nostri obietti" al posto delle kcal,
+ * "Ecco la seconda parte del pomodoro, circa 30 minuti di lavoro intenso", "parto subito verso il centro sportivo".
+ */
+export function voicedFaithful(voiced, operational) {
+  const v = String(voiced || '').trim();
+  const o = String(operational || '').trim();
+  if (!v || !o) return false;
+  if (/\bsignor[ei]\b/i.test(v)) return false;
+  if (v.length > o.length * 1.6 + 80) return false;
+  const on = numbersOf(o), vn = numbersOf(v);
+  if (on.some(n => !vn.includes(n)) || vn.some(n => !on.includes(n))) return false;
+  const ow = [...new Set(contentWords(o))];
+  if (ow.length >= 3) {
+    const vw = new Set(contentWords(v));
+    const kept = ow.filter(w => vw.has(w) || [...vw].some(x => x.startsWith(w.slice(0, 5)))).length;
+    if (kept / ow.length < 0.4) return false;
+  }
+  return true;
 }
 
 // Frase della guardia d'onestà di brain_server.honest_reply: detta dopo un'azione vera del cloud è una bugia al contrario.
@@ -747,6 +789,19 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   // Schede statiche, cicliche (A/B/C) e storico carichi: apertura, domanda "quanto devo caricare?" e log a zero token.
   const schedaHit = (!image && !fileList.length && !lessonEn) ? schede.tryLocalCommand(db, userText, ms, tz) : null;
   if (schedaHit) return local(schedaHit.reply, { expectReply: !!schedaHit.expectReply, actions: schedaHit.actions, touched: schedaHit.touched || ['sport'], layoutChanged: false });
+  // "No sono 120 cal", "Le patatine sono 150 cal": si correggono le kcal del pasto appena segnato, a zero token,
+  // senza aggiungerne un altro e senza toccare i grammi (chat del 02-03/12).
+  if (!image && !fileList.length && !lessonEn && !proj && ex.openIntent(db, ms)?.domain !== 'diario') {
+    const dKc = loadDiary(db);
+    const fix = kcalCorrectionTarget(dKc, userText, { nowIso });
+    if (fix && applyKcalCorrection(fix)) {
+      saveDiary(db, dKc);
+      const what = fix.items.length === 1 ? `${fix.items[0].name}${fix.items[0].grams ? ` (${fix.items[0].grams} g)` : ''}` : fix.items.map(i => i.name).join(' e ');
+      const sumKc = N.todaySummary(dKc, today);
+      const tail = sumKc.remaining >= 0 ? `Oggi sei a ${sumKc.eaten} kcal, te ne restano ${sumKc.remaining}.` : `Oggi sei a ${sumKc.eaten} kcal, ${-sumKc.remaining} sopra il tuo obiettivo.`;
+      return local(`Corretto, Capo: ${what} adesso ${fix.kcal} kcal. ${tail}`, { actions: ['update_meal'], touched: ['dieta'], layoutChanged: false, card: `Oggi ${sumKc.eaten} kcal · restano ${sumKc.remaining}` });
+    }
+  }
   // In cucina con le mani occupate: "avanti", "indietro", "ripeti" scorrono i passaggi senza chiamare un modello.
   const cookStep = (!image && !fileList.length && !lessonEn) ? cooking.voiceStep(db, userText, ms) : null;
   // Detto al PC ("apri prime video su helluva boss", "apri steam") senza nominare il telefono: si fa su quel PC,
@@ -891,6 +946,17 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
 
   const sess = session(db, sessionId);
   const diary = loadDiary(db);
+  // Una foto chiesta e mai arrivata non tiene acceso il diario per sempre: dopo 3 ore si lascia perdere
+  // (03/12: "per capire la quantità di patatine al tartufo" caricava la dieta anche per "Chrome" e "Mastodonte").
+  if (diary.pendingPhotoRequest && !image) {
+    const askedAt = Date.parse(String(diary.pendingPhotoAt || '').slice(0, 16) + ':00Z');
+    const nowAt = Date.parse(String(nowIso).slice(0, 16) + ':00Z');
+    if (!Number.isFinite(askedAt) || nowAt - askedAt > 3 * 3_600_000) {
+      diary.pendingPhotoRequest = '';
+      delete diary.pendingPhotoAt;
+      try { saveDiary(db, diary); } catch { /* resta in memoria per questo giro */ }
+    }
+  }
   const webSources = [];
 
   // Moduli attivi: richiamati dal testo oppure ancora "caldi" dai turni precedenti.
@@ -958,6 +1024,7 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
   const pageVideos = []; // video allegati alle pagine lette (read_url)
   const parts = {
     core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
+    coreLocal: LOCAL_CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
     rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), (schede.SCHEDE_WORDS.test(userText) || schede.load(db).active) ? schede.schedePrompt(db) : '', dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), smistamento.pendingContext(db, ms), (accountTopic || wantsConnect || accounts.ACCOUNT_WORDS.test(userText)) ? accounts.ACCOUNT_ACTIONS_PROMPT + '\n' + accounts.accountsPrompt(db) : '', accounts.pendingContext(db, ms), salute.HEART_WORDS.test(userText) ? salute.context(db, ms) : '', lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
     blocks: [...(workoutPlan ? [workoutPlan.block] : []), ...(dietOn ? dietContext(diary, today, { compact: !needDietHistory, sportOnly }) : []), ...(projCtx ? projCtx.blocks : [])],
@@ -1002,8 +1069,9 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
 
   // Ponte Cloudflare Tunnel -> Cervello Unico locale (RTX 5070): se il PC fisso è acceso e LOCAL_BRAIN_URL è configurato,
   // risponde direttamente il modello locale con chimica sui layer; se il PC è spento ripiega subito sui modelli cloud.
-  if (!vIntent && !dietOn && shouldUseLocalBrainTunnel(env, { proj, lessonEn, image, pdfBase64, fileList, needsActions, userText })) {
+  if (!vIntent && !dietOn && shouldUseLocalBrainTunnel(env, { proj, lessonEn, image, pdfBase64, fileList, needsActions, userText, afterQuestion })) {
     const tunnelRes = await tryLocalBrainTunnel(env, { text: userText, deviceId: deviceId || source || 'cloud', fetchFn: deps.fetchFn });
+    if (tunnelRes?.reply) tunnelRes.reply = tidyReply(tunnelRes.reply);
     if (tunnelRes && tunnelRes.reply && !localReplyLooksWrong(tunnelRes.reply, userText, Number(today.slice(0, 4)))) {
       addMessage(db, sessionId, 'assistant', tunnelRes.reply, nowIso, { model: 'kestra-core-rtx5070' });
       return {
@@ -1225,7 +1293,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
     }
     // Solo azioni senza frase ({"add_meal":{...}}): la frase la scrive il server da quello che è successo davvero.
     if (!String(parsed.reply || '').trim()) {
-      parsed = { ...parsed, reply: nothing(done) ? 'Non sono riuscita a farlo, Capo: dimmi cosa ti serve e lo rifaccio.' : ex.confirmLine(done, parsed.actions) };
+      // Senza azioni e senza una richiesta da fare (es. solo '{"mood":...}' dopo "Chrome"): una domanda, non una scusa.
+      parsed = { ...parsed, reply: nothing(done) ? (intent ? 'Non sono riuscita a farlo, Capo: dimmi cosa ti serve e lo rifaccio.' : 'Dimmi pure, Capo: cosa ti serve?') : ex.confirmLine(done, parsed.actions), expectReply: nothing(done) ? true : parsed.expectReply };
     }
     remembered = parsed.actions.filter(a => a && a.type === 'remember').map(a => memory.slug(a.module) || 'generale');
     const fallbackTopics = (!cleanCmd && (!parsed.topics || !parsed.topics.length) && !remembered.length && !recalled.active.length && !dietOn && !agendaOn)
@@ -1484,7 +1553,8 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       });
       // La "voce" locale riformula l'esito vero: se ci mette date o elenchi inventati si tiene l'esito com'era.
       // Il cervello del PC non ha eseguito lui l'azione: la sua guardia d'onestà ("non è salvato niente") qui è falsa.
-      if (voiced && voiced.reply && !LOCAL_GUARD_RE.test(voiced.reply) && !localReplyLooksWrong(voiced.reply, `${userText} ${result.reply}`, Number(today.slice(0, 4)))) {
+      if (voiced && voiced.reply && !LOCAL_GUARD_RE.test(voiced.reply) && !localReplyLooksWrong(voiced.reply, `${userText} ${result.reply}`, Number(today.slice(0, 4)))
+        && voicedFaithful(voiced.reply, result.reply)) {
         result.reply = tidyReply(voiced.reply);
         result.model = 'kestra-core-rtx5070';
       }

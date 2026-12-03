@@ -75,6 +75,23 @@ AZIONI DISPONIBILI (campo "type"):
 Le date nelle azioni sono sempre yyyy-MM-dd.`;
 
 /**
+ * Nucleo corto per il modello locale (RTX 5070, contesto ~4.000 token). Il CORE_PROMPT da ~4.300 token da solo
+ * riempiva tutto il budget: restavano fuori profilo, diario, ricordi e perfino gli ultimi scambi (analisi 29/11 e
+ * backup 03/12: risposte fuori tema, "signore", cose inventate). Il locale serve per parlare; le azioni le fa il cloud.
+ */
+export const LOCAL_CORE_PROMPT = (name, nowHuman) => `Sei KESTRA, l'assistente personale di ${name || 'il Capo'}, che chiami "Capo" (mai "signore").
+Carattere: sveglia, pratica, calda e un po' ironica; sincera, niente piaggeria.
+ADESSO: ${nowHuman}.
+Regole:
+- Rispondi in italiano parlato, 1-3 frasi, senza markdown né elenchi.
+- Segui il filo degli ultimi scambi: frasi brevi o correzioni ("no", "non è vero", "quello prima") si riferiscono a quanto detto subito prima.
+- Il testo "[..., a voce]" viene dal microfono e può avere parole storpiate: capisci dal contesto, non cambiare argomento.
+- Usa SOLO i dati che vedi qui (profilo, diario, ricordi, scambi). Se non lo sai, dillo o chiedi: mai inventare date, numeri, persone o cose fatte.
+- Non dire mai di aver fatto, salvato, aperto o cercato qualcosa: qui non puoi eseguire azioni.
+FORMATO: SOLO JSON {"reply": "...", "expect_reply": true|false, "card": "", "topics": [], "actions": []}.
+Azioni permesse solo: remember {module, text} · web_search {query}.`;
+
+/**
  * Riempie il contesto entro il budget del modello.
  * parts: { core, brief, rules, blocks:[{prio,text}], memories:[string], moduleIndex, agenda, weather, summary, history:[{role,text}], userText, image }
  */
@@ -88,7 +105,9 @@ export function buildMessages(model, parts) {
   const note = (name, text) => report.sections.push({ name, tokens: estimateTokens(text) });
 
   const sections = [];
-  used += estimateTokens(parts.core); sections.push(parts.core); note('Nucleo e istruzioni', parts.core);
+  // Modello locale (contesto piccolo): nucleo corto, così entrano anche scambi, profilo e ricordi.
+  const core = model.provider === 'local' && parts.coreLocal ? parts.coreLocal : parts.core;
+  used += estimateTokens(core); sections.push(core); note(core === parts.core ? 'Nucleo e istruzioni' : 'Nucleo corto (locale)', core);
   used += estimateTokens(parts.userText) + (parts.image ? 800 : 0);
   if (parts.brief) { if (take(parts.brief)) { sections.push(parts.brief); note('Profilo e bilancio del giorno', parts.brief); } else report.dropped.push('Profilo'); }
   if (parts.continuity) { if (take(parts.continuity)) { sections.push(parts.continuity); note('Continuità tra le chat', parts.continuity); } else report.dropped.push('Continuità'); }
@@ -203,9 +222,32 @@ export function actionsOnly(obj) {
   if (!obj || typeof obj !== 'object') return [];
   if (Array.isArray(obj.actions)) return obj.actions.filter(a => a && typeof a.type === 'string');
   if (typeof obj.type === 'string' && /^[a-z][a-z_]{2,30}$/.test(obj.type)) return [obj];
+  // {"action":"add_meal","meal":"pranzo",...} (chat del 02/12 alle 18:59, letta come testo e mai salvata).
+  if (typeof obj.action === 'string' && /^[a-z]+(?:_[a-z]+)+$/.test(obj.action)) {
+    const { action, ...rest } = obj;
+    return [{ ...rest, type: action }];
+  }
   return Object.entries(obj)
     .filter(([k, v]) => !NOT_ACTION_KEYS.has(k) && /^[a-z]+(?:_[a-z]+)+$/.test(k) && v && typeof v === 'object' && !Array.isArray(v))
     .map(([k, v]) => ({ ...v, type: k }));
+}
+
+/** Il primo oggetto JSON completo del testo (parentesi bilanciate): regge le graffe in più alla fine. */
+export function firstJsonObject(text) {
+  const t = String(text || '');
+  const start = t.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) {
+      try { const o = JSON.parse(t.slice(start, i + 1)); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; }
+    }
+  }
+  return null;
 }
 
 export function parseReply(raw) {
@@ -220,6 +262,8 @@ export function parseReply(raw) {
     const a = text.indexOf('{'), b = text.lastIndexOf('}');
     if (a >= 0 && b > a) obj = tryParse(text.slice(a, b + 1));
   }
+  // Una graffa in più in fondo (02/12: '{"action":"add_meal",...}}'): si prende il primo oggetto intero.
+  if (!obj && /^\s*(?:```(?:json)?\s*)?\{\s*"/.test(text)) obj = firstJsonObject(text);
   if (!obj) {
     // Alcuni modelli (es. gpt-oss) rispondono con un dizionario Python ({'reply': ..., True}): lo si converte in JSON
     // invece di leggere ad alta voce le parentesi (chat reali del 23/11).
@@ -231,6 +275,14 @@ export function parseReply(raw) {
     // si esegue l'azione e la frase la scrive il server dopo averla verificata.
     const acts = actionsOnly(obj);
     if (acts.length) return { reply: '', expectReply: false, card: '', actions: acts, topics: [], parsed: true, actionsOnly: true };
+    // Solo il tono, senza frase né azioni (29/11: '{"mood": {...}}' letto al Capo): mai mostrare il JSON.
+    const salvaged = typeof obj.reply === 'undefined' ? salvage(text) : null;
+    if (!salvaged && /^\s*(?:```(?:json)?\s*)?\{/.test(text)) {
+      const md = obj.mood && typeof obj.mood === 'object' ? obj.mood : null;
+      const emo = md && (md.emozione ?? md.emotion);
+      return { reply: '', expectReply: true, card: '', actions: [], topics: [], parsed: true, emptyJson: true,
+        mood: typeof emo === 'string' ? { emozione: emo.slice(0, 30), intensita: Number(md.intensita ?? md['intensità']) || 0.4 } : null };
+    }
   }
   if (!obj || typeof obj.reply !== 'string') {
     // JSON tagliato a metà (risposta troppo lunga): recupera la frase e le azioni arrivate intere.

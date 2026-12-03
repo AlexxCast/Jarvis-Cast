@@ -158,7 +158,7 @@ test('pensiero di fondo: la sera ricorda gli impegni di domani, e il modello pic
   const qs = pensiero.reflexQuestions(pensiero.situation(db, evening, TZ), evening, TZ);
   assert.match(qs[0].propose.text, /Per domani hai in calendario dentista alle 10:00/);
   // Uno scambio con un impegno detto in modo strano: lo ritrova il modello piccolo (Workers AI).
-  db.run('INSERT INTO messages (session, role, text, at) VALUES (?, ?, ?, ?)', 'main', 'user', 'tra le cose della settimana, giovedì mattina ritiro il pacco in posta', '2026-11-24T19:55');
+  db.run('INSERT INTO messages (session, role, text, at) VALUES (?, ?, ?, ?)', 'main', 'user', 'tra le cose della settimana, giovedì mattina ritiro il pacco in posta e devo comprare le pile', '2026-11-24T19:55');
   db.run('INSERT INTO messages (session, role, text, at) VALUES (?, ?, ?, ?)', 'main', 'assistant', 'Va bene.', '2026-11-24T19:55');
   const seen = [];
   const env = { AI: { run: async (model, input) => { seen.push({ model, input }); return { response: 'Ecco: {"domande":[{"d":"Cosa deve fare giovedì?","r":"ritirare un pacco"}],"segna":{"eventi":[{"title":"Ritiro pacco in posta","date":"2026-11-26","time":""}],"spesa":["pile"],"note":[]},"dire":"","grande":false}' }; } } };
