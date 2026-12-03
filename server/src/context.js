@@ -75,6 +75,23 @@ AZIONI DISPONIBILI (campo "type"):
 Le date nelle azioni sono sempre yyyy-MM-dd.`;
 
 /**
+ * Nucleo corto per il modello locale (RTX 5070, contesto ~4.000 token). Il CORE_PROMPT da ~4.300 token da solo
+ * riempiva tutto il budget: restavano fuori profilo, diario, ricordi e perfino gli ultimi scambi (analisi 29/11 e
+ * backup 03/12: risposte fuori tema, "signore", cose inventate). Il locale serve per parlare; le azioni le fa il cloud.
+ */
+export const LOCAL_CORE_PROMPT = (name, nowHuman) => `Sei KESTRA, l'assistente personale di ${name || 'il Capo'}, che chiami "Capo" (mai "signore").
+Carattere: sveglia, pratica, calda e un po' ironica; sincera, niente piaggeria.
+ADESSO: ${nowHuman}.
+Regole:
+- Rispondi in italiano parlato, 1-3 frasi, senza markdown né elenchi.
+- Segui il filo degli ultimi scambi: frasi brevi o correzioni ("no", "non è vero", "quello prima") si riferiscono a quanto detto subito prima.
+- Il testo "[..., a voce]" viene dal microfono e può avere parole storpiate: capisci dal contesto, non cambiare argomento.
+- Usa SOLO i dati che vedi qui (profilo, diario, ricordi, scambi). Se non lo sai, dillo o chiedi: mai inventare date, numeri, persone o cose fatte.
+- Non dire mai di aver fatto, salvato, aperto o cercato qualcosa: qui non puoi eseguire azioni.
+FORMATO: SOLO JSON {"reply": "...", "expect_reply": true|false, "card": "", "topics": [], "actions": []}.
+Azioni permesse solo: remember {module, text} · web_search {query}.`;
+
+/**
  * Riempie il contesto entro il budget del modello.
  * parts: { core, brief, rules, blocks:[{prio,text}], memories:[string], moduleIndex, agenda, weather, summary, history:[{role,text}], userText, image }
  */
@@ -88,7 +105,9 @@ export function buildMessages(model, parts) {
   const note = (name, text) => report.sections.push({ name, tokens: estimateTokens(text) });
 
   const sections = [];
-  used += estimateTokens(parts.core); sections.push(parts.core); note('Nucleo e istruzioni', parts.core);
+  // Modello locale (contesto piccolo): nucleo corto, così entrano anche scambi, profilo e ricordi.
+  const core = model.provider === 'local' && parts.coreLocal ? parts.coreLocal : parts.core;
+  used += estimateTokens(core); sections.push(core); note(core === parts.core ? 'Nucleo e istruzioni' : 'Nucleo corto (locale)', core);
   used += estimateTokens(parts.userText) + (parts.image ? 800 : 0);
   if (parts.brief) { if (take(parts.brief)) { sections.push(parts.brief); note('Profilo e bilancio del giorno', parts.brief); } else report.dropped.push('Profilo'); }
   if (parts.continuity) { if (take(parts.continuity)) { sections.push(parts.continuity); note('Continuità tra le chat', parts.continuity); } else report.dropped.push('Continuità'); }

@@ -161,3 +161,42 @@ test('missione Monomythos: le righe "Primary\\t0\\t0…" di Meta Suite non sono 
   assert.deepEqual(m.metriche.map(x => x.id), ['7712906046943137057']);
   assert.equal(missioni.isJunkMetric({ titolo: 'Vi presento Aegis d\'Acciaio' }), false);
 });
+
+// ---------------------------------------------------------------- modello locale (Alessio 03/12: "anche come risponde il modello locale non va bene")
+import { shouldUseLocalBrainTunnel, localReplyLooksWrong, voicedFaithful, isFollowUp } from '../src/brain.js';
+import { buildMessages, LOCAL_CORE_PROMPT, CORE_PROMPT } from '../src/context.js';
+
+test('locale: i seguiti e le risposte a una domanda non vanno al ponte, che non ha la conversazione', () => {
+  const env = { LOCAL_BRAIN_URL: 'https://brain.example.com' };
+  for (const t of ['Non e vero', 'no avete', 'è blinks che bello chi dovrebbe essere', 'Fit', 'Unisci', 'In realtà non ho mangiato una porzione intera'])
+    assert.equal(shouldUseLocalBrainTunnel(env, { userText: t }), false, t);
+  assert.equal(shouldUseLocalBrainTunnel(env, { userText: 'raccontami qualcosa di curioso sui gatti', afterQuestion: true }), false);
+  assert.equal(shouldUseLocalBrainTunnel(env, { userText: 'come va' }), true);
+  assert.equal(isFollowUp('raccontami qualcosa di curioso sui gatti'), false);
+});
+
+test('locale: "Non capisco… signore" e "come posso assisterti" non si dicono, risponde il cloud', () => {
+  assert.equal(localReplyLooksWrong('Non capisco completamente la tua richiesta, signore. Puoi chiarirmi meglio?', 'è blinks', 2026), true);
+  assert.equal(localReplyLooksWrong('Dimmi pure come posso assisterti oggi!', 'Non e vero', 2026), true);
+  assert.equal(localReplyLooksWrong('Tutto bene, Capo: oggi sei carico!', 'come va', 2026), false);
+});
+
+test('Unica Voce: la riformulazione locale deve tenere numeri e sostanza dell\'esito', () => {
+  const op = 'Ho registrato 326 g di filetti di pollo Hütthaler, circa 554 kcal con 65 g di proteine.';
+  assert.equal(voicedFaithful('Ho registrato 326 g di filetti di pollo Hütthaler, circa 554 kcal con 65 g di proteine, Capo. Ogni passo fa parte dei nostri obietti.', op), true);
+  assert.equal(voicedFaithful('Segnato il pollo, Capo! Ogni passo fa parte dei nostri obiettivi.', op), false, 'numeri persi');
+  assert.equal(voicedFaithful('Ecco la seconda parte del pomodoro, circa 30 minuti di lavoro intenso. Hai fatto un ottimo lavoro!', 'Aggiunta l\'altra metà del pomodoro, 10 kcal.'), false);
+  assert.equal(voicedFaithful('Ricevuto, parto subito verso il centro sportivo.', 'Buon allenamento, Capo! Quando hai finito dimmi cosa hai fatto e lo segno.'), false);
+  assert.equal(voicedFaithful('Va bene signore, segnato.', 'Segnato.'), false);
+});
+
+test('locale: nucleo corto, così entrano gli ultimi scambi', () => {
+  const history = [{ role: 'user', text: 'Ho fatto 3*10 stacchi sumo' }, { role: 'assistant', text: 'Aggiornamento allenamento, Capo:' }];
+  const parts = { core: CORE_PROMPT('Alessio', 'giovedì 3 dicembre 2026, 14:50'), coreLocal: LOCAL_CORE_PROMPT('Alessio', 'giovedì 3 dicembre 2026, 14:50'), history, userText: 'Non e vero', memories: ['- [1] (alessio) Ha IBS'] };
+  const local = buildMessages({ provider: 'local', model: 'kestra-local', ctx: 4000 }, { ...parts, report: {} });
+  assert.match(local[0].content, /mai "signore"/);
+  assert.ok(local.some(m => m.role === 'assistant' && /Aggiornamento allenamento/.test(m.content)), 'gli scambi entrano');
+  assert.match(local[0].content, /Ha IBS/);
+  const cloud = buildMessages({ provider: 'groq', model: 'x', ctx: 128000 }, { ...parts, report: {} });
+  assert.match(cloud[0].content, /AZIONI DISPONIBILI/);
+});

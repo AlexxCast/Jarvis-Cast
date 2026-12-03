@@ -1425,3 +1425,10 @@ Alessio ha mandato `jarvis-backup-2026-12-03.json` con "analizza". Errori trovat
 - **"Ci penso io, Capo."** a "Quanto costa amazon prime?" e poi niente: ora è un annuncio che fa partire la ricerca.
 - **Missione Monomythos**: le righe dei grafici di Meta Business Suite ("Primary\t0\t0…") erano salvate come video con numeri sbagliati. Scartate dal Bridge e dal server (`missioni.isJunkMetric`). I nodi della missione sono fermi a READY dal 30/11: non c'è ancora un giro che li esegue da solo (da fare).
 - **Backup**: `/api/export` ora mette il modello che ha risposto a ogni messaggio, così il prossimo debug sa chi ha detto cosa.
+
+### Modello locale: risposte fuori tema (03/12, stessa analisi)
+Alessio: "anche come risponde il modello locale non va bene". Cause nel Worker:
+- **Ponte `/api/core/chat`**: riceve solo la frase, senza gli scambi prima. Seguiti e risposte a una domanda ("Non e vero", "no avete", "è blinks… chi dovrebbe essere") diventavano "Dimmi pure come posso assisterti oggi!" o "Non capisco… signore". Ora `isFollowUp` o dopo una domanda di Kestra → cloud; risposte "non capisco / come posso assisterti / JSON" → cloud; `tidyReply` anche sul ponte (niente "signore").
+- **Unica Voce** (il locale riformula l'esito del cloud): cambiava il senso ("Ogni passo fa parte dei nostri obietti", "30 minuti di lavoro intenso" per un pomodoro, "parto verso il centro sportivo"). Ora la riformulazione vale solo se tiene tutti i numeri, non ne inventa, è di lunghezza simile e mantiene le parole importanti (`voicedFaithful`); altrimenti resta l'esito del cloud.
+- **Modello locale via router** (contesto 4.000): il CORE_PROMPT da ~4.100 token riempiva il budget e restavano fuori scambi, profilo e ricordi. Ora per `provider: 'local'` c'è `LOCAL_CORE_PROMPT` (~320 token, solo parlare, niente azioni dichiarate).
+Lato PC resta da fare: passare gli ultimi scambi anche al ponte `/api/core/chat` (serve aggiornare brain_server su E:).
