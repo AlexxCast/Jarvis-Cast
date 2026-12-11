@@ -12,19 +12,68 @@ export function cacheGet(path) {
   try { return JSON.parse(localStorage.getItem(PREFIX + path) || 'null'); } catch { return null; }
 }
 
+// Le copie indispensabili per aprire l'app (stato, storico, sfera) vanno anche nella Cache Storage del browser,
+// che non ha il limite di ~5 milioni di caratteri del localStorage: con un diario lungo la copia nel localStorage
+// poteva non entrare mai e allora, senza rete, l'app restava ferma su "Non riesco a contattare il server".
+const BIG = 'kestra-dati';
+const BIG_PATHS = /^\/(state|history|graph)$/;
+function bigSet(path, text) {
+  try { if (typeof caches !== 'undefined') caches.open(BIG).then(c => c.put('/__copia' + path, new Response(text, { headers: { 'content-type': 'application/json' } }))).catch(() => {}); } catch { /* niente Cache Storage */ }
+}
+/** Copia letta dalla Cache Storage (asincrona): serve quando nel localStorage non c'è. */
+export async function cacheGetBig(path) {
+  try {
+    if (typeof caches === 'undefined') return null;
+    const hit = await (await caches.open(BIG)).match('/__copia' + path);
+    return hit ? JSON.parse(await hit.text()) : null;
+  } catch { return null; }
+}
+
+/** Stato più leggero per il localStorage: il diario tiene solo gli ultimi 45 giorni e niente vecchia chat. */
+export function trimState(data) {
+  const d = data?.diary;
+  if (!d) return data;
+  const from = new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 10);
+  const recent = (list) => (Array.isArray(list) ? list.filter(x => !x?.date || String(x.date) >= from) : list);
+  return { ...data, diary: { ...d, meals: recent(d.meals), activities: recent(d.activities), weights: recent(d.weights), chat: [] } };
+}
+
+/**
+ * Stato vuoto per quando non c'è nessuna copia (prima apertura senza rete, telefono appena ripristinato):
+ * l'app e la Home di Kestra OS si aprono lo stesso, con le app del telefono, invece di bloccarsi.
+ */
+export function emptyState() {
+  const now = new Date();
+  const date = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return {
+    offlineEmpty: true, now: now.toISOString(), days: [], balance: null,
+    today: { date, target: 0, eaten: 0, remaining: 0, protein: 0, carbs: 0, fat: 0, proteinTarget: 0, steps: 0, burned: 0, profileComplete: false },
+    diary: { profile: {}, meals: [], activities: [], weights: [], steps: {}, chat: [], pantry: [], savedRecipes: [] },
+    reminders: [], jobs: [], places: [], shopping: [], calendar: [], shops: [], thoughts: [], liveCards: [], recipes: [],
+    timedActions: [], skills: [], missions: [], schede: { topics: [], active: null }, sonno: { on: false, at: 0, by: '' }, server: { writesBlocked: false },
+  };
+}
+
 export function cacheSet(path, data) {
   if (NO_CACHE.test(path)) return;
   let text;
   try { text = JSON.stringify({ at: Date.now(), data }); } catch { return; }
+  if (BIG_PATHS.test(path)) bigSet(path, text);
+  if (text.length > MAX_ITEM && path === '/state') {
+    try { text = JSON.stringify({ at: Date.now(), data: trimState(data), trimmed: true }); } catch { return; }
+  }
   if (text.length > MAX_ITEM) return;
   try { localStorage.setItem(PREFIX + path, text); } catch {
-    // Memoria piena: si toglie la copia più vecchia (mai lo stato o lo storico) e si riprova una volta.
     try {
-      const keys = Object.keys(localStorage).filter(k => k.startsWith(PREFIX) && !/:\/(state|history)$/.test(k));
-      keys.sort((a, b) => (cacheGet(a.slice(PREFIX.length))?.at || 0) - (cacheGet(b.slice(PREFIX.length))?.at || 0));
-      if (keys[0]) localStorage.removeItem(keys[0]);
-      localStorage.setItem(PREFIX + path, text);
-    } catch { /* pazienza: resta la copia precedente */ }
+      // Memoria piena: si tolgono le copie più vecchie (mai lo stato) finché quella nuova entra.
+      const keys = Object.keys(localStorage).filter(k => k.startsWith(PREFIX) && !/:\/state$/.test(k) && k !== PREFIX + path);
+      keys.sort((a, b) => (/:\/history$/.test(a) - /:\/history$/.test(b)) || ((cacheGet(a.slice(PREFIX.length))?.at || 0) - (cacheGet(b.slice(PREFIX.length))?.at || 0)));
+      for (const k of keys) {
+        localStorage.removeItem(k);
+        try { localStorage.setItem(PREFIX + path, text); return; } catch { /* ancora piena */ }
+      }
+      if (path === '/state') localStorage.setItem(PREFIX + path, JSON.stringify({ at: Date.now(), data: trimState(data), trimmed: true }));
+    } catch { /* pazienza: resta la copia precedente (e quella nella Cache Storage) */ }
   }
 }
 

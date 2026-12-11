@@ -55,6 +55,14 @@ object Overlay {
             settings.domStorageEnabled = false
             settings.allowFileAccess = false
             webViewClient = object : WebViewClient() {
+                // Senza rete la finestra sopra le app mostrerebbe la pagina d'errore di Android sopra tutto:
+                // la si toglie subito (la voce continua a funzionare lo stesso).
+                override fun onReceivedError(v: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (request.isForMainFrame) main.post { if (view === v) remove(app) }
+                }
+                override fun onReceivedHttpError(v: WebView, request: android.webkit.WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                    if (request.isForMainFrame && response.statusCode >= 500) main.post { if (view === v) remove(app) }
+                }
                 override fun onPageFinished(v: WebView?, url: String?) {
                     ready = true
                     queue.forEach { evaluateJavascript(it, null) }
