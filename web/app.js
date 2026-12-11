@@ -4,7 +4,7 @@
 import { createOrb } from './orb.js';
 import { createBusto } from './busto.js';
 import { renderVisual, VISUAL_CSS } from './visual.js';
-import { cacheGet, cacheSet, queue, enqueue, dequeue, pendingMessages, REPLAYABLE, localAnswer, OFFLINE_HELP } from './offline.js';
+import { cacheGet, cacheGetBig, cacheSet, emptyState, queue, enqueue, dequeue, pendingMessages, REPLAYABLE, localAnswer, OFFLINE_HELP } from './offline.js';
 import { createMobileOS, OS_MOBILE_CSS } from './os_mobile.js';
 
 document.head.append(Object.assign(document.createElement('style'), { textContent: VISUAL_CSS + '\n' + OS_MOBILE_CSS }));
@@ -102,7 +102,8 @@ async function loadGraph(lightUp = false) {
     lastLit = at;
   } catch (e) {
     // La sfera resta com'era; se è vuota si dice perché, così il motivo si vede.
-    if (!(store.graph || []).length) toast('Sfera non caricata: ' + (e.message || 'errore'));
+    // Senza rete la striscia in alto lo dice già: niente avviso in più.
+    if (!(store.graph || []).length && !e.offline) toast('Sfera non caricata: ' + (e.message || 'errore'));
   }
 }
 /** Accende subito i rami di cui sembra parlare il messaggio, senza aspettare il server. */
@@ -471,12 +472,14 @@ async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (!store.token) return render();
   // Subito l'ultima copia salvata sul telefono: l'app si apre anche se il server è lento o bloccato.
-  const cached = cacheGet('/state');
-  if (cached && !store.state) {
+  // Prima il localStorage (immediato), poi la copia grande nella Cache Storage.
+  const cached = cacheGet('/state') || await cacheGetBig('/state');
+  if (cached?.data && !store.state) {
     store.state = cached.data;
     applyMood(store.state.mood);
-    store.messages = [...(cacheGet('/history')?.data?.messages || []), ...pendingMessages()];
-    const g = cacheGet('/graph');
+    const hist = cacheGet('/history') || await cacheGetBig('/history');
+    store.messages = [...(hist?.data?.messages || []), ...pendingMessages()];
+    const g = cacheGet('/graph') || await cacheGetBig('/graph');
     if (g?.data?.branches) { store.graph = g.data.branches; orb.setGraph(store.graph); }
     render(); scrollChat();
   }
@@ -486,7 +489,14 @@ async function boot() {
       await importLegacyIfNeeded(); syncSteps(); flushQueue();
       api('GET', '/projects').catch(() => {}); // copia dei progetti sul telefono, per vederli anche col server giù
     }
-  } catch (e) { if (!store.state) store.error = e.message; }
+  } catch (e) {
+    // Senza rete e senza nessuna copia (11/12/2026): niente più schermata viola che blocca tutto, soprattutto quando
+    // Kestra è la Home di Android. Si apre l'app vuota con la striscia "senza rete" e si riprova da soli.
+    if (!store.state && e.offline) {
+      store.state = emptyState();
+      store.messages = pendingMessages();
+    } else if (!store.state) store.error = e.message;
+  }
   armLocalReminders();
   startLoops();
   render();
@@ -3336,7 +3346,8 @@ function offlineBanner() {
   const saved = cacheGet('/state')?.at;
   const when = saved ? new Date(saved).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
   const until = store.state?.server?.until ? new Date(store.state.server.until).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '';
-  const text = {
+  const empty = !!store.state?.offlineEmpty;
+  const text = empty && reason !== 'scritture' ? `${reason === 'rete' ? 'Sei senza connessione' : 'Il server non risponde'}: telefono e app funzionano lo stesso, i dati di Kestra arrivano appena torna la rete.` : {
     rete: `Sei senza connessione: vedi i dati salvati sul telefono${when ? ` (${when})` : ''}.`,
     server: `Il server non risponde: vedi i dati salvati sul telefono${when ? ` (${when})` : ''}.`,
     scritture: `Scritture gratuite di Cloudflare finite${until ? ` fino alle ${until}` : ''}: leggo tutto, le modifiche le tiene il telefono.`,

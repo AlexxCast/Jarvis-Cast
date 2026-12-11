@@ -437,6 +437,10 @@ fun WebShell(onDisconnect: () -> Unit) {
     // Jarvis impara i nomi delle app installate (una volta per avvio).
     LaunchedEffect(Unit) { Cloud.sendApps(AppLauncher.installedLabels(ctx)) }
 
+    // La pagina di Kestra non si è potuta caricare (niente rete e nessuna copia salvata): si mostra la Home di riserva
+    // tutta sul telefono, così con Kestra come App Home il telefono non resta mai bloccato.
+    var loadFailed by remember { mutableStateOf(false) }
+
     val webView = remember {
         WebView(ctx).apply {
             // Senza questo la WebView prende l'altezza del contenuto (wrap_content) e la pagina,
@@ -448,6 +452,13 @@ fun WebShell(onDisconnect: () -> Unit) {
             settings.mediaPlaybackRequiresUserGesture = false
             setBackgroundColor(0xFF000000.toInt())
             webViewClient = object : WebViewClient() {
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (request.isForMainFrame) loadFailed = true
+                }
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                    // Con la copia salvata ci pensa la pagina (service worker); un 5xx che arriva qui vuol dire che non c'è.
+                    if (request.isForMainFrame && response.statusCode >= 500) loadFailed = true
+                }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     // Il ponte nativo deve restare visibile solo al server di Jarvis: tutto il resto si apre nel browser.
                     val url = request.url
@@ -493,6 +504,22 @@ fun WebShell(onDisconnect: () -> Unit) {
         }
     }
 
+    val retryLoad: () -> Unit = {
+        loadFailed = false
+        webView.loadUrl(serverUrl)
+    }
+    // Torna la rete: se la pagina non era caricata, si ricarica da sola (nessun "Riprova" da premere).
+    DisposableEffect(Unit) {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                activity.runOnUiThread { if (loadFailed) retryLoad() }
+            }
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }
+
     // Dopo ogni scambio vocale la pagina ricarica chat e dati.
     val exchanges by JarvisState.exchanges.collectAsState()
     LaunchedEffect(exchanges) {
@@ -517,7 +544,9 @@ fun WebShell(onDisconnect: () -> Unit) {
         if (Settings.listeningEnabled && hasMic && JarvisState.status.value == JarvisState.Status.OFF) JarvisService.start(ctx)
     }
     BackHandler(enabled = true) {
-        if (webView.canGoBack()) {
+        if (loadFailed) {
+            if (!AppLauncher.isDefaultLauncher(ctx)) activity.moveTaskToBack(true)
+        } else if (webView.canGoBack()) {
             webView.goBack()
         } else {
             // Se Kestra OS Mobile ha aperto il cassetto App o una cartella, il tasto Indietro lo chiude.
@@ -573,6 +602,7 @@ fun WebShell(onDisconnect: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().imePadding()) {
         AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+        if (loadFailed) OfflineHome(onRetry = retryLoad)
     }
 }
 

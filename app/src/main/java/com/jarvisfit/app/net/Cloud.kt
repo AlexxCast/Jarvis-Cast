@@ -116,8 +116,14 @@ object Cloud {
                     (o["video"] as? JsonObject)?.takeIf { (it["background"] as? JsonPrimitive)?.booleanOrNull != true }?.let { v -> str(v, "videoId").ifBlank { if ((v["open"] as? JsonPrimitive)?.booleanOrNull == true) "open" else "" } }?.ifBlank { null }?.let { "kestra_video" to it },
                 ),
             )
+        } catch (e: CloudException) {
+            // Il server ha risposto con un errore (token, limite...): lo si dice com'è.
+            Brain.Reply("Il server ha risposto con un problema: ${e.message ?: "errore"}.", false, null, null)
         } catch (e: Exception) {
-            Brain.Reply("Non riesco a contattare il server, signore: ${e.message ?: "errore di rete"}.", false, null, null)
+            // Senza rete o server irraggiungibile il telefono non si ferma: apre app e chiama i contatti da solo (OfflineVoice).
+            val now = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ITALY).format(java.util.Date())
+            val local = OfflineVoice.answer(text, now)
+            Brain.Reply(local.text, false, null, null, device = local.device)
         }
     }
 
