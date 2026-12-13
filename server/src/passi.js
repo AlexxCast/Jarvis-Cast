@@ -19,7 +19,7 @@ export const MAX_ROUNDS = 3;
 export const INFO_TYPES = new Set(['web_search', 'read_url', 'recall', 'mail_search', 'mail_read', 'calendar_list', 'docs_search', 'doc_read']);
 
 // "Ti preparo la ricerca", "cerco subito", "controllo e ti dico", "un attimo che verifico", "ora ti elenco"...
-const ANNOUNCE_RE = /\b(?:(?:ti|te\s+l[oa]|me\s+l[oa]|lo|la|li|le)\s+)?(?:preparo|cerco|ricerco|controllo|verifico|guardo|recupero|raccolgo|analizzo|calcolo|confronto|elaboro|approfondisco|trovo|leggo|scopro|individuo|faccio\s+(?:una|la|subito\s+una)\s+(?:ricerca|verifica|lista|analisi|stima|proposta)|do\s+un['’]?\s*occhiata|vado\s+a\s+(?:cercare|vedere|controllare|guardare|leggere)|sto\s+(?:cercando|controllando|preparando|verificando|guardando|elaborando|analizzando|raccogliendo))\b|\b(?:un\s+(?:attimo|momento|secondo)|dammi\s+un\s+(?:attimo|momento|secondo)|ora\s+ti\s+(?:dico|mostro|preparo|elenco|propongo|trovo)|adesso\s+ti\s+(?:dico|mostro|preparo|elenco|propongo|trovo)|ti\s+faccio\s+sapere|te\s+lo\s+dico\s+subito|arrivo\s+subito)\b/i;
+const ANNOUNCE_RE = /\b(?:(?:ti|te\s+l[oa]|me\s+l[oa]|lo|la|li|le)\s+)?(?:preparo|cerco|ricerco|controllo|verifico|guardo|recupero|raccolgo|analizzo|calcolo|confronto|elaboro|approfondisco|trovo|leggo|scopro|individuo|faccio\s+(?:una|la|subito\s+una)\s+(?:ricerca|verifica|lista|analisi|stima|proposta)|do\s+un['’]?\s*occhiata|vado\s+a\s+(?:cercare|vedere|controllare|guardare|leggere)|sto\s+(?:cercando|controllando|preparando|verificando|guardando|elaborando|analizzando|raccogliendo))\b|\b(?:un\s+(?:attimo|momento|secondo)|dammi\s+un\s+(?:attimo|momento|secondo)|ora\s+ti\s+(?:dico|mostro|preparo|elenco|propongo|trovo)|adesso\s+ti\s+(?:dico|mostro|preparo|elenco|propongo|trovo)|ti\s+faccio\s+sapere|te\s+lo\s+dico\s+subito|arrivo\s+subito|ci\s+penso\s+(?:io|subito)|me\s+ne\s+occupo(?:\s+io)?)\b/i;
 // Segni che la risposta contiene già il contenuto (numeri, elenchi, più frasi): allora non è solo un annuncio.
 const CONTENT_RE = /\d|:\s*\S|\n\s*[-•*\d]|;/;
 
@@ -38,7 +38,7 @@ export function isAnnounceOnly(reply, actions = []) {
   return !CONTENT_RE.test(r);
 }
 
-const WEB_HINT = /\b(?:ricerc\w*|internet|online|in\s+rete|sul\s+web|google|notizi\w*|informazion\w*|fonti|prezz\w*|recension\w*|offert\w*|orari\w*)\b/i;
+const WEB_HINT = /\b(?:ricerc\w*|internet|online|in\s+rete|sul\s+web|google|notizi\w*|informazion\w*|fonti|prezz\w*|cost[ao]|costano|abbonament\w*|recension\w*|offert\w*|orari\w*)\b/i;
 const LOCAL_HINT = /\b(?:file|document\w*|cartell\w*|diario|pasto|pasti|calori\w*|kcal|promemoria|agenda|telefono|pc|computer|schermo|memoria|ricordi)\b/i;
 
 /** L'annuncio parla di cercare fuori (internet, notizie, prezzi), non nel diario o tra i file del PC. */

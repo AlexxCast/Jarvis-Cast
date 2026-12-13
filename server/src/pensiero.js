@@ -170,22 +170,48 @@ async function askSmall(db, env, text, ms) {
   return null;
 }
 
+const fold = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const sigWords = (t) => fold(t).split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+/**
+ * Quello che il modello piccolo vuole segnare deve venire dalle parole del Capo, non da quelle di Kestra
+ * (backup del 03/12: "Doom Burger Big Box" in lista spesa letto dallo scontrino descritto da Kestra,
+ * "Ci vediamo in cucina, Capo!" salvato come nota, "Piano di allenamento" due volte in calendario).
+ * Senza scambi (chiamata diretta) non si filtra.
+ */
+export function grounded(text, exchanges, share = 0.5) {
+  if (!Array.isArray(exchanges) || !exchanges.length) return true;
+  const said = new Set(exchanges.flatMap(e => sigWords(e.u)));
+  const w = sigWords(text);
+  if (!w.length) return false;
+  const hit = w.filter(x => said.has(x) || [...said].some(y => y.startsWith(x.slice(0, 5)) || x.startsWith(y.slice(0, 5)))).length;
+  return hit / w.length >= share;
+}
+
+/** "dire" che ripete una frase già detta da Kestra o dal Capo, o una promessa a vuoto: non si manda. */
+export function parrots(dire, exchanges = []) {
+  const d = fold(dire).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!d || /\b(?:ci penso io|me ne occupo|ci vediamo|lo faccio subito)\b/.test(d)) return true;
+  return exchanges.some(e => [e.k, e.u].some(x => { const y = fold(x).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); return y && (y.includes(d) || d.includes(y)); }));
+}
+
 /** Applica quello che il pensiero ha deciso di segnare. Ritorna le frasi di quello che ha fatto davvero. */
-export function applySegna(db, segna, ms, tz) {
+export function applySegna(db, segna, ms, tz, exchanges = []) {
   const done = [];
   const nowIso = nowIsoOf(ms, tz);
   const today = todayOf(ms, tz);
   for (const e of (Array.isArray(segna?.eventi) ? segna.eventi : []).slice(0, 3)) {
     if (!e || !/^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) || String(e.date) < today) continue;
+    if (!grounded(e.title, exchanges, 0.34)) continue;
     const ev = calendario.add(db, { title: e.title, date: e.date, time: e.time, source: 'pensiero' }, ms, tz);
     if (ev && !ev.dup) done.push(`${ev.title} ${calendario.whenLabel(ev, ms, tz)} in calendario`);
   }
-  const items = (Array.isArray(segna?.spesa) ? segna.spesa : []).map(x => String(x?.name ?? x).trim()).filter(x => x && x.length <= 40).slice(0, 8);
+  const items = (Array.isArray(segna?.spesa) ? segna.spesa : []).map(x => String(x?.name ?? x).trim())
+    .filter(x => x && x.length <= 40 && !/\[object \w+\]/i.test(x) && grounded(x, exchanges)).slice(0, 8);
   const added = items.length ? spesa.add(db, items, nowIso, 'pensiero') : [];
   if (added.length) done.push(`${spesa.say(added)} nella lista della spesa`);
   for (const n of (Array.isArray(segna?.note) ? segna.note : []).slice(0, 2)) {
     const t = String(n?.text ?? n).trim();
-    if (t.length >= 6 && memory.remember(db, { module: 'note', text: t, description: 'note prese al volo dal Capo' }, nowIso)) done.push(`la nota "${t.slice(0, 60)}"`);
+    if (t.length >= 6 && grounded(t, exchanges) && memory.remember(db, { module: 'note', text: t, description: 'note prese al volo dal Capo' }, nowIso)) done.push(`la nota "${t.slice(0, 60)}"`);
   }
   return done;
 }
@@ -229,13 +255,13 @@ export async function think(db, env, ms, tz, { force = false } = {}) {
       const p = got.parsed;
       for (const q of (Array.isArray(p.domande) ? p.domande : []).slice(0, 3)) if (q?.d) domande.push({ d: String(q.d).slice(0, 160), r: String(q.r || '').slice(0, 200), fonte: 'modello locale' });
       // Solo dagli scambi delle ultime 6 ore: il modello piccolo non deve inventare impegni dal nulla.
-      if (s.exchanges.length) segnati = applySegna(db, p.segna, ms, tz);
+      if (s.exchanges.length) segnati = applySegna(db, p.segna, ms, tz, s.exchanges);
       if (segnati.length) {
         const r = initiative.propose(db, { key: 'pens:segnati:' + hash(segnati.join()), text: `Ripensando a quello che mi hai detto ho segnato anche ${spesa.say(segnati)}.`, cooldownMs: DAY }, ms, tz);
         if (r === 'sent' || r === 'queued') proposte.push('segnati');
       }
       const dire = String(p.dire || '').trim();
-      if (dire.length > 8 && initiative.settings(db).level !== 'off') {
+      if (dire.length > 8 && !parrots(dire, s.exchanges) && initiative.settings(db).level !== 'off') {
         const r = initiative.propose(db, { key: 'pens:dire:' + hash(dire.toLowerCase().slice(0, 50)), text: dire.slice(0, 300), cooldownMs: 12 * 3600_000 }, ms, tz);
         if (r === 'sent' || r === 'queued') proposte.push(dire);
       }
@@ -247,9 +273,15 @@ export async function think(db, env, ms, tz, { force = false } = {}) {
     }
   }
   // Si scrive il diario dei pensieri solo quando è successo qualcosa (ogni riga conta nel limite di Cloudflare).
+  // Le stesse domande del giro prima ("Cosa ha in mente il Capo per la lezione B2?" ogni 15 minuti, backup del 03/12)
+  // non si riscrivono: solo novità, proposte o cose segnate.
   if (domande.length && (proposte.length || segnati.length || modello)) {
     const log = kvGet(db, 'pensieri', []);
-    kvSet(db, 'pensieri', [...log.slice(-29), { at: nowIsoOf(ms, tz), domande: domande.slice(0, 5), proposte, segnati, modello }]);
+    const qsig = (list) => hash((list || []).map(q => fold(q.d).replace(/\d+/g, '#')).join('|'));
+    const same = log.length && qsig(log[log.length - 1].domande) === qsig(domande.slice(0, 5));
+    if (proposte.length || segnati.length || !same) {
+      kvSet(db, 'pensieri', [...log.slice(-29), { at: nowIsoOf(ms, tz), domande: domande.slice(0, 5), proposte, segnati, modello }]);
+    }
   }
   return { domande, proposte, segnati, modello };
 }
