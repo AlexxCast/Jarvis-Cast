@@ -135,7 +135,15 @@
       for (let t = 0; t < ms; t += 500) { n = captionCount(fresh(), text); if (n > 0) break; await sleep(500); }
       return n;
     };
-    const clear = async () => { fresh(); box.focus(); document.execCommand('selectAll', false, null); document.execCommand('delete', false, null); await sleep(800); };
+    const selectInside = () => {
+      fresh(); box.focus();
+      const sel = window.getSelection(); const r = document.createRange();
+      r.selectNodeContents(box); sel.removeAllRanges(); sel.addRange(r);
+      return box.contains(sel.anchorNode);
+    };
+    // Chiude la tendina dei suggerimenti (hashtag, menzioni) senza sceglierne uno.
+    const closeSuggestions = () => box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    const clear = async () => { if (selectInside()) document.execCommand('delete', false, null); closeSuggestions(); await sleep(800); };
     step(`Instagram: campo didascalia: aria-label="${(box.getAttribute('aria-label') || '').slice(0, 40)}", testo già presente ${boxText().trim().length} caratteri`);
     for (let attempt = 0; attempt < 2; attempt++) {
       fresh(); box.focus();
@@ -143,20 +151,29 @@
         const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')?.set;
         if (setter) setter.call(box, text); else box.value = text;
         box.dispatchEvent(new Event('input', { bubbles: true }));
+      } else if (!selectInside()) {
+        step('Instagram: non riesco a mettere il cursore dentro il campo didascalia: non scrivo');
+        return false;
       } else if (attempt === 0) {
-        document.execCommand('selectAll', false, null);
-        document.execCommand('insertText', false, text);
-      } else {
-        step('Instagram: riprovo la didascalia con l\'incolla');
+        // Incolla: l'editor di Meta lo prende in un colpo solo, senza far scattare i suggerimenti a ogni "#".
         const dt = new DataTransfer();
         dt.setData('text/plain', text);
         box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        closeSuggestions();
+      } else {
+        step('Instagram: riprovo la didascalia come da tastiera');
+        document.execCommand('insertText', false, text);
+        closeSuggestions();
       }
       let n = await waitCount(5000);
       await sleep(800);
       n = captionCount(fresh(), text);
       step(`Instagram: didascalia nel campo ${n} volta/e (tentativo ${attempt + 1}, campo ${boxText().trim().length} caratteri, ancora nella pagina: ${document.body.contains(box)}; ${captionDiff(box, text)})`);
-      if (n === 1) return box;
+      // Una volta sola E tutta intera: inizio, fine e lunghezza (15/12: il campo era rimasto senza l'inizio).
+      const w = flatText(text), h = flatText(boxText());
+      const whole = h.startsWith(w.slice(0, 24)) && h.includes(w.slice(-20)) && Math.abs(h.length - w.length) <= Math.max(10, w.length * 0.05);
+      if (n === 1 && whole) return box;
+      if (n === 1) step(`Instagram: didascalia presente ma non intera (campo ${h.length} lettere, attese ${w.length})`);
       await clear();
     }
     return false;
@@ -217,6 +234,19 @@
     await sleep(3000);
     step(`Instagram: dopo l'inserimento | ${snapshot()}`);
 
+    // 15/12: scrivere mentre Meta elabora il video rompeva i "Dettagli del reel" (il composer si ridisegna e Meta
+    // rimette la bozza). Prima si aspetta che il video sia pronto: "Avanti" in fondo attivo.
+    const footerNext = () => [...document.querySelectorAll('button, [role="button"]')].find(b => /^(?:avanti|next)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+    for (let i = 0; i < 180 && !footerNext(); i++) {
+      if (i % 20 === 19) step(`Instagram: aspetto che Meta finisca di elaborare il video (${i + 1} s) | ${snapshot()}`);
+      await sleep(1000);
+    }
+    step(footerNext() ? 'Instagram: video elaborato (Avanti attivo), ora scrivo la didascalia' : `Instagram: Avanti non si attiva, provo lo stesso | ${snapshot()}`);
+    await sleep(2000);
+    if (/dettagli del reel sono temporaneamente non disponibili|reel details are temporarily unavailable/i.test(document.body?.innerText || '')) {
+      step(`Instagram: Meta dice "I dettagli del reel sono temporaneamente non disponibili" | ${snapshot()}`);
+      return { ok: false, effect: 'Video caricato', evidence: 'Meta Business Suite dice "I dettagli del reel sono temporaneamente non disponibili": non posso scrivere la didascalia, non pubblico.', retryable: true };
+    }
     let box = null;
     for (let i = 0; i < 30; i++) {
       box = document.querySelector('[contenteditable="true"][aria-label*="descri" i], [contenteditable="true"][aria-label*="didascalia" i], [contenteditable="true"][aria-label*="caption" i]') || document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i], textarea[placeholder*="descriv" i], textarea[placeholder*="describe" i], [contenteditable="true"][aria-label*="descri" i]');

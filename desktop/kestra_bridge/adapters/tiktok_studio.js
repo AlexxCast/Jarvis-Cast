@@ -302,6 +302,20 @@
       return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 5 minuti su TikTok Studio (video ancora in elaborazione o pulsante cambiato).', retryable: true };
     }
     window.KestraAdapters.util.step('TikTok: pulsante Pubblica pronto');
+    // 15/12: fonderia è uscita con la descrizione "monomythos" (il nome del file): finito il caricamento TikTok
+    // rimette il nome del file nel campo. Si ricontrolla subito prima di Pubblica e, se serve, si riscrive.
+    if (payload.descrizione) {
+      const CAP_SEL = '[data-e2e="caption_container"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"]';
+      for (let k = 0; k < 3; k++) {
+        const cur = document.querySelector(CAP_SEL) || box;
+        if (cur && window.KestraAdapters.util.captionMatches(cur, payload.descrizione)) { step(`TikTok: descrizione ancora giusta prima di Pubblica (controllo ${k + 1})`); box = cur; break; }
+        step(`TikTok: prima di Pubblica la descrizione NON c'è più (nel campo: ${((cur?.innerText) || '').trim().length} caratteri), la riscrivo`);
+        if (k === 2 || !cur || !(await writeCaption(cur, payload.descrizione))) {
+          return { ok: false, effect: 'Video caricato', evidence: 'Prima di Pubblica la descrizione su TikTok Studio non era più quella giusta e non sono riuscito a rimetterla: non pubblico.', retryable: true };
+        }
+        await sleep(2000);
+      }
+    }
     // 15/12: sopra il modulo possono restare finestrelle di TikTok. I suggerimenti ("Ok", "Ho capito") si chiudono;
     // una domanda che cambia le impostazioni dell'account (es. "Attivare i controlli automatici dei contenuti?")
     // non la decide l'estensione: si ferma e lo dice al Capo.
@@ -340,6 +354,14 @@
       pubBtn.style.outline = '3px solid #39ff14';
       return { ok: true, dryRun: true, effect: 'Prova: video e descrizione pronti su TikTok Studio', evidence: `Prova riuscita: "${(pubBtn.innerText || 'Pubblica').trim()}" pronto e NON premuto.`, retryable: false };
     }
+    if (payload.descrizione) {
+      const cur = document.querySelector('[data-e2e="caption_container"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"]') || box;
+      if (!cur || !window.KestraAdapters.util.captionMatches(cur, payload.descrizione)) {
+        step(`TikTok: all'ultimo momento la descrizione non è quella giusta | ${snapshot()}`);
+        return { ok: false, effect: 'Video caricato', evidence: 'All\'ultimo momento la descrizione su TikTok Studio non era quella giusta: non pubblico.', retryable: true };
+      }
+    }
+    step('TikTok: premo Pubblica');
     pubBtn.click();
     // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"
     // (mai ritentare: sarebbe un doppione); la conferma vera arriva poi dalle statistiche.
