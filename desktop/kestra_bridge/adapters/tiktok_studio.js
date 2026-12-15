@@ -251,13 +251,16 @@
     for (let i = 0; i < 60; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa durante il caricamento: completa a mano.', retryable: false };
       if (tiktokCrashed()) return { ok: false, effect: 'Video scelto', evidence: 'TikTok Studio è andato in errore durante il caricamento del video.', retryable: true };
-      box = document.querySelector('[contenteditable="true"], textarea[placeholder*="caption" i], textarea[placeholder*="descr" i]');
+      box = document.querySelector('[data-e2e="caption_container"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"], [contenteditable="true"], textarea[placeholder*="caption" i], textarea[placeholder*="descr" i]');
       if (box) break;
       await sleep(1000);
     }
     if (caption) {
       if (!box) return { ok: false, effect: 'Video scelto', evidence: 'Campo descrizione non trovato su TikTok Studio: non pubblico.', retryable: true };
-      if (!(await U.realType(box, caption))) {
+      const typed = await U.realType(box, caption);
+      await sleep(1000);
+      if (tiktokCrashed()) return { ok: false, effect: 'Video scelto', evidence: 'TikTok Studio è andato in errore mentre scrivevo la descrizione: non pubblico.', retryable: true };
+      if (!typed) {
         return { ok: false, effect: 'Video scelto', evidence: 'La descrizione non è entrata nel campo su TikTok Studio: non pubblico.', retryable: true };
       }
     }

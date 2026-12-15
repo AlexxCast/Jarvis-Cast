@@ -128,10 +128,13 @@
     if (!box || !text) return false;
     await realClick(box);
     box.focus();
-    try {
-      if (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT') box.select();
-      else { const sel = window.getSelection(); const range = document.createRange(); range.selectNodeContents(box); sel.removeAllRanges(); sel.addRange(range); }
-    } catch { /* niente */ }
+    // Mai selezionare a mano i nodi dell'editor: su TikTok (Draft.js) mandava in errore tutta la pagina (15/12).
+    // Si fa come da tastiera: Ctrl+A dentro il campo, poi si scrive.
+    const sel = await trusted('selectAll');
+    if (!sel.ok) {
+      try { if (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT') box.select(); else document.execCommand('selectAll', false, null); } catch { /* niente */ }
+    }
+    await wait(200);
     const out = await trusted('type', { text });
     await wait(600);
     if (out.ok && captionMatches(box, text)) return true;

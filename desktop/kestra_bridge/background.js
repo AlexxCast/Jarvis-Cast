@@ -145,6 +145,13 @@ async function trustedClick(tabId, x, y) {
 async function trustedOp(tabId, msg) {
   const op = msg.op;
   if (op === 'click') { await trustedClick(tabId, Number(msg.x), Number(msg.y)); return { ok: true }; }
+  if (op === 'selectAll') {
+    // Ctrl+A vero, dentro il campo che ha il fuoco.
+    const key = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers: 2 };
+    await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, commands: ['selectAll'] });
+    await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    return { ok: true };
+  }
   if (op === 'type') {
     // Il contenuto del campo è già selezionato dalla pagina: insertText lo sostituisce come una digitazione.
     await cdp(tabId, 'Input.insertText', { text: String(msg.text || '') });
