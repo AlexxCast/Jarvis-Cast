@@ -101,6 +101,47 @@
     return new File([arr], name || 'monomythos.mp4', { type: 'video/mp4' });
   }
 
+  const flatText = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+  /** Quante volte la didascalia voluta è nel campo (15/12: era finita dentro due volte). */
+  function captionCount(box, text) {
+    const want = flatText(text).slice(0, 40);
+    const have = flatText(box.tagName === 'TEXTAREA' ? box.value : box.innerText);
+    return want ? have.split(want).length - 1 : 0;
+  }
+
+  /**
+   * Scrive la didascalia UNA volta. L'editor di Meta aggiorna il testo con un attimo di ritardo: prima si aspetta,
+   * e si incolla solo se il campo è ancora vuoto. Se il testo risulta doppio si svuota e si riscrive.
+   */
+  async function writeCaption(box, text) {
+    const { step } = window.KestraAdapters.util;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      box.focus();
+      if (box.tagName === 'TEXTAREA') {
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')?.set;
+        if (setter) setter.call(box, text); else box.value = text;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        document.execCommand('selectAll', false, null);
+        document.execCommand('insertText', false, text);
+        await sleep(1000);
+        if (captionCount(box, text) === 0 && !(box.innerText || '').trim()) {
+          step('Instagram: il testo non è entrato da tastiera, provo con l\'incolla');
+          const dt = new DataTransfer();
+          dt.setData('text/plain', text);
+          box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+          await sleep(1000);
+        }
+      }
+      const n = captionCount(box, text);
+      step(`Instagram: didascalia nel campo ${n} volta/e (tentativo ${attempt + 1})`);
+      if (n === 1) return true;
+      if (n > 1) { box.focus(); document.execCommand('selectAll', false, null); document.execCommand('delete', false, null); await sleep(800); continue; }
+      return false;
+    }
+    return false;
+  }
+
   async function publishVideo(payload = {}) {
     if (payload.confirmed !== true) {
       return { ok: false, effect: '', evidence: 'Pubblicazione bloccata: manca conferma esplicita del Capo.', retryable: false };
@@ -166,7 +207,7 @@
     // Mai pubblicare senza la descrizione giusta: si scrive come una persona e si controlla che ci sia.
     if (payload.descrizione) {
       if (!box) return { ok: false, effect: 'Video caricato', evidence: 'Campo descrizione non trovato su Meta Business Suite: non pubblico.', retryable: true };
-      if (!window.KestraAdapters.util.setEditableText(box, payload.descrizione)) {
+      if (!(await writeCaption(box, payload.descrizione))) {
         step(`Instagram: didascalia NON entrata | ${snapshot()}`);
         return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su Meta Business Suite: non pubblico.', retryable: true };
       }
@@ -182,9 +223,15 @@
     // 15/12: "Condividi" c'è anche tra i passi in alto (Crea › Modifica › Condividi). Il pulsante finale vale solo
     // quando in fondo non c'è più "Avanti" (attivo o no) ed è nella barra in basso insieme ad "Annulla"/"Indietro".
     const anyNext = () => [...document.querySelectorAll('button, [role="button"]')].find(b => /^(?:avanti|next)$/i.test((b.innerText || '').trim()));
+    // 15/12 prova 3: il bordo verde è finito sul "Condividi" dei passi in alto. Il passo si riconosce dal testo
+    // corto vicino ("Crea · Modifica · Condividi"), non dalla posizione sullo schermo.
     const isStepper = (b) => {
-      const r = b.getBoundingClientRect();
-      return r.top < window.innerHeight * 0.35;
+      let el = b;
+      for (let k = 0; k < 5 && el; k++, el = el.parentElement) {
+        const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+        if (t.length < 60 && /crea/i.test(t) && /modifica/i.test(t) && /condividi/i.test(t)) return true;
+      }
+      return false;
     };
     const finalShare = () => [...document.querySelectorAll('button, [role="button"]')].filter(b =>
       /^(?:pubblica|publish|condividi|share|condividi ora|share now)$/i.test((b.innerText || '').trim()) && enabled(b) && !isStepper(b)).pop();
@@ -204,7 +251,10 @@
     if (!pubBtn) {
       return { ok: false, effect: 'Video e didascalia caricati', evidence: 'Pulsante Condividi non abilitato entro 2 minuti su Meta Business Suite (video ancora in caricamento?).', retryable: true };
     }
-    window.KestraAdapters.util.step(`Instagram: pulsante Condividi pronto (Avanti premuto ${nexts} volte)`);
+    { const r = pubBtn.getBoundingClientRect(); step(`Instagram: pulsante Condividi pronto (Avanti premuto ${nexts} volte; <${pubBtn.tagName.toLowerCase()}> a ${Math.round(r.top)}/${window.innerHeight} px, didascalia ${box && document.body.contains(box) ? captionCount(box, payload.descrizione || '') + ' volta/e' : 'non più visibile'})`); }
+    if (box && document.body.contains(box) && payload.descrizione && captionCount(box, payload.descrizione) > 1) {
+      return { ok: false, effect: 'Video caricato', evidence: 'La didascalia risulta doppia su Meta Business Suite: non pubblico.', retryable: true };
+    }
     if (payload.dryRun === true) {
       // Prova: tutto pronto, ma Condividi NON si preme (serve a controllare l'estensione senza pubblicare).
       pubBtn.style.outline = '3px solid #39ff14';

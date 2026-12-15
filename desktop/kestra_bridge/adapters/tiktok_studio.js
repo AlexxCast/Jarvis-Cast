@@ -302,6 +302,28 @@
       return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 5 minuti su TikTok Studio (video ancora in elaborazione o pulsante cambiato).', retryable: true };
     }
     window.KestraAdapters.util.step('TikTok: pulsante Pubblica pronto');
+    // 15/12: sopra il modulo possono restare finestrelle di TikTok. I suggerimenti ("Ok", "Ho capito") si chiudono;
+    // una domanda che cambia le impostazioni dell'account (es. "Attivare i controlli automatici dei contenuti?")
+    // non la decide l'estensione: si ferma e lo dice al Capo.
+    const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    for (let k = 0; k < 4; k++) {
+      const dialogs = [...document.querySelectorAll('[role="dialog"], [class*="modal" i], [class*="popover" i], [class*="tooltip" i]')].filter(visible);
+      const setting = dialogs.find(d => /\battiva\b|\bturn on\b|\benable\b/i.test(d.innerText || '') && /controll|check|impostazion|setting/i.test(d.innerText || ''));
+      if (setting) {
+        const title = (setting.innerText || '').trim().split('\n')[0].slice(0, 80);
+        step(`TikTok: domanda sulle impostazioni aperta sopra il modulo: "${title}" | ${snapshot()}`);
+        if (payload.dryRun !== true) {
+          return { ok: false, effect: 'Video e descrizione pronti, Pubblica non premuto', evidence: `TikTok chiede: "${title}". È un'impostazione del tuo account: rispondi tu una volta su TikTok Studio, poi riprovo.`, retryable: true };
+        }
+        break;
+      }
+      const tip = [...document.querySelectorAll('button, [role="button"]')].filter(visible).find(b =>
+        /^(?:ok|ho capito|got it|capito)$/i.test((b.innerText || '').trim()) && b.closest('[role="dialog"], [class*="modal" i], [class*="popover" i], [class*="tooltip" i], [class*="guide" i]'));
+      if (!tip) break;
+      step(`TikTok: chiudo il suggerimento "${tip.innerText.trim()}"`);
+      tip.click();
+      await sleep(800);
+    }
     if (payload.dryRun === true) {
       // Prova: tutto pronto, ma Pubblica NON si preme (serve a controllare l'estensione senza pubblicare).
       pubBtn.style.outline = '3px solid #39ff14';
