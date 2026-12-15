@@ -311,6 +311,17 @@
       const setting = dialogs.find(d => /\battiva\b|\bturn on\b|\benable\b/i.test(d.innerText || '') && /controll|check|impostazion|setting/i.test(d.innerText || ''));
       if (setting) {
         const title = (setting.innerText || '').trim().split('\n')[0].slice(0, 80);
+        // Decisione di Alessio (15/12): alla domanda sui controlli automatici dei contenuti si risponde "Attiva".
+        // Solo per questa domanda: le altre domande sulle impostazioni restano a lui.
+        if (/controlli automatici dei contenuti|automatic content check/i.test(setting.innerText || '')) {
+          const yes = [...setting.querySelectorAll('button, [role="button"]')].find(b => /^(?:attiva|turn on)$/i.test((b.innerText || '').trim()));
+          if (yes) {
+            step(`TikTok: rispondo "Attiva" a "${title}" (scelta di Alessio)`);
+            yes.click();
+            await sleep(1200);
+            continue;
+          }
+        }
         step(`TikTok: domanda sulle impostazioni aperta sopra il modulo: "${title}" | ${snapshot()}`);
         if (payload.dryRun !== true) {
           return { ok: false, effect: 'Video e descrizione pronti, Pubblica non premuto', evidence: `TikTok chiede: "${title}". È un'impostazione del tuo account: rispondi tu una volta su TikTok Studio, poi riprovo.`, retryable: true };
