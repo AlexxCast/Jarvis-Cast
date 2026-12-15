@@ -104,28 +104,41 @@
   const flatText = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
   /** Quante volte la didascalia voluta è nel campo (15/12: era finita dentro due volte). */
   function captionCount(box, text) {
-    const want = flatText(text).slice(0, 40);
+    const want = flatText(text).slice(0, 24);
     const have = flatText(box.tagName === 'TEXTAREA' ? box.value : box.innerText);
     return want ? have.split(want).length - 1 : 0;
+  }
+
+  /** Per lo storico: dove il testo nel campo smette di coincidere con la didascalia (solo pochi caratteri). */
+  function captionDiff(box, text) {
+    const want = flatText(text);
+    const have = flatText(box.tagName === 'TEXTAREA' ? box.value : box.innerText);
+    let i = 0;
+    while (i < want.length && i < have.length && want[i] === have[i]) i++;
+    return `coincide per ${i} lettere; campo da lì: "${have.slice(i, i + 12)}", atteso: "${want.slice(i, i + 12)}"; campo inizia con "${have.slice(0, 8)}"`;
   }
 
   /**
    * Scrive la didascalia UNA volta. L'editor di Meta aggiorna il testo con un attimo di ritardo: prima si aspetta,
    * e si incolla solo se il campo è ancora vuoto. Se il testo risulta doppio si svuota e si riscrive.
    */
+  const CAPTION_SEL = '[contenteditable="true"][aria-label*="descri" i], [contenteditable="true"][aria-label*="didascalia" i], [contenteditable="true"][aria-label*="caption" i]';
   async function writeCaption(box, text) {
     const { step } = window.KestraAdapters.util;
+    // 15/12: quando Meta finisce di elaborare il video ridisegna il composer e il campo può essere sostituito:
+    // si lavora sempre sul campo che c'è adesso nella pagina.
+    const fresh = () => { if (!document.body.contains(box)) { const nb = document.querySelector(CAPTION_SEL); if (nb) { box = nb; step('Instagram: il campo didascalia è stato ridisegnato, uso quello nuovo'); } } return box; };
     const boxText = () => (box.tagName === 'TEXTAREA' ? box.value : box.innerText) || '';
     // L'editor di Meta aggiorna il testo con ritardo (15/12: dopo 1 s ancora vuoto, poi la didascalia doppia).
     const waitCount = async (ms) => {
       let n = 0;
-      for (let t = 0; t < ms; t += 500) { n = captionCount(box, text); if (n > 0) break; await sleep(500); }
+      for (let t = 0; t < ms; t += 500) { n = captionCount(fresh(), text); if (n > 0) break; await sleep(500); }
       return n;
     };
-    const clear = async () => { box.focus(); document.execCommand('selectAll', false, null); document.execCommand('delete', false, null); await sleep(800); };
+    const clear = async () => { fresh(); box.focus(); document.execCommand('selectAll', false, null); document.execCommand('delete', false, null); await sleep(800); };
     step(`Instagram: campo didascalia: aria-label="${(box.getAttribute('aria-label') || '').slice(0, 40)}", testo già presente ${boxText().trim().length} caratteri`);
     for (let attempt = 0; attempt < 2; attempt++) {
-      box.focus();
+      fresh(); box.focus();
       if (box.tagName === 'TEXTAREA') {
         const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')?.set;
         if (setter) setter.call(box, text); else box.value = text;
@@ -141,9 +154,9 @@
       }
       let n = await waitCount(5000);
       await sleep(800);
-      n = captionCount(box, text);
-      step(`Instagram: didascalia nel campo ${n} volta/e (tentativo ${attempt + 1}, campo ${boxText().trim().length} caratteri)`);
-      if (n === 1) return true;
+      n = captionCount(fresh(), text);
+      step(`Instagram: didascalia nel campo ${n} volta/e (tentativo ${attempt + 1}, campo ${boxText().trim().length} caratteri, ancora nella pagina: ${document.body.contains(box)}; ${captionDiff(box, text)})`);
+      if (n === 1) return box;
       await clear();
     }
     return false;
@@ -214,7 +227,9 @@
     // Mai pubblicare senza la descrizione giusta: si scrive come una persona e si controlla che ci sia.
     if (payload.descrizione) {
       if (!box) return { ok: false, effect: 'Video caricato', evidence: 'Campo descrizione non trovato su Meta Business Suite: non pubblico.', retryable: true };
-      if (!(await writeCaption(box, payload.descrizione))) {
+      const written = await writeCaption(box, payload.descrizione);
+      if (written) box = written;
+      if (!written) {
         step(`Instagram: didascalia NON entrata | ${snapshot()}`);
         return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su Meta Business Suite: non pubblico.', retryable: true };
       }
