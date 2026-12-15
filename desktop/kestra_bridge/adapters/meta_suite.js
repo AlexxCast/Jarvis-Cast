@@ -75,7 +75,7 @@
 
   /** Il campo per il file, anche dentro un riquadro della stessa pagina. */
   function findFileInput(doc = document) {
-    const own = doc.querySelector('input[type="file"][accept*="video"]') || doc.querySelector('input[type="file"]');
+    const own = doc.querySelector('input[data-kestra-file]') || doc.querySelector('input[type="file"][accept*="video"]') || doc.querySelector('input[type="file"]');
     if (own) return own;
     for (const f of doc.querySelectorAll('iframe')) {
       try { const d = f.contentDocument; if (d) { const x = findFileInput(d); if (x) return x; } } catch { /* altro dominio */ }
@@ -110,6 +110,8 @@
     }
     let input = null;
     const tapped = new Set();
+    // Il clic su "Aggiungi video" non apre la finestra di Windows: main_world.js tiene il campo file per noi.
+    document.documentElement.dataset.kestraCapture = '1';
     for (let i = 0; i < 40; i++) {
       if (needsLogin()) {
         return { ok: false, effect: '', evidence: 'Meta Business Suite chiede di accedere: in questo profilo di Chrome non sei collegato. Entra una volta su business.facebook.com e resta connesso.', retryable: false };
@@ -124,6 +126,7 @@
       }
       await sleep(1000);
     }
+    delete document.documentElement.dataset.kestraCapture;
     if (!input) {
       const where = (document.title || location.pathname || '').slice(0, 60);
       return { ok: false, effect: '', evidence: `Input di caricamento video non trovato su Meta Business Suite (pagina: ${where}).`, retryable: true };
