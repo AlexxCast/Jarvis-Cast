@@ -105,6 +105,130 @@ function arrayBufferToBase64(buf) {
   return btoa(binary);
 }
 
+// ---- Gesti veri tramite chrome.debugger (protocollo DevTools di Chrome) -----------------------------
+// I clic, la scrittura e la scelta del file arrivano alla pagina come se li facesse il Capo: niente file finti
+// nella pagina (TikTok Studio andava in errore) e niente clic finti che Meta ignora ("Aggiungi video").
+const attached = new Set();
+const choosers = new Map(); // tabId -> resolve(evento Page.fileChooserOpened)
+const tabTask = new Map();  // tabId -> id del compito, per i passi
+
+async function cdp(tabId, method, params = {}) {
+  if (!attached.has(tabId)) {
+    await chrome.debugger.attach({ tabId }, '1.3');
+    attached.add(tabId);
+  }
+  return chrome.debugger.sendCommand({ tabId }, method, params);
+}
+
+async function detachTab(tabId) {
+  if (!attached.has(tabId)) return;
+  try { await chrome.debugger.sendCommand({ tabId }, 'Page.setInterceptFileChooserDialog', { enabled: false }); } catch { /* niente */ }
+  try { await chrome.debugger.detach({ tabId }); } catch { /* già staccato */ }
+  attached.delete(tabId);
+}
+
+chrome.debugger.onDetach.addListener((src) => { if (src?.tabId) attached.delete(src.tabId); });
+chrome.debugger.onEvent.addListener((src, method, params) => {
+  if (method !== 'Page.fileChooserOpened' || !src?.tabId) return;
+  const done = choosers.get(src.tabId);
+  if (done) { choosers.delete(src.tabId); done(params); }
+});
+
+async function trustedClick(tabId, x, y) {
+  await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  await sleep(60);
+  await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+}
+
+async function trustedOp(tabId, msg) {
+  const op = msg.op;
+  if (op === 'click') { await trustedClick(tabId, Number(msg.x), Number(msg.y)); return { ok: true }; }
+  if (op === 'type') {
+    // Il contenuto del campo è già selezionato dalla pagina: insertText lo sostituisce come una digitazione.
+    await cdp(tabId, 'Input.insertText', { text: String(msg.text || '') });
+    return { ok: true };
+  }
+  if (op === 'setFile') {
+    const { root } = await cdp(tabId, 'DOM.getDocument', { depth: -1, pierce: true });
+    const { nodeId } = await cdp(tabId, 'DOM.querySelector', { nodeId: root.nodeId, selector: String(msg.selector || 'input[type="file"]') });
+    if (!nodeId) return { ok: false, error: 'campo del file non trovato' };
+    await cdp(tabId, 'DOM.setFileInputFiles', { nodeId, files: [String(msg.path)] });
+    return { ok: true };
+  }
+  if (op === 'chooseFile') {
+    await cdp(tabId, 'Page.enable');
+    await cdp(tabId, 'DOM.enable');
+    await cdp(tabId, 'Page.setInterceptFileChooserDialog', { enabled: true });
+    const opened = new Promise((resolve) => {
+      choosers.set(tabId, resolve);
+      setTimeout(() => { if (choosers.get(tabId) === resolve) { choosers.delete(tabId); resolve(null); } }, 8000);
+    });
+    await trustedClick(tabId, Number(msg.x), Number(msg.y));
+    const ev = await opened;
+    if (!ev?.backendNodeId) return { ok: false, error: 'la finestra Apri non si è aperta' };
+    await cdp(tabId, 'DOM.setFileInputFiles', { backendNodeId: ev.backendNodeId, files: [String(msg.path)] });
+    return { ok: true };
+  }
+  return { ok: false, error: `operazione sconosciuta: ${op}` };
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const tabId = sender?.tab?.id;
+  if (msg?.type === 'KESTRA_TRUSTED') {
+    // Solo le schede aperte da Kestra per una pubblicazione confermata possono usare i gesti veri.
+    if (!tabId || !tabTask.has(tabId)) { sendResponse({ ok: false, error: 'scheda non autorizzata' }); return true; }
+    trustedOp(tabId, msg).then(sendResponse).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
+    return true;
+  }
+  if (msg?.type === 'KESTRA_STEP') {
+    const taskId = tabId ? tabTask.get(tabId) : null;
+    if (taskId) postBridge('/task-step', { taskId, text: msg.text }).catch(() => {});
+    return false;
+  }
+  return false;
+});
+
+/** Una pubblicazione, dall'apertura della pagina all'esito: mai più di 10 minuti, l'esito si riporta sempre. */
+async function runPublishTask(t) {
+  const uploadUrl = UPLOAD_URLS[t.adapter];
+  if (!uploadUrl) return { ok: false, evidence: `Adattatore sconosciuto: ${t.adapter}`, retryable: false };
+  const payload = {
+    confirmed: true,
+    fileName: t.payload.fileName || 'monomythos.mp4',
+    descrizione: t.payload.descrizione || '',
+  };
+  if (t.payload.filePath) payload.filePath = t.payload.filePath;
+  else {
+    const mr = await fetch(`${BRIDGE}/media/${encodeURIComponent(t.id)}`);
+    if (!mr.ok) throw new Error(`Impossibile leggere il video locale (HTTP ${mr.status})`);
+    payload.fileBytesBase64 = arrayBufferToBase64(await mr.arrayBuffer());
+  }
+  // Finestra sua (non una scheda nascosta): la pagina resta "viva" e i gesti veri arrivano. Non ruba il fuoco.
+  const win = await chrome.windows.create({ url: uploadUrl, focused: false, type: 'normal', width: 1280, height: 900 });
+  const tab = win.tabs?.[0];
+  if (!tab?.id) return { ok: false, evidence: 'Chrome non ha aperto la finestra di pubblicazione.', retryable: true };
+  tabTask.set(tab.id, t.id);
+  let res = null;
+  try {
+    await waitTabComplete(tab.id, 30000);
+    await sleep(3000);
+    postBridge('/task-step', { taskId: t.id, text: `Pagina aperta: ${uploadUrl}` }).catch(() => {});
+    try { await cdp(tab.id, 'Emulation.setFocusEmulationEnabled', { enabled: true }); } catch { /* facoltativo */ }
+    res = await sendTabMessage(tab.id, { type: 'KESTRA_PUBLISH_VIDEO', payload });
+  } finally {
+    await detachTab(tab.id);
+    tabTask.delete(tab.id);
+  }
+  res = res || { ok: false, evidence: 'Nessuna risposta dalla pagina di caricamento (pagina ricaricata o chiusa?).', retryable: true };
+  // Pubblicato: la finestra si chiude. Altrimenti resta aperta e in primo piano, così il Capo vede dove si è fermata.
+  try {
+    if (res.ok) await chrome.windows.remove(win.id);
+    else await chrome.windows.update(win.id, { focused: true, drawAttention: true });
+  } catch { /* già chiusa */ }
+  return res;
+}
+
 /** Esegue i task di pubblicazione confermati dal Capo in coda su 127.0.0.1:47622/tasks (solo locale). */
 async function pollLocalTasks() {
   let data;
@@ -115,41 +239,20 @@ async function pollLocalTasks() {
   const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
   for (const t of tasks) {
     if (t.action !== 'publish_video' || t.payload?.confirmed !== true) continue;
-    const uploadUrl = UPLOAD_URLS[t.adapter];
-    if (!uploadUrl) {
-      await postBridge('/task-result', { taskId: t.id, result: { ok: false, evidence: `Adattatore sconosciuto: ${t.adapter}`, retryable: false } }).catch(() => {});
-      continue;
-    }
-    let tab = null;
+    // Il service worker non deve addormentarsi a metà: una chiamata leggera ogni 20 secondi lo tiene sveglio.
+    const keep = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}); }, 20000);
+    let res;
     try {
-      const mr = await fetch(`${BRIDGE}/media/${encodeURIComponent(t.id)}`);
-      if (!mr.ok) throw new Error(`Impossibile leggere il video locale (HTTP ${mr.status})`);
-      const b64 = arrayBufferToBase64(await mr.arrayBuffer());
-      tab = await chrome.tabs.create({ url: uploadUrl, active: false });
-      await waitTabComplete(tab.id, 20000);
-      await sleep(3000);
-      const res = await sendTabMessage(tab.id, {
-        type: 'KESTRA_PUBLISH_VIDEO',
-        payload: {
-          confirmed: true,
-          fileBytesBase64: b64,
-          fileName: t.payload.fileName || 'monomythos.mp4',
-          descrizione: t.payload.descrizione || '',
-        },
-      });
-      await postBridge('/task-result', {
-        taskId: t.id,
-        result: res || { ok: false, evidence: 'Nessuna risposta dalla pagina di upload.', retryable: true },
-      }).catch(() => {});
-      // Se pubblicato con successo chiude la scheda; se richiede intervento umano (es. CAPTCHA) la lascia aperta in primo piano.
-      if (res?.ok && tab?.id) {
-        try { await chrome.tabs.remove(tab.id); } catch { /* già chiusa */ }
-      } else if (tab?.id) {
-        try { await chrome.tabs.update(tab.id, { active: true }); } catch { /* ignora */ }
-      }
+      res = await Promise.race([
+        runPublishTask(t),
+        sleep(10 * 60_000).then(() => ({ ok: false, evidence: 'La pubblicazione non ha finito in 10 minuti: controlla la finestra rimasta aperta.', retryable: false })),
+      ]);
     } catch (e) {
-      await postBridge('/task-result', { taskId: t.id, result: { ok: false, evidence: String(e?.message || e), retryable: true } }).catch(() => {});
+      res = { ok: false, evidence: String(e?.message || e), retryable: true };
+    } finally {
+      clearInterval(keep);
     }
+    await postBridge('/task-result', { taskId: t.id, result: res }).catch(() => {});
   }
 }
 

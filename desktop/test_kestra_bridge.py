@@ -107,7 +107,7 @@ class TestKestraBridge(unittest.TestCase):
 
 
     def test_pubblica_post_aspetta_esito_vero_e_senza_chrome_non_parte(self):
-        st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True})
+        st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True}, opener=lambda url: None)
         # Chrome chiuso: niente pubblicazione, motivo chiaro.
         res = kb.publish_post_and_wait(st, "https://example.test/v.mp4", "Testo", "tiktok", timeout=1, sleep_fn=lambda s: None)
         self.assertFalse(res["ok"])
@@ -128,6 +128,36 @@ class TestKestraBridge(unittest.TestCase):
                                        sleep_fn=lambda s: None, clock=lambda: next(clock))
         self.assertFalse(res["ok"])
         self.assertIn("non ha risposto", res["note"])
+
+    def test_video_scaricato_sul_disco_e_passi_nel_motivo(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True}, media_dir=d,
+                                opener=lambda url: b"\x00\x00\x00\x18ftypmp42VIDEO")
+            out = st.enqueue_publish({"confirmed": True, "videoUrl": "https://example.test/promo/2026-12-02_tt_fonderia.mp4",
+                                      "descrizione": "Testo", "piattaforme": ["tiktok"]})
+            self.assertTrue(out["ok"])
+            fp = out["tasks"][0]["payload"]["filePath"]
+            self.assertTrue(fp.endswith("2026-12-02_tt_fonderia.mp4"))
+            self.assertEqual(Path(fp).read_bytes(), b"\x00\x00\x00\x18ftypmp42VIDEO")
+            # Senza rete il file non c'è: si ripiega sui byte serviti da /media.
+            st2 = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True}, media_dir=d, opener=lambda url: None)
+            out2 = st2.enqueue_publish({"confirmed": True, "videoUrl": "https://example.test/x.mp4", "piattaforme": ["instagram"]})
+            self.assertEqual(out2["tasks"][0]["payload"]["filePath"], "")
+
+            # L'estensione si ferma dopo "Premo Pubblica": il motivo lo dice e conta come clic (mai doppioni).
+            st.claim_pending_tasks()
+            clock = iter(range(0, 100000, 100))
+
+            def passo(_s):
+                if st.tasks and not st.tasks[-1].get("steps"):
+                    st.record_step(st.tasks[-1]["id"], "Premo Pubblica")
+            res = kb.publish_post_and_wait(st, "https://example.test/promo/2026-12-02_tt_fonderia.mp4", "Testo", "tiktok",
+                                           timeout=300, sleep_fn=passo, clock=lambda: next(clock))
+            self.assertFalse(res["ok"])
+            self.assertIn("Premo Pubblica", res["note"])
+            self.assertTrue(res["clicked"])
+
 
 if __name__ == "__main__":
     unittest.main()

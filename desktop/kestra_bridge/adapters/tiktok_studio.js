@@ -191,102 +191,110 @@
     return Boolean(document.querySelector('[class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i]'));
   }
 
+  /** Pagina di errore a schermo intero di TikTok Studio ("Si è verificato un problema"). */
+  function tiktokCrashed() {
+    return /si è verificato un problema|something went wrong/i.test(document.body?.innerText || '') && !document.querySelector('input[type="file"]');
+  }
+
+  /** Conferma vera: il modulo non c'è più E la pagina mostra la nostra descrizione o un messaggio esplicito. */
+  function confirmedOnPage(pubBtn, caption) {
+    const txt = (document.body?.innerText || '').toLowerCase();
+    const flat = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
+    const want = flat(caption).slice(0, 24);
+    const ourPost = !!want && flat(txt).includes(want);
+    const message = /(video pubblicato|reel condiviso|post pubblicato|pubblicazione in corso|in elaborazione|caricamento in corso|il tuo video e stato|il tuo video è stato|il tuo reel|your video (is|has been) (posted|published|being)|reel (shared|published)|video published|post published)/.test(txt);
+    return !document.body.contains(pubBtn) && (ourPost || message);
+  }
+
   async function publishVideo(payload = {}) {
+    const U = window.KestraAdapters.util;
     if (payload.confirmed !== true) {
       return { ok: false, effect: '', evidence: 'Pubblicazione bloccata: manca conferma esplicita del Capo.', retryable: false };
     }
-    if (!payload.fileBytesBase64) {
+    if (!payload.filePath && !payload.fileBytesBase64) {
       return { ok: false, effect: '', evidence: 'File video mancante per il caricamento su TikTok Studio.', retryable: false };
     }
     if (hasCaptcha()) {
       return { ok: false, effect: '', evidence: 'TikTok richiede una verifica di sicurezza (CAPTCHA): completa a mano.', retryable: false };
     }
+    const caption = String(payload.descrizione || '').trim();
+    U.step('TikTok Studio aperto, scelgo il video');
 
-    // 1. Trova l'input file video e inietta il file .mp4 tramite DataTransfer.
-    let input = null;
-    for (let i = 0; i < 15; i++) {
-      input = document.querySelector('input[type="file"][accept*="video"], input[type="file"]');
-      if (input) break;
-      await sleep(1000);
+    // 1. Il video: scelto "come dalla finestra Apri" (file sul disco del PC). Mai più il file finto nella pagina,
+    //    che il 2/12 ha mandato in errore TikTok Studio.
+    let loaded = false;
+    for (let i = 0; i < 25 && !loaded; i++) {
+      if (tiktokCrashed()) return { ok: false, effect: '', evidence: 'TikTok Studio è andato in errore ("Si è verificato un problema") prima del caricamento.', retryable: true };
+      if (payload.filePath) {
+        loaded = await U.realFile(payload.filePath, 'input[type="file"][accept*="video"]') || await U.realFile(payload.filePath);
+        if (!loaded && i >= 5) {
+          const pick = U.formButton(/^(seleziona (il )?video|select video|seleziona file|select file|carica|upload)$/i);
+          if (pick) loaded = await U.realChooseFile(pick, payload.filePath);
+        }
+      } else {
+        const input = document.querySelector('input[type="file"][accept*="video"], input[type="file"]');
+        if (input) {
+          const dt = new DataTransfer();
+          dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
+          input.files = dt.files;
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          loaded = true;
+        }
+      }
+      if (!loaded) await sleep(1000);
     }
-    if (!input) {
-      return { ok: false, effect: '', evidence: 'Input di caricamento video non trovato su TikTok Studio.', retryable: true };
-    }
-    const dt = new DataTransfer();
-    dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
-    input.files = dt.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    if (!loaded) return { ok: false, effect: '', evidence: 'Non sono riuscita a scegliere il video su TikTok Studio (campo del file non trovato).', retryable: true };
+    U.step('Video scelto, aspetto il campo descrizione');
 
-    // 2. Attende che appaia il campo descrizione e lo compila.
+    // 2. La descrizione, scritta come da tastiera e controllata.
     let box = null;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 60; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa durante il caricamento: completa a mano.', retryable: false };
+      if (tiktokCrashed()) return { ok: false, effect: 'Video scelto', evidence: 'TikTok Studio è andato in errore durante il caricamento del video.', retryable: true };
       box = document.querySelector('[contenteditable="true"], textarea[placeholder*="caption" i], textarea[placeholder*="descr" i]');
       if (box) break;
       await sleep(1000);
     }
-    // Mai pubblicare senza la descrizione giusta: si scrive come una persona e si controlla che ci sia.
-    if (payload.descrizione) {
-      if (!box) return { ok: false, effect: 'Video caricato', evidence: 'Campo descrizione non trovato su TikTok Studio: non pubblico.', retryable: true };
-      if (!window.KestraAdapters.util.setEditableText(box, payload.descrizione)) {
-        return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su TikTok Studio: non pubblico.', retryable: true };
+    if (caption) {
+      if (!box) return { ok: false, effect: 'Video scelto', evidence: 'Campo descrizione non trovato su TikTok Studio: non pubblico.', retryable: true };
+      if (!(await U.realType(box, caption))) {
+        return { ok: false, effect: 'Video scelto', evidence: 'La descrizione non è entrata nel campo su TikTok Studio: non pubblico.', retryable: true };
       }
-      await sleep(800);
     }
+    U.step('Descrizione scritta, aspetto che il video finisca di caricarsi');
 
-    // 3. Attende che il pulsante Pubblica/Post sia abilitato e lo clicca (conferma già data dal Capo).
+    // 3. Pubblica: solo il vero pulsante del modulo (mai il menu "Post"), quando è abilitato (fine caricamento).
     let pubBtn = null;
-    for (let i = 0; i < 45; i++) {
+    for (let i = 0; i < 240; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa prima di pubblicare: completa a mano.', retryable: false };
-      // Solo un vero <button> del modulo di caricamento: mai la voce "Post" del menu a sinistra (2/12: cliccata per sbaglio).
-      pubBtn = [...document.querySelectorAll('button')].filter(b =>
-        /^(?:pubblica|post|publish)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
-        && !b.closest('nav, aside, [role="navigation"], [class*="sidebar" i], [class*="side-nav" i], a')
-      ).pop();
+      if (tiktokCrashed()) return { ok: false, effect: 'Video e descrizione', evidence: 'TikTok Studio è andato in errore prima di Pubblica.', retryable: true };
+      pubBtn = U.formButton(/^(pubblica|post|publish)$/i, { tags: 'button' });
       if (pubBtn) break;
       await sleep(1000);
     }
-    if (!pubBtn) {
-      return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 45s su TikTok Studio.', retryable: true };
+    if (!pubBtn) return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 4 minuti su TikTok Studio (video ancora in caricamento?).', retryable: true };
+    if (caption && box && document.body.contains(box) && !U.captionMatches(box, caption)) {
+      return { ok: false, effect: 'Video caricato', evidence: 'La descrizione è cambiata prima di Pubblica su TikTok Studio: non pubblico.', retryable: true };
     }
-    pubBtn.click();
-    // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"
-    // (mai ritentare: sarebbe un doppione); la conferma vera arriva poi dalle statistiche.
-    // A volte compare una seconda domanda ("Pubblica ora?", "Continua", controllo del contenuto in corso):
-    // si risponde di sì, al massimo due volte. Mai "Annulla" o "Scarta".
+    U.step('Premo Pubblica');
+    await U.realClick(pubBtn);
+
+    // 4. Conferma. A volte TikTok chiede ancora ("Pubblica ora?", "Continua"): si risponde di sì, al massimo due volte.
     let confirmed = false;
     const answered = new Set();
-    for (let i = 0; i < 60 && !confirmed; i++) {
+    for (let i = 0; i < 90 && !confirmed; i++) {
       await sleep(1000);
-      const again = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [class*="modal" i] button')].find(b =>
-        !answered.has(b) && /^(pubblica ora|post now|pubblica comunque|post anyway|continua|continue|conferma|confirm|pubblica|post|condividi|share)$/i.test((b.innerText || '').trim()));
-      if (again && answered.size < 2) { answered.add(again); again.click(); continue; }
-      // Conferma vera: il modulo è sparito E la pagina mostra la nostra descrizione (il post nuovo in lista)
-      // oppure un messaggio esplicito di pubblicazione. La parola "post" da sola non basta (è anche nel menu).
-      const txt = (document.body?.innerText || '').toLowerCase();
-      const flatBody = txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
-      const want = String(payload.descrizione || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 24);
-      const ourPost = !!want && flatBody.includes(want);
-      const message = /(video pubblicato|reel condiviso|post pubblicato|pubblicazione in corso|in elaborazione|caricamento in corso|your video (is|has been) (posted|published|being)|reel (shared|published)|il tuo (video|reel) (e stato|è stato|sara|sarà))/.test(txt);
-      confirmed = !document.body.contains(pubBtn) && (ourPost || message);
+      const again = [...document.querySelectorAll('[role="dialog"] button, [class*="modal" i] button')].find(b =>
+        !answered.has(b) && /^(pubblica ora|post now|pubblica comunque|post anyway|continua|continue|conferma|confirm|pubblica|post)$/i.test((b.innerText || '').trim()));
+      if (again && answered.size < 2) { answered.add(again); U.step(`Rispondo "${(again.innerText || '').trim()}"`); await U.realClick(again); continue; }
+      confirmed = confirmedOnPage(pubBtn, caption);
     }
     if (!confirmed) {
-      // Il clic c'è stato ma la pagina non conferma: la scheda resta aperta e lo si dice (mai ritentare da soli).
-      return {
-        ok: false,
-        verified: '',
-        effect: 'Cliccato Pubblica ma la pagina non conferma',
-        evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio, ma nessuna conferma in 60 s: controlla la scheda aperta.`,
-        retryable: false,
-      };
+      return { ok: false, verified: '', effect: 'Cliccato Pubblica ma la pagina non conferma',
+        evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio, ma nessuna conferma in 90 s: controlla la finestra rimasta aperta.`, retryable: false };
     }
-    return {
-      ok: true,
-      verified: 'pagina',
-      effect: 'Video caricato e pubblicato direttamente su TikTok Studio (confermato dal Capo).',
-      evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio.`,
-      retryable: false,
-    };
+    return { ok: true, verified: 'pagina', effect: 'Video pubblicato su TikTok Studio (confermato dal Capo).',
+      evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su TikTok Studio e la pagina conferma.`, retryable: false };
   }
 
   window.KestraAdapters.register({

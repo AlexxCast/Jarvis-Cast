@@ -26,6 +26,44 @@ BRIDGE_PORT = 47622
 ALLOWED_ACTIONS = frozenset({"read_metrics", "prepare_upload", "publish_video", "read_page_data"})
 ALLOWED_VIDEO_EXT = frozenset({".mp4", ".mov", ".webm"})
 MAX_MEDIA_BYTES = 150 * 1024 * 1024
+# Video da pubblicare, scaricati sul disco del repo (D:, mai C:): Chrome li sceglie come dalla finestra "Apri".
+MEDIA_DIR = DIR / "media_cache"
+MEDIA_KEEP_S = 3 * 24 * 3600
+
+
+def download_video(url, media_dir=None, opener=None):
+    """Scarica il video in media_cache e ritorna il percorso, o None. Cancella i video più vecchi di 3 giorni."""
+    import re
+    folder = Path(media_dir or MEDIA_DIR)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        for old in folder.glob("*"):
+            try:
+                if old.is_file() and now - old.stat().st_mtime > MEDIA_KEEP_S:
+                    old.unlink()
+            except Exception:
+                pass
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", url.split("?")[0].rsplit("/", 1)[-1])[-80:] or "monomythos.mp4"
+        if Path(name).suffix.lower() not in ALLOWED_VIDEO_EXT:
+            name += ".mp4"
+        dest = folder / name
+        if dest.is_file() and dest.stat().st_size > 0:
+            return dest
+        if opener is not None:
+            data = opener(url)
+        else:
+            req = urllib.request.Request(url, headers={"User-Agent": "KestraBridge/1.0"})
+            with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context()) as r:
+                data = r.read(MAX_MEDIA_BYTES + 1)
+        if not data or len(data) > MAX_MEDIA_BYTES:
+            return None
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+        return dest
+    except Exception:
+        return None
 
 
 def load_cloud_config():
@@ -45,8 +83,10 @@ def load_cloud_config():
 class BridgeState:
     """Stato in memoria del bridge locale: coda compiti tipizzati e ultimi esiti."""
 
-    def __init__(self, forward_fn=None):
+    def __init__(self, forward_fn=None, media_dir=None, opener=None):
         self._lock = threading.Lock()
+        self.media_dir = media_dir  # dove scaricare i video (None = media_cache accanto a questo file)
+        self.opener = opener        # solo per i test: scarica senza rete
         self.tasks = []
         self.results = []
         self.media = {}  # task_id -> { path, url, name }
@@ -95,6 +135,11 @@ class BridgeState:
                 return {"ok": False, "error": "file video non trovato o estensione non supportata"}
         if vurl and not vurl.startswith("https://"):
             return {"ok": False, "error": "videoUrl deve iniziare con https://"}
+        if vurl and not vpath:
+            # Meglio un file vero sul disco: Chrome lo sceglie come una persona (il file "finto" mandava in errore TikTok).
+            local = download_video(vurl, self.media_dir, self.opener)
+            if local:
+                vpath = str(local)
 
         plats = body.get("piattaforme") or ["tiktok"]
         if isinstance(plats, str):
@@ -115,6 +160,7 @@ class BridgeState:
                     "confirmed": True,
                     "descrizione": str(body.get("descrizione") or body.get("caption") or "").strip()[:2000],
                     "fileName": Path(vpath).name if vpath else "monomythos.mp4",
+                    "filePath": str(Path(vpath).resolve()) if vpath else "",
                 },
             })
             if res.get("ok"):
@@ -156,7 +202,7 @@ class BridgeState:
         with self._lock:
             for t in self.tasks:
                 if t.get("id") == task_id:
-                    return {"status": t.get("status"), "result": t.get("result")}
+                    return {"status": t.get("status"), "result": t.get("result"), "steps": list(t.get("steps") or [])}
         return None
 
     def claim_pending_tasks(self):
@@ -183,6 +229,16 @@ class BridgeState:
             self.results.append({"taskId": task_id, "at": time.time(), **res})
             self.results = self.results[-50:]
         return {"ok": True, "result": res}
+
+    def record_step(self, task_id, text):
+        """Un passo della pubblicazione detto dall'estensione: se si ferma, si sa dove."""
+        with self._lock:
+            for t in self.tasks:
+                if t.get("id") == task_id:
+                    t.setdefault("steps", []).append({"at": time.time(), "text": str(text or "")[:160]})
+                    t["steps"] = t["steps"][-30:]
+                    return {"ok": True}
+        return {"ok": False, "error": "compito sconosciuto"}
 
     def ingest_metrics(self, mission_id, samples, auto_adapt=False):
         mid = str(mission_id or "monomythos").strip()[:60]
@@ -335,6 +391,10 @@ def make_handler(state: BridgeState):
                 )
                 self._send(200 if out.get("ok") else 400, out)
                 return
+            if self.path == "/task-step":
+                out = state.record_step(str(body.get("taskId") or ""), body.get("text"))
+                self._send(200, out)
+                return
             if self.path == "/task-result":
                 out = state.record_result(str(body.get("taskId") or ""), body.get("result") or body)
                 self._send(200, out)
@@ -379,7 +439,10 @@ def publish_post_and_wait(state, video_url, caption, platform, timeout=15 * 60, 
             clicked = bool(res.get("ok")) or "cliccat" in str(res.get("evidence", "")).lower()
             return {"ok": bool(res.get("ok")), "note": (res.get("evidence") or res.get("effect") or "")[:200], "clicked": clicked}
         sleep_fn(poll)
-    return {"ok": False, "note": "l'estensione non ha risposto in tempo", "clicked": False}
+    r = state.task_result(tid) or {}
+    last_step = ((r.get("steps") or [{}])[-1]).get("text", "")
+    note = "l'estensione non ha risposto in tempo" + (f" (ultimo passo: {last_step})" if last_step else " (non ha mai aperto la pagina: Chrome addormentato o estensione vecchia?)")
+    return {"ok": False, "note": note[:200], "clicked": "Premo" in last_step}
 
 
 if __name__ == "__main__":
