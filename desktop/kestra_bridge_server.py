@@ -26,6 +26,22 @@ BRIDGE_PORT = 47622
 ALLOWED_ACTIONS = frozenset({"read_metrics", "prepare_upload", "publish_video", "read_page_data"})
 ALLOWED_VIDEO_EXT = frozenset({".mp4", ".mov", ".webm"})
 MAX_MEDIA_BYTES = 150 * 1024 * 1024
+# Storico di debug di ogni passaggio delle pubblicazioni (una riga JSON per evento), nella cartella del PC.
+DEBUG_LOG = DIR / "kestra_bridge_debug.log"
+DEBUG_LOG_MAX = 2 * 1024 * 1024
+
+
+def debug_log(event, path=None, **fields):
+    """Scrive un evento nello storico di debug (mai didascalie intere né chiavi). Non fa mai fallire il bridge."""
+    p = Path(path) if path else DEBUG_LOG
+    try:
+        if p.exists() and p.stat().st_size > DEBUG_LOG_MAX:
+            p.replace(p.with_name(p.name + ".1"))
+        row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "event": event, **fields}
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
 
 
 def load_cloud_config():
@@ -45,7 +61,7 @@ def load_cloud_config():
 class BridgeState:
     """Stato in memoria del bridge locale: coda compiti tipizzati e ultimi esiti."""
 
-    def __init__(self, forward_fn=None):
+    def __init__(self, forward_fn=None, debug_path=None):
         self._lock = threading.Lock()
         self.tasks = []
         self.results = []
@@ -55,6 +71,10 @@ class BridgeState:
         self.last_poll_at = 0.0
         self.last_metrics_count = 0
         self.forward_fn = forward_fn or forward_to_cloud
+        self.debug_path = debug_path
+
+    def _debug(self, event, **fields):
+        debug_log(event, path=self.debug_path, **fields)
 
     def enqueue_task(self, task):
         if not isinstance(task, dict):
@@ -77,6 +97,8 @@ class BridgeState:
         with self._lock:
             self.tasks.append(item)
             self.tasks = self.tasks[-30:]
+        self._debug("compito_accodato", taskId=item["id"], action=action, adapter=item["adapter"],
+                    dryRun=bool(payload.get("dryRun")), descrizioneCaratteri=len(str(payload.get("descrizione") or "")))
         return {"ok": True, "task": item}
 
     def enqueue_publish(self, body):
@@ -170,7 +192,9 @@ class BridgeState:
             for t in pending:
                 if t.get("action") == "publish_video":
                     t["status"] = "running"
-            return pending
+        for t in pending:
+            self._debug("compito_preso_da_chrome", taskId=t.get("id"), adapter=t.get("adapter"))
+        return pending
 
     def pending_tasks(self):
         with self._lock:
@@ -179,28 +203,41 @@ class BridgeState:
     def record_result(self, task_id, raw_res):
         """Il primo esito vince: la pagina lo manda da sé e il service worker lo ripete (a volte come "nessuna risposta")."""
         res = normalize_result(raw_res)
+        first = None
         with self._lock:
             for t in self.tasks:
                 if t.get("id") == task_id:
                     if t.get("status") in ("done", "failed"):
-                        return {"ok": True, "result": t.get("result"), "duplicate": True}
-                    t["status"] = "done" if res["ok"] else "failed"
-                    t["result"] = res
+                        first = t.get("result")
+                    else:
+                        t["status"] = "done" if res["ok"] else "failed"
+                        t["result"] = res
                     break
-            self.results.append({"taskId": task_id, "at": time.time(), **res})
-            self.results = self.results[-50:]
+            if first is None:
+                self.results.append({"taskId": task_id, "at": time.time(), **res})
+                self.results = self.results[-50:]
+        if first is not None:
+            self._debug("esito_ripetuto_ignorato", taskId=task_id, ok=res["ok"], evidence=res["evidence"])
+            return {"ok": True, "result": first, "duplicate": True}
+        self._debug("esito", taskId=task_id, ok=res["ok"], effect=res["effect"], evidence=res["evidence"])
         return {"ok": True, "result": res}
 
     def record_step(self, task_id, step):
-        """A che punto è la pubblicazione: se l'estensione si ferma, nel log del PC si vede dove."""
-        step = str(step or "").strip()[:160]
+        """Ogni passaggio della pubblicazione: nello storico del compito e nel file di debug del PC."""
+        step = str(step or "").strip()[:400]
         with self._lock:
             for t in self.tasks:
                 if t.get("id") == task_id:
-                    t["step"] = step
+                    t["step"] = step[:160]
                     t["stepAt"] = time.time()
-                    return {"ok": True}
-        return {"ok": False, "error": "compito sconosciuto"}
+                    t.setdefault("steps", []).append({"at": time.strftime("%H:%M:%S"), "step": step})
+                    t["steps"] = t["steps"][-200:]
+                    found = True
+                    break
+            else:
+                found = False
+        self._debug("passo", taskId=task_id, step=step, known=found)
+        return {"ok": True} if found else {"ok": False, "error": "compito sconosciuto"}
 
     def last_step(self, task_id):
         with self._lock:
@@ -213,6 +250,7 @@ class BridgeState:
         """Ultimi compiti (senza didascalia) e ultimi esiti: per controllare da fuori che cosa è successo."""
         with self._lock:
             tasks = [{"id": t.get("id"), "adapter": t.get("adapter"), "status": t.get("status"), "step": t.get("step", ""),
+                      "steps": list(t.get("steps") or []),
                       "dryRun": bool((t.get("payload") or {}).get("dryRun")), "result": t.get("result")} for t in self.tasks[-10:]]
             return {"ok": True, "tasks": tasks, "results": self.results[-10:]}
 
@@ -419,6 +457,7 @@ def publish_post_and_wait(state, video_url, caption, platform, timeout=15 * 60, 
             return {"ok": bool(res.get("ok")), "note": (res.get("evidence") or res.get("effect") or "")[:200], "clicked": clicked}
         sleep_fn(poll)
     step = state.last_step(tid)
+    state._debug("tempo_scaduto", taskId=tid, ultimoPasso=step)
     note = f"l'estensione non ha risposto in tempo (ultimo passo: {step})" if step else "l'estensione non ha risposto in tempo (non ha mai preso il compito)"
     return {"ok": False, "note": note[:200], "clicked": False}
 

@@ -11,6 +11,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kestra_bridge_server as kb
+import tempfile as _tempfile
+
+# I test non scrivono nello storico di debug vero del PC.
+kb.DEBUG_LOG = Path(_tempfile.mkdtemp()) / "debug_test.log"
 
 
 class TestKestraBridge(unittest.TestCase):
@@ -151,6 +155,21 @@ class TestKestraBridge(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertIn("video inserito", res["note"])
         self.assertTrue(any(x["step"] for x in st.recent()["tasks"]))
+
+    def test_storico_debug_di_ogni_passaggio(self):
+        """15/12 (Alessio): uno storico di debug per ogni passaggio, che resta anche dopo il riavvio."""
+        log = Path(_tempfile.mkdtemp()) / "debug.log"
+        st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True}, debug_path=log)
+        t = st.enqueue_publish({"confirmed": True, "videoUrl": "https://example.test/v.mp4", "descrizione": "segreto", "piattaforme": ["instagram"]})["tasks"][0]
+        st.claim_pending_tasks()
+        st.record_step(t["id"], "Instagram: tocco Aggiungi video")
+        st.record_step(t["id"], "Instagram: campo file trovato")
+        st.record_result(t["id"], {"ok": False, "evidence": "fermo"})
+        righe = [json.loads(r) for r in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([r["event"] for r in righe], ["compito_accodato", "compito_preso_da_chrome", "passo", "passo", "esito"])
+        self.assertNotIn("segreto", log.read_text(encoding="utf-8"))  # mai la didascalia nel log
+        passi = st.recent()["tasks"][-1]["steps"]
+        self.assertEqual([p["step"] for p in passi], ["Instagram: tocco Aggiungi video", "Instagram: campo file trovato"])
 
     def test_prova_senza_pubblicare_solo_se_chiesta(self):
         st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True})

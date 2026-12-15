@@ -108,12 +108,18 @@
     if (!payload.fileBytesBase64) {
       return { ok: false, effect: '', evidence: 'File video mancante per il caricamento su Meta Business Suite.', retryable: false };
     }
+    const { step, snapshot } = window.KestraAdapters.util;
+    step(`Instagram: inizio | ${snapshot()}`);
     let input = null;
     const tapped = new Set();
     // Il clic su "Aggiungi video" non apre la finestra di Windows: main_world.js tiene il campo file per noi.
     document.documentElement.dataset.kestraCapture = '1';
+    // main_world.js segna la pagina appena parte: se manca, la cattura del campo file non c'è.
+    const captureOn = document.documentElement.dataset.kestraMain === '1';
+    step(`Instagram: cattura del campo file ${captureOn ? 'attiva' : 'NON attiva (main_world.js non caricato)'}`);
     for (let i = 0; i < 40; i++) {
       if (needsLogin()) {
+        step(`Instagram: pagina di accesso | ${snapshot()}`);
         return { ok: false, effect: '', evidence: 'Meta Business Suite chiede di accedere: in questo profilo di Chrome non sei collegato. Entra una volta su business.facebook.com e resta connesso.', retryable: false };
       }
       input = findFileInput();
@@ -122,20 +128,30 @@
       // (e dopo "Carica dal computer" nel menu). Il tocco finto non apre la finestra di Windows, crea solo il campo.
       if (i >= 4) {
         const btn = findButton(ADD_VIDEO, tapped) || findButton(FROM_PC, tapped);
-        if (btn) { tapped.add(btn); btn.click(); }
+        if (btn) {
+          tapped.add(btn);
+          step(`Instagram: tocco "${(btn.innerText || btn.getAttribute('aria-label') || '').trim().slice(0, 30)}" (<${btn.tagName.toLowerCase()}>)`);
+          btn.click();
+        }
       }
+      if (i % 10 === 9) step(`Instagram: ancora nessun campo file dopo ${i + 1} s | ${snapshot()}`);
       await sleep(1000);
     }
     delete document.documentElement.dataset.kestraCapture;
     if (!input) {
+      step(`Instagram: campo file MAI trovato (cattura ${captureOn ? 'attiva' : 'assente'}, tocchi ${tapped.size}) | ${snapshot()}`);
       const where = (document.title || location.pathname || '').slice(0, 60);
       return { ok: false, effect: '', evidence: `Input di caricamento video non trovato su Meta Business Suite (pagina: ${where}).`, retryable: true };
     }
+    step(`Instagram: campo file trovato (${input.hasAttribute('data-kestra-file') ? 'catturato da Aggiungi video' : 'già nella pagina'}, accept=${input.accept || '-'})`);
     const dt = new DataTransfer();
     dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
     input.files = dt.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    window.KestraAdapters.util.step('Instagram: video inserito nel composer dei Reel');
+    step(`Instagram: video inserito (${Math.round((dt.files[0]?.size || 0) / 1024)} KB)`);
+    await sleep(3000);
+    step(`Instagram: dopo l'inserimento | ${snapshot()}`);
 
     let box = null;
     for (let i = 0; i < 30; i++) {
@@ -143,14 +159,16 @@
       if (box) break;
       await sleep(1000);
     }
+    step(box ? `Instagram: campo didascalia trovato (<${box.tagName.toLowerCase()}>)` : `Instagram: campo didascalia NON trovato | ${snapshot()}`);
     // Mai pubblicare senza la descrizione giusta: si scrive come una persona e si controlla che ci sia.
     if (payload.descrizione) {
       if (!box) return { ok: false, effect: 'Video caricato', evidence: 'Campo descrizione non trovato su Meta Business Suite: non pubblico.', retryable: true };
       if (!window.KestraAdapters.util.setEditableText(box, payload.descrizione)) {
+        step(`Instagram: didascalia NON entrata | ${snapshot()}`);
         return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su Meta Business Suite: non pubblico.', retryable: true };
       }
       await sleep(800);
-      window.KestraAdapters.util.step('Instagram: didascalia scritta');
+      step('Instagram: didascalia scritta');
     }
 
     // "Crea reel" ha tre passi: Crea › Modifica › Condividi. Si va avanti con "Avanti" (abilitato quando il video
@@ -163,9 +181,11 @@
       pubBtn = lastButton(/^(?:pubblica|publish|condividi|share|condividi ora|share now)$/i);
       if (pubBtn) break;
       const next = lastButton(/^(?:avanti|next|continua|continue)$/i);
-      if (next && nexts < 4) { next.click(); nexts++; await sleep(2500); continue; }
+      if (next && nexts < 4) { next.click(); nexts++; step(`Instagram: premuto "${next.innerText.trim()}" (${nexts})`); await sleep(2500); step(`Instagram: dopo Avanti ${nexts} | ${snapshot()}`); continue; }
+      if (i % 20 === 19) step(`Instagram: aspetto Condividi da ${i + 1} s | ${snapshot()}`);
       await sleep(1000);
     }
+    if (!pubBtn) step(`Instagram: Condividi MAI attivo | ${snapshot()}`);
     // La descrizione deve esserci ancora all'ultimo passo (se il campo è ancora visibile).
     if (pubBtn && payload.descrizione && box && document.body.contains(box) && !window.KestraAdapters.util.captionMatches?.(box, payload.descrizione)) {
       return { ok: false, effect: 'Video caricato', evidence: 'La descrizione è sparita prima di Condividi su Meta Business Suite: non pubblico.', retryable: true };

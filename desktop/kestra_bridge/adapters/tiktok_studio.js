@@ -210,13 +210,17 @@
       box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     } catch { /* sotto */ }
     await sleep(1200);
-    if (pageCrashed()) return false;
-    if (captionMatches(box, text)) return true;
+    const step = window.KestraAdapters.util.step;
+    if (pageCrashed()) { step('TikTok: pagina in errore subito dopo l\'incolla della descrizione'); return false; }
+    if (captionMatches(box, text)) { step('TikTok: descrizione entrata con l\'incolla'); return true; }
+    step('TikTok: l\'incolla non ha messo la descrizione, provo come da tastiera');
     // Seconda strada, sempre restando dentro l'editor: inserimento come da tastiera.
     box.focus();
     try { document.execCommand('selectAll', false, null); document.execCommand('insertText', false, text); } catch { /* niente */ }
     await sleep(1200);
-    return !pageCrashed() && captionMatches(box, text);
+    const ok = !pageCrashed() && captionMatches(box, text);
+    step(ok ? 'TikTok: descrizione entrata come da tastiera' : `TikTok: descrizione non entrata neanche da tastiera${pageCrashed() ? ' (pagina in errore)' : ''}`);
+    return ok;
   }
 
   function hasCaptcha() {
@@ -234,6 +238,8 @@
       return { ok: false, effect: '', evidence: 'TikTok richiede una verifica di sicurezza (CAPTCHA): completa a mano.', retryable: false };
     }
 
+    const { step, snapshot } = window.KestraAdapters.util;
+    step(`TikTok: inizio | ${snapshot()}`);
     // 1. Trova l'input file video e inietta il file .mp4 tramite DataTransfer.
     let input = null;
     for (let i = 0; i < 15; i++) {
@@ -242,13 +248,18 @@
       await sleep(1000);
     }
     if (!input) {
+      step(`TikTok: campo file MAI trovato | ${snapshot()}`);
       return { ok: false, effect: '', evidence: 'Input di caricamento video non trovato su TikTok Studio.', retryable: true };
     }
+    step(`TikTok: campo file trovato (accept=${input.accept || '-'})`);
     const dt = new DataTransfer();
     dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    window.KestraAdapters.util.step('TikTok: video inserito nel modulo di caricamento');
+    step(`TikTok: video inserito (${Math.round((dt.files[0]?.size || 0) / 1024)} KB)`);
+    // Si lascia partire il caricamento prima di toccare la descrizione.
+    await sleep(5000);
+    step(`TikTok: dopo l'inserimento | ${snapshot()}`);
 
     // 2. Attende che appaia il campo descrizione e lo compila.
     let box = null;
@@ -259,15 +270,17 @@
       if (box) break;
       await sleep(1000);
     }
+    step(box ? `TikTok: campo descrizione trovato (<${box.tagName.toLowerCase()} class="${String(box.className).slice(0, 40)}">, testo già presente: ${(box.innerText || box.value || '').trim().length} caratteri)` : `TikTok: campo descrizione NON trovato | ${snapshot()}`);
     // Mai pubblicare senza la descrizione giusta: si scrive come una persona e si controlla che ci sia.
     if (payload.descrizione) {
       if (!box) return { ok: false, effect: 'Video caricato', evidence: 'Campo descrizione non trovato su TikTok Studio: non pubblico.', retryable: true };
       if (!(await writeCaption(box, payload.descrizione))) {
+        step(`TikTok: descrizione NON entrata | ${snapshot()}`);
         if (pageCrashed()) return { ok: false, effect: 'Video caricato', evidence: 'TikTok Studio è andato in errore ("Si è verificato un problema") mentre scrivevo la descrizione: non pubblico.', retryable: true };
         return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su TikTok Studio: non pubblico.', retryable: true };
       }
       await sleep(800);
-      window.KestraAdapters.util.step('TikTok: descrizione scritta');
+      step(`TikTok: descrizione scritta | ${snapshot()}`);
     }
 
     // 3. Attende che il pulsante Pubblica/Post sia abilitato e lo clicca (conferma già data dal Capo).
@@ -275,8 +288,8 @@
     // TikTok abilita Pubblica solo a video elaborato: anche qualche minuto (15/12: 45 s non bastavano).
     for (let i = 0; i < 300; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa prima di pubblicare: completa a mano.', retryable: false };
-      if (i === 60) window.KestraAdapters.util.step('TikTok: aspetto che finisca l\'elaborazione del video');
-      if (pageCrashed()) return { ok: false, effect: 'Video e descrizione caricati', evidence: 'TikTok Studio è andato in errore ("Si è verificato un problema") prima di Pubblica: non pubblico.', retryable: true };
+      if (i % 30 === 29) step(`TikTok: aspetto Pubblica da ${i + 1} s | ${snapshot()}`);
+      if (pageCrashed()) { step(`TikTok: pagina in errore mentre aspettavo Pubblica | ${snapshot()}`); return { ok: false, effect: 'Video e descrizione caricati', evidence: 'TikTok Studio è andato in errore ("Si è verificato un problema") prima di Pubblica: non pubblico.', retryable: true }; }
       // Solo un vero <button> del modulo di caricamento: mai la voce "Post" del menu a sinistra (2/12: cliccata per sbaglio).
       pubBtn = [...document.querySelectorAll('button')].filter(b =>
         /^(?:pubblica|post|publish)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'

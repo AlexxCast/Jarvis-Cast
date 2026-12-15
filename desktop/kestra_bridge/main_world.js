@@ -4,6 +4,7 @@
 // Solo mentre l'estensione lo chiede (data-kestra-capture="1" sulla pagina): il clic sul campo file non apre
 // niente, il campo viene segnato e tenuto nella pagina, e l'estensione ci mette il video.
 (() => {
+  document.documentElement.dataset.kestraMain = '1';
   const orig = HTMLInputElement.prototype.click;
   HTMLInputElement.prototype.click = function (...args) {
     if (this.type === 'file' && document.documentElement.dataset.kestraCapture === '1') {

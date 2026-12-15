@@ -46,7 +46,18 @@
   function step(text) {
     const taskId = window.__kestraTaskId;
     if (!taskId) return;
-    try { chrome.runtime.sendMessage({ type: 'BRIDGE_TASK_STEP', taskId, step: String(text).slice(0, 160) }); } catch { /* niente */ }
+    try { chrome.runtime.sendMessage({ type: 'BRIDGE_TASK_STEP', taskId, step: String(text).slice(0, 400) }); } catch { /* niente */ }
+  }
+
+  /** Fotografia della pagina per lo storico di debug: indirizzo, campi file e testi dei pulsanti visibili. */
+  function snapshot() {
+    const visible = (b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const buttons = [...document.querySelectorAll('button, [role="button"]')].filter(visible)
+      .map(b => `${(b.innerText || b.getAttribute('aria-label') || '').trim().slice(0, 24)}${b.disabled || b.getAttribute('aria-disabled') === 'true' ? '(off)' : ''}`)
+      .filter(Boolean).slice(0, 14);
+    const files = document.querySelectorAll('input[type="file"]').length;
+    const crash = /si è verificato un problema|something went wrong/i.test(document.body?.innerText || '');
+    return `${location.pathname} | file:${files}${crash ? ' | ERRORE PAGINA' : ''} | pulsanti: ${buttons.join(', ')}`;
   }
 
   /** La descrizione nel campo contiene l'inizio del testo voluto (i primi 24 caratteri utili). */
@@ -98,6 +109,6 @@
       }) || null;
     },
     all() { return [...list]; },
-    util: { parseCompactNumber, parseDurationSec, parsePercent, setEditableText, captionMatches, step },
+    util: { parseCompactNumber, parseDurationSec, parsePercent, setEditableText, captionMatches, step, snapshot },
   };
 })();

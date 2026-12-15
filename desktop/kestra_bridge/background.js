@@ -150,6 +150,7 @@ async function pollLocalTasks() {
           descrizione: t.payload.descrizione || '',
         },
       });
+      if (!res) postBridge('/task-step', { taskId: t.id, step: 'Estensione: la pagina non ha risposto al messaggio (bloccata, ricaricata o chiusa)' }).catch(() => {});
       // Il primo esito arrivato vince (di solito quello mandato dalla pagina): questo non lo sovrascrive.
       await postBridge('/task-result', {
         taskId: t.id,
