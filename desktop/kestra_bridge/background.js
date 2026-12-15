@@ -181,6 +181,22 @@ async function trustedOp(tabId, msg) {
   return { ok: false, error: `operazione sconosciuta: ${op}` };
 }
 
+/** Screenshot della pagina (JPEG leggero) per lo storico; null se non si può. */
+async function screenshot(tabId) {
+  try {
+    const r = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 55 });
+    return r?.data || null;
+  } catch { return null; }
+}
+
+/** Testo visibile della pagina, per capire dove si è fermata. */
+async function pageText(tabId) {
+  try {
+    const r = await cdp(tabId, 'Runtime.evaluate', { expression: "(document.title + '\\n' + location.href + '\\n\\n' + (document.body ? document.body.innerText : '')).slice(0, 20000)", returnByValue: true });
+    return r?.result?.value || null;
+  } catch { return null; }
+}
+
 /** La scheda è stata aperta da Kestra per questo compito? (ricordato anche se Chrome riavvia il service worker) */
 async function tabAllowed(tabId, taskId) {
   if (!tabId || !taskId) return false;
@@ -203,7 +219,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg?.type === 'BRIDGE_TASK_STEP') {
-    postBridge('/task-step', { taskId: msg.taskId, step: msg.step }).then(sendResponse).catch(() => sendResponse({ ok: false }));
+    // Storico: ogni passo con lo screenshot della finestra in quel momento (salvato sul PC, su D:).
+    (async () => {
+      const shot = (await tabAllowed(tabId, msg.taskId)) ? await screenshot(tabId) : null;
+      return postBridge('/task-step', { taskId: msg.taskId, step: msg.step, image: shot });
+    })().then(sendResponse).catch(() => sendResponse({ ok: false }));
     return true;
   }
   return false;
@@ -236,10 +256,18 @@ async function runPublishTask(t) {
   try {
     await waitTabComplete(tab.id, 30000);
     await sleep(3000);
-    postBridge('/task-step', { taskId: t.id, step: `Pagina aperta: ${uploadUrl}` }).catch(() => {});
+    screenshot(tab.id).then(image => postBridge('/task-step', { taskId: t.id, step: `Pagina aperta: ${uploadUrl}`, image })).catch(() => {});
     try { await cdp(tab.id, 'Emulation.setFocusEmulationEnabled', { enabled: true }); } catch { /* facoltativo */ }
     res = await sendTabMessage(tab.id, { type: 'KESTRA_PUBLISH_VIDEO', payload });
+  } catch (e) {
+    res = { ok: false, evidence: String(e?.message || e), retryable: true };
   } finally {
+    // Ultima foto e testo della pagina nello storico, prima di staccarsi.
+    try {
+      const r = res || { ok: false, evidence: 'nessuna risposta dalla pagina' };
+      await postBridge('/task-step', { taskId: t.id, step: `Fine: ${r.ok ? (r.dryRun ? 'prova riuscita' : 'riuscito') : 'NON riuscito'} — ${r.evidence || ''}`.slice(0, 160),
+        image: await screenshot(tab.id), pageText: r.ok ? null : await pageText(tab.id) });
+    } catch { /* niente */ }
     await detachTab(tab.id);
     tabTask.delete(tab.id);
     try { await chrome.storage.session.remove(`kb_tab_${tab.id}`); } catch { /* niente */ }

@@ -188,6 +188,23 @@ class TestKestraBridge(unittest.TestCase):
         out = st.enqueue_publish({"confirmed": True, "dryRun": "true", "videoUrl": "https://example.test/v.mp4", "descrizione": "x", "piattaforme": ["instagram"]})
         self.assertFalse(out["tasks"][0]["payload"]["dryRun"])
 
+    def test_storico_su_disco_per_ogni_passo(self):
+        import tempfile, base64
+        with tempfile.TemporaryDirectory() as d:
+            st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True}, opener=lambda url: None)
+            st.debug_dir = d
+            t = st.enqueue_publish({"confirmed": True, "videoUrl": "https://example.test/v.mp4", "descrizione": "Ciao", "piattaforme": ["instagram"]})["tasks"][0]
+            st.record_step(t["id"], "Pagina aperta", base64.b64encode(b"JPEGDATA").decode())
+            st.record_step(t["id"], "Fine: NON riuscito", None, "Crea reel\nAggiungi video")
+            st.record_result(t["id"], {"ok": False, "evidence": "Aggiungi video non trovato"})
+            cartella = next(Path(d).glob("*/*"))
+            storico = (cartella / "storico.txt").read_text(encoding="utf-8")
+            self.assertIn("COMPITO: instagram", storico)
+            self.assertIn("Pagina aperta  [01.jpg]", storico)
+            self.assertIn("ESITO: NON riuscito", storico)
+            self.assertEqual((cartella / "01.jpg").read_bytes(), b"JPEGDATA")
+            self.assertIn("Aggiungi video", (cartella / "02_pagina.txt").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

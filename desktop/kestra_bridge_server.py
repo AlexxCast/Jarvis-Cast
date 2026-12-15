@@ -87,6 +87,7 @@ class BridgeState:
         self._lock = threading.Lock()
         self.media_dir = media_dir  # dove scaricare i video (None = media_cache accanto a questo file)
         self.opener = opener        # solo per i test: scarica senza rete
+        self.debug_dir = None       # storico delle pubblicazioni (None = desktop/debug/pubblicazioni)
         self.tasks = []
         self.results = []
         self.media = {}  # task_id -> { path, url, name }
@@ -168,6 +169,7 @@ class BridgeState:
                 },
             })
             if res.get("ok"):
+                self._storico(tid, f"COMPITO: {plat}{' (PROVA, senza pubblicare)' if body.get('dryRun') is True else ''} | video {vpath or vurl} | descrizione: {str(body.get('descrizione') or '')[:80]}")
                 with self._lock:
                     self.media[tid] = {"path": vpath, "url": vurl, "name": Path(vpath).name if vpath else "monomythos.mp4"}
                 created.append(res["task"])
@@ -225,6 +227,7 @@ class BridgeState:
     def record_result(self, task_id, raw_res):
         """Il primo esito vince: la pagina lo manda da sé e il service worker lo ripete (a volte come "nessuna risposta")."""
         res = normalize_result(raw_res)
+        write_storico = False
         with self._lock:
             for t in self.tasks:
                 if t.get("id") == task_id:
@@ -232,13 +235,16 @@ class BridgeState:
                         return {"ok": True, "result": t.get("result"), "duplicate": True}
                     t["status"] = "done" if res["ok"] else "failed"
                     t["result"] = res
+                    write_storico = True
                     break
             self.results.append({"taskId": task_id, "at": time.time(), **res})
             self.results = self.results[-50:]
+        if write_storico:
+            self._storico(task_id, f"ESITO: {'ok' if res['ok'] else 'NON riuscito'} | {res.get('effect', '')} | {res.get('evidence', '')}")
         return {"ok": True, "result": res}
 
-    def record_step(self, task_id, step):
-        """Un passo della pubblicazione detto dall'estensione: se si ferma, si sa dove."""
+    def record_step(self, task_id, step, image_b64=None, page_text=None):
+        """Un passo della pubblicazione detto dall'estensione: se si ferma, si sa dove. Va anche nello storico su disco."""
         step = str(step or "").strip()[:160]
         with self._lock:
             for t in self.tasks:
@@ -247,8 +253,36 @@ class BridgeState:
                     t["stepAt"] = time.time()
                     t.setdefault("steps", []).append({"at": time.time(), "text": step})
                     t["steps"] = t["steps"][-30:]
-                    return {"ok": True}
-        return {"ok": False, "error": "compito sconosciuto"}
+                    n = len(t["steps"])
+                    break
+            else:
+                return {"ok": False, "error": "compito sconosciuto"}
+        self._storico(task_id, step, n, image_b64, page_text)
+        return {"ok": True}
+
+    def _storico_dir(self, task_id):
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(task_id))[:80]
+        return Path(self.debug_dir or (DIR / "debug" / "pubblicazioni")) / time.strftime("%Y-%m-%d") / safe
+
+    def _storico(self, task_id, text, n=0, image_b64=None, page_text=None):
+        """Storico di ogni pubblicazione (desktop/debug/pubblicazioni/<giorno>/<compito>/): passi, screenshot, testo pagina."""
+        import base64
+        try:
+            d = self._storico_dir(task_id)
+            d.mkdir(parents=True, exist_ok=True)
+            line = f"{time.strftime('%H:%M:%S')}  {n:02d}  {text}"
+            if image_b64:
+                name = f"{n:02d}.jpg"
+                (d / name).write_bytes(base64.b64decode(str(image_b64).split(",")[-1])[:8 * 1024 * 1024])
+                line += f"  [{name}]"
+            if page_text:
+                name = f"{n:02d}_pagina.txt"
+                (d / name).write_text(str(page_text)[:20000], encoding="utf-8")
+                line += f"  [{name}]"
+            with open(d / "storico.txt", "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass  # lo storico non deve mai fermare la pubblicazione
 
     def last_step(self, task_id):
         with self._lock:
@@ -358,7 +392,7 @@ def make_handler(state: BridgeState):
 
         def _read_json(self):
             length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0 or length > 2 * 1024 * 1024:
+            if length <= 0 or length > 12 * 1024 * 1024:
                 return {}
             try:
                 return json.loads(self.rfile.read(length).decode("utf-8"))
@@ -420,7 +454,8 @@ def make_handler(state: BridgeState):
                 self._send(200 if out.get("ok") else 400, out)
                 return
             if self.path == "/task-step":
-                out = state.record_step(str(body.get("taskId") or ""), body.get("step") or body.get("text"))
+                out = state.record_step(str(body.get("taskId") or ""), body.get("step") or body.get("text"),
+                                        body.get("image"), body.get("pageText"))
                 self._send(200 if out.get("ok") else 404, out)
                 return
             if self.path == "/task-result":
