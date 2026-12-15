@@ -127,7 +127,7 @@ async function pollLocalTasks() {
     try {
       postBridge('/task-step', { taskId: t.id, step: 'Estensione: compito preso, scarico il video' }).catch(() => {});
       const mr = await fetch(`${BRIDGE}/media/${encodeURIComponent(t.id)}`);
-      if (!mr.ok) throw new Error(`Impossibile leggere il video locale (HTTP ${mr.status})`);
+      if (!mr.ok) { const why = (await mr.text().catch(() => '')).slice(0, 160); throw new Error(`Impossibile leggere il video locale (HTTP ${mr.status}${why ? ': ' + why : ''})`); }
       const b64 = arrayBufferToBase64(await mr.arrayBuffer());
       // Finestra sua, in primo piano: una scheda nascosta o una finestra coperta viene rallentata o congelata da Chrome
       // e TikTok Studio / Meta non finiscono il caricamento.

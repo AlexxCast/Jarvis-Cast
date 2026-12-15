@@ -379,6 +379,8 @@ def make_handler(state: BridgeState):
                 tid = self.path[len("/media/"):].split("?")[0]
                 data, err = state.read_media_bytes(tid)
                 if err or data is None:
+                    # 15/12: "HTTP 404" senza motivo per Instagram: ora il motivo vero va nello storico.
+                    state._debug("video_non_letto", taskId=tid, motivo=err or "non trovato")
                     self._send(404, {"ok": False, "error": err or "non trovato"})
                     return
                 self.send_response(200)
