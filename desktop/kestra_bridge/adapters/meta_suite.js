@@ -144,12 +144,15 @@
       return { ok: false, effect: '', evidence: `Input di caricamento video non trovato su Meta Business Suite (pagina: ${where}).`, retryable: true };
     }
     step(`Instagram: campo file trovato (${input.hasAttribute('data-kestra-file') ? 'catturato da Aggiungi video' : 'già nella pagina'}, accept=${input.accept || '-'})`);
+    const file = b64ToFile(payload.fileBytesBase64, payload.fileName);
+    step(`Instagram: video pronto da inserire (${Math.round(file.size / 1024)} KB, base64 ${String(payload.fileBytesBase64 || '').length} caratteri)`);
+    if (!file.size) return { ok: false, effect: '', evidence: 'Il video arrivato alla pagina di Meta è vuoto (0 KB): non pubblico.', retryable: true };
     const dt = new DataTransfer();
-    dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
+    dt.items.add(file);
     input.files = dt.files;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    step(`Instagram: video inserito (${Math.round((dt.files[0]?.size || 0) / 1024)} KB)`);
+    step(`Instagram: video inserito nel campo (${input.files?.length || 0} file, ${Math.round((input.files?.[0]?.size || 0) / 1024)} KB)`);
     await sleep(3000);
     step(`Instagram: dopo l'inserimento | ${snapshot()}`);
 
@@ -176,13 +179,21 @@
     // alla pagina, non la voce "Condividi" dei passi in alto.
     const enabled = (b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true';
     const lastButton = (re) => [...document.querySelectorAll('button, [role="button"]')].filter(b => re.test((b.innerText || '').trim()) && enabled(b)).pop();
+    // 15/12: "Condividi" c'è anche tra i passi in alto (Crea › Modifica › Condividi). Il pulsante finale vale solo
+    // quando in fondo non c'è più "Avanti" (attivo o no) ed è nella barra in basso insieme ad "Annulla"/"Indietro".
+    const anyNext = () => [...document.querySelectorAll('button, [role="button"]')].find(b => /^(?:avanti|next)$/i.test((b.innerText || '').trim()));
+    const isStepper = (b) => {
+      const r = b.getBoundingClientRect();
+      return r.top < window.innerHeight * 0.35;
+    };
+    const finalShare = () => [...document.querySelectorAll('button, [role="button"]')].filter(b =>
+      /^(?:pubblica|publish|condividi|share|condividi ora|share now)$/i.test((b.innerText || '').trim()) && enabled(b) && !isStepper(b)).pop();
     let pubBtn = null, nexts = 0;
-    for (let i = 0; i < 120; i++) {
-      pubBtn = lastButton(/^(?:pubblica|publish|condividi|share|condividi ora|share now)$/i);
-      if (pubBtn) break;
+    for (let i = 0; i < 180; i++) {
       const next = lastButton(/^(?:avanti|next|continua|continue)$/i);
       if (next && nexts < 4) { next.click(); nexts++; step(`Instagram: premuto "${next.innerText.trim()}" (${nexts})`); await sleep(2500); step(`Instagram: dopo Avanti ${nexts} | ${snapshot()}`); continue; }
-      if (i % 20 === 19) step(`Instagram: aspetto Condividi da ${i + 1} s | ${snapshot()}`);
+      if (!anyNext()) { pubBtn = finalShare(); if (pubBtn) break; }
+      if (i % 20 === 19) step(`Instagram: aspetto ${anyNext() ? 'Avanti attivo' : 'Condividi in fondo'} da ${i + 1} s | ${snapshot()}`);
       await sleep(1000);
     }
     if (!pubBtn) step(`Instagram: Condividi MAI attivo | ${snapshot()}`);
