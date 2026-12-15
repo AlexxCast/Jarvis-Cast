@@ -156,11 +156,12 @@ async function pollLocalTasks() {
         taskId: t.id,
         result: res || { ok: false, evidence: 'Nessuna risposta dalla pagina di caricamento (forse la pagina si è bloccata o ricaricata).', retryable: true },
       }).catch(() => {});
-      // Pubblicato davvero: si chiude. Prova o problema da guardare: la finestra resta aperta e va in primo piano.
+      // Pubblicato davvero: si chiude. Prova o problema da guardare: la finestra resta aperta.
       if (res?.ok && !res.dryRun) {
         try { if (win?.id) await chrome.windows.remove(win.id); else await chrome.tabs.remove(tab.id); } catch { /* già chiusa */ }
       } else {
-        try { if (win?.id) await chrome.windows.update(win.id, { focused: true }); else await chrome.tabs.update(tab.id, { active: true }); } catch { /* ignora */ }
+        // 15/12: niente più finestra in primo piano alla fine: rubava la tastiera mentre Alessio scriveva altrove.
+        // Resta aperta dov'è, da guardare con calma.
       }
     } catch (e) {
       await postBridge('/task-result', { taskId: t.id, result: { ok: false, evidence: String(e?.message || e), retryable: true } }).catch(() => {});

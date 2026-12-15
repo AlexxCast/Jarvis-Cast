@@ -179,6 +179,13 @@
     return false;
   }
 
+  // 15/12: carta visione è uscita durante una PROVA. Dopo il clic su "Avanti" il cursore resta su quel pulsante,
+  // che Meta trasforma in "Condividi": un Invio o uno spazio battuto in un'altra finestra (Chrome era in primo piano)
+  // lo preme. Dopo ogni nostro clic il cursore si toglie da qualunque pulsante.
+  function dropFocus() {
+    try { if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); } catch { /* niente */ }
+  }
+
   async function publishVideo(payload = {}) {
     if (payload.confirmed !== true) {
       return { ok: false, effect: '', evidence: 'Pubblicazione bloccata: manca conferma esplicita del Capo.', retryable: false };
@@ -299,7 +306,7 @@
     let pubBtn = null, nexts = 0;
     for (let i = 0; i < 180; i++) {
       const next = lastButton(/^(?:avanti|next|continua|continue)$/i);
-      if (next && nexts < 4) { next.click(); nexts++; step(`Instagram: premuto "${next.innerText.trim()}" (${nexts})`); await sleep(2500); step(`Instagram: dopo Avanti ${nexts} | ${snapshot()}`); continue; }
+      if (next && nexts < 4) { next.click(); nexts++; dropFocus(); step(`Instagram: premuto "${next.innerText.trim()}" (${nexts})`); await sleep(2500); step(`Instagram: dopo Avanti ${nexts} | ${snapshot()}`); continue; }
       if (!anyNext()) { pubBtn = finalShare(); if (pubBtn) break; }
       if (i % 20 === 19) step(`Instagram: aspetto ${anyNext() ? 'Avanti attivo' : 'Condividi in fondo'} da ${i + 1} s | ${snapshot()}`);
       await sleep(1000);
@@ -317,6 +324,7 @@
       return { ok: false, effect: 'Video caricato', evidence: 'La didascalia risulta doppia su Meta Business Suite: non pubblico.', retryable: true };
     }
     if (payload.dryRun === true) {
+      dropFocus();
       // Prova: tutto pronto, ma Condividi NON si preme (serve a controllare l'estensione senza pubblicare).
       pubBtn.style.outline = '3px solid #39ff14';
       return { ok: true, dryRun: true, effect: 'Prova: video e didascalia pronti su Meta Business Suite', evidence: `Prova riuscita: "${(pubBtn.innerText || 'Condividi').trim()}" pronto e NON premuto.`, retryable: false };

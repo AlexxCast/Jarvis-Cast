@@ -347,9 +347,12 @@
       if (!tip) break;
       step(`TikTok: chiudo il suggerimento "${tip.innerText.trim()}"`);
       tip.click();
+      try { document.activeElement?.blur?.(); } catch { /* niente */ }
       await sleep(800);
     }
     if (payload.dryRun === true) {
+      // Mai lasciare il cursore su un pulsante: un Invio battuto altrove lo premerebbe (15/12, Meta).
+      try { if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); } catch { /* niente */ }
       // Prova: tutto pronto, ma Pubblica NON si preme (serve a controllare l'estensione senza pubblicare).
       pubBtn.style.outline = '3px solid #39ff14';
       return { ok: true, dryRun: true, effect: 'Prova: video e descrizione pronti su TikTok Studio', evidence: `Prova riuscita: "${(pubBtn.innerText || 'Pubblica').trim()}" pronto e NON premuto.`, retryable: false };
