@@ -1418,6 +1418,6 @@ Dalla diagnostica diretta via ADB sul moto g54 5G di Alessio (`dumpsys meminfo`,
 
 - **Perché:** dal 2/12 ogni post mandato al browser del PC finiva in "l'estensione non ha risposto in tempo" e nessun post usciva. Il service worker MV3 di Chrome si spegne dopo 30 s senza eventi mentre aspetta la pagina, e la scheda nascosta in sottofondo veniva rallentata o congelata.
 - **Esito sicuro:** la pagina (`content.js`) manda l'esito da sé con `BRIDGE_TASK_RESULT`, che risveglia il service worker; il service worker resta sveglio durante la pubblicazione. Sul demone il primo esito arrivato vince (una "nessuna risposta" successiva non lo cancella).
-- **Finestra visibile:** TikTok Studio e Meta Business Suite si aprono in una finestra loro, non in primo piano ma visibile; a pubblicazione riuscita si chiude, altrimenti resta aperta davanti.
+- **Finestra visibile:** TikTok Studio e Meta Business Suite si aprono in una finestra loro, in primo piano (una finestra coperta o una scheda nascosta viene rallentata da Chrome); a pubblicazione riuscita si chiude, altrimenti resta aperta davanti.
 - **Passi:** l'estensione dice al demone a che punto è (`/task-step`); se si ferma, il motivo mandato al server dice l'ultimo passo. `GET /recent` sul bridge locale mostra gli ultimi compiti e gli esiti.
 - **Prova senza pubblicare:** `POST /publish` con `dryRun: true` (solo chiamata locale esplicita, mai dal server) prepara video e didascalia e si ferma prima di Pubblica/Condividi, evidenziando il pulsante.

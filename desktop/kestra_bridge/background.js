@@ -129,10 +129,10 @@ async function pollLocalTasks() {
       const mr = await fetch(`${BRIDGE}/media/${encodeURIComponent(t.id)}`);
       if (!mr.ok) throw new Error(`Impossibile leggere il video locale (HTTP ${mr.status})`);
       const b64 = arrayBufferToBase64(await mr.arrayBuffer());
-      // Finestra sua, visibile ma non in primo piano: una scheda nascosta viene rallentata o congelata da Chrome
+      // Finestra sua, in primo piano: una scheda nascosta o una finestra coperta viene rallentata o congelata da Chrome
       // e TikTok Studio / Meta non finiscono il caricamento.
       try {
-        win = await chrome.windows.create({ url: uploadUrl, focused: false, state: 'normal', width: 1280, height: 900 });
+        win = await chrome.windows.create({ url: uploadUrl, focused: true, state: 'normal', width: 1280, height: 900 });
         tab = win?.tabs?.[0] || null;
       } catch { /* sotto: scheda normale */ }
       if (!tab) tab = await chrome.tabs.create({ url: uploadUrl, active: true });

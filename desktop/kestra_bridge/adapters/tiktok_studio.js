@@ -238,8 +238,10 @@
 
     // 3. Attende che il pulsante Pubblica/Post sia abilitato e lo clicca (conferma già data dal Capo).
     let pubBtn = null;
-    for (let i = 0; i < 45; i++) {
+    // TikTok abilita Pubblica solo a video elaborato: anche qualche minuto (15/12: 45 s non bastavano).
+    for (let i = 0; i < 300; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa prima di pubblicare: completa a mano.', retryable: false };
+      if (i === 60) window.KestraAdapters.util.step('TikTok: aspetto che finisca l\'elaborazione del video');
       // Solo un vero <button> del modulo di caricamento: mai la voce "Post" del menu a sinistra (2/12: cliccata per sbaglio).
       pubBtn = [...document.querySelectorAll('button')].filter(b =>
         /^(?:pubblica|post|publish)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
@@ -249,7 +251,7 @@
       await sleep(1000);
     }
     if (!pubBtn) {
-      return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 45s su TikTok Studio.', retryable: true };
+      return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 5 minuti su TikTok Studio (video ancora in elaborazione o pulsante cambiato).', retryable: true };
     }
     window.KestraAdapters.util.step('TikTok: pulsante Pubblica pronto');
     if (payload.dryRun === true) {
