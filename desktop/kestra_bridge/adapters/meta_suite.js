@@ -44,7 +44,7 @@
 
   function prepareUpload(payload = {}) {
     const caption = String(payload.descrizione || payload.caption || '').trim();
-    const box = document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i]');
+    const box = document.querySelector('[contenteditable="true"][aria-label*="descri" i], [contenteditable="true"][aria-label*="didascalia" i], [contenteditable="true"][aria-label*="caption" i]') || document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i]');
     if (!box) {
       return { ok: false, effect: '', evidence: 'Campo didascalia non trovato su Meta Business Suite / Instagram.', retryable: true };
     }
@@ -115,29 +115,36 @@
    */
   async function writeCaption(box, text) {
     const { step } = window.KestraAdapters.util;
+    const boxText = () => (box.tagName === 'TEXTAREA' ? box.value : box.innerText) || '';
+    // L'editor di Meta aggiorna il testo con ritardo (15/12: dopo 1 s ancora vuoto, poi la didascalia doppia).
+    const waitCount = async (ms) => {
+      let n = 0;
+      for (let t = 0; t < ms; t += 500) { n = captionCount(box, text); if (n > 0) break; await sleep(500); }
+      return n;
+    };
+    const clear = async () => { box.focus(); document.execCommand('selectAll', false, null); document.execCommand('delete', false, null); await sleep(800); };
+    step(`Instagram: campo didascalia: aria-label="${(box.getAttribute('aria-label') || '').slice(0, 40)}", testo già presente ${boxText().trim().length} caratteri`);
     for (let attempt = 0; attempt < 2; attempt++) {
       box.focus();
       if (box.tagName === 'TEXTAREA') {
         const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')?.set;
         if (setter) setter.call(box, text); else box.value = text;
         box.dispatchEvent(new Event('input', { bubbles: true }));
-      } else {
+      } else if (attempt === 0) {
         document.execCommand('selectAll', false, null);
         document.execCommand('insertText', false, text);
-        await sleep(1000);
-        if (captionCount(box, text) === 0 && !(box.innerText || '').trim()) {
-          step('Instagram: il testo non è entrato da tastiera, provo con l\'incolla');
-          const dt = new DataTransfer();
-          dt.setData('text/plain', text);
-          box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-          await sleep(1000);
-        }
+      } else {
+        step('Instagram: riprovo la didascalia con l\'incolla');
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
       }
-      const n = captionCount(box, text);
-      step(`Instagram: didascalia nel campo ${n} volta/e (tentativo ${attempt + 1})`);
+      let n = await waitCount(5000);
+      await sleep(800);
+      n = captionCount(box, text);
+      step(`Instagram: didascalia nel campo ${n} volta/e (tentativo ${attempt + 1}, campo ${boxText().trim().length} caratteri)`);
       if (n === 1) return true;
-      if (n > 1) { box.focus(); document.execCommand('selectAll', false, null); document.execCommand('delete', false, null); await sleep(800); continue; }
-      return false;
+      await clear();
     }
     return false;
   }
@@ -199,7 +206,7 @@
 
     let box = null;
     for (let i = 0; i < 30; i++) {
-      box = document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i], textarea[placeholder*="descriv" i], textarea[placeholder*="describe" i], [contenteditable="true"][aria-label*="descri" i]');
+      box = document.querySelector('[contenteditable="true"][aria-label*="descri" i], [contenteditable="true"][aria-label*="didascalia" i], [contenteditable="true"][aria-label*="caption" i]') || document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i], textarea[placeholder*="descriv" i], textarea[placeholder*="describe" i], [contenteditable="true"][aria-label*="descri" i]');
       if (box) break;
       await sleep(1000);
     }
