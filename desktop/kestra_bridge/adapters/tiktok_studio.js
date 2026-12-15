@@ -216,6 +216,7 @@
     dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
+    window.KestraAdapters.util.step('TikTok: video inserito nel modulo di caricamento');
 
     // 2. Attende che appaia il campo descrizione e lo compila.
     let box = null;
@@ -232,6 +233,7 @@
         return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su TikTok Studio: non pubblico.', retryable: true };
       }
       await sleep(800);
+      window.KestraAdapters.util.step('TikTok: descrizione scritta');
     }
 
     // 3. Attende che il pulsante Pubblica/Post sia abilitato e lo clicca (conferma già data dal Capo).
@@ -248,6 +250,12 @@
     }
     if (!pubBtn) {
       return { ok: false, effect: 'Video e descrizione caricati', evidence: 'Pulsante Pubblica non abilitato entro 45s su TikTok Studio.', retryable: true };
+    }
+    window.KestraAdapters.util.step('TikTok: pulsante Pubblica pronto');
+    if (payload.dryRun === true) {
+      // Prova: tutto pronto, ma Pubblica NON si preme (serve a controllare l'estensione senza pubblicare).
+      pubBtn.style.outline = '3px solid #39ff14';
+      return { ok: true, dryRun: true, effect: 'Prova: video e descrizione pronti su TikTok Studio', evidence: `Prova riuscita: "${(pubBtn.innerText || 'Pubblica').trim()}" pronto e NON premuto.`, retryable: false };
     }
     pubBtn.click();
     // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"

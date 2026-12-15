@@ -129,5 +129,36 @@ class TestKestraBridge(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertIn("non ha risposto", res["note"])
 
+    def test_primo_esito_vince_e_passi_nel_motivo(self):
+        """15/12: la pagina manda l'esito da sé; la "nessuna risposta" del service worker non lo cancella."""
+        st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True})
+        t = st.enqueue_publish({"confirmed": True, "videoUrl": "https://example.test/v.mp4", "descrizione": "x", "piattaforme": ["tiktok"]})["tasks"][0]
+        self.assertFalse(t["payload"]["dryRun"])  # mai una prova se non chiesta
+        st.record_result(t["id"], {"ok": True, "evidence": 'Cliccato "Pubblica"'})
+        dup = st.record_result(t["id"], {"ok": False, "evidence": "Nessuna risposta dalla pagina"})
+        self.assertTrue(dup.get("duplicate"))
+        self.assertEqual(st.task_result(t["id"])["status"], "done")
+
+        # Si ferma a metà: il motivo dice l'ultimo passo visto.
+        st.claim_pending_tasks()
+        clock = iter(range(0, 10000, 100))
+
+        def passo(_s):
+            tid = st.tasks[-1]["id"]
+            st.record_step(tid, "TikTok: video inserito nel modulo di caricamento")
+        res = kb.publish_post_and_wait(st, "https://example.test/v.mp4", "x", "tiktok", timeout=300,
+                                       sleep_fn=passo, clock=lambda: next(clock))
+        self.assertFalse(res["ok"])
+        self.assertIn("video inserito", res["note"])
+        self.assertTrue(any(x["step"] for x in st.recent()["tasks"]))
+
+    def test_prova_senza_pubblicare_solo_se_chiesta(self):
+        st = kb.BridgeState(forward_fn=lambda m, s, auto_adapt=False: {"ok": True})
+        out = st.enqueue_publish({"confirmed": True, "dryRun": True, "videoUrl": "https://example.test/v.mp4", "descrizione": "x", "piattaforme": ["instagram"]})
+        self.assertTrue(out["tasks"][0]["payload"]["dryRun"])
+        out = st.enqueue_publish({"confirmed": True, "dryRun": "true", "videoUrl": "https://example.test/v.mp4", "descrizione": "x", "piattaforme": ["instagram"]})
+        self.assertFalse(out["tasks"][0]["payload"]["dryRun"])
+
+
 if __name__ == "__main__":
     unittest.main()

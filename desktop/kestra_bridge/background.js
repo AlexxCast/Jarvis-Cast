@@ -120,35 +120,51 @@ async function pollLocalTasks() {
       await postBridge('/task-result', { taskId: t.id, result: { ok: false, evidence: `Adattatore sconosciuto: ${t.adapter}`, retryable: false } }).catch(() => {});
       continue;
     }
-    let tab = null;
+    let tab = null, win = null;
+    // Chrome spegne il service worker MV3 dopo 30 s senza chiamate: durante la pubblicazione (minuti) lo si tiene
+    // sveglio. Se si spegne lo stesso, l'esito arriva dalla pagina (content.js) con BRIDGE_TASK_RESULT.
+    const keepAlive = setInterval(() => { try { chrome.runtime.getPlatformInfo(() => {}); } catch { /* niente */ } }, 20000);
     try {
+      postBridge('/task-step', { taskId: t.id, step: 'Estensione: compito preso, scarico il video' }).catch(() => {});
       const mr = await fetch(`${BRIDGE}/media/${encodeURIComponent(t.id)}`);
       if (!mr.ok) throw new Error(`Impossibile leggere il video locale (HTTP ${mr.status})`);
       const b64 = arrayBufferToBase64(await mr.arrayBuffer());
-      tab = await chrome.tabs.create({ url: uploadUrl, active: false });
-      await waitTabComplete(tab.id, 20000);
+      // Finestra sua, visibile ma non in primo piano: una scheda nascosta viene rallentata o congelata da Chrome
+      // e TikTok Studio / Meta non finiscono il caricamento.
+      try {
+        win = await chrome.windows.create({ url: uploadUrl, focused: false, state: 'normal', width: 1280, height: 900 });
+        tab = win?.tabs?.[0] || null;
+      } catch { /* sotto: scheda normale */ }
+      if (!tab) tab = await chrome.tabs.create({ url: uploadUrl, active: true });
+      await waitTabComplete(tab.id, 30000);
       await sleep(3000);
+      postBridge('/task-step', { taskId: t.id, step: `Estensione: pagina di caricamento aperta (${t.adapter})` }).catch(() => {});
       const res = await sendTabMessage(tab.id, {
         type: 'KESTRA_PUBLISH_VIDEO',
         payload: {
           confirmed: true,
+          dryRun: t.payload.dryRun === true,
+          taskId: t.id,
           fileBytesBase64: b64,
           fileName: t.payload.fileName || 'monomythos.mp4',
           descrizione: t.payload.descrizione || '',
         },
       });
+      // Il primo esito arrivato vince (di solito quello mandato dalla pagina): questo non lo sovrascrive.
       await postBridge('/task-result', {
         taskId: t.id,
-        result: res || { ok: false, evidence: 'Nessuna risposta dalla pagina di upload.', retryable: true },
+        result: res || { ok: false, evidence: 'Nessuna risposta dalla pagina di caricamento (forse la pagina si è bloccata o ricaricata).', retryable: true },
       }).catch(() => {});
-      // Se pubblicato con successo chiude la scheda; se richiede intervento umano (es. CAPTCHA) la lascia aperta in primo piano.
-      if (res?.ok && tab?.id) {
-        try { await chrome.tabs.remove(tab.id); } catch { /* già chiusa */ }
-      } else if (tab?.id) {
-        try { await chrome.tabs.update(tab.id, { active: true }); } catch { /* ignora */ }
+      // Pubblicato davvero: si chiude. Prova o problema da guardare: la finestra resta aperta e va in primo piano.
+      if (res?.ok && !res.dryRun) {
+        try { if (win?.id) await chrome.windows.remove(win.id); else await chrome.tabs.remove(tab.id); } catch { /* già chiusa */ }
+      } else {
+        try { if (win?.id) await chrome.windows.update(win.id, { focused: true }); else await chrome.tabs.update(tab.id, { active: true }); } catch { /* ignora */ }
       }
     } catch (e) {
       await postBridge('/task-result', { taskId: t.id, result: { ok: false, evidence: String(e?.message || e), retryable: true } }).catch(() => {});
+    } finally {
+      clearInterval(keepAlive);
     }
   }
 }
@@ -187,6 +203,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg?.type === 'BRIDGE_TASK_RESULT') {
     postBridge('/task-result', { taskId: msg.taskId, result: msg.result })
+      .then(sendResponse).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
+    return true;
+  }
+  if (msg?.type === 'BRIDGE_TASK_STEP') {
+    postBridge('/task-step', { taskId: msg.taskId, step: msg.step })
       .then(sendResponse).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
     return true;
   }

@@ -42,6 +42,13 @@
   /** Testo senza emoji, accenti e spazi: per controllare che la descrizione nel campo sia quella giusta. */
   const flat = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
 
+  /** Dice al demone del PC a che punto è la pubblicazione in corso: se si ferma, si sa dove. */
+  function step(text) {
+    const taskId = window.__kestraTaskId;
+    if (!taskId) return;
+    try { chrome.runtime.sendMessage({ type: 'BRIDGE_TASK_STEP', taskId, step: String(text).slice(0, 160) }); } catch { /* niente */ }
+  }
+
   /** La descrizione nel campo contiene l'inizio del testo voluto (i primi 24 caratteri utili). */
   function captionMatches(box, text) {
     const want = flat(text).slice(0, 24);
@@ -91,6 +98,6 @@
       }) || null;
     },
     all() { return [...list]; },
-    util: { parseCompactNumber, parseDurationSec, parsePercent, setEditableText, captionMatches },
+    util: { parseCompactNumber, parseDurationSec, parsePercent, setEditableText, captionMatches, step },
   };
 })();

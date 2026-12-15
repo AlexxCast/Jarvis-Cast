@@ -132,6 +132,7 @@
     dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
+    window.KestraAdapters.util.step('Instagram: video inserito nel composer dei Reel');
 
     let box = null;
     for (let i = 0; i < 30; i++) {
@@ -146,6 +147,7 @@
         return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su Meta Business Suite: non pubblico.', retryable: true };
       }
       await sleep(800);
+      window.KestraAdapters.util.step('Instagram: didascalia scritta');
     }
 
     // "Crea reel" ha tre passi: Crea › Modifica › Condividi. Si va avanti con "Avanti" (abilitato quando il video
@@ -167,6 +169,12 @@
     }
     if (!pubBtn) {
       return { ok: false, effect: 'Video e didascalia caricati', evidence: 'Pulsante Condividi non abilitato entro 2 minuti su Meta Business Suite (video ancora in caricamento?).', retryable: true };
+    }
+    window.KestraAdapters.util.step(`Instagram: pulsante Condividi pronto (Avanti premuto ${nexts} volte)`);
+    if (payload.dryRun === true) {
+      // Prova: tutto pronto, ma Condividi NON si preme (serve a controllare l'estensione senza pubblicare).
+      pubBtn.style.outline = '3px solid #39ff14';
+      return { ok: true, dryRun: true, effect: 'Prova: video e didascalia pronti su Meta Business Suite', evidence: `Prova riuscita: "${(pubBtn.innerText || 'Condividi').trim()}" pronto e NON premuto.`, retryable: false };
     }
     pubBtn.click();
     // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"
