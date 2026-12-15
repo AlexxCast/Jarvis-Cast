@@ -187,6 +187,38 @@
     return new File([arr], name || 'monomythos.mp4', { type: 'video/mp4' });
   }
 
+  /** TikTok Studio mostra la pagina "Si è verificato un problema" quando la sua app va in errore. */
+  function pageCrashed() {
+    return /si è verificato un problema|something went wrong/i.test(document.body?.innerText || '')
+      && !document.querySelector('input[type="file"]');
+  }
+
+  /**
+   * Scrive la descrizione nell'editor Draft.js di TikTok come un "incolla": seleziona solo dentro l'editor
+   * (Ctrl+A) e incolla. 15/12: selezionare a mano i nodi dell'editor e inserire il testo mandava in errore
+   * tutta la pagina ("Si è verificato un problema").
+   */
+  async function writeCaption(box, text) {
+    const { captionMatches } = window.KestraAdapters.util;
+    if (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT') return window.KestraAdapters.util.setEditableText(box, text);
+    box.focus();
+    await sleep(300);
+    try { document.execCommand('selectAll', false, null); } catch { /* niente */ }
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    } catch { /* sotto */ }
+    await sleep(1200);
+    if (pageCrashed()) return false;
+    if (captionMatches(box, text)) return true;
+    // Seconda strada, sempre restando dentro l'editor: inserimento come da tastiera.
+    box.focus();
+    try { document.execCommand('selectAll', false, null); document.execCommand('insertText', false, text); } catch { /* niente */ }
+    await sleep(1200);
+    return !pageCrashed() && captionMatches(box, text);
+  }
+
   function hasCaptcha() {
     return Boolean(document.querySelector('[class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i]'));
   }
@@ -222,14 +254,16 @@
     let box = null;
     for (let i = 0; i < 30; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa durante il caricamento: completa a mano.', retryable: false };
-      box = document.querySelector('[contenteditable="true"], textarea[placeholder*="caption" i], textarea[placeholder*="descr" i]');
+      // Prima l'editor della didascalia (Draft.js), poi qualunque campo modificabile.
+      box = document.querySelector('[data-e2e="caption_container"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"], [contenteditable="true"], textarea[placeholder*="caption" i], textarea[placeholder*="descr" i]');
       if (box) break;
       await sleep(1000);
     }
     // Mai pubblicare senza la descrizione giusta: si scrive come una persona e si controlla che ci sia.
     if (payload.descrizione) {
       if (!box) return { ok: false, effect: 'Video caricato', evidence: 'Campo descrizione non trovato su TikTok Studio: non pubblico.', retryable: true };
-      if (!window.KestraAdapters.util.setEditableText(box, payload.descrizione)) {
+      if (!(await writeCaption(box, payload.descrizione))) {
+        if (pageCrashed()) return { ok: false, effect: 'Video caricato', evidence: 'TikTok Studio è andato in errore ("Si è verificato un problema") mentre scrivevo la descrizione: non pubblico.', retryable: true };
         return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su TikTok Studio: non pubblico.', retryable: true };
       }
       await sleep(800);
@@ -242,6 +276,7 @@
     for (let i = 0; i < 300; i++) {
       if (hasCaptcha()) return { ok: false, effect: '', evidence: 'Verifica CAPTCHA comparsa prima di pubblicare: completa a mano.', retryable: false };
       if (i === 60) window.KestraAdapters.util.step('TikTok: aspetto che finisca l\'elaborazione del video');
+      if (pageCrashed()) return { ok: false, effect: 'Video e descrizione caricati', evidence: 'TikTok Studio è andato in errore ("Si è verificato un problema") prima di Pubblica: non pubblico.', retryable: true };
       // Solo un vero <button> del modulo di caricamento: mai la voce "Post" del menu a sinistra (2/12: cliccata per sbaglio).
       pubBtn = [...document.querySelectorAll('button')].filter(b =>
         /^(?:pubblica|post|publish)$/i.test((b.innerText || '').trim()) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
