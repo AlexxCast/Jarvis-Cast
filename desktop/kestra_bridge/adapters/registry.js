@@ -89,7 +89,7 @@
   function trusted(op, args = {}) {
     return new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage({ type: 'KESTRA_TRUSTED', op, ...args }, (r) => {
+        chrome.runtime.sendMessage({ type: 'KESTRA_TRUSTED', op, taskId: window.__kestraTaskId || '', ...args }, (r) => {
           resolve(chrome.runtime.lastError ? { ok: false, error: chrome.runtime.lastError.message } : (r || { ok: false }));
         });
       } catch (e) { resolve({ ok: false, error: String(e?.message || e) }); }
@@ -98,7 +98,9 @@
 
   /** Un passo della pubblicazione, mandato a Kestra sul PC: se qualcosa si ferma si sa dove. */
   function step(text) {
-    try { chrome.runtime.sendMessage({ type: 'KESTRA_STEP', text: String(text).slice(0, 160) }); } catch { /* niente */ }
+    const taskId = window.__kestraTaskId;
+    if (!taskId) return;
+    try { chrome.runtime.sendMessage({ type: 'BRIDGE_TASK_STEP', taskId, step: String(text).slice(0, 160) }); } catch { /* niente */ }
   }
 
   function centerOf(el) {

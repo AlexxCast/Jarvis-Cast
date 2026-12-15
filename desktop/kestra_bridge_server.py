@@ -150,7 +150,9 @@ class BridgeState:
             ad = adapter_map.get(str(plat).lower().strip())
             if not ad:
                 continue
-            tid = f"pub-{ad}-{int(time.time() * 1000)}-{len(created)}"
+            # Contatore: due pubblicazioni nello stesso millisecondo non devono avere lo stesso id.
+            self._seq = getattr(self, "_seq", 0) + 1
+            tid = f"pub-{ad}-{int(time.time() * 1000)}-{self._seq}"
             res = self.enqueue_task({
                 "id": tid,
                 "action": "publish_video",
@@ -158,6 +160,8 @@ class BridgeState:
                 "adapter": ad,
                 "payload": {
                     "confirmed": True,
+                    # Prova: l'estensione prepara tutto ma NON preme Pubblica (solo da chiamata locale esplicita).
+                    "dryRun": body.get("dryRun") is True,
                     "descrizione": str(body.get("descrizione") or body.get("caption") or "").strip()[:2000],
                     "fileName": Path(vpath).name if vpath else "monomythos.mp4",
                     "filePath": str(Path(vpath).resolve()) if vpath else "",
@@ -219,10 +223,13 @@ class BridgeState:
             return [t for t in self.tasks if t.get("status") == "pending"]
 
     def record_result(self, task_id, raw_res):
+        """Il primo esito vince: la pagina lo manda da sé e il service worker lo ripete (a volte come "nessuna risposta")."""
         res = normalize_result(raw_res)
         with self._lock:
             for t in self.tasks:
                 if t.get("id") == task_id:
+                    if t.get("status") in ("done", "failed"):
+                        return {"ok": True, "result": t.get("result"), "duplicate": True}
                     t["status"] = "done" if res["ok"] else "failed"
                     t["result"] = res
                     break
@@ -230,15 +237,33 @@ class BridgeState:
             self.results = self.results[-50:]
         return {"ok": True, "result": res}
 
-    def record_step(self, task_id, text):
+    def record_step(self, task_id, step):
         """Un passo della pubblicazione detto dall'estensione: se si ferma, si sa dove."""
+        step = str(step or "").strip()[:160]
         with self._lock:
             for t in self.tasks:
                 if t.get("id") == task_id:
-                    t.setdefault("steps", []).append({"at": time.time(), "text": str(text or "")[:160]})
+                    t["step"] = step
+                    t["stepAt"] = time.time()
+                    t.setdefault("steps", []).append({"at": time.time(), "text": step})
                     t["steps"] = t["steps"][-30:]
                     return {"ok": True}
         return {"ok": False, "error": "compito sconosciuto"}
+
+    def last_step(self, task_id):
+        with self._lock:
+            for t in self.tasks:
+                if t.get("id") == task_id:
+                    return t.get("step") or ""
+        return ""
+
+    def recent(self):
+        """Ultimi compiti (senza didascalia) e ultimi esiti: per controllare da fuori che cosa è successo."""
+        with self._lock:
+            tasks = [{"id": t.get("id"), "adapter": t.get("adapter"), "status": t.get("status"), "step": t.get("step", ""),
+                      "steps": [x.get("text") for x in (t.get("steps") or [])],
+                      "dryRun": bool((t.get("payload") or {}).get("dryRun")), "result": t.get("result")} for t in self.tasks[-10:]]
+            return {"ok": True, "tasks": tasks, "results": self.results[-10:]}
 
     def ingest_metrics(self, mission_id, samples, auto_adapt=False):
         mid = str(mission_id or "monomythos").strip()[:60]
@@ -358,6 +383,9 @@ def make_handler(state: BridgeState):
             if self.path == "/tasks":
                 self._send(200, {"ok": True, "tasks": state.claim_pending_tasks()})
                 return
+            if self.path == "/recent":
+                self._send(200, state.recent())
+                return
             if self.path.startswith("/media/"):
                 tid = self.path[len("/media/"):].split("?")[0]
                 data, err = state.read_media_bytes(tid)
@@ -392,8 +420,8 @@ def make_handler(state: BridgeState):
                 self._send(200 if out.get("ok") else 400, out)
                 return
             if self.path == "/task-step":
-                out = state.record_step(str(body.get("taskId") or ""), body.get("text"))
-                self._send(200, out)
+                out = state.record_step(str(body.get("taskId") or ""), body.get("step") or body.get("text"))
+                self._send(200 if out.get("ok") else 404, out)
                 return
             if self.path == "/task-result":
                 out = state.record_result(str(body.get("taskId") or ""), body.get("result") or body)
@@ -439,10 +467,10 @@ def publish_post_and_wait(state, video_url, caption, platform, timeout=15 * 60, 
             clicked = bool(res.get("ok")) or "cliccat" in str(res.get("evidence", "")).lower()
             return {"ok": bool(res.get("ok")), "note": (res.get("evidence") or res.get("effect") or "")[:200], "clicked": clicked}
         sleep_fn(poll)
-    r = state.task_result(tid) or {}
-    last_step = ((r.get("steps") or [{}])[-1]).get("text", "")
-    note = "l'estensione non ha risposto in tempo" + (f" (ultimo passo: {last_step})" if last_step else " (non ha mai aperto la pagina: Chrome addormentato o estensione vecchia?)")
-    return {"ok": False, "note": note[:200], "clicked": "Premo" in last_step}
+    step = state.last_step(tid)
+    note = f"l'estensione non ha risposto in tempo (ultimo passo: {step})" if step else "l'estensione non ha risposto in tempo (non ha mai preso il compito: Chrome chiuso o estensione vecchia?)"
+    # Fermata dopo aver premuto Pubblica/Condividi: conta come clic (mai rimandarlo, sarebbe un doppione).
+    return {"ok": False, "note": note[:200], "clicked": step.startswith("Premo")}
 
 
 if __name__ == "__main__":

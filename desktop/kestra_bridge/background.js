@@ -114,7 +114,8 @@ const tabTask = new Map();  // tabId -> id del compito, per i passi
 
 async function cdp(tabId, method, params = {}) {
   if (!attached.has(tabId)) {
-    await chrome.debugger.attach({ tabId }, '1.3');
+    try { await chrome.debugger.attach({ tabId }, '1.3'); }
+    catch (e) { if (!/already attached/i.test(String(e?.message || e))) throw e; } // service worker risvegliato: è ancora attaccato
     attached.add(tabId);
   }
   return chrome.debugger.sendCommand({ tabId }, method, params);
@@ -173,18 +174,30 @@ async function trustedOp(tabId, msg) {
   return { ok: false, error: `operazione sconosciuta: ${op}` };
 }
 
+/** La scheda è stata aperta da Kestra per questo compito? (ricordato anche se Chrome riavvia il service worker) */
+async function tabAllowed(tabId, taskId) {
+  if (!tabId || !taskId) return false;
+  if (tabTask.get(tabId) === taskId) return true;
+  try {
+    const k = `kb_tab_${tabId}`;
+    const got = await chrome.storage.session.get(k);
+    return got?.[k] === taskId;
+  } catch { return false; }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tabId = sender?.tab?.id;
   if (msg?.type === 'KESTRA_TRUSTED') {
-    // Solo le schede aperte da Kestra per una pubblicazione confermata possono usare i gesti veri.
-    if (!tabId || !tabTask.has(tabId)) { sendResponse({ ok: false, error: 'scheda non autorizzata' }); return true; }
-    trustedOp(tabId, msg).then(sendResponse).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
+    // Solo le finestre aperte da Kestra per una pubblicazione confermata possono usare i gesti veri.
+    tabAllowed(tabId, msg.taskId).then((ok) => {
+      if (!ok) return { ok: false, error: 'scheda non autorizzata' };
+      return trustedOp(tabId, msg);
+    }).then(sendResponse).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
     return true;
   }
-  if (msg?.type === 'KESTRA_STEP') {
-    const taskId = tabId ? tabTask.get(tabId) : null;
-    if (taskId) postBridge('/task-step', { taskId, text: msg.text }).catch(() => {});
-    return false;
+  if (msg?.type === 'BRIDGE_TASK_STEP') {
+    postBridge('/task-step', { taskId: msg.taskId, step: msg.step }).then(sendResponse).catch(() => sendResponse({ ok: false }));
+    return true;
   }
   return false;
 });
@@ -195,6 +208,8 @@ async function runPublishTask(t) {
   if (!uploadUrl) return { ok: false, evidence: `Adattatore sconosciuto: ${t.adapter}`, retryable: false };
   const payload = {
     confirmed: true,
+    dryRun: t.payload.dryRun === true,
+    taskId: t.id,
     fileName: t.payload.fileName || 'monomythos.mp4',
     descrizione: t.payload.descrizione || '',
   };
@@ -209,21 +224,23 @@ async function runPublishTask(t) {
   const tab = win.tabs?.[0];
   if (!tab?.id) return { ok: false, evidence: 'Chrome non ha aperto la finestra di pubblicazione.', retryable: true };
   tabTask.set(tab.id, t.id);
+  try { await chrome.storage.session.set({ [`kb_tab_${tab.id}`]: t.id }); } catch { /* niente */ }
   let res = null;
   try {
     await waitTabComplete(tab.id, 30000);
     await sleep(3000);
-    postBridge('/task-step', { taskId: t.id, text: `Pagina aperta: ${uploadUrl}` }).catch(() => {});
+    postBridge('/task-step', { taskId: t.id, step: `Pagina aperta: ${uploadUrl}` }).catch(() => {});
     try { await cdp(tab.id, 'Emulation.setFocusEmulationEnabled', { enabled: true }); } catch { /* facoltativo */ }
     res = await sendTabMessage(tab.id, { type: 'KESTRA_PUBLISH_VIDEO', payload });
   } finally {
     await detachTab(tab.id);
     tabTask.delete(tab.id);
+    try { await chrome.storage.session.remove(`kb_tab_${tab.id}`); } catch { /* niente */ }
   }
   res = res || { ok: false, evidence: 'Nessuna risposta dalla pagina di caricamento (pagina ricaricata o chiusa?).', retryable: true };
-  // Pubblicato: la finestra si chiude. Altrimenti resta aperta e in primo piano, così il Capo vede dove si è fermata.
+  // Pubblicato: la finestra si chiude. Prova o problema: resta aperta e in primo piano, così il Capo vede com'è andata.
   try {
-    if (res.ok) await chrome.windows.remove(win.id);
+    if (res.ok && !res.dryRun) await chrome.windows.remove(win.id);
     else await chrome.windows.update(win.id, { focused: true, drawAttention: true });
   } catch { /* già chiusa */ }
   return res;

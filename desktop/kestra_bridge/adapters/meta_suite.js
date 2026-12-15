@@ -186,6 +186,12 @@
     if (caption && box && document.body.contains(box) && !U.captionMatches(box, caption)) {
       return { ok: false, effect: 'Video caricato', evidence: 'La didascalia è sparita prima di Condividi su Meta Business Suite: non pubblico.', retryable: true };
     }
+    if (payload.dryRun === true) {
+      // Prova: tutto pronto, ma Condividi NON si preme (serve a controllare l'estensione senza pubblicare).
+      U.step('Prova: Condividi pronto, NON premuto');
+      pubBtn.style.outline = '3px solid #39ff14';
+      return { ok: true, dryRun: true, effect: 'Prova: video e testo pronti su Meta Business Suite', evidence: `Prova riuscita: "${(pubBtn.innerText || 'Condividi').trim()}" pronto e NON premuto.`, retryable: false };
+    }
     U.step('Premo Condividi');
     await U.realClick(pubBtn);
 

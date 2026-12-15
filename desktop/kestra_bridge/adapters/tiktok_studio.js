@@ -276,6 +276,12 @@
     if (caption && box && document.body.contains(box) && !U.captionMatches(box, caption)) {
       return { ok: false, effect: 'Video caricato', evidence: 'La descrizione è cambiata prima di Pubblica su TikTok Studio: non pubblico.', retryable: true };
     }
+    if (payload.dryRun === true) {
+      // Prova: tutto pronto, ma Pubblica NON si preme (serve a controllare l'estensione senza pubblicare).
+      U.step('Prova: Pubblica pronto, NON premuto');
+      pubBtn.style.outline = '3px solid #39ff14';
+      return { ok: true, dryRun: true, effect: 'Prova: video e testo pronti su TikTok Studio', evidence: `Prova riuscita: "${(pubBtn.innerText || 'Pubblica').trim()}" pronto e NON premuto.`, retryable: false };
+    }
     U.step('Premo Pubblica');
     await U.realClick(pubBtn);
 

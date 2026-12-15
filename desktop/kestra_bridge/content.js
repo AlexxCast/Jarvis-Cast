@@ -40,9 +40,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: false, effect: '', evidence: 'Adattatore senza supporto pubblicazione.', retryable: false });
         return true;
       }
+      // L'esito parte anche da qui, con un messaggio nuovo: se nel frattempo Chrome ha spento il service worker
+      // (MV3 lo fa dopo 30 s senza eventi), il messaggio lo risveglia e l'esito arriva comunque al demone del PC.
+      const taskId = msg.payload?.taskId || '';
+      window.__kestraTaskId = taskId;
+      const report = (result) => {
+        if (taskId) {
+          try { chrome.runtime.sendMessage({ type: 'BRIDGE_TASK_RESULT', taskId, result }); } catch { /* niente */ }
+        }
+        try { sendResponse(result); } catch { /* canale già chiuso */ }
+      };
+      window.KestraAdapters.util.step?.(`Pagina aperta: ${adapter.label}`);
       Promise.resolve(adapter.publishVideo(msg.payload || {}))
-        .then(sendResponse)
-        .catch(e => sendResponse({ ok: false, effect: '', evidence: String(e?.message || e), retryable: true }));
+        .then(report)
+        .catch(e => report({ ok: false, effect: '', evidence: String(e?.message || e), retryable: true }));
       return true;
     }
   } catch (e) {

@@ -1419,3 +1419,12 @@ Dalla diagnostica diretta via ADB sul moto g54 5G di Alessio (`dumpsys meminfo`,
 - Il video viene scaricato prima in `desktop/media_cache/` (sul disco del repo, D:, mai C:; cancellato dopo 3 giorni).
 - La pubblicazione si apre in una finestra sua (non ruba il fuoco); se riesce si chiude, se no resta aperta in primo piano. Ogni passo arriva al PC (`/task-step`): se si ferma, il motivo dice l'ultimo passo. Limite rigido 10 minuti, il service worker resta sveglio.
 - Provato con pagine finte che accettano solo gesti veri (Chromium + estensione): TikTok e Meta arrivano a «pubblicato» con conferma. Le pagine vere di TikTok e Meta non sono ancora state provate.
+
+
+### Kestra Bridge: pubblicazione dal PC affidabile e verificabile (15/12/2026)
+
+- **Perché:** dal 2/12 ogni post mandato al browser del PC finiva in "l'estensione non ha risposto in tempo" e nessun post usciva. Il service worker MV3 di Chrome si spegne dopo 30 s senza eventi mentre aspetta la pagina, e la scheda nascosta in sottofondo veniva rallentata o congelata.
+- **Esito sicuro:** la pagina (`content.js`) manda l'esito da sé con `BRIDGE_TASK_RESULT`, che risveglia il service worker; il service worker resta sveglio durante la pubblicazione. Sul demone il primo esito arrivato vince (una "nessuna risposta" successiva non lo cancella).
+- **Finestra visibile:** TikTok Studio e Meta Business Suite si aprono in una finestra loro, non in primo piano ma visibile; a pubblicazione riuscita si chiude, altrimenti resta aperta davanti.
+- **Passi:** l'estensione dice al demone a che punto è (`/task-step`); se si ferma, il motivo mandato al server dice l'ultimo passo. `GET /recent` sul bridge locale mostra gli ultimi compiti e gli esiti.
+- **Prova senza pubblicare:** `POST /publish` con `dryRun: true` (solo chiamata locale esplicita, mai dal server) prepara video e didascalia e si ferma prima di Pubblica/Condividi, evidenziando il pulsante.
