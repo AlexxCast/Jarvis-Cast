@@ -61,7 +61,7 @@ jobs:
           claude_args: "--allowedTools Edit,Write,Read,Bash,Glob,Grep"
           prompt: |
             Sei Claude Code al servizio di Kestra sul repository AlexxCast/Jarvis-Cast.
-            1. Leggi prima AGENTS.md e docs/DECISIONI.md e rispetta TUTTE le regole senza eccezioni (lingua italiana, niente perdita dati, non togliere controlli di onestà né conferme, aumenta la cache in web/sw.js se tocchi web/, aggiungi test se tocchi server/src/, aggiorna docs/DECISIONI.md).
+            1. Leggi prima AGENTS.md e docs/DECISIONI.md e rispetta TUTTE le regole senza eccezioni (lingua italiana, niente perdita dati, non togliere controlli di onestà né conferme, aumenta la cache in web/sw.js se tocchi web/, aggiungi test se tocchi server/src/, aggiungi poche righe in fondo a docs/decisioni/STORICO.md; non leggere lo storico intero, cercaci con grep).
             2. Richiesta del Capo (area: ${{ inputs.area }}):
                ${{ inputs.richiesta }}
             3. Contesto aggiuntivo:

@@ -7,7 +7,7 @@ Richiesta di Alessio (24/11/2026): "Kestra deve diventare il sistema operativo, 
 desktop, deve raggruppare da sola le app in cartelle, se c'è una webcam deve vedermi: con le mani ingrandisco,
 rimpicciolisco e sposto finestre e video, deve riconoscere il volto".
 
-Cosa fa (il perché delle scelte è in docs/DECISIONI.md, "Kestra OS"):
+Cosa fa (il perché delle scelte è in docs/decisioni/STORICO.md, "Kestra OS"):
 - una finestra a tutto schermo (pywebview) che sta SEMPRE sotto le altre finestre e sopra il desktop di Explorer,
   con le icone di Windows nascoste: al posto del desktop c'è Kestra (kestra_finestre.keep_bottom);
 - la pagina è desktop/os/os.html, servita da un piccolo server locale (127.0.0.1:47840) che serve anche la sfera

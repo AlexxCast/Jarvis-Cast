@@ -1,7 +1,7 @@
 # Riconoscimento della parola "Kestra"
 
 Modello che ascolta solo il nome "Kestra", sul telefono e senza internet (app: `voice/KestraKws.kt`,
-`KestraDetector.kt`, `KestraOnnx.kt`). Decisioni e numeri in `docs/DECISIONI.md`.
+`KestraDetector.kt`, `KestraOnnx.kt`). Decisioni e numeri in `docs/decisioni/STORICO.md`.
 
 - `app/src/main/assets/kestra/melspectrogram.onnx` e `embedding_model.onnx`: estrattore di suoni di
   [openWakeWord](https://github.com/dscripka/openWakeWord) v0.5.1 (Apache 2.0; l'embedding è il modello
