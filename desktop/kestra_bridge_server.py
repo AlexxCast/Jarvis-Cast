@@ -26,6 +26,44 @@ BRIDGE_PORT = 47622
 ALLOWED_ACTIONS = frozenset({"read_metrics", "prepare_upload", "publish_video", "read_page_data"})
 ALLOWED_VIDEO_EXT = frozenset({".mp4", ".mov", ".webm"})
 MAX_MEDIA_BYTES = 150 * 1024 * 1024
+# Video da pubblicare, scaricati sul disco del repo (D:, mai C:): Chrome li sceglie come dalla finestra "Apri".
+MEDIA_DIR = DIR / "media_cache"
+MEDIA_KEEP_S = 3 * 24 * 3600
+
+
+def download_video(url, media_dir=None, opener=None):
+    """Scarica il video in media_cache e ritorna il percorso, o None. Cancella i video più vecchi di 3 giorni."""
+    import re
+    folder = Path(media_dir or MEDIA_DIR)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        for old in folder.glob("*"):
+            try:
+                if old.is_file() and now - old.stat().st_mtime > MEDIA_KEEP_S:
+                    old.unlink()
+            except Exception:
+                pass
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", url.split("?")[0].rsplit("/", 1)[-1])[-80:] or "monomythos.mp4"
+        if Path(name).suffix.lower() not in ALLOWED_VIDEO_EXT:
+            name += ".mp4"
+        dest = folder / name
+        if dest.is_file() and dest.stat().st_size > 0:
+            return dest
+        if opener is not None:
+            data = opener(url)
+        else:
+            req = urllib.request.Request(url, headers={"User-Agent": "KestraBridge/1.0"})
+            with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context()) as r:
+                data = r.read(MAX_MEDIA_BYTES + 1)
+        if not data or len(data) > MAX_MEDIA_BYTES:
+            return None
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+        return dest
+    except Exception:
+        return None
 
 
 def load_cloud_config():
@@ -45,8 +83,11 @@ def load_cloud_config():
 class BridgeState:
     """Stato in memoria del bridge locale: coda compiti tipizzati e ultimi esiti."""
 
-    def __init__(self, forward_fn=None):
+    def __init__(self, forward_fn=None, media_dir=None, opener=None):
         self._lock = threading.Lock()
+        self.media_dir = media_dir  # dove scaricare i video (None = media_cache accanto a questo file)
+        self.opener = opener        # solo per i test: scarica senza rete
+        self.debug_dir = None       # storico delle pubblicazioni (None = desktop/debug/pubblicazioni)
         self.tasks = []
         self.results = []
         self.media = {}  # task_id -> { path, url, name }
@@ -95,6 +136,11 @@ class BridgeState:
                 return {"ok": False, "error": "file video non trovato o estensione non supportata"}
         if vurl and not vurl.startswith("https://"):
             return {"ok": False, "error": "videoUrl deve iniziare con https://"}
+        if vurl and not vpath:
+            # Meglio un file vero sul disco: Chrome lo sceglie come una persona (il file "finto" mandava in errore TikTok).
+            local = download_video(vurl, self.media_dir, self.opener)
+            if local:
+                vpath = str(local)
 
         plats = body.get("piattaforme") or ["tiktok"]
         if isinstance(plats, str):
@@ -105,7 +151,9 @@ class BridgeState:
             ad = adapter_map.get(str(plat).lower().strip())
             if not ad:
                 continue
-            tid = f"pub-{ad}-{int(time.time() * 1000)}-{len(created)}"
+            # Contatore: due pubblicazioni nello stesso millisecondo non devono avere lo stesso id.
+            self._seq = getattr(self, "_seq", 0) + 1
+            tid = f"pub-{ad}-{int(time.time() * 1000)}-{self._seq}"
             res = self.enqueue_task({
                 "id": tid,
                 "action": "publish_video",
@@ -113,11 +161,15 @@ class BridgeState:
                 "adapter": ad,
                 "payload": {
                     "confirmed": True,
+                    # Prova: l'estensione prepara tutto ma NON preme Pubblica (solo da chiamata locale esplicita).
+                    "dryRun": body.get("dryRun") is True,
                     "descrizione": str(body.get("descrizione") or body.get("caption") or "").strip()[:2000],
                     "fileName": Path(vpath).name if vpath else "monomythos.mp4",
+                    "filePath": str(Path(vpath).resolve()) if vpath else "",
                 },
             })
             if res.get("ok"):
+                self._storico(tid, f"COMPITO: {plat}{' (PROVA, senza pubblicare)' if body.get('dryRun') is True else ''} | video {vpath or vurl} | descrizione: {str(body.get('descrizione') or '')[:80]}")
                 with self._lock:
                     self.media[tid] = {"path": vpath, "url": vurl, "name": Path(vpath).name if vpath else "monomythos.mp4"}
                 created.append(res["task"])
@@ -156,7 +208,7 @@ class BridgeState:
         with self._lock:
             for t in self.tasks:
                 if t.get("id") == task_id:
-                    return {"status": t.get("status"), "result": t.get("result")}
+                    return {"status": t.get("status"), "result": t.get("result"), "steps": list(t.get("steps") or [])}
         return None
 
     def claim_pending_tasks(self):
@@ -173,16 +225,79 @@ class BridgeState:
             return [t for t in self.tasks if t.get("status") == "pending"]
 
     def record_result(self, task_id, raw_res):
+        """Il primo esito vince: la pagina lo manda da sé e il service worker lo ripete (a volte come "nessuna risposta")."""
         res = normalize_result(raw_res)
+        write_storico = False
         with self._lock:
             for t in self.tasks:
                 if t.get("id") == task_id:
+                    if t.get("status") in ("done", "failed"):
+                        return {"ok": True, "result": t.get("result"), "duplicate": True}
                     t["status"] = "done" if res["ok"] else "failed"
                     t["result"] = res
+                    write_storico = True
                     break
             self.results.append({"taskId": task_id, "at": time.time(), **res})
             self.results = self.results[-50:]
+        if write_storico:
+            self._storico(task_id, f"ESITO: {'ok' if res['ok'] else 'NON riuscito'} | {res.get('effect', '')} | {res.get('evidence', '')}")
         return {"ok": True, "result": res}
+
+    def record_step(self, task_id, step, image_b64=None, page_text=None):
+        """Un passo della pubblicazione detto dall'estensione: se si ferma, si sa dove. Va anche nello storico su disco."""
+        step = str(step or "").strip()[:160]
+        with self._lock:
+            for t in self.tasks:
+                if t.get("id") == task_id:
+                    t["step"] = step
+                    t["stepAt"] = time.time()
+                    t.setdefault("steps", []).append({"at": time.time(), "text": step})
+                    t["steps"] = t["steps"][-30:]
+                    n = len(t["steps"])
+                    break
+            else:
+                return {"ok": False, "error": "compito sconosciuto"}
+        self._storico(task_id, step, n, image_b64, page_text)
+        return {"ok": True}
+
+    def _storico_dir(self, task_id):
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(task_id))[:80]
+        return Path(self.debug_dir or (DIR / "debug" / "pubblicazioni")) / time.strftime("%Y-%m-%d") / safe
+
+    def _storico(self, task_id, text, n=0, image_b64=None, page_text=None):
+        """Storico di ogni pubblicazione (desktop/debug/pubblicazioni/<giorno>/<compito>/): passi, screenshot, testo pagina."""
+        import base64
+        try:
+            d = self._storico_dir(task_id)
+            d.mkdir(parents=True, exist_ok=True)
+            line = f"{time.strftime('%H:%M:%S')}  {n:02d}  {text}"
+            if image_b64:
+                name = f"{n:02d}.jpg"
+                (d / name).write_bytes(base64.b64decode(str(image_b64).split(",")[-1])[:8 * 1024 * 1024])
+                line += f"  [{name}]"
+            if page_text:
+                name = f"{n:02d}_pagina.txt"
+                (d / name).write_text(str(page_text)[:20000], encoding="utf-8")
+                line += f"  [{name}]"
+            with open(d / "storico.txt", "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass  # lo storico non deve mai fermare la pubblicazione
+
+    def last_step(self, task_id):
+        with self._lock:
+            for t in self.tasks:
+                if t.get("id") == task_id:
+                    return t.get("step") or ""
+        return ""
+
+    def recent(self):
+        """Ultimi compiti (senza didascalia) e ultimi esiti: per controllare da fuori che cosa è successo."""
+        with self._lock:
+            tasks = [{"id": t.get("id"), "adapter": t.get("adapter"), "status": t.get("status"), "step": t.get("step", ""),
+                      "steps": [x.get("text") for x in (t.get("steps") or [])],
+                      "dryRun": bool((t.get("payload") or {}).get("dryRun")), "result": t.get("result")} for t in self.tasks[-10:]]
+            return {"ok": True, "tasks": tasks, "results": self.results[-10:]}
 
     def ingest_metrics(self, mission_id, samples, auto_adapt=False):
         mid = str(mission_id or "monomythos").strip()[:60]
@@ -277,7 +392,7 @@ def make_handler(state: BridgeState):
 
         def _read_json(self):
             length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0 or length > 2 * 1024 * 1024:
+            if length <= 0 or length > 12 * 1024 * 1024:
                 return {}
             try:
                 return json.loads(self.rfile.read(length).decode("utf-8"))
@@ -301,6 +416,9 @@ def make_handler(state: BridgeState):
                 return
             if self.path == "/tasks":
                 self._send(200, {"ok": True, "tasks": state.claim_pending_tasks()})
+                return
+            if self.path == "/recent":
+                self._send(200, state.recent())
                 return
             if self.path.startswith("/media/"):
                 tid = self.path[len("/media/"):].split("?")[0]
@@ -334,6 +452,11 @@ def make_handler(state: BridgeState):
                     auto_adapt=bool(body.get("autoAdapt")),
                 )
                 self._send(200 if out.get("ok") else 400, out)
+                return
+            if self.path == "/task-step":
+                out = state.record_step(str(body.get("taskId") or ""), body.get("step") or body.get("text"),
+                                        body.get("image"), body.get("pageText"))
+                self._send(200 if out.get("ok") else 404, out)
                 return
             if self.path == "/task-result":
                 out = state.record_result(str(body.get("taskId") or ""), body.get("result") or body)
@@ -379,7 +502,10 @@ def publish_post_and_wait(state, video_url, caption, platform, timeout=15 * 60, 
             clicked = bool(res.get("ok")) or "cliccat" in str(res.get("evidence", "")).lower()
             return {"ok": bool(res.get("ok")), "note": (res.get("evidence") or res.get("effect") or "")[:200], "clicked": clicked}
         sleep_fn(poll)
-    return {"ok": False, "note": "l'estensione non ha risposto in tempo", "clicked": False}
+    step = state.last_step(tid)
+    note = f"l'estensione non ha risposto in tempo (ultimo passo: {step})" if step else "l'estensione non ha risposto in tempo (non ha mai preso il compito: Chrome chiuso o estensione vecchia?)"
+    # Fermata dopo aver premuto Pubblica/Condividi: conta come clic (mai rimandarlo, sarebbe un doppione).
+    return {"ok": False, "note": note[:200], "clicked": step.startswith("Premo")}
 
 
 if __name__ == "__main__":

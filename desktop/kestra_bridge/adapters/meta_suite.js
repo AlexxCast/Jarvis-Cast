@@ -101,111 +101,115 @@
     return new File([arr], name || 'monomythos.mp4', { type: 'video/mp4' });
   }
 
+
+  /** Conferma vera: il modulo non c'è più E la pagina mostra la nostra descrizione o un messaggio esplicito. */
+  function confirmedOnPage(pubBtn, caption) {
+    const txt = (document.body?.innerText || '').toLowerCase();
+    const flat = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
+    const want = flat(caption).slice(0, 24);
+    const ourPost = !!want && flat(txt).includes(want);
+    const message = /(video pubblicato|reel condiviso|post pubblicato|pubblicazione in corso|in elaborazione|caricamento in corso|il tuo video e stato|il tuo video è stato|il tuo reel|your video (is|has been) (posted|published|being)|reel (shared|published)|video published|post published)/.test(txt);
+    return !document.body.contains(pubBtn) && (ourPost || message);
+  }
+
   async function publishVideo(payload = {}) {
+    const U = window.KestraAdapters.util;
     if (payload.confirmed !== true) {
       return { ok: false, effect: '', evidence: 'Pubblicazione bloccata: manca conferma esplicita del Capo.', retryable: false };
     }
-    if (!payload.fileBytesBase64) {
+    if (!payload.filePath && !payload.fileBytesBase64) {
       return { ok: false, effect: '', evidence: 'File video mancante per il caricamento su Meta Business Suite.', retryable: false };
     }
-    let input = null;
-    const tapped = new Set();
-    for (let i = 0; i < 40; i++) {
+    const caption = String(payload.descrizione || '').trim();
+    U.step('Meta Business Suite aperta, scelgo il video');
+
+    // 1. Il video. "Crea reel" mostra solo "Aggiungi video": un clic vero apre la finestra Apri, Chrome la
+    //    intercetta e sceglie il file dal disco. Se il campo del file c'è già, lo si usa direttamente.
+    let loaded = false;
+    for (let i = 0; i < 40 && !loaded; i++) {
       if (needsLogin()) {
         return { ok: false, effect: '', evidence: 'Meta Business Suite chiede di accedere: in questo profilo di Chrome non sei collegato. Entra una volta su business.facebook.com e resta connesso.', retryable: false };
       }
-      input = findFileInput();
-      if (input) break;
-      // Il composer dei Reel a volte mostra solo "Aggiungi video": il campo per il file compare dopo il tocco
-      // (e dopo "Carica dal computer" nel menu). Il tocco finto non apre la finestra di Windows, crea solo il campo.
-      if (i >= 4) {
-        const btn = findButton(ADD_VIDEO, tapped) || findButton(FROM_PC, tapped);
-        if (btn) { tapped.add(btn); btn.click(); }
+      if (payload.filePath) {
+        const add = U.formButton(ADD_VIDEO) || U.formButton(FROM_PC);
+        if (add && i >= 2) loaded = await U.realChooseFile(add, payload.filePath);
+        if (!loaded && findFileInput() && i >= 6) loaded = await U.realFile(payload.filePath, 'input[type="file"][accept*="video"]') || await U.realFile(payload.filePath);
+      } else {
+        const input = findFileInput();
+        if (input) {
+          const dt = new DataTransfer();
+          dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
+          input.files = dt.files;
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          loaded = true;
+        }
       }
-      await sleep(1000);
+      if (!loaded) await sleep(1000);
     }
-    if (!input) {
+    if (!loaded) {
       const where = (document.title || location.pathname || '').slice(0, 60);
-      return { ok: false, effect: '', evidence: `Input di caricamento video non trovato su Meta Business Suite (pagina: ${where}).`, retryable: true };
+      return { ok: false, effect: '', evidence: `Non sono riuscita a scegliere il video su Meta Business Suite (pagina: ${where}).`, retryable: true };
     }
-    const dt = new DataTransfer();
-    dt.items.add(b64ToFile(payload.fileBytesBase64, payload.fileName));
-    input.files = dt.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    U.step('Video scelto, scrivo la didascalia');
 
+    // 2. La didascalia ("Descrivi il tuo reel…"), scritta come da tastiera e controllata.
     let box = null;
-    for (let i = 0; i < 30; i++) {
-      box = document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i], textarea[placeholder*="descriv" i], textarea[placeholder*="describe" i], [contenteditable="true"][aria-label*="descri" i]');
+    for (let i = 0; i < 40; i++) {
+      box = document.querySelector('[role="textbox"][contenteditable="true"], textarea[aria-label*="didascalia" i], textarea[aria-label*="caption" i], textarea[placeholder*="descriv" i], textarea[placeholder*="describe" i], [contenteditable="true"][aria-label*="descri" i], [contenteditable="true"]');
       if (box) break;
       await sleep(1000);
     }
-    // Mai pubblicare senza la descrizione giusta: si scrive come una persona e si controlla che ci sia.
-    if (payload.descrizione) {
-      if (!box) return { ok: false, effect: 'Video caricato', evidence: 'Campo descrizione non trovato su Meta Business Suite: non pubblico.', retryable: true };
-      if (!window.KestraAdapters.util.setEditableText(box, payload.descrizione)) {
-        return { ok: false, effect: 'Video caricato', evidence: 'La descrizione non è entrata nel campo su Meta Business Suite: non pubblico.', retryable: true };
+    if (caption) {
+      if (!box) return { ok: false, effect: 'Video scelto', evidence: 'Campo didascalia non trovato su Meta Business Suite: non pubblico.', retryable: true };
+      if (!(await U.realType(box, caption))) {
+        return { ok: false, effect: 'Video scelto', evidence: 'La didascalia non è entrata nel campo su Meta Business Suite: non pubblico.', retryable: true };
       }
-      await sleep(800);
     }
+    U.step('Didascalia scritta, vado avanti fino a Condividi');
 
-    // "Crea reel" ha tre passi: Crea › Modifica › Condividi. Si va avanti con "Avanti" (abilitato quando il video
-    // è caricato) finché compare il pulsante finale. Si prende l'ultimo pulsante che corrisponde: quello in fondo
-    // alla pagina, non la voce "Condividi" dei passi in alto.
-    const enabled = (b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true';
-    const lastButton = (re) => [...document.querySelectorAll('button, [role="button"]')].filter(b => re.test((b.innerText || '').trim()) && enabled(b)).pop();
+    // 3. Crea › Modifica › Condividi: "Avanti" (abilitato a video caricato) finché compare il pulsante finale.
     let pubBtn = null, nexts = 0;
-    for (let i = 0; i < 120; i++) {
-      pubBtn = lastButton(/^(?:pubblica|publish|condividi|share|condividi ora|share now)$/i);
-      if (pubBtn) break;
-      const next = lastButton(/^(?:avanti|next|continua|continue)$/i);
-      if (next && nexts < 4) { next.click(); nexts++; await sleep(2500); continue; }
+    const NEXT = /^(avanti|next|continua|continue)$/i;
+    for (let i = 0; i < 240; i++) {
+      // Finché c'è un "Avanti" (anche grigio, video in caricamento) non si è all'ultimo passo: la voce
+      // "Condividi" dei passi in alto non va mai cliccata.
+      const nextVisible = [...document.querySelectorAll('button, [role="button"]')].some(b => NEXT.test((b.innerText || '').trim()) && b.getBoundingClientRect().width);
+      if (!nextVisible) {
+        pubBtn = U.formButton(/^(pubblica|publish|condividi|share|condividi ora|share now)$/i);
+        if (pubBtn) break;
+      }
+      const next = U.formButton(NEXT);
+      if (next && nexts < 4) { nexts++; U.step(`Avanti (${nexts})`); await U.realClick(next); await sleep(2500); continue; }
       await sleep(1000);
     }
-    // La descrizione deve esserci ancora all'ultimo passo (se il campo è ancora visibile).
-    if (pubBtn && payload.descrizione && box && document.body.contains(box) && !window.KestraAdapters.util.captionMatches?.(box, payload.descrizione)) {
-      return { ok: false, effect: 'Video caricato', evidence: 'La descrizione è sparita prima di Condividi su Meta Business Suite: non pubblico.', retryable: true };
+    if (!pubBtn) return { ok: false, effect: 'Video e didascalia caricati', evidence: 'Pulsante Condividi non comparso entro 4 minuti su Meta Business Suite (video ancora in caricamento?).', retryable: true };
+    if (caption && box && document.body.contains(box) && !U.captionMatches(box, caption)) {
+      return { ok: false, effect: 'Video caricato', evidence: 'La didascalia è sparita prima di Condividi su Meta Business Suite: non pubblico.', retryable: true };
     }
-    if (!pubBtn) {
-      return { ok: false, effect: 'Video e didascalia caricati', evidence: 'Pulsante Condividi non abilitato entro 2 minuti su Meta Business Suite (video ancora in caricamento?).', retryable: true };
+    if (payload.dryRun === true) {
+      // Prova: tutto pronto, ma Condividi NON si preme (serve a controllare l'estensione senza pubblicare).
+      U.step('Prova: Condividi pronto, NON premuto');
+      pubBtn.style.outline = '3px solid #39ff14';
+      return { ok: true, dryRun: true, effect: 'Prova: video e testo pronti su Meta Business Suite', evidence: `Prova riuscita: "${(pubBtn.innerText || 'Condividi').trim()}" pronto e NON premuto.`, retryable: false };
     }
-    pubBtn.click();
-    // Dopo il clic: si cerca la conferma sulla pagina. Il clic c'è stato, quindi l'esito resta "pubblicato"
-    // (mai ritentare: sarebbe un doppione); la conferma vera arriva poi dalle statistiche.
-    // A volte compare una seconda domanda ("Pubblica ora?", "Continua", controllo del contenuto in corso):
-    // si risponde di sì, al massimo due volte. Mai "Annulla" o "Scarta".
+    U.step('Premo Condividi');
+    await U.realClick(pubBtn);
+
     let confirmed = false;
     const answered = new Set();
-    for (let i = 0; i < 60 && !confirmed; i++) {
+    for (let i = 0; i < 90 && !confirmed; i++) {
       await sleep(1000);
-      const again = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [class*="modal" i] button')].find(b =>
-        !answered.has(b) && /^(pubblica ora|post now|pubblica comunque|post anyway|continua|continue|conferma|confirm|pubblica|post|condividi|share)$/i.test((b.innerText || '').trim()));
-      if (again && answered.size < 2) { answered.add(again); again.click(); continue; }
-      // Conferma vera: il modulo è sparito E la pagina mostra la nostra descrizione (il post nuovo in lista)
-      // oppure un messaggio esplicito di pubblicazione. La parola "post" da sola non basta (è anche nel menu).
-      const txt = (document.body?.innerText || '').toLowerCase();
-      const flatBody = txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
-      const want = String(payload.descrizione || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 24);
-      const ourPost = !!want && flatBody.includes(want);
-      const message = /(video pubblicato|reel condiviso|post pubblicato|pubblicazione in corso|in elaborazione|caricamento in corso|your video (is|has been) (posted|published|being)|reel (shared|published)|il tuo (video|reel) (e stato|è stato|sara|sarà))/.test(txt);
-      confirmed = !document.body.contains(pubBtn) && (ourPost || message);
+      const again = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"]')].find(b =>
+        !answered.has(b) && /^(condividi ora|share now|condividi|share|pubblica|publish|continua|continue|conferma|confirm)$/i.test((b.innerText || '').trim()));
+      if (again && answered.size < 2) { answered.add(again); U.step(`Rispondo "${(again.innerText || '').trim()}"`); await U.realClick(again); continue; }
+      confirmed = confirmedOnPage(pubBtn, caption);
     }
     if (!confirmed) {
-      // Il clic c'è stato ma la pagina non conferma: la scheda resta aperta e lo si dice (mai ritentare da soli).
-      return {
-        ok: false,
-        verified: '',
-        effect: 'Cliccato Pubblica ma la pagina non conferma',
-        evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su Meta Business Suite, ma nessuna conferma in 60 s: controlla la scheda aperta.`,
-        retryable: false,
-      };
+      return { ok: false, verified: '', effect: 'Cliccato Condividi ma la pagina non conferma',
+        evidence: `Cliccato "${(pubBtn.innerText || 'Condividi').trim()}" su Meta Business Suite, ma nessuna conferma in 90 s: controlla la finestra rimasta aperta.`, retryable: false };
     }
-    return {
-      ok: true,
-      verified: 'pagina',
-      effect: 'Video caricato e pubblicato su Meta Business Suite / Instagram (confermato dal Capo).',
-      evidence: `Cliccato "${(pubBtn.innerText || 'Pubblica').trim()}" su Meta Business Suite.`,
-      retryable: false,
-    };
+    return { ok: true, verified: 'pagina', effect: 'Reel pubblicato su Instagram da Meta Business Suite (confermato dal Capo).',
+      evidence: `Cliccato "${(pubBtn.innerText || 'Condividi').trim()}" su Meta Business Suite e la pagina conferma.`, retryable: false };
   }
 
   window.KestraAdapters.register({
