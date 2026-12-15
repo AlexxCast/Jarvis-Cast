@@ -234,7 +234,7 @@
       return false;
     };
     const finalShare = () => [...document.querySelectorAll('button, [role="button"]')].filter(b =>
-      /^(?:pubblica|publish|condividi|share|condividi ora|share now)$/i.test((b.innerText || '').trim()) && enabled(b) && !isStepper(b)).pop();
+      /^(?:pubblica|publish|condividi|share)$/i.test((b.innerText || '').trim()) && enabled(b) && !isStepper(b)).pop();
     let pubBtn = null, nexts = 0;
     for (let i = 0; i < 180; i++) {
       const next = lastButton(/^(?:avanti|next|continua|continue)$/i);
