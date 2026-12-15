@@ -285,8 +285,17 @@
       }
       return false;
     };
+    // Il pulsante finale sta nella barra in fondo insieme a "Indietro" (15/12: "Condividi ora" e i passi in alto no).
+    const inFooter = (b) => {
+      let el = b.parentElement;
+      for (let k = 0; k < 6 && el; k++, el = el.parentElement) {
+        const btns = [...el.querySelectorAll('button, [role="button"]')].map(x => (x.innerText || '').trim());
+        if (btns.some(t => /^(?:indietro|back)$/i.test(t))) return !btns.some(t => /^crea$/i.test(t));
+      }
+      return false;
+    };
     const finalShare = () => [...document.querySelectorAll('button, [role="button"]')].filter(b =>
-      /^(?:pubblica|publish|condividi|share)$/i.test((b.innerText || '').trim()) && enabled(b) && !isStepper(b)).pop();
+      /^(?:pubblica|publish|condividi|share)$/i.test((b.innerText || '').trim()) && enabled(b) && !isStepper(b) && inFooter(b)).pop();
     let pubBtn = null, nexts = 0;
     for (let i = 0; i < 180; i++) {
       const next = lastButton(/^(?:avanti|next|continua|continue)$/i);
