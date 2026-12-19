@@ -19,8 +19,8 @@ object StepMath {
             // nuovo giorno: i passi dall'ultima lettura in poi contano per oggi
             // (la base può essere negativa dopo un riavvio: "non c'è" lo dice solo baseDate vuota)
             baseDate != today -> if (lastRaw in 0f..raw) lastRaw else raw
-            // telefono riavviato: il sensore riparte da zero, si riprende da quanto già salvato
-            raw < lastRaw -> raw - stored
+            // telefono riavviato: il sensore riparte da zero, quindi i passi di oggi sono quelli già salvati più raw
+            raw < lastRaw -> -stored.toFloat()
             else -> base
         }
         return Result(newBase, (raw - newBase).toInt().coerceAtLeast(0))
