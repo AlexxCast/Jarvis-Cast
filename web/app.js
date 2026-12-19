@@ -2988,19 +2988,25 @@ function viewModelli() {
 
 function viewProfilo() {
   const p = store.state.diary.profile;
+  const t = store.state.today || {};
   const f = {};
+  let nowKg = null;
   const field = (key, label, attrs = {}) => h('label', { class: 'field' }, label, f[key] = h('input', { value: p[key] ?? '', ...attrs }));
   const select = (key, label, options) => h('label', { class: 'field' }, label, f[key] = h('select', {}, options.map(([v, l]) => { const o = h('option', { value: v }, l); o.selected = String(p[key]) === String(v); return o; })));
   return [h('div', { class: 'card' }, h('h2', {}, 'Profilo'),
     h('div', { class: 'row wrap' }, field('name', 'Nome'), field('birthDate', 'Data di nascita', { type: 'date' }), select('sex', 'Sesso', [['M', 'Maschio'], ['F', 'Femmina']])),
     h('div', { class: 'row wrap' }, field('heightCm', 'Altezza (cm)', { type: 'number', inputmode: 'decimal' }), field('weightKg', 'Peso iniziale (kg)', { type: 'number', step: '0.1', inputmode: 'decimal' }), field('targetWeightKg', 'Peso obiettivo (kg)', { type: 'number', step: '0.1', inputmode: 'decimal' })),
+    // Il basale si ricalcola con l'ultima pesata, non col peso iniziale: qui si vede quale peso usa e si aggiorna.
+    h('div', { class: 'row wrap' }, h('label', { class: 'field' }, 'Peso di oggi (kg)', nowKg = h('input', { type: 'number', step: '0.1', inputmode: 'decimal', placeholder: t.weightKg ? String(t.weightKg) : 'kg' }))),
+    t.bmr ? h('p', { class: 'muted' }, `Metabolismo basale ${fmt(t.bmr)} kcal · mantenimento ~${fmt(t.maintenance)} kcal, calcolati su ${String(t.weightKg).replace('.', ',')} kg${t.weightDate ? ` (pesata del ${t.weightDate.split('-').reverse().join('/')})` : ''}.`) : null,
     h('div', { class: 'row wrap' }, select('goal', 'Obiettivo', [['dimagrire', 'Dimagrire'], ['mantenere', 'Mantenere'], ['massa', 'Massa']]),
       select('weeklyChangeKg', 'Ritmo (kg a settimana)', [[0.25, '0,25'], [0.5, '0,5'], [0.75, '0,75'], [1, '1']]),
       select('activityLevel', 'Attività', [['sedentario', 'Sedentario'], ['leggero', 'Leggero'], ['moderato', 'Moderato'], ['attivo', 'Attivo'], ['molto attivo', 'Molto attivo']])),
     field('foodLikes', 'Cibi che ama'), field('foodDislikes', 'Cibi da evitare'), field('dietNotes', 'Note (es. vegetariano, orari, budget)'),
     h('button', { class: 'btn primary', onclick: guard(async () => {
       const profile = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]));
-      store.state = (await api('PUT', '/profile', { profile })).state; render(); toast('Profilo salvato.');
+      const currentWeightKg = Number(String(nowKg?.value || '').replace(',', '.')) || undefined;
+      store.state = (await api('PUT', '/profile', { profile, currentWeightKg })).state; render(); toast(currentWeightKg ? 'Profilo e pesata di oggi salvati.' : 'Profilo salvato.');
     }) }, 'Salva'))];
 }
 

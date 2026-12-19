@@ -3,7 +3,7 @@
 import { kvGet, kvSet, logEvent, pushInbox, WRITE_LIMIT_RE, friendlyError, setWriteSource, writeReport, writesBlocked, writeBlock } from './db.js';
 import * as doppioni from './doppioni.js';
 import { handleChat, isAddressed, applyActions, addMessage, isReplayable } from './brain.js';
-import { loadDiary, saveDiary, mergeLegacy, patchProfile, DIET_ACTIONS } from './diet.js';
+import { loadDiary, saveDiary, mergeLegacy, patchProfile, addWeighIn, DIET_ACTIONS } from './diet.js';
 import * as N from './nutrition.js';
 import * as memory from './memory.js';
 import * as phone from './phone.js';
@@ -492,6 +492,9 @@ export async function handleApi(db, env, deps, request) {
       const d = loadDiary(db);
       d.profile = patchProfile(d.profile, b.profile || {});
       if (Number(b.profile?.weightKg) > 20 && !d.weights.length) d.weights.push({ date: todayOf(ms, tz), kg: Number(b.profile.weightKg) });
+      // "Peso di oggi" nel profilo: è una pesata (il basale usa l'ultima), non cambia il peso iniziale.
+      const nowKg = Number(b.currentWeightKg);
+      if (nowKg > 20 && nowKg < 400 && Math.abs(nowKg - N.currentWeight(d)) >= 0.05) addWeighIn(d, todayOf(ms, tz), nowKg);
       saveDiary(db, d);
       return json({ state: statePayload(db, ms, tz, env) });
     }
@@ -501,6 +504,9 @@ export async function handleApi(db, env, deps, request) {
       const steps = Math.trunc(Number(b.steps));
       if (!(steps >= 0 && steps < 200000)) return bad('passi non validi');
       const d = loadDiary(db);
+      // Dal contapassi del telefono: non abbassa mai i passi del giorno (detti a mano o letti prima da Health Connect).
+      // Le correzioni a mano passano da set_steps e lì vale il numero detto.
+      if (steps <= Number(d.steps[date] || 0)) return json({ ok: true, steps: Number(d.steps[date]) });
       d.steps[date] = steps;
       saveDiary(db, d);
       return json({ ok: true });

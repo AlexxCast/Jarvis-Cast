@@ -36,8 +36,11 @@ export function age(birthDate, today) {
   return a;
 }
 
+export function lastWeighIn(d) {
+  return [...(d.weights || [])].sort((a, b) => (a.date < b.date ? -1 : 1)).pop() || null;
+}
 export function currentWeight(d) {
-  const w = [...(d.weights || [])].sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
+  const w = lastWeighIn(d);
   return w ? w.kg : (d.profile?.weightKg || 0);
 }
 
@@ -217,6 +220,7 @@ export function todaySummary(d, today) {
     date: today, target, baseTarget: adapt.baseDailyTarget, adaptiveTarget: adapt.adaptiveDailyTarget,
     eaten: r(t.kcal), remaining: target - r(t.kcal), protein: r(t.protein), carbs: r(t.carbs), fat: r(t.fat),
     proteinTarget: proteinTarget(d), steps: t.steps, stepBonus: r(t.stepBonus), burned: r(t.burned),
-    tomorrowTarget: adapt.estimatedTomorrowTarget, profileComplete: !!(d.profile?.birthDate && d.profile?.heightCm > 0 && currentWeight(d) > 0),
+    tomorrowTarget: adapt.estimatedTomorrowTarget, bmr: r(bmr(d, today)), maintenance: r(maintenance(d, today)),
+    weightKg: currentWeight(d), weightDate: lastWeighIn(d)?.date || null, profileComplete: !!(d.profile?.birthDate && d.profile?.heightCm > 0 && currentWeight(d) > 0),
   };
 }

@@ -7,10 +7,13 @@ import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import com.jarvisfit.app.net.Cloud
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Battito dal polso (28/11/2026). Alessio: "basta che esista l'architettura: appena lo connetto a un orologio X parte".
@@ -62,4 +65,15 @@ object HealthLink {
         }.getOrNull()
         if (Cloud.sendHeart(beats.sortedBy { it.first }.takeLast(200), steps10)) lastSentAt = now.toEpochMilli()
     }
+
+    /** Passi di oggi secondo Health Connect (Google Fit, Samsung Health, orologio…); null se non c'è o senza permesso. */
+    suspend fun stepsToday(ctx: Context): Int? = runCatching {
+        if (!available(ctx)) return null
+        val client = HealthConnectClient.getOrCreate(ctx)
+        val perm = HealthPermission.getReadPermission(StepsRecord::class)
+        if (perm !in client.permissionController.getGrantedPermissions()) return null
+        val start = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant()
+        val res = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, Instant.now())))
+        res[StepsRecord.COUNT_TOTAL]?.toInt()
+    }.getOrNull()
 }

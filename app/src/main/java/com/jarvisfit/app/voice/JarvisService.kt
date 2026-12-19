@@ -1620,6 +1620,7 @@ class JarvisService : LifecycleService(), SensorEventListener {
     private val healthPoll = object : Runnable {
         override fun run() {
             if (Settings.cloudEnabled) lifecycleScope.launch { runCatching { com.jarvisfit.app.device.HealthLink.sync(this@JarvisService) } }
+            lifecycleScope.launch { runCatching { com.jarvisfit.app.device.StepCounter.syncHealthConnect(this@JarvisService) } }
             ticker.postDelayed(this, 5 * 60_000L)
         }
     }
@@ -1631,32 +1632,8 @@ class JarvisService : LifecycleService(), SensorEventListener {
 
     // ---------------------------------------------------------------- contapassi
 
-    private var lastSavedSteps = -1
-    private var lastSaveTime = 0L
-
-    override fun onSensorChanged(event: SensorEvent) {
-        val raw = event.values[0]
-        val today = Store.today()
-        val stored = Store.diary.steps[today] ?: 0
-        when {
-            Settings.stepBaseDate != today || Settings.stepBaseValue < 0 -> {
-                // nuovo giorno: i passi dall'ultima lettura in poi contano per oggi
-                val last = Settings.stepLastRaw
-                Settings.stepBaseValue = if (last in 0f..raw) last else raw
-                Settings.stepBaseDate = today
-            }
-            raw < Settings.stepLastRaw -> Settings.stepBaseValue = raw - stored   // telefono riavviato
-        }
-        Settings.stepLastRaw = raw
-        val steps = (raw - Settings.stepBaseValue).toInt().coerceAtLeast(0)
-        val now = System.currentTimeMillis()
-        if (steps != lastSavedSteps && (steps - lastSavedSteps >= 50 || now - lastSaveTime > 120_000)) {
-            Store.setSteps(today, steps)
-            lastSavedSteps = steps
-            lastSaveTime = now
-            if (Settings.cloudEnabled) lifecycleScope.launch { Cloud.sendSteps(today, steps) }
-        }
-    }
+    // La logica è in device/StepCounter: qui il servizio acceso tiene solo il sensore in ascolto continuo.
+    override fun onSensorChanged(event: SensorEvent) = com.jarvisfit.app.device.StepCounter.onRaw(event.values[0])
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 }
