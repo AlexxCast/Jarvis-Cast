@@ -129,6 +129,11 @@ export function foodMathPrompt(text, d = null) {
 const PROFILE_NUMBERS = ['heightCm', 'weightKg', 'targetWeightKg', 'weeklyChangeKg'];
 const PROFILE_TEXT = ['name', 'birthDate', 'sex', 'goal', 'activityLevel', 'foodLikes', 'foodDislikes', 'dietNotes'];
 
+/** Una pesata per giorno: quella nuova sostituisce l'eventuale altra dello stesso giorno. */
+export function addWeighIn(d, date, kg) {
+  d.weights = (d.weights || []).filter(w => w.date !== date).concat({ date, kg: Math.round(kg * 10) / 10 });
+}
+
 export function patchProfile(profile, patch) {
   const p = { ...profile };
   for (const k of PROFILE_NUMBERS) if (patch[k] !== undefined && Number.isFinite(Number(patch[k]))) p[k] = Number(patch[k]);
@@ -240,8 +245,7 @@ export function applyDietAction(d, a, { today, nowIso, ms, hadPhoto = false }) {
     }
     case 'add_weight': {
       if (n(a.kg) <= 20) return null;
-      const date = validDate(a.date, today);
-      d.weights = d.weights.filter(w => w.date !== date).concat({ date, kg: n(a.kg) });
+      addWeighIn(d, validDate(a.date, today), n(a.kg));
       return null;
     }
     case 'set_steps': {
@@ -250,10 +254,19 @@ export function applyDietAction(d, a, { today, nowIso, ms, hadPhoto = false }) {
       return null;
     }
     case 'request_photo': d.pendingPhotoRequest = s(a.reason) || 'stimare le porzioni'; return d.pendingPhotoRequest;
-    case 'update_profile':
+    case 'update_profile': {
       if (a.field && !PROFILE_NUMBERS.concat(PROFILE_TEXT).includes(a.field)) return null;
-      d.profile = patchProfile(d.profile, a.field ? { [a.field]: a.value } : (a.profile || {}));
+      const patch = a.field ? { [a.field]: a.value } : { ...(a.profile || {}) };
+      // "Peso 83" detto a Kestra a volte arriva come update_profile: il peso del profilo è quello iniziale e il
+      // metabolismo usa l'ultima pesata, quindi senza questo il basale restava fermo. Con pesate già presenti
+      // diventa una pesata di oggi e il peso iniziale resta com'era.
+      if (patch.weightKg !== undefined && d.weights.length) {
+        if (n(patch.weightKg) > 20) addWeighIn(d, today, n(patch.weightKg));
+        delete patch.weightKg;
+      } else if (n(patch.weightKg) > 20) addWeighIn(d, today, n(patch.weightKg));
+      d.profile = patchProfile(d.profile, patch);
       return null;
+    }
     case 'add_pantry_item': {
       const nm = s(a.name);
       if (nm) {
@@ -358,6 +371,7 @@ export function dietContext(d, today, { compact = false, sportOnly = false } = {
     `- Sesso ${p.sex === 'F' ? 'femmina' : 'maschio'}, età ${N.age(p.birthDate, today)}, altezza ${r(p.heightCm)} cm, peso attuale ${f1(N.currentWeight(d))} kg`,
     `- Obiettivo ${p.goal}${p.targetWeightKg > 0 ? ` fino a ${f1(p.targetWeightKg)} kg` : ''}, ritmo ${p.weeklyChangeKg} kg/settimana, attività: ${p.activityLevel}`,
     `- Metabolismo basale ${r(N.bmr(d, today))} kcal, mantenimento ~${r(N.maintenance(d, today))} kcal, target base ${adapt.baseDailyTarget} kcal, proteine ~${N.proteinTarget(d)} g`,
+    weighInNote(d, today),
     p.foodLikes ? `- Gli piace: ${p.foodLikes}` : null, p.foodDislikes ? `- Evita: ${p.foodDislikes}` : null, p.dietNotes ? `- Note: ${p.dietNotes}` : null,
     p.appearanceNotes ? `- Fisico: ${p.appearanceNotes}` : null,
     '',
@@ -434,3 +448,16 @@ export const DIET_RULES = `REGOLE DIETA E ALLENAMENTO
 - Adatta sempre le dosi di una ricetta al budget di oggi e a ciò che c'è in dispensa, spiegando le modifiche.
 - Dispensa: proponi pasti partendo da ciò che c'è; aggiungi con add_pantry_item ciò che l'utente compra o mostra in foto; rimuovi con remove_pantry_item ciò che finisce.
 - Mai diete estreme o compensazioni dannose.`;
+
+/**
+ * Il basale si ricalcola solo con una pesata nuova (add_weight): se l'ultima è vecchia il modello lo sa e,
+ * quando Alessio dice di essere dimagrito, chiede o registra il peso invece di dire che "è normale".
+ */
+export function weighInNote(d, today) {
+  const last = [...(d.weights || [])].sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
+  if (!last || !N.parseDate(last.date) || !N.parseDate(today)) return null;
+  const days = N.daysBetween(last.date, today);
+  return days > 14
+    ? `- Ultima pesata ${last.date} (${days} giorni fa): basale e target usano quel peso. Se dice di essere dimagrito o dà un peso nuovo, registralo con add_weight.`
+    : `- Ultima pesata ${last.date}.`;
+}
