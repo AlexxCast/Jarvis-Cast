@@ -51,6 +51,7 @@ import kestra_finestre as fin  # noqa: E402
 import kestra_os_comandi as comandi  # noqa: E402
 import kestra_abitudini as abitudini  # noqa: E402
 import kestra_file  # noqa: E402
+import kestra_occhio  # noqa: E402
 from kestra_gesti import Gestures, Magnet, settings_from  # noqa: E402
 
 DEFAULTS = {
@@ -59,7 +60,8 @@ DEFAULTS = {
     "os_solo_capo": True,      # i gesti valgono solo se la webcam vede il Capo (dopo la registrazione del volto)
     "os_taskbar": False,       # False (predefinito) = barra di Windows nascosta + Barra Start di Kestra sempre sopra
     "os_blocca_assente": False,  # blocca il PC se il Capo va via e davanti c'è un altro volto
-    "os_camera": 0,
+    "os_camera": 0,            # numero = webcam del PC; "occhio" = sempre lo XIAO (senza webcam lo prova da sola)
+    "os_occhio": "http://kestra-occhio.local:81/stream",  # flusso dell'occhio XIAO (hardware/kestra_occhio)
     "os_ascolto": True,        # Kestra ascolta sempre dal microfono del PC (accende l'ascolto di Kestra Desktop)
     "os_calib": {},            # "calibra visione": mano dominante, area della webcam, pizzico, fluidità
     "os_ologramma": True,      # contorno olografico sopra la finestra puntata/presa e anello della selezione
@@ -1030,6 +1032,8 @@ class Shell:
     def see(self):
         """'Mi vedi?': sì o no, se è il Capo, e com'è adesso (la foto va al modello solo perché lo chiede lui)."""
         v = self._vision
+        if v and v.is_alive() and v.status == "occhio non raggiungibile":
+            return "No, Capo: l'occhio XIAO non mi risponde. È acceso e sulla stessa rete Wi-Fi del PC?"
         if not v or not v.is_alive() or v.status != "accesa":
             return "No, Capo: su questo PC non ho una webcam accesa, quindi non ti vedo."
         img = v.snapshot()
@@ -1372,8 +1376,9 @@ class Shell:
             self._js("KOS.toast", f"Per mani e volto manca {', '.join(miss)}: avvia Installa_Kestra_OS.bat")
             return
         self._vision = kestra_visione.Vision(
-            self._on_hands, self._on_face, log=log, camera=int(self._cfg.get("os_camera") or 0),
-            want_hands=bool(self._cfg.get("os_gesti", True)), want_face=bool(self._cfg.get("os_volto", True))
+            self._on_hands, self._on_face, log=log, camera=kestra_occhio.source_from(self._cfg),
+            want_hands=bool(self._cfg.get("os_gesti", True)), want_face=bool(self._cfg.get("os_volto", True)),
+            occhio=str(self._cfg.get("os_occhio") or kestra_occhio.OCCHIO_URL),
         )
         self._vision.on_gaze = self._on_gaze
         self._vision.start()

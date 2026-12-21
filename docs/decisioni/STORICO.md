@@ -1472,3 +1472,10 @@ Alessio: "ogni finestra e scheda viene separata nella barra Start, poi è troppo
 - `kestra_os.Shell.bar_windows` (in cache per finestra) manda alla barra `app`, `exe`, `profile`, `badge`; nuova azione `focus_window`.
 - `kestra_barra.group_windows`: un'icona per gruppo, con il numero di finestre e, per Chrome, il logo dell'account in basso a destra. Passando sopra a un gruppo compare l'elenco delle finestre (clic = apri, × = chiudi); una sola finestra = anteprima come prima.
 Test: `test_finestre_raggruppate_per_app_e_account`, `test_chiave_gruppo_e_profilo_chrome`.
+
+## 2026-12-21 · Occhio di Kestra sullo XIAO ESP32S3 Sense
+Alessio ha la XIAO ESP32S3 Sense (telecamera e microfono). Vuole che sia l'occhio di Kestra sul PC fisso (Ghideon, senza webcam): volto, registrazione, e poi la faccina del robottino. Il portatile usa la sua webcam per le mani, il telefono serve per le foto.
+- Firmware `hardware/kestra_occhio/` (Arduino): MJPEG su `:81/stream`, `/foto`, `/stato`, nome `kestra-occhio.local`, chiave facoltativa `?k=` in `segreti.h` (fuori dal repo), lucina accesa solo mentre qualcuno guarda. Istruzioni in `LEGGIMI.md` (Arduino tutto su E:).
+- PC `desktop/kestra_occhio.py`: `NetCamera` legge il flusso in un filo, tiene solo l'ultima foto, si ricollega da solo. `os_camera` = numero (webcam) o `"occhio"`; `os_occhio` = indirizzo. Con un numero e nessuna webcam, Kestra OS e il debug provano lo XIAO se risponde. "Mi vedi?" dice se l'occhio non risponde.
+- Limite: in Wi-Fi ~10-15 foto/s con un po' di ritardo, quindi i gesti restano alla webcam del portatile. Microfono della scheda: passo successivo.
+Test: `desktop/test_occhio.py`.

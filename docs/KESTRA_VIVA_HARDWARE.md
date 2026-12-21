@@ -5,6 +5,8 @@ Questo documento raccoglie l'architettura completa, la lista della spesa con lin
 1. **Kestra Bot** — Robottino autonomo da scrivania (si muove libero sul tavolo senza cadere, ha un display che fa da faccia espressiva, un sistema autonomo di esplorazione ed emozioni, fa da **microfono centrale** e all'occorrenza da **webcam del PC**).
 2. **Kestra Pin** — Dispositivo indossabile elegante (spilla/ciondolo nero opaco con telecamera e microfono, da portare sempre con sé fuori casa).
 
+> **Già pronto (21/12/2026):** l'occhio su XIAO ESP32S3 Sense per il PC fisso. Firmware e istruzioni in [`hardware/kestra_occhio/`](../hardware/kestra_occhio/LEGGIMI.md).
+
 Obiettivo trasversale: rendere Kestra percepita come **viva, curiosa, intraprendente e "amica"**, mantenendo sempre come scopo primario quello di **assistente affidabile, veloce e onesta**.
 
 ---

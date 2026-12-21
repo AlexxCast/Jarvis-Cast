@@ -33,3 +33,5 @@ desktop/debug/
 desktop/kestra_dorme.flag
 desktop/vocabolario.json
 desktop/os_abitudini.json
+# Occhio XIAO: Wi-Fi e chiave restano sul PC
+hardware/kestra_occhio/segreti.h
