@@ -265,9 +265,10 @@ async function api(method, path, body) {
   // Le letture non aspettano all'infinito un server bloccato: dopo 9 secondi vale la copia sul telefono.
   const timer = method === 'GET' ? setTimeout(() => ctrl.abort(), 9000) : 0;
   let res;
+  const sent = store.token; // il token di QUESTA richiesta (le altre in parallelo possono cambiarlo nel frattempo)
   try {
     res = await fetch('/api' + path, {
-      method, signal: ctrl.signal, headers: { authorization: 'Bearer ' + store.token, ...(body ? { 'content-type': 'application/json' } : {}) },
+      method, signal: ctrl.signal, headers: { authorization: 'Bearer ' + sent, ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -284,7 +285,11 @@ async function api(method, path, body) {
     // Nell'app Android il token salvato nell'app può essere vecchio (token cambiato sul server): se qui è stato
     // inserito a mano un token diverso che funzionava, si riprova con quello invece di tornare al login.
     const saved = (() => { try { return localStorage.getItem('jarvis_token') || ''; } catch { return ''; } })();
-    if (saved && saved !== store.token) { store.token = saved; const out = await api(method, path, body); syncNativeToken(saved); return out; }
+    // All'avvio partono più richieste insieme col token vecchio dell'app: la prima passa a quello salvato, le altre
+    // trovavano store.token già cambiato e chiudevano tutto col login "Token non valido", e poi si entrava lo stesso.
+    // Ora ognuna confronta il token con cui è partita: se un'altra l'ha già cambiato, riprova col nuovo.
+    if (store.token && store.token !== sent) return api(method, path, body);
+    if (saved && saved !== sent) { store.token = saved; const out = await api(method, path, body); syncNativeToken(saved); return out; }
     logout(false); throw new Error('Token non valido');
   }
   if (!res.ok) {
