@@ -191,25 +191,34 @@ class Webcam:
         except Exception:
             return None
 
-    def _camera_index(self) -> int:
-        if self.camera is not None:
-            return int(self.camera)
-        for name in ("config.local.json", "config.json"):
+    def _camera_cfg(self) -> dict:
+        """os_camera e os_occhio da config.local.json (prima) o config.json."""
+        cfg = {}
+        for name in ("config.json", "config.local.json"):
             try:
                 d = json.loads((DIR / name).read_text(encoding="utf-8"))
-                if "os_camera" in d:
-                    return int(d.get("os_camera") or 0)
+                cfg.update({k: d[k] for k in ("os_camera", "os_occhio") if k in d})
             except Exception:
                 pass
-        return 0
+        if self.camera is not None:
+            cfg["os_camera"] = self.camera
+        return cfg
+
+    def _camera_index(self):
+        """Numero della webcam del PC, o indirizzo dell'occhio XIAO (kestra_occhio)."""
+        import kestra_occhio
+        return kestra_occhio.source_from(self._camera_cfg())
 
     def _open_direct(self):
-        import cv2
-        idx = self._camera_index()
-        cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(idx)
-        if not cap or not cap.isOpened():
-            raise RuntimeError("nessuna webcam su questo PC")
-        return cap
+        import kestra_occhio
+        src = self._camera_index()
+        cap = kestra_occhio.open_camera(src)
+        if cap and cap.isOpened():
+            return cap
+        occhio = str(self._camera_cfg().get("os_occhio") or kestra_occhio.OCCHIO_URL)
+        if kestra_occhio.reachable(occhio):  # PC senza webcam (Ghideon): registro dall'occhio XIAO
+            return kestra_occhio.open_camera(occhio)
+        raise RuntimeError("nessuna webcam né occhio XIAO su questo PC")
 
     def _read_direct(self):
         import cv2

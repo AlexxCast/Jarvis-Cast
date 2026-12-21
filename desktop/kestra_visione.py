@@ -196,9 +196,13 @@ def idle_frame_interval(active: bool, misses: int) -> float:
 class Vision(threading.Thread):
     """on_hands(mani) adattivo (20 fps con mani, 7→4 fps a riposo su 320x180), on_face ogni 1-2,5 s."""
 
-    def __init__(self, on_hands, on_face, log=print, camera: int = 0, want_hands: bool = True, want_face: bool = True):
+    def __init__(self, on_hands, on_face, log=print, camera=0, want_hands: bool = True, want_face: bool = True,
+                 occhio: str = ""):
         super().__init__(daemon=True, name="kestra-visione")
+        # camera: numero = webcam del PC; indirizzo http = occhio XIAO in rete (kestra_occhio)
         self.on_hands, self.on_face, self.log, self.camera = on_hands, on_face, log, camera
+        self.occhio = occhio      # occhio XIAO da provare se il PC non ha webcam ("" = non provare)
+        self.source = "spenta"    # "webcam" | "occhio": da dove arrivano le immagini adesso
         self.want_hands, self.want_face = bool(want_hands), bool(want_face)
         self.stop_evt = threading.Event()
         self.enroll_left = 0
@@ -259,10 +263,10 @@ class Vision(threading.Thread):
         except Exception:
             self.status = "manca opencv-python"
             return
-        cap = cv2.VideoCapture(self.camera, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(self.camera)
-        if not cap or not cap.isOpened():
+        cap = self._open_camera()
+        if cap is None:
             self.status = "nessuna webcam"
-            self.log("Kestra OS: nessuna webcam trovata, niente gesti né volto.")
+            self.log("Kestra OS: nessuna webcam né occhio XIAO, niente gesti né volto.")
             return
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 360)
@@ -291,8 +295,10 @@ class Vision(threading.Thread):
         while not self.stop_evt.is_set():
             t_loop = time.time()
             ok, frame = cap.read()
+            if self.source == "occhio":
+                self.status = cap.status  # "accesa" o "occhio non raggiungibile" (si ricollega da solo)
             if not ok:
-                time.sleep(0.08)
+                self.stop_evt.wait(0.03 if self.source == "occhio" else 0.08)
                 continue
             frame = cv2.flip(frame, 1)  # a specchio: la mano destra va a destra sullo schermo
             self.last_frame = frame
@@ -357,6 +363,26 @@ class Vision(threading.Thread):
                 self.stop_evt.wait(rem)
         cap.release()
         self.status = "spenta"
+        self.source = "spenta"
+
+    def _open_camera(self):
+        """Webcam del PC o occhio XIAO. Con un numero, se il PC non ha webcam e lo XIAO risponde, usa lo XIAO."""
+        import kestra_occhio
+        if kestra_occhio.is_network(self.camera):
+            self.source = "occhio"
+            self.log(f"Kestra OS: occhio XIAO da {self.camera}.")
+            return kestra_occhio.open_camera(self.camera, log=self.log)
+        cap = kestra_occhio.open_camera(int(self.camera or 0))
+        if cap and cap.isOpened():
+            self.source = "webcam"
+            return cap
+        if cap:
+            cap.release()
+        if self.occhio and kestra_occhio.reachable(self.occhio):
+            self.source = "occhio"
+            self.log("Kestra OS: niente webcam su questo PC, uso l'occhio XIAO.")
+            return kestra_occhio.open_camera(self.occhio, log=self.log)
+        return None
 
     @staticmethod
     def jpeg(frame, width: int = 640, quality: int = 80) -> str:

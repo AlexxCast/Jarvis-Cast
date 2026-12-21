@@ -1479,3 +1479,11 @@ Alessio: notizie e animazioni devono aggiornarsi ogni mezz'ora ed essere già sa
 - API e voce ("raccontami le notizie") rispondono subito con la copia preparata; una copia vecchia si rifà dietro le quinte.
 - `web/notizie.js`: mostra subito l'ultima copia salvata sul telefono (racconto, notizie, video), poi si aggiorna in silenzio; si riaggiorna ogni 30 minuti con la pagina aperta e prepara anche i racconti delle singole categorie.
 - PC (stessa giornata): in Kestra OS sul desktop c'è il widget "Notizie" (`desktop/os/os.js` `renderNotizie`, catalogo in `kestra_abitudini.py`): i primi fatti per categoria e i pulsanti Racconto / Video brevi che aprono la pagina Notizie nella Kestra al centro. `notizie.html#v=shorts` cambia vista anche a pagina già aperta. Il widget si aggiunge da "Personalizza"; serve `git pull` sul PC.
+
+## 2026-12-21 · Occhio di Kestra sullo XIAO ESP32S3 Sense
+Alessio ha la XIAO ESP32S3 Sense (telecamera e microfono). Vuole che sia l'occhio di Kestra sul PC fisso (Ghideon, senza webcam): volto, registrazione, e poi la faccina del robottino. Il portatile usa la sua webcam per le mani, il telefono serve per le foto.
+- Firmware `hardware/kestra_occhio/` (Arduino): MJPEG su `:81/stream`, `/foto`, `/stato`, nome `kestra-occhio.local`, chiave facoltativa `?k=` in `segreti.h` (fuori dal repo), lucina accesa solo mentre qualcuno guarda. Istruzioni in `LEGGIMI.md` (Arduino tutto su E:).
+- PC `desktop/kestra_occhio.py`: `NetCamera` legge il flusso in un filo, tiene solo l'ultima foto, si ricollega da solo. `os_camera` = numero (webcam) o `"occhio"`; `os_occhio` = indirizzo. Con un numero e nessuna webcam, Kestra OS e il debug provano lo XIAO se risponde. "Mi vedi?" dice se l'occhio non risponde.
+- Microfono (Alessio: "aggiungi anche il microfono"): PDM della Sense su `:82/audio`, PCM 16 bit 16 kHz mono, un PC alla volta, `GUADAGNO_MIC` 2. `kestra_occhio.NetMicStream` fa da `stream_factory` di `kestra_ascolto.Listener` (pezzi da 30 ms). `listen_device: "occhio"` = sempre lo XIAO; vuoto e PC senza microfono vero = XIAO se risponde. Indirizzo ricavato da `os_occhio` (stessa chiave).
+- Limite: in Wi-Fi ~10-15 foto/s con un po' di ritardo, quindi i gesti restano alla webcam del portatile.
+Test: `desktop/test_occhio.py`.

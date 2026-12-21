@@ -1757,12 +1757,18 @@ def manage_listener(listener, cfg: dict):
                 pass
             vocab_start()
             transcriber = kestra_ascolto.CloudTranscriber(cloud_stt, fallback_size=cfg.get("listen_model", "small"), log=bg_log)
+            # Microfono dell'occhio XIAO: se listen_device = "occhio", o se il PC non ha nessun microfono e lo XIAO risponde
+            import kestra_occhio
+            mic_xiao = kestra_occhio.mic_source(cfg, kestra_ascolto.pc_has_mic)
+            if mic_xiao:
+                bg_log(f"Ascolto dal microfono dell'occhio XIAO ({mic_xiao.split('?')[0]}).")
             listener = kestra_ascolto.Listener(
                 send=send, speak=lambda t: speak_tts(t, wait=True), log=bg_log, state=hud_state,
                 claim=claim, release=release, local=local_command, stop_speak=stop_tts, fix=vocab_fix,
                 in_call=kestra_ascolto.detect_pc_call,
-                model_size=cfg.get("listen_model", "small"), device=cfg.get("listen_device"),
+                model_size=cfg.get("listen_model", "small"), device=None if mic_xiao else cfg.get("listen_device"),
                 transcriber=transcriber, on_sleep=sonno_avvisa,
+                stream_factory=(lambda cb: kestra_occhio.NetMicStream(mic_xiao, cb, log=bg_log)) if mic_xiao else None,
             )
             listener.start()
             sonno_nuovo_ascolto(listener)
