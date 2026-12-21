@@ -23,7 +23,7 @@ kestra_core/  cervello locale (RTX 5070, brain_server) usato quando è acceso
 scripts/      strumenti (apk_cert.py, git_sync.py, kestra_ww/ parola chiave)
 ```
 
-File principali del server (`server/src/`): `index.js` ingresso e token, `api.js` rotte, `brain.js` un messaggio dall'inizio alla fine, `context.js` prompt a moduli, `router.js` + `models.js` scelta modello, `esecutore.js` azioni verificate, `passi.js` più passi, `memory.js` argomenti e sfera, `phone.js` agente telefono, `pc_agent.js` agente PC, `social.js` post, `missioni.js` missioni. Android: `voice/JarvisService.kt` (ascolto), `voice/KestraKws.kt` (parola "Kestra"), `device/PhoneAgent.kt`, `ui/WebShell.kt`.
+File principali del server (`server/src/`): `index.js` ingresso e token, `api.js` rotte, `brain.js` un messaggio dall'inizio alla fine, `context.js` prompt a moduli (le azioni sono in gruppi `ACTION_GROUPS`: un'azione nuova va in un gruppo e, se serve, nelle parole di `ACTION_GROUP_RE`), `router.js` + `models.js` scelta modello, `esecutore.js` azioni verificate, `passi.js` più passi, `memory.js` argomenti e sfera, `phone.js` agente telefono, `pc_agent.js` agente PC, `social.js` post, `missioni.js` missioni. Android: `voice/JarvisService.kt` (ascolto), `voice/KestraKws.kt` (parola "Kestra"), `device/PhoneAgent.kt`, `ui/WebShell.kt`.
 
 **File enormi, non leggerli interi:** `web/app.js` (240 KB), `server/src/brain.js` (130 KB), `desktop/jarvis_desktop.py`, `server/src/jarvis_core.js`, `voice/JarvisService.kt`, `desktop/kestra_barra.py`, `web/os_mobile.js`, `desktop/kestra_os.py`, `server/src/api.js`, `web/orb.js` (65-95 KB ciascuno). Cerca con `grep -n` e apri solo le righe che servono.
 

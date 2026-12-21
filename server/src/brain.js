@@ -21,7 +21,7 @@ import * as hud from './hud.js';
 import * as dispositivo from './dispositivo.js';
 import * as accounts from './accounts.js';
 import * as router from './router.js';
-import { CORE_PROMPT, LOCAL_CORE_PROMPT, buildMessages, parseReply } from './context.js';
+import { CORE_PROMPT, LOCAL_CORE_PROMPT, buildMessages, parseReply, selectActionGroups, ALWAYS_GROUPS } from './context.js';
 import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE, kcalCorrectionTarget, applyKcalCorrection } from './diet.js';
 import * as memory from './memory.js';
 import * as places from './places.js';
@@ -1025,8 +1025,17 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
         : '';
   webSources.unshift(...(firstWeb?.sources || []));
   const pageVideos = []; // video allegati alle pagine lette (read_url)
+  // Istruzioni a moduli: solo i gruppi di azioni che servono a questo messaggio (o agli ultimi 2 scambi).
+  // Se il Capo sta ripetendo una richiesta non fatta, il catalogo intero: meglio spendere token che sbagliare di nuovo.
+  let actionGroups = intent?.redo ? null : selectActionGroups(userText, history.slice(-2).map(h => h.text).join('\n'), [
+    ...(dietOn || image || schede.load(db).active ? ['dieta'] : []),
+    ...(deviceKind === 'pc' || navActive || activeFocus ? ['dispositivi'] : []),
+    ...(vIntent || richClean || cooking.contextLine(db) ? ['schermo'] : []),
+  ]);
+  // Chiede di FARE qualcosa ma nessun gruppo l'ha riconosciuto ("e fallo tu", "procedi"): catalogo intero.
+  if (actionGroups && actionGroups.length === ALWAYS_GROUPS.length && (intent || ACTION_ASK.test(userText) || phone.DOING_WORDS.test(userText))) actionGroups = null;
   const parts = {
-    core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
+    core: CORE_PROMPT(diary.profile.name, nowHuman(ms, tz), actionGroups) + '\n\n' + mood.MOOD_PROMPT(mood.current(db, ms)) + (projCtx ? '\n\n' + projCtx.header : ''),
     coreLocal: LOCAL_CORE_PROMPT(diary.profile.name, nowHuman(ms, tz)) + (projCtx ? '\n\n' + projCtx.header : ''),
     brief: projCtx && !dietOn ? '' : dietBrief(diary, today),
     rules: [intent?.redo ? `RICHIESTA DA ESEGUIRE ADESSO (il Capo la sta ripetendo perché prima NON è stata fatta): «${intent.text.slice(0, 400)}». Mettila in "actions" ora.` : '', visualRule, deviceKind === 'pc' ? hud.PC_HUD_RULE : '', dispositivo.promptRule(origin), source === 'voice' ? VOICE_SHORT_RULE : '', ambiguousFragment ? 'FRAMMENTO BREVE O AMBIGUO: il messaggio contiene solo 1-2 parole senza una richiesta chiara (forse il microfono ha tagliato la frase). NON avviare start_job e NON inventare lezioni o piani: chiedi al Capo in una frase breve e naturale cosa intendeva dire.' : '', projectFileNote, focusLine, cooking.contextLine(db), (schede.SCHEDE_WORDS.test(userText) || schede.load(db).active) ? schede.schedePrompt(db) : '', dietOn ? DIET_RULES : '', foodMath, workoutPlan ? workoutPlan.rule : '', UI_WORDS.test(userText) ? ui.uiPrompt(ui.loadLayout(db)) : '', (UI_WORDS.test(userText) || CODE_WORDS.test(userText)) ? coder.codePrompt(env, db) : '', DEVICE_WORDS.test(userText) ? appsPrompt(db) : '', lessons.contextBlock(db, probe), initiative.NOTIF_WORDS.test(userText) ? initiative.notificationsContext(db) : '', (/\b(pc|computer|desktop|windows|dispositiv\w*)\b/i.test(userText) || activeFocus?.device === 'pc' || navActive) ? devices.devicesPrompt(db, ms) : '', phone.pendingContext(db, ms), smistamento.pendingContext(db, ms), (accountTopic || wantsConnect || accounts.ACCOUNT_WORDS.test(userText)) ? accounts.ACCOUNT_ACTIONS_PROMPT + '\n' + accounts.accountsPrompt(db) : '', accounts.pendingContext(db, ms), salute.HEART_WORDS.test(userText) ? salute.context(db, ms) : '', lessonEn ? '' : claudePonte.PROJECT_RULE + '\n' + claudePonte.contextBlock(db, userText), rx?.prompt || '', SHOP_CAL_WORDS.test(userText) ? spesa.context(db) + '\n' + calendario.context(db, ms, tz) : ''].filter(Boolean).join('\n\n'),
