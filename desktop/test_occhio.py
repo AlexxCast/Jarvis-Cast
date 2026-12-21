@@ -110,5 +110,39 @@ class Camera(unittest.TestCase):
             cam.release()
 
 
+class Microfono(unittest.TestCase):
+    def test_indirizzo_dal_flusso(self):
+        self.assertEqual(ko.mic_url_from({}), "http://kestra-occhio.local:82/audio")
+        self.assertEqual(ko.mic_url_from({"os_occhio": "http://192.168.1.50:81/stream?k=abc"}),
+                         "http://192.168.1.50:82/audio?k=abc")  # stessa scheda, stessa chiave
+        self.assertEqual(ko.mic_url_from({"os_occhio_mic": "http://x:82/audio"}), "http://x:82/audio")
+
+    def test_quale_microfono(self):
+        su, giu = (lambda u: True), (lambda u: False)
+        self.assertEqual(ko.mic_source({"listen_device": "occhio"}), ko.mic_url_from({}))
+        self.assertIsNone(ko.mic_source({"listen_device": 2}, lambda: False, su))       # scelto un microfono del PC
+        self.assertIsNone(ko.mic_source({}, lambda: True, su))                          # il PC ha il suo: come prima
+        self.assertEqual(ko.mic_source({}, lambda: False, su), ko.mic_url_from({}))     # PC senza microfono: XIAO
+        self.assertIsNone(ko.mic_source({}, lambda: False, giu))                         # ...se risponde
+
+    def test_pezzi_da_30_ms(self):
+        try:
+            import numpy as np
+        except Exception:
+            self.skipTest("numpy")
+        campioni = np.arange(1000, dtype="<i2")  # 2000 byte: due pezzi da 480 campioni + 40 che aspettano
+        visti = []
+        mic = ko.NetMicStream("http://occhio:82/audio", visti.append, log=lambda m: None,
+                              opener=lambda u: _Risposta(campioni.tobytes()), retry_s=10)
+        with mic:
+            t = time.time()
+            while len(visti) < 2 and time.time() - t < 3:
+                time.sleep(0.02)
+        self.assertEqual(len(visti), 2)
+        self.assertEqual(len(visti[0]), 480)
+        self.assertEqual(int(visti[1][0]), 480)
+        self.assertEqual(visti[0].dtype, np.int16)
+
+
 if __name__ == "__main__":
     unittest.main()

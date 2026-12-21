@@ -752,6 +752,13 @@ def pick_input_device(devices, default_idx, default_hostapi=None):
     return cands[0][0]
 
 
+def pc_has_mic() -> bool:
+    """Il PC ha almeno un microfono vero (non un cavo virtuale)? Se no, l'ascolto può usare quello dell'occhio XIAO."""
+    import sounddevice as sd
+    return any(d.get("max_input_channels", 0) > 0 and not VIRTUAL_IN.search(str(d.get("name", "")))
+               for d in sd.query_devices())
+
+
 def audio_to_wav_bytes(audio, sr: int = SR) -> bytes:
     """Converte un array numpy (float32 [-1,1] o int16) in un file WAV PCM 16-bit mono."""
     import numpy as np

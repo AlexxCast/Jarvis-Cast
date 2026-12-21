@@ -12,6 +12,10 @@ registra da lì. Il portatile usa la sua webcam per le mani, il telefono serve p
 - `os_occhio`: indirizzo del flusso (predefinito http://kestra-occhio.local:81/stream). Se il firmware ha una
   chiave, va nell'indirizzo: ...:81/stream?k=CHIAVE.
 
+Microfono (stessa scheda, porta 82, PCM 16 bit 16 kHz mono come vuole kestra_ascolto):
+- `listen_device` in config: "occhio" = sempre il microfono dello XIAO; vuoto = microfono del PC, e se il PC non ne ha
+  nessuno Kestra prova da sola lo XIAO. L'indirizzo si ricava da `os_occhio` (stessa chiave), o `os_occhio_mic`.
+
 Il flusso è MJPEG (una foto dopo l'altra). Un filo lo legge di continuo e tiene solo l'ultima foto: chi la chiede
 prende sempre quella di adesso, mai una vecchia in coda. Se la rete cade si ricollega da solo.
 Le immagini restano sul PC: arrivano dalla rete di casa e non vanno da nessun'altra parte.
@@ -24,6 +28,7 @@ import urllib.parse
 import urllib.request
 
 OCCHIO_URL = "http://kestra-occhio.local:81/stream"
+MIC_FRAME_BYTES = 960  # 480 campioni int16 = 30 ms a 16 kHz, come kestra_ascolto.FRAME
 NOMI_OCCHIO = ("occhio", "xiao", "esp", "esp32")
 
 
@@ -179,6 +184,94 @@ class NetCamera:
             self.status = "occhio non raggiungibile"
             self._stop.wait(wait)
             wait = min(wait * 2, 30.0)  # acceso più tardi o rete che va e viene: riprovo sempre più di rado
+
+
+def mic_url_from(cfg: dict) -> str:
+    """Indirizzo del microfono dello XIAO: os_occhio_mic, oppure lo stesso di os_occhio sulla porta 82 (chiave compresa)."""
+    if cfg.get("os_occhio_mic"):
+        return str(cfg["os_occhio_mic"]).strip()
+    u = urllib.parse.urlparse(str(cfg.get("os_occhio") or OCCHIO_URL).strip())
+    host = u.hostname or "kestra-occhio.local"
+    return urllib.parse.urlunparse((u.scheme or "http", f"{host}:82", "/audio", "", u.query, ""))
+
+
+def mic_source(cfg: dict, pc_has_mic=lambda: True, is_up=None):
+    """Indirizzo del microfono dello XIAO da usare, o None = microfono del PC (come prima)."""
+    dev = cfg.get("listen_device")
+    url = mic_url_from(cfg)
+    if isinstance(dev, str) and dev.strip().lower() in NOMI_OCCHIO:
+        return url
+    if dev not in (None, ""):
+        return None  # scelto un microfono del PC
+    try:
+        has = pc_has_mic()
+    except Exception:
+        has = True
+    if has:
+        return None
+    return url if (is_up or reachable)(url) else None
+
+
+class NetMicStream:
+    """Come sd.InputStream per kestra_ascolto (with ...: ), ma l'audio arriva dallo XIAO in rete.
+
+    on_audio(frame) riceve pezzi da 480 campioni int16 (30 ms). Se la rete cade si ricollega da solo."""
+
+    def __init__(self, url: str, on_audio, log=print, opener=None, retry_s: float = 3.0):
+        self.url, self.on_audio, self.log = url, on_audio, log
+        self.opener = opener or (lambda u: urllib.request.urlopen(u, timeout=5))
+        self.retry_s = retry_s
+        self.status = "spento"
+        self._stop = threading.Event()
+        self._thread = None
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *a):
+        self.stop()
+
+    def start(self) -> None:
+        self._stop.clear()
+        self.status = "in collegamento"
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="kestra-occhio-mic")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2)
+
+    def _loop(self) -> None:
+        import numpy as np
+        wait, said = self.retry_s, False
+        while not self._stop.is_set():
+            try:
+                with self.opener(self.url) as r:
+                    self.status = "acceso"
+                    self.log("Microfono dell'occhio (XIAO) collegato.")
+                    said, wait = False, self.retry_s
+                    read = getattr(r, "read1", None) or r.read
+                    buf = b""
+                    while not self._stop.is_set():
+                        chunk = read(4096)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        n = len(buf) // MIC_FRAME_BYTES * MIC_FRAME_BYTES
+                        for i in range(0, n, MIC_FRAME_BYTES):
+                            self.on_audio(np.frombuffer(buf[i:i + MIC_FRAME_BYTES], dtype="<i2").copy())
+                        buf = buf[n:]
+            except Exception as e:
+                if not said:
+                    self.log(f"Microfono dell'occhio (XIAO) non raggiungibile a {self.url}: {e}. Riprovo da solo.")
+                    said = True
+            if self._stop.is_set():
+                break
+            self.status = "non raggiungibile"
+            self._stop.wait(wait)
+            wait = min(wait * 2, 30.0)
 
 
 def open_camera(src, log=print, opener=None):
