@@ -410,7 +410,8 @@ fun WebShell(onDisconnect: () -> Unit) {
     }
     val requestListening: () -> Unit = {
         val hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (hasMic) JarvisService.start(ctx) else listenPerms.launch(listeningPermissions())
+        // Senza il permesso "Attività fisica" il contapassi resta muto: se manca lo si chiede di nuovo insieme al resto.
+        if (hasMic && com.jarvisfit.app.device.StepCounter.hasPermission(ctx)) JarvisService.start(ctx) else listenPerms.launch(listeningPermissions())
     }
 
     // Posizione: prima "mentre usi l'app", poi (Android 10+) "consenti sempre" per gli avvisi ad app chiusa.
@@ -564,6 +565,9 @@ fun WebShell(onDisconnect: () -> Unit) {
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     webView.onResume()
+                    // Passi di oggi a ogni apertura, anche con l'ascolto spento (prima li contava solo il servizio vocale).
+                    if (com.jarvisfit.app.device.StepCounter.hasPermission(ctx)) com.jarvisfit.app.device.StepCounter.readOnce(ctx)
+                    com.jarvisfit.app.JarvisApp.scope.launch { runCatching { com.jarvisfit.app.device.StepCounter.syncHealthConnect(ctx) } }
                     webView.evaluateJavascript(
                         "window.KESTRA_VISIBLE=true;window.dispatchEvent(new CustomEvent('kestra-visible',{detail:true}));",
                         null
