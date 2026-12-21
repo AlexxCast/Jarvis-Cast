@@ -23,15 +23,18 @@ export const newId = (prefix, ms) => prefix + ms.toString(36) + (++counter).toSt
 const s = (v) => (v == null ? '' : String(v)).trim();
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const validDate = (v, today) => (N.parseDate(s(v)) ? s(v) : today);
+const r1 = (v) => Math.round(v * 10) / 10;
 const normName = (v) => s(v).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
 
 /** Se il Capo ha già registrato o corretto questo cibo nel diario, usa la sua densità per 100g. */
-function findDiaryFoodRef(d, name) {
+export function findDiaryFoodRef(d, name, { loose = false } = {}) {
   const target = normName(name);
   if (!target || !Array.isArray(d?.meals)) return null;
+  // loose: "30 gr di latiao" trova "latiao" (nome del diario dentro la frase, almeno 4 lettere).
+  const same = (it) => { const k = normName(it); return k === target || (loose && k.length >= 4 && new RegExp(`(?:^|\\s)${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`).test(target)); };
   for (let mIdx = d.meals.length - 1; mIdx >= 0; mIdx--) {
     for (const it of (d.meals[mIdx]?.items || [])) {
-      if (normName(it.name) === target && n(it.grams) > 0 && n(it.kcal) > 0) {
+      if (same(it.name) && n(it.grams) > 0 && n(it.kcal) > 0) {
         const f = 100 / n(it.grams);
         return { kcal: n(it.kcal) * f, protein: n(it.protein) * f, carbs: n(it.carbs) * f, fat: n(it.fat) * f };
       }
@@ -41,7 +44,7 @@ function findDiaryFoodRef(d, name) {
 }
 
 /** Normalizza e ricalcola matematicamente calorie e macro di un alimento se mancanti o incoerenti. */
-export function normalizeMealItem(i, d = null) {
+export function normalizeMealItem(i, d = null, { preferDiary = false } = {}) {
   const name = s(i?.name);
   const food = findFood(name);
   const diaryRef = findDiaryFoodRef(d, name);
@@ -52,6 +55,14 @@ export function normalizeMealItem(i, d = null) {
   // Inserimento manuale diretto dall'utente: se ha indicato le kcal esatte (es. da etichetta), si rispettano.
   if (i?.manual && kcal > 0) {
     return { name, grams: Math.round(grams), kcal: Math.round(kcal), protein, carbs, fat };
+  }
+  // Un cibo che il Capo ha già segnato (e magari corretto): vale il suo valore, non la stima del modello
+  // (03/12: latiao 30 g stimati 40 kcal quando il giorno prima il Capo aveva detto 120).
+  if (preferDiary && diaryRef && grams > 0) {
+    const est = estimate(diaryRef, grams);
+    if (kcal <= 0 || Math.abs(kcal - est.kcal) / Math.max(est.kcal, 1) > 0.35) {
+      return { name, grams: Math.round(grams), kcal: est.kcal, protein: est.protein, carbs: est.carbs, fat: est.fat };
+    }
   }
   const atwater = Math.round(protein * 4 + carbs * 4 + fat * 9);
   const macrosMissing = protein === 0 && carbs === 0 && fat === 0;
@@ -69,9 +80,23 @@ export function normalizeMealItem(i, d = null) {
   return { name, grams: Math.round(grams), kcal: Math.round(kcal), protein, carbs, fat };
 }
 
-function items(a, d = null) {
-  return (Array.isArray(a.items) ? a.items : []).filter(i => i && s(i.name)).map(i => normalizeMealItem(i, d));
+function items(a, d = null, opts = {}) {
+  return (Array.isArray(a.items) ? a.items : []).filter(i => i && s(i.name)).map(i => normalizeMealItem(i, d, opts));
 }
+
+/** Il pasto giusto per quell'ora, quando il Capo non l'ha detto. */
+export function mealSlotFor(hour) {
+  if (hour >= 5 && hour < 11) return 'colazione';
+  if (hour >= 11 && hour < 15) return 'pranzo';
+  if (hour >= 19 && hour < 22) return 'cena';
+  return 'spuntino';
+}
+// Il tipo scelto dal modello è possibile a quell'ora? (02/12: latiao alle 23:18 segnati come "colazione").
+const slotPossible = (meal, hour) => meal === 'colazione' ? hour >= 4 && hour < 12
+  : meal === 'pranzo' ? hour >= 10 && hour < 17
+    : meal === 'cena' ? hour >= 16 || hour < 2 : true;
+const MEAL_WORD = /\b(colazione|pranzo|cena|spuntino|merenda)\b/i;
+const EXPLICIT_KCAL = /\d+\s*(?:k?cal\b|kcal|calorie)/i;
 
 /** Stima automatica di durata e calorie bruciate per un esercizio quando il modello lascia 0. */
 export function estimateActivity(d, a) {
@@ -113,9 +138,11 @@ export function foodMathPrompt(text, d = null) {
   let totKcal = 0, totP = 0, totC = 0, totF = 0;
   for (const ch of chunks) {
     const food = findFood(ch);
-    if (!food) continue;
-    const g = gramsOf(ch, food) || food.piece || 100;
-    const diaryRef = findDiaryFoodRef(d, ch);
+    // Un cibo che non è in tabella ma il Capo ha già segnato (latiao, tramezzini...): vale il suo valore del diario.
+    const diaryRef = findDiaryFoodRef(d, ch, { loose: true });
+    if (!food && !diaryRef) continue;
+    const g = gramsOf(ch, food) || food?.piece || (food ? 100 : 0);
+    if (!g) continue;
     const est = estimate(diaryRef || food, g);
     const label = ch.replace(/^\b(dammi|ho mangiato|aggiungi|calcola|pranzo|cena|colazione|spuntino|di|con|circa)\b\s*/gi, '').trim().slice(0, 45) || 'alimento';
     rows.push(`${label} (${Math.round(g)}g) = ${est.kcal} kcal [P ${est.protein}g, C ${est.carbs}g, G ${est.fat}g]`);
@@ -195,12 +222,20 @@ export function findActivity(d, a, today, { fallbackLast = false } = {}) {
 }
 
 /** Applica un'azione al diario (modificato sul posto). Ritorna il motivo se è stata chiesta una foto. */
-export function applyDietAction(d, a, { today, nowIso, ms, hadPhoto = false }) {
+export function applyDietAction(d, a, { today, nowIso, ms, hadPhoto = false, userText = '' }) {
   switch (a.type) {
     case 'add_meal': {
-      const it = items(a, d);
-      if (!it.length && !s(a.description)) return null;
-      d.meals.push({ id: newId('m', ms), date: validDate(a.date, today), meal: s(a.meal) || 'spuntino', description: s(a.description), items: it, loggedAt: nowIso, hasPhoto: hadPhoto });
+      let it = items(a, d, { preferDiary: !EXPLICIT_KCAL.test(userText) });
+      // {"action":"add_meal","description":"...","kcal":-110} senza alimenti: un pasto vuoto non è un pasto.
+      if (!it.length && s(a.description) && n(a.kcal) > 0) {
+        it = [normalizeMealItem({ name: s(a.description).replace(/^\[[^\]]*\]\s*/, '').slice(0, 80), grams: n(a.grams) > 0 ? n(a.grams) : 0, kcal: n(a.kcal), manual: true }, d)];
+      }
+      if (!it.length) return null;
+      const date = validDate(a.date, today);
+      let meal = s(a.meal).toLowerCase() || '';
+      const hour = Number(String(nowIso || '').slice(11, 13));
+      if (date === today && Number.isFinite(hour) && /T\d\d/.test(String(nowIso)) && !MEAL_WORD.test(userText) && (!meal || !slotPossible(meal, hour))) meal = mealSlotFor(hour);
+      d.meals.push({ id: newId('m', ms), date, meal: meal || 'spuntino', description: s(a.description), items: it, loggedAt: nowIso, hasPhoto: hadPhoto });
       return null;
     }
     case 'update_meal': {
@@ -209,7 +244,18 @@ export function applyDietAction(d, a, { today, nowIso, ms, hadPhoto = false }) {
       if (s(a.date)) m.date = validDate(a.date, today);
       if (s(a.meal)) m.meal = s(a.meal);
       if (s(a.description)) m.description = s(a.description);
+      const old = m.items || [];
       const it = items(a, d);
+      // Cambiano i grammi ma le kcal sono rimaste quelle di prima (28/11: Kaiserschmarrn 120 g → 200 g, sempre 500 kcal):
+      // si riproporzionano kcal e macro.
+      for (const x of it) {
+        const prev = old.find(o => normName(o.name) === normName(x.name));
+        if (prev && n(prev.grams) > 0 && x.grams > 0 && x.grams !== n(prev.grams) && Math.round(n(prev.kcal)) === x.kcal) {
+          const f = x.grams / n(prev.grams);
+          x.kcal = Math.round(n(prev.kcal) * f);
+          x.protein = r1(n(prev.protein) * f); x.carbs = r1(n(prev.carbs) * f); x.fat = r1(n(prev.fat) * f);
+        }
+      }
       if (it.length) m.items = it;
       return null;
     }
@@ -249,7 +295,7 @@ export function applyDietAction(d, a, { today, nowIso, ms, hadPhoto = false }) {
       if (st >= 0) d.steps[s(a.date) ? validDate(a.date, today) : today] = st;
       return null;
     }
-    case 'request_photo': d.pendingPhotoRequest = s(a.reason) || 'stimare le porzioni'; return d.pendingPhotoRequest;
+    case 'request_photo': d.pendingPhotoRequest = s(a.reason) || 'stimare le porzioni'; d.pendingPhotoAt = nowIso; return d.pendingPhotoRequest;
     case 'update_profile':
       if (a.field && !PROFILE_NUMBERS.concat(PROFILE_TEXT).includes(a.field)) return null;
       d.profile = patchProfile(d.profile, a.field ? { [a.field]: a.value } : (a.profile || {}));
@@ -434,3 +480,60 @@ export const DIET_RULES = `REGOLE DIETA E ALLENAMENTO
 - Adatta sempre le dosi di una ricetta al budget di oggi e a ciò che c'è in dispensa, spiegando le modifiche.
 - Dispensa: proponi pasti partendo da ciò che c'è; aggiungi con add_pantry_item ciò che l'utente compra o mostra in foto; rimuovi con remove_pantry_item ciò che finisce.
 - Mai diete estreme o compensazioni dannose.`;
+
+// ---------------------------------------------------------------- correzione delle sole calorie
+// "No sono 120 cal", "Le patatine sono 150 cal", "Calorie: ~120 kcal" (chat del 02-03/12): il Capo corregge le kcal
+// del pasto appena segnato. Prima il modello ne aggiungeva uno nuovo o cambiava i grammi (30 g → 75 g):
+// qui si corregge il pasto giusto, a zero token, tenendo i grammi.
+const KCAL_NUM = /~?\s*(\d{1,4}(?:[.,]\d+)?)\s*(?:k?cal\b|kcal|calorie)/i;
+const NEW_FOOD = /\b(?:aggiung\w*|segna\w*|registra\w*|mangiat\w*|bevut\w*|altri|altre|altro|anche|ancora|ricalcola\w*)\b/i;
+
+/** Il pasto e gli alimenti da correggere, oppure null se la frase non è una correzione delle kcal. */
+export function kcalCorrectionTarget(d, text, { nowIso, maxAgeMin = 240 } = {}) {
+  const t = s(text);
+  const m = KCAL_NUM.exec(t);
+  if (!m || /\?/.test(t) || t.split(/\s+/).length > 14) return null;
+  if (/\b(?:ogni|per|x|su)\s*100\b|\/\s*100|al\s+(?:etto|chilo)/i.test(t) || /\bnon\b/i.test(t) || NEW_FOOD.test(t)) return null;
+  const kcal = Number(m[1].replace(',', '.'));
+  if (!(kcal >= 5 && kcal <= 3000)) return null;
+  // Deve suonare come una correzione: "no", "sono/erano/fa/fanno", "calorie:", "in realtà", oppure solo il numero.
+  const rest = t.replace(KCAL_NUM, ' ').replace(/[~:.,!]/g, ' ').trim();
+  const corrective = /^(?:no\b|sono\b|erano\b|fa\b|fanno\b|calorie\b|in\s+realt[aà]|correggi|le\b|il\b|la\b|lo\b|i\b|gli\b|per\b|quell)/i.test(t) || /\b(?:sono|erano|fa|fanno|fai)\b/i.test(rest) || !rest;
+  if (!corrective) return null;
+  const now = Date.parse(String(nowIso || '').slice(0, 16) + ':00Z');
+  if (!Number.isFinite(now)) return null;
+  const recent = (d.meals || []).filter(x => {
+    const at = Date.parse(String(x.loggedAt || '').slice(0, 16) + ':00Z');
+    return Number.isFinite(at) && now - at >= 0 && now - at <= maxAgeMin * 60_000 && (x.items || []).length;
+  });
+  if (!recent.length) return null;
+  const want = words(rest);
+  const hits = (x) => (x.items || []).filter(i => { const w = words(i.name); return want.some(a => w.some(b => b.startsWith(a.slice(0, 5)) || a.startsWith(b.slice(0, 5)))); });
+  let meal = null, chosen = [];
+  for (let i = recent.length - 1; i >= 0 && !meal; i--) { const h = hits(recent[i]); if (h.length) { meal = recent[i]; chosen = h; } }
+  // "la mela caramellata e il vino ~460": più cibi nominati insieme = il totale di quel pasto.
+  if (meal && chosen.length < meal.items.length && /\s(?:e|con|più|piu)\s/i.test(rest)) chosen = meal.items;
+  if (!meal) {
+    // Nessun cibo nominato: il pasto segnato per ultimo. Se nominava un cibo che non c'è, non si tocca niente.
+    if (want.some(w => !/^(?:sono|erano|fanno|calorie|realta|quelle|quelli|quella|quello)$/.test(w))) return null;
+    meal = recent.reduce((a, b) => (String(b.loggedAt) >= String(a.loggedAt) ? b : a));
+    chosen = meal.items;
+  }
+  return { meal, items: chosen, kcal: Math.round(kcal) };
+}
+
+/** Applica la correzione: le kcal dette diventano il totale degli alimenti scelti, grammi invariati. */
+export function applyKcalCorrection(target) {
+  if (!target) return false;
+  const { items: list, kcal } = target;
+  const tot = list.reduce((a, i) => a + n(i.kcal), 0);
+  if (Math.round(tot) === kcal) return false;
+  list.forEach((i) => {
+    const share = tot > 0 ? n(i.kcal) / tot : 1 / list.length;
+    const newK = Math.round(kcal * share);
+    const f = n(i.kcal) > 0 ? newK / n(i.kcal) : 0;
+    if (f > 0) { i.protein = r1(n(i.protein) * f); i.carbs = r1(n(i.carbs) * f); i.fat = r1(n(i.fat) * f); }
+    i.kcal = newK;
+  });
+  return true;
+}
