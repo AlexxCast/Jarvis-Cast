@@ -1457,3 +1457,9 @@ Alessio: un'app che raccoglie le notizie su tecnologia, finanza, arte, moda, cin
 Alessio: dal telefono Kestra diceva che non riusciva a raggiungere le notizie. Dal server Cloudflare Google News può rispondere con la pagina di consenso o bloccare troppe richieste insieme.
 - `server/src/news.js` `readRss`: intestazioni da browser con cookie di consenso, timeout 6 s, una pagina che non è un feed diventa un errore chiaro. Nuova riserva `fetchBingNews` (RSS pubblico di Bing News).
 - `server/src/notiziario.js`: per ogni categoria Google News → Bing News → ANSA; una fonte che fallisce resta in pausa 10 minuti; tre categorie alla volta. Il motivo dell'errore arriva al racconto e alla pagina.
+
+## 2026-12-21 · Notizie pronte in anticipo ogni 30 minuti
+Alessio: notizie e animazioni devono aggiornarsi ogni mezz'ora ed essere già salvate, così aprendo o chiedendo non si aspetta.
+- `notiziario.prepara` gira nel battito del server: se l'ultima preparazione ha più di 30 minuti raccoglie le notizie e scrive racconti (tutte + una per categoria, una sola richiesta al modello) e video brevi; salva tutto nel kv `notiziario` (una scrittura ogni 30 minuti). Se le fonti sono giù non cancella l'ultima versione buona e riprova dopo 5 minuti.
+- API e voce ("raccontami le notizie") rispondono subito con la copia preparata; una copia vecchia si rifà dietro le quinte.
+- `web/notizie.js`: mostra subito l'ultima copia salvata sul telefono (racconto, notizie, video), poi si aggiorna in silenzio; si riaggiorna ogni 30 minuti con la pagina aperta e prepara anche i racconti delle singole categorie.

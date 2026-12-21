@@ -15,6 +15,7 @@ import * as social from './social.js';
 import * as routines from './routines.js';
 import * as pensiero from './pensiero.js';
 import * as spesa from './spesa.js';
+import * as notiziario from './notiziario.js';
 import * as claudePonte from './claude_ponte.js';
 import { withLocalUrl } from './local_llm.js';
 
@@ -96,6 +97,8 @@ export class JarvisDO extends DurableObject {
     try { await pensiero.think(this.db, env, Date.now(), deps.tz); } catch (e) { console.error('pensiero:', e?.message || e); }
     // Supermercati vicino a casa (OpenStreetMap, ogni 14 giorni).
     try { await spesa.refreshShops(this.db, deps.fetchFn, Date.now()); } catch { /* riprova al prossimo battito */ }
+    // Notizie, racconti e video brevi preparati ogni 30 minuti: l'app e la voce li danno subito, senza attese.
+    try { await notiziario.prepara(this.db, env, deps); } catch (e) { console.error('notiziario:', e?.message || e); }
     // Impronte di significato dei ricordi che non ce l'hanno ancora (40 per battito, una scrittura ciascuno).
     try { await semantic.backfill(this.db, env, deps.fetchFn, 40); } catch { /* riprova al prossimo battito */ }
     // Battito: anche senza promemoria o compiti, Kestra si risveglia ogni 15 minuti per il motore di iniziativa.

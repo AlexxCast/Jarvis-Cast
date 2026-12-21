@@ -471,8 +471,15 @@ export async function handleApi(db, env, deps, request) {
       }));
     }
     // Notiziario: notizie per categoria, racconto parlato e copioni dei video brevi (web/notizie.html).
+    if (path.startsWith('/api/notiziario') && method === 'GET') {
+      // Pronto da prima: se l'ultima preparazione è vecchia, si rifà dietro le quinte senza far aspettare.
+      const ready = notiziario.pronto(db);
+      if (ready && ms - (ready.at || 0) > notiziario.PREPARA_OGNI + 5 * 60_000) {
+        deps.defer?.(notiziario.prepara(db, env, { fetchFn: deps.fetchFn, now: deps.now, tz }).catch(() => {}));
+      }
+    }
     if (path === '/api/notiziario' && method === 'GET') {
-      return json(await notiziario.raccogli({ cat: url.searchParams.get('cat') || '', fetchFn: deps.fetchFn, now: ms }));
+      return json(await notiziario.notizie(db, { cat: url.searchParams.get('cat') || '', fetchFn: deps.fetchFn, now: ms }));
     }
     if (path === '/api/notiziario/racconto' && method === 'GET') {
       return json(await notiziario.racconto(db, env, { cat: url.searchParams.get('cat') || '', fetchFn: deps.fetchFn, now: deps.now, tz }));

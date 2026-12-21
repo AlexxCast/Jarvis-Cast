@@ -122,3 +122,49 @@ test('nessuna fonte raggiungibile: il racconto dice il motivo', async () => {
   const r = await N.racconto(makeDb(), ENV, { fetchFn, now: () => T0 });
   assert.match(r.testo, /non riesco a raggiungere le notizie.*Motivo: .*HTTP 503/);
 });
+
+test('prepara: notizie, racconti e video salvati in anticipo e dati subito, senza rete', async () => {
+  N._resetCache();
+  const db = makeDb();
+  let calls = 0;
+  const fetchFn = async (url) => {
+    const u = String(url);
+    calls++;
+    if (u.includes('news.google.com')) return new Response(FEED);
+    const testo = '{"tutte":"Capo, la notizia del giorno è il chip quantistico di Google presentato a Zurigo, ne parlano tre testate.","tecnologia":"In tecnologia Google ha presentato a Zurigo un chip quantistico, Capo."}';
+    if (u.includes(':batchEmbedContents')) return new Response('{}', { status: 404 });
+    if (u.includes(':generateContent')) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: testo }] } }] }));
+    return new Response(JSON.stringify({ choices: [{ message: { content: testo } }] }));
+  };
+  const p = await N.prepara(db, ENV, { fetchFn, now: () => T0 });
+  assert.match(p.racconti.tutte, /chip quantistico/);
+  assert.match(p.racconti.tecnologia, /In tecnologia/);
+  assert.match(p.racconti.moda, /^Ecco i fatti di oggi/); // categoria non scritta dal modello: versione semplice
+  assert.ok(p.shorts.length >= 3);
+
+  // Dopo un riavvio (memoria persa) resta nel database, e nessuna richiesta parte.
+  N._resetPronto();
+  calls = 0;
+  const offline = async () => { calls++; throw new Error('niente rete'); };
+  const r = await N.racconto(db, ENV, { cat: 'tecnologia', fetchFn: offline, now: () => T0 + 60_000 });
+  assert.match(r.testo, /In tecnologia/);
+  const sh = await N.shorts(db, ENV, { fetchFn: offline, now: () => T0 + 60_000 });
+  assert.equal(sh.shorts.length, p.shorts.length);
+  const n = await N.notizie(db, { cat: 'tecnologia', fetchFn: offline, now: T0 });
+  assert.equal(n.categorie.length, 1);
+  // Entro 30 minuti non si rifà nulla.
+  await N.prepara(db, ENV, { fetchFn: offline, now: () => T0 + 20 * 60_000 });
+  assert.equal(calls, 0);
+});
+
+test('prepara: se le fonti sono giù non cancella il notiziario buono', async () => {
+  N._resetCache();
+  const db = makeDb();
+  const ok = async (url) => String(url).includes('news.google.com') ? new Response(FEED) : new Response('{}', { status: 503 });
+  await N.prepara(db, ENV, { fetchFn: ok, now: () => T0 });
+  N._resetCache();
+  const down = async () => new Response('down', { status: 503 });
+  const p = await N.prepara(db, ENV, { fetchFn: down, now: () => T0 + 40 * 60_000 });
+  assert.equal(p.at, T0);
+  assert.ok(N.pronto(db).categorie.some(c => c.items.length));
+});

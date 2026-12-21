@@ -143,7 +143,8 @@ function markFrase() {
 
 async function selectCat(id) {
   voce.stop(); store.speaking = false; store.frase = -1;
-  store.cat = id; store.racconto = null; viewRacconto();
+  store.cat = id; store.racconto = copia('/notiziario/racconto' + (id ? '?cat=' + encodeURIComponent(id) : '')); viewRacconto();
+  if (store.racconto) return;
   try { store.racconto = await api('/notiziario/racconto' + (id ? '?cat=' + encodeURIComponent(id) : '')); } catch (e) { store.racconto = { testo: 'Non riesco a raggiungere il server adesso: ' + e.message, model: '' }; }
   viewRacconto();
 }
@@ -277,16 +278,43 @@ $('m-shorts').onclick = () => setMode('shorts');
 $('back').onclick = () => { voce.stop(); if (history.length > 1) history.back(); else location.href = '/'; };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { voce.stop(); store.speaking = false; clearTimeout(player.timer); } });
 
+// Le copie salvate sul telefono si mostrano subito; quelle nuove arrivano dietro le quinte.
+const copia = (path) => { try { return JSON.parse(localStorage.getItem('nz:' + path) || 'null'); } catch { return null; } };
+const autoOn = () => { try { return localStorage.getItem('nz_auto') !== '0'; } catch { return true; } };
+let autoDone = false;
+function autoRacconto() {
+  if (autoDone || store.mode !== 'racconto' || !store.racconto?.testo || !autoOn()) return;
+  autoDone = true;
+  document.querySelector('.nz-play')?.click();
+}
+
+async function aggiorna() {
+  const [data, racconto, shorts] = await Promise.allSettled([api('/notiziario'), api('/notiziario/racconto'), api('/notiziario/shorts')]);
+  if (data.status === 'fulfilled') store.data = data.value;
+  else if (!store.data) store.data = { categorie: [], error: data.reason?.message };
+  // Il racconto in corso non si cambia sotto la voce.
+  if (racconto.status === 'fulfilled' && !store.speaking && !store.cat) store.racconto = racconto.value;
+  else if (!store.racconto) store.racconto = { testo: 'Non riesco a raggiungere le notizie adesso, Capo.', model: '' };
+  // I video si sostituiscono solo se non li stai guardando.
+  if (shorts.status === 'fulfilled' && (store.mode !== 'shorts' || !store.shorts?.shorts?.length)) {
+    store.shorts = shorts.value;
+    if (store.mode === 'shorts') viewShorts();
+  }
+  if (store.mode === 'racconto' && !store.speaking) viewRacconto();
+  autoRacconto();
+  // Racconti delle singole categorie in anticipo: cambiando categoria si sentono subito.
+  for (const c of store.data?.categorie || []) api('/notiziario/racconto?cat=' + encodeURIComponent(c.id)).catch(() => {});
+}
+
 async function boot() {
   if (!token) { $('racconto').replaceChildren(el('p', { class: 'nz-empty' }, 'Apri prima Kestra ed entra col tuo token.')); return; }
+  store.data = copia('/notiziario');
+  store.racconto = copia('/notiziario/racconto');
+  store.shorts = copia('/notiziario/shorts');
   setMode(store.mode);
-  const [data, racconto] = await Promise.allSettled([api('/notiziario'), api('/notiziario/racconto')]);
-  store.data = data.status === 'fulfilled' ? data.value : { categorie: [], error: data.reason?.message };
-  store.racconto = racconto.status === 'fulfilled' ? racconto.value : { testo: 'Non riesco a raggiungere le notizie adesso, Capo.', model: '' };
-  if (store.mode === 'racconto') {
-    viewRacconto();
-    const auto = (() => { try { return localStorage.getItem('nz_auto') !== '0'; } catch { return true; } })();
-    if (auto && racconto.status === 'fulfilled') document.querySelector('.nz-play')?.click();
-  }
+  autoRacconto();
+  aggiorna();
+  // Con la pagina aperta si aggiorna da sola ogni 30 minuti.
+  setInterval(() => { if (!document.hidden) aggiorna(); }, 30 * 60_000);
 }
 boot();
