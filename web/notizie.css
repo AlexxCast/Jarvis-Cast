@@ -57,7 +57,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .nz-shorts::-webkit-scrollbar { display: none; }
 .nz-short { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; display: flex; flex-direction: column;
   background: radial-gradient(90% 60% at 20% 10%, var(--c1), transparent 70%), radial-gradient(90% 70% at 90% 90%, var(--c2), transparent 70%), #05060a; }
-.nz-short::before { content: ''; position: absolute; inset: -40%; background: conic-gradient(from 0deg, transparent, var(--c1), transparent 30%, var(--c2), transparent 60%); opacity: .22; animation: nz-spin 14s linear infinite; }
+.nz-short::before { content: ''; z-index: 0; position: absolute; inset: -40%; background: conic-gradient(from 0deg, transparent, var(--c1), transparent 30%, var(--c2), transparent 60%); opacity: .22; animation: nz-spin 14s linear infinite; }
 .nz-short::after { content: ''; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px) 0 0 / 100% 34px, linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px) 0 0 / 34px 100%;
   mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); }
@@ -68,14 +68,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .nz-bars i.run b { animation: nz-fill var(--dur, 4s) linear forwards; }
 .nz-short.paused .nz-bars i.run b { animation-play-state: paused; }
 .nz-tag { position: relative; z-index: 2; align-self: flex-start; margin: 12px 14px 0; padding: 4px 10px; border-radius: 999px; font-size: .8rem; font-weight: 600; background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.25); backdrop-filter: blur(6px); }
-.nz-stage { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 26px 0 22px; gap: 18px; }
+.nz-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+.nz-stage { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 70px 18px 20px; gap: 18px;
+  background: linear-gradient(transparent 38%, rgba(0,0,0,.55) 62%, rgba(0,0,0,.75)); }
 .nz-emoji { font-size: 4.2rem; line-height: 1; filter: drop-shadow(0 6px 22px var(--c1)); animation: nz-float 3.2s ease-in-out infinite; }
 .nz-scene { font-size: clamp(1.5rem, 6.4vw, 2.3rem); font-weight: 800; line-height: 1.14; letter-spacing: -.01em; text-shadow: 0 2px 18px rgba(0,0,0,.6); text-wrap: balance; }
-.nz-scene.in { animation: nz-in .55s cubic-bezier(.2,.8,.2,1) both; }
+.nz-scene.in { animation: nz-in .35s ease-out both; }
+.nz-w { display: inline-block; animation: nz-word .45s cubic-bezier(.2,1.4,.4,1) both; }
+.nz-scene em.nz-w { color: var(--hl); text-shadow: 0 0 18px var(--hl); }
 .nz-scene em { font-style: normal; color: var(--hl); }
 .nz-tip { border-radius: 16px; padding: 14px 16px; background: rgba(0,0,0,.45); border: 1px solid var(--hl); box-shadow: 0 0 24px color-mix(in srgb, var(--hl) 40%, transparent); font-size: 1.12rem; font-weight: 600; line-height: 1.35; }
 .nz-tip small { display: block; color: var(--hl); font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 4px; }
-.nz-foot { position: relative; z-index: 2; padding: 0 76px calc(22px + env(safe-area-inset-bottom)) 16px; }
+.nz-foot { position: relative; z-index: 2; padding: 0 76px calc(22px + env(safe-area-inset-bottom)) 16px; background: rgba(0,0,0,.75); }
 .nz-foot b { display: block; font-size: 1.02rem; text-shadow: 0 1px 8px rgba(0,0,0,.7); }
 .nz-foot .nz-from { color: rgba(255,255,255,.75); font-size: .8rem; margin-top: 4px; }
 .nz-rail { position: absolute; z-index: 3; right: 10px; bottom: calc(26px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; align-items: center; }
@@ -90,5 +94,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @keyframes nz-shimmer { to { background-position: -200% 0; } }
 @keyframes nz-fill { to { width: 100%; } }
 @keyframes nz-float { 50% { transform: translateY(-8px); } }
+@keyframes nz-word { from { opacity: 0; transform: translateY(18px) scale(.6) rotate(-4deg); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
 @keyframes nz-in { from { opacity: 0; transform: translateY(26px) scale(.96); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
-@media (prefers-reduced-motion: reduce) { .nz-short::before, .nz-emoji, .nz-orb::after, .nz-hint { animation: none; } .nz-scene.in { animation-duration: .01s; } }
+@media (prefers-reduced-motion: reduce) { .nz-w { animation: none; } .nz-short::before, .nz-emoji, .nz-orb::after, .nz-hint { animation: none; } .nz-scene.in { animation-duration: .01s; } }

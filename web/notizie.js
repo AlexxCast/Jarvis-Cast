@@ -2,6 +2,8 @@
 // e un feed di video brevi verticali, stile Reels/TikTok, con un'info utile alla fine di ognuno.
 // I dati arrivano da /api/notiziario (server/src/notiziario.js); l'ultima copia resta sul telefono.
 
+import { anim } from './notizie_anim.js';
+
 const hashArgs = new URLSearchParams(location.hash.slice(1));
 const token = hashArgs.get('t') || (() => { try { return localStorage.getItem('jarvis_token') || ''; } catch { return ''; } })();
 const native = window.JarvisNative || null;
@@ -148,13 +150,22 @@ async function selectCat(id) {
 
 // ── Video brevi ─────────────────────────────────────────────────────────────────────────
 const PROPER = /(\b\d[\d.,]*\s?(?:%|€|\$|miliardi|milioni)?|(?<=\S\s)[A-ZÀ-Ü][\p{L}]+(?:\s[A-ZÀ-Ü][\p{L}]+)*)/gu;
+// Testo cinetico: le parole entrano una alla volta; nomi e numeri sono evidenziati.
 function evidenzia(text) {
-  const out = []; let last = 0;
+  const parts = []; let last = 0;
   for (const m of text.matchAll(PROPER)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    out.push(el('em', {}, m[0])); last = m.index + m[0].length;
+    if (m.index > last) parts.push([text.slice(last, m.index), false]);
+    parts.push([m[0], true]); last = m.index + m[0].length;
   }
-  out.push(text.slice(last));
+  parts.push([text.slice(last), false]);
+  const out = []; let n = 0;
+  for (const [chunk, hot] of parts) {
+    for (const w of chunk.split(/(\s+)/)) {
+      if (!w) continue;
+      if (/^\s+$/.test(w)) { out.push(' '); continue; }
+      out.push(el(hot ? 'em' : 'span', { class: 'nz-w', style: { 'animation-delay': (n++ * 70) + 'ms' } }, w));
+    }
+  }
   return out;
 }
 
@@ -164,9 +175,10 @@ function shortNode(s, i) {
   const [c1, c2, hl] = COLORI[s.cat] || COLORI.mondo;
   const scenes = [...s.scene, null]; // l'ultima scena è l'info utile
   const node = el('article', { class: 'nz-short', 'data-i': i, style: { '--c1': c1, '--c2': c2, '--hl': hl } },
+    el('canvas', { class: 'nz-canvas', 'aria-hidden': 'true' }),
     el('div', { class: 'nz-bars' }, scenes.map(() => el('i', {}, el('b')))),
     el('div', { class: 'nz-tag' }, `${s.emoji} ${(s.cat || '').replace(/^./, x => x.toUpperCase())}`),
-    el('div', { class: 'nz-stage', onclick: () => togglePause() }, el('div', { class: 'nz-emoji', 'aria-hidden': 'true' }, s.emoji), el('div', { class: 'nz-slot' })),
+    el('div', { class: 'nz-stage', onclick: () => togglePause() }, el('div', { class: 'nz-slot' })),
     el('div', { class: 'nz-foot' }, el('b', {}, s.titolo), el('div', { class: 'nz-from' }, 'Fonte: ' + s.fonti.map(f => f.source).join(', '))),
     el('div', { class: 'nz-rail' },
       el('button', { 'aria-label': 'Voce', class: 'nz-voice', onclick: (e) => { e.stopPropagation(); store.voice = !store.voice; if (!store.voice) voce.stop(); else if (player.idx === i) voce.speak(s.voce); document.querySelectorAll('.nz-voice').forEach(b => { b.textContent = store.voice ? '🔊' : '🔇'; }); } }, store.voice ? '🔊' : '🔇'),
@@ -190,11 +202,12 @@ function showScene(node, k) {
   const text = scene ?? s.consiglio;
   const dur = sceneDur(text);
   bars[k].style.setProperty('--dur', dur + 'ms');
+  anim.scene(k, scene == null, dur);
   void bars[k].offsetWidth; bars[k].className = 'run';
   const slot = node.querySelector('.nz-slot');
   slot.replaceChildren(scene != null
     ? el('div', { class: 'nz-scene in' }, evidenzia(scene))
-    : el('div', { class: 'nz-tip nz-scene in' }, el('small', {}, '💡 Info utile'), s.consiglio || 'Resta curioso: ogni notizia ha più di una fonte.'));
+    : el('div', { class: 'nz-tip nz-scene in' }, el('small', {}, '💡 Info utile'), evidenzia(s.consiglio || 'Resta curioso: ogni notizia ha più di una fonte.')));
   clearTimeout(player.timer);
   player.left = dur; player.started = Date.now();
   player.timer = setTimeout(() => next(node), dur);
@@ -213,6 +226,7 @@ function play(i, restart = false) {
   if (!node || (player.idx === i && !restart)) return;
   player.idx = i; player.scene = 0; player.paused = false;
   document.querySelectorAll('.nz-short').forEach(n => n.classList.remove('paused'));
+  anim.attach(node.querySelector('.nz-canvas'), node._short.cat, COLORI[node._short.cat] || COLORI.mondo);
   showScene(node, 0);
   if (store.voice) voce.speak(node._short.voce); else voce.stop();
 }
@@ -222,6 +236,7 @@ function togglePause() {
   if (!node) return;
   player.paused = !player.paused;
   node.classList.toggle('paused', player.paused);
+  anim.pause(player.paused);
   if (player.paused) { clearTimeout(player.timer); player.left -= Date.now() - player.started; voce.stop(); }
   else { player.started = Date.now(); player.timer = setTimeout(() => next(node), Math.max(300, player.left)); }
 }
@@ -243,7 +258,7 @@ function viewShorts() {
 
 async function setMode(mode) {
   store.mode = mode;
-  voce.stop(); store.speaking = false; clearTimeout(player.timer); player.idx = -1;
+  voce.stop(); store.speaking = false; clearTimeout(player.timer); player.idx = -1; if (mode !== 'shorts') anim.stop();
   $('m-racconto').setAttribute('aria-pressed', String(mode === 'racconto'));
   $('m-shorts').setAttribute('aria-pressed', String(mode === 'shorts'));
   $('shorts').hidden = mode !== 'shorts';
