@@ -1446,3 +1446,8 @@ Alessio: un'app che raccoglie le notizie su tecnologia, finanza, arte, moda, cin
 - `server/src/notiziario.js`: Google News RSS per categoria (gratis, nessuna chiave), fatti raggruppati e ordinati per numero di fonti; racconto e copioni dei video scritti da un modello gratuito del router, solo dai titoli veri. Senza modelli resta una versione semplice dai titoli. Cache in memoria, zero scritture.
 - API `/api/notiziario`, `/api/notiziario/racconto`, `/api/notiziario/shorts`. In chat "raccontami le notizie", "novità sulla moda", "cosa succede nel mondo" rispondono col racconto; "notizie su X" resta alla ricerca normale.
 - Pagina `web/notizie.html` (da Oggi › 📰 Notizie): vista "Oggi" che racconta da sola all'apertura (si spegne con la spunta) e "Video brevi" verticali animati con voce, fonte e info utile finale. Nessun MP4: i video sono scene animate nella pagina, così costano zero.
+
+## 2026-12-21 · Notizie: fonti di riserva
+Alessio: dal telefono Kestra diceva che non riusciva a raggiungere le notizie. Dal server Cloudflare Google News può rispondere con la pagina di consenso o bloccare troppe richieste insieme.
+- `server/src/news.js` `readRss`: intestazioni da browser con cookie di consenso, timeout 6 s, una pagina che non è un feed diventa un errore chiaro. Nuova riserva `fetchBingNews` (RSS pubblico di Bing News).
+- `server/src/notiziario.js`: per ogni categoria Google News → Bing News → ANSA; una fonte che fallisce resta in pausa 10 minuti; tre categorie alla volta. Il motivo dell'errore arriva al racconto e alla pagina.

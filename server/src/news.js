@@ -43,7 +43,9 @@ export function parseGoogleNewsRss(xml, limit = 25) {
     const block = m[1];
     let title = tag(block, 'title');
     const link = tag(block, 'link');
-    const source = tag(block, 'source');
+    // Google: <source>; Bing: <News:Source>; altri feed: il sito del link.
+    let source = tag(block, 'source') || tag(block, 'News:Source');
+    if (!source) { try { source = new URL(tag(block, 'link')).hostname.replace(/^www\./, ''); } catch { source = ''; } }
     const pubDate = tag(block, 'pubDate');
     if (!title || !link) continue;
     // Google News mette " - Nome Fonte" alla fine del titolo: lo ripuliamo perché la fonte ha il suo badge.
@@ -72,13 +74,49 @@ export async function fetchGoogleNews({ topic = 'top', q = '', limit = 25, fetch
   const rssUrl = cleanQ
     ? `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQ)}&hl=it&gl=IT&ceid=IT:it`
     : NEWS_TOPICS[key].url;
-  const res = await fetchFn(rssUrl, {
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; KestraNews/1.0)', 'Accept': 'application/rss+xml, application/xml, text/xml' },
-  });
-  if (!res.ok) throw new Error(`Google News HTTP ${res.status}`);
-  const xml = await res.text();
-  const items = parseGoogleNewsRss(xml, Math.max(25, limit));
+  const items = await readRss(rssUrl, fetchFn, Math.max(25, limit), 'Google News');
   const now = Date.now();
   cache.set(cacheKey, { at: now, items });
   return { topic: key, q: cleanQ, items: items.slice(0, limit), cached: false, updatedAt: now };
+}
+
+const HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+  'Accept': 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+  'Accept-Language': 'it-IT,it;q=0.9',
+  // Dai server in Europa Google può rimandare alla pagina di consenso dei cookie al posto del feed.
+  'Cookie': 'CONSENT=YES+cb; SOCS=CAI',
+};
+
+/**
+ * Scarica e legge un feed RSS. Una risposta che non è un feed (pagina di consenso, blocco, captcha)
+ * diventa un errore chiaro invece di una lista vuota silenziosa.
+ */
+export async function readRss(url, fetchFn = fetch, limit = 25, name = 'feed') {
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : 0;
+  let res;
+  try { res = await fetchFn(url, { headers: HEADERS, redirect: 'follow', signal: ctrl?.signal }); } catch (e) {
+    throw new Error(`${name}: ${e?.name === 'AbortError' ? 'nessuna risposta in 6 secondi' : 'rete ' + (e?.message || e)}`);
+  } finally { clearTimeout(timer); }
+  if (!res.ok) throw new Error(`${name} HTTP ${res.status}`);
+  const xml = await res.text();
+  const items = parseGoogleNewsRss(xml, limit);
+  if (!items.length && !/<(?:rss|feed|channel)\b/i.test(xml)) {
+    throw new Error(`${name}: risposta senza feed${/consent|cookie/i.test(xml.slice(0, 4000)) ? ' (pagina di consenso)' : ''}`);
+  }
+  return items;
+}
+
+const bingCache = new Map();
+/** Solo per i test: svuota le cache dei feed. */
+export function _resetNewsCache() { cache.clear(); bingCache.clear(); }
+/** Notizie da Bing News (RSS pubblico, gratis): fonte di riserva quando Google News non risponde. */
+export async function fetchBingNews({ q, limit = 25, fetchFn = fetch } = {}) {
+  const key = String(q || '').trim().toLowerCase();
+  const hit = bingCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.items.slice(0, limit);
+  const items = await readRss(`https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss&setlang=it-IT&cc=IT&mkt=it-IT`, fetchFn, Math.max(25, limit), 'Bing News');
+  bingCache.set(key, { at: Date.now(), items });
+  return items.slice(0, limit);
 }

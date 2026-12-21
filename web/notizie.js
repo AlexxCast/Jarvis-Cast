@@ -132,7 +132,7 @@ function viewRacconto() {
         el('div', { class: 'nz-meta' },
           i.sources.length > 1 ? el('span', { class: 'nz-hot' }, `🔥 ${i.sources.length} fonti`) : null,
           el('span', { class: 'nz-src' }, i.source),
-          el('span', {}, quando(i.publishedAt))))) : el('p', { class: 'nz-empty' }, 'Nessuna notizia trovata per ora.')));
+          el('span', {}, quando(i.publishedAt))))) : el('p', { class: 'nz-empty' }, c.error ? 'Non raggiungibile: ' + c.error : 'Nessuna notizia trovata per ora.')));
   main.replaceChildren(hero, chips, ...list);
 }
 
