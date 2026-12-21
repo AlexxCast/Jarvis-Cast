@@ -273,6 +273,8 @@ async function setMode(mode) {
   } else viewRacconto();
 }
 
+// #v=shorts apre i video brevi (anche quando la pagina è già aperta, es. dal widget di Kestra OS sul PC).
+window.addEventListener('hashchange', () => setMode(new URLSearchParams(location.hash.slice(1)).get('v') === 'shorts' ? 'shorts' : 'racconto'));
 $('m-racconto').onclick = () => setMode('racconto');
 $('m-shorts').onclick = () => setMode('shorts');
 $('back').onclick = () => { voce.stop(); if (history.length > 1) history.back(); else location.href = '/'; };
