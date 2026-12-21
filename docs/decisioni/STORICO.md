@@ -1458,6 +1458,21 @@ Alessio: dal telefono Kestra diceva che non riusciva a raggiungere le notizie. D
 - `server/src/news.js` `readRss`: intestazioni da browser con cookie di consenso, timeout 6 s, una pagina che non è un feed diventa un errore chiaro. Nuova riserva `fetchBingNews` (RSS pubblico di Bing News).
 - `server/src/notiziario.js`: per ogni categoria Google News → Bing News → ANSA; una fonte che fallisce resta in pausa 10 minuti; tre categorie alla volta. Il motivo dell'errore arriva al racconto e alla pagina.
 
+## 2026-12-21 · "Token non valido" all'avvio del telefono, poi si entra lo stesso
+Causa: all'avvio la web app manda più richieste insieme col token nativo vecchio (rimesso dal backup Android). La prima ripiegava sul token salvato, le altre trovavano `store.token` già cambiato e facevano logout con "Token non valido". Ora `api()` confronta il token con cui è partita la richiesta (`web/app.js`, test `server/test/token_avvio.test.js`). Dentro c'è anche la PR #168: il token che funziona passa all'app nativa (`setServerToken`, così anche la voce lo usa), spazi intorno al token ignorati. App 2.64 (vc 66), sw v151.
+
+## 2026-11-27 · Chrome chiede il profilo a ogni apertura (PC)
+
+Alessio: "voglio scegliere ogni volta se apro un nuovo Google Chrome". Nuova impostazione `os_chrome_scegli` (accesa di base, Kestra OS > Impostazioni). Accesa: aprendo Chrome a voce, dal menu o dalle cartelle senza un profilo scelto si lancia `chrome.exe` senza `--profile-directory` e Chrome mostra "Chi usa Chrome?". Il profilo scelto nel menu della Barra Start (`profile_dir`) o detto apposta ("apri Chrome con Ale") vale sempre; i link aperti da Kestra usano ancora `chrome_profile`. Unito il 21/12 con la scelta dell'account già presente su main.
+File: `kestra_app_catalogo.chrome_cmd(choose=)`, `launch`/`launch_checked(choose_profile=)`, `kestra_os.Shell.launch`, `jarvis_desktop.open_in_chrome(choose=)`. Test: `test_chrome_scegli_profilo_ogni_volta`.
+
+## 2026-12-21 · Barra Start: finestre raggruppate per app, Chrome per account
+Alessio: "ogni finestra e scheda viene separata nella barra Start, poi è troppo lunga: deve raggruppare... l'unica distinzione è per account, ma deve essere visibile il logo di quale account è attivo".
+- `kestra_finestre.window_app_info`: per ogni finestra programma (.exe), AppUserModelID e icona di rilancio letti dall'IPropertyStore della finestra, come fa la barra di Windows. Chrome dà un AppUserModelID per profilo ("Chrome", "Chrome.UserData.Profile1") e come icona l'avatar del profilo (`User Data\<profilo>\Google Profile.ico`).
+- `kestra_os.Shell.bar_windows` (in cache per finestra) manda alla barra `app`, `exe`, `profile`, `badge`; nuova azione `focus_window`.
+- `kestra_barra.group_windows`: un'icona per gruppo, con il numero di finestre e, per Chrome, il logo dell'account in basso a destra. Passando sopra a un gruppo compare l'elenco delle finestre (clic = apri, × = chiudi); una sola finestra = anteprima come prima.
+Test: `test_finestre_raggruppate_per_app_e_account`, `test_chiave_gruppo_e_profilo_chrome`.
+
 ## 2026-12-21 · Notizie pronte in anticipo ogni 30 minuti
 Alessio: notizie e animazioni devono aggiornarsi ogni mezz'ora ed essere già salvate, così aprendo o chiedendo non si aspetta.
 - `notiziario.prepara` gira nel battito del server: se l'ultima preparazione ha più di 30 minuti raccoglie le notizie e scrive racconti (tutte + una per categoria, una sola richiesta al modello) e video brevi; salva tutto nel kv `notiziario` (una scrittura ogni 30 minuti). Se le fonti sono giù non cancella l'ultima versione buona e riprova dopo 5 minuti.

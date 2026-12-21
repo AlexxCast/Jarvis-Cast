@@ -591,6 +591,38 @@ class BarraStart(unittest.TestCase):
         net = kb.filter_apps(folders, "internet")
         self.assertEqual(len(net), 2)
 
+    def test_finestre_raggruppate_per_app_e_account(self):
+        # Alessio 21/12: una icona per app (non per finestra); Chrome diviso solo per account
+        import kestra_barra as kb
+        wins = [
+            {"id": 1, "title": "Posta - Google Chrome", "app": "chrome", "exe": "chrome.exe", "profile": "Default"},
+            {"id": 2, "title": "foto - Esplora file", "app": "explorer.exe", "exe": "explorer.exe"},
+            {"id": 3, "title": "YouTube - Google Chrome", "app": "chrome", "exe": "chrome.exe", "profile": "Default"},
+            {"id": 4, "title": "Uni - Google Chrome", "app": "chrome.userdata.profile1", "exe": "chrome.exe",
+             "profile": "Profile 1", "badge": "x.ico"},
+            {"id": 5, "title": "Download - Esplora file", "app": "explorer.exe", "exe": "explorer.exe"},
+            {"id": 6, "title": "senza info"},
+        ]
+        g = kb.group_windows(wins, active=3)
+        self.assertEqual([x["key"] for x in g], ["chrome", "explorer.exe", "chrome.userdata.profile1", "win:6"])
+        self.assertEqual([len(x["wins"]) for x in g], [2, 2, 1, 1])
+        self.assertTrue(g[0]["active"])
+        self.assertEqual(g[0]["rep"], 3)  # cliccando si parte dalla finestra attiva del gruppo
+        self.assertEqual(g[1]["rep"], 2)
+        self.assertEqual((g[2]["profile"], g[2]["badge"]), ("Profile 1", "x.ico"))
+        self.assertEqual(kb.group_windows([], 0), [])
+
+    def test_chiave_gruppo_e_profilo_chrome(self):
+        import kestra_finestre as fin
+        self.assertEqual(fin.group_key("chrome.exe", "Chrome.UserData.Profile1"), "chrome.userdata.profile1")
+        self.assertEqual(fin.group_key("Explorer.EXE", ""), "explorer.exe")
+        self.assertEqual(fin.chrome_profile_dir(
+            r"C:\Users\a\AppData\Local\Google\Chrome\User Data\Profile 1\Google Profile.ico,0"), "Profile 1")
+        self.assertEqual(fin.chrome_profile_dir(
+            r"C:\Users\a\AppData\Local\Google\Chrome\User Data\Default\Google Profile.ico,0"), "Default")
+        self.assertEqual(fin.chrome_profile_dir(r"C:\Program Files\App\app.exe,0"), "")
+        self.assertEqual(fin.chrome_profile_dir(""), "")
+
     def test_registrazione_barra_esclude_hwnd(self):
         import kestra_os as ko
         s = ko.Shell()
@@ -761,6 +793,14 @@ class DebugSera2611(unittest.TestCase):
         self.assertEqual(cat.chrome_profile(state, "alexx cast"), "Profile 2")
         self.assertEqual(cat.chrome_profile(state, "persona 1"), "Default")
         self.assertEqual(cat.chrome_profile({}), "Default")
+
+    def test_chrome_scegli_profilo_ogni_volta(self):
+        from unittest import mock
+        with mock.patch.object(cat, "chrome_exe", return_value="chrome.exe"):
+            self.assertEqual(cat.chrome_cmd("", choose=True), ["chrome.exe"])  # "Chi usa Chrome?"
+            self.assertEqual(cat.chrome_cmd("alexx cast", choose=True)[0], "chrome.exe")
+            self.assertIn("--profile-directory=", " ".join(cat.chrome_cmd("alexx cast", choose=True)))  # chiesto apposta
+            self.assertIn("--profile-directory=", " ".join(cat.chrome_cmd("")))  # opzione spenta: come prima
 
     def test_apriamo(self):
         import kestra_os_comandi as kc
