@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#040806">
+  <title>Notizie · Kestra</title>
+  <link rel="icon" href="/logo.png">
+  <link rel="stylesheet" href="/notizie.css">
+</head>
+<body>
+  <div id="nz">
+    <header class="nz-top">
+      <button class="nz-back" id="back" aria-label="Torna a Kestra">‹</button>
+      <h1>Notizie</h1>
+      <nav class="nz-mode" aria-label="Vista">
+        <button id="m-racconto" aria-pressed="true">Oggi</button>
+        <button id="m-shorts" aria-pressed="false">Video brevi</button>
+      </nav>
+    </header>
+    <main id="racconto" class="nz-racconto"></main>
+    <section id="shorts" class="nz-shorts" hidden></section>
+  </div>
+  <script type="module" src="/notizie.js"></script>
+</body>
+</html>

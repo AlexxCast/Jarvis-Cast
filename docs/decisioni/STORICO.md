@@ -1413,6 +1413,40 @@ Dalla diagnostica diretta via ADB sul moto g54 5G di Alessio (`dumpsys meminfo`,
 - **Storico carichi e progressioni per esercizio:** ogni voce mantiene lo storico (`date`, `weightKg`, `sets`, `reps`, `note`) preservato anche quando si modifica o risalva la scheda con gli stessi nomi di esercizi, con calcolo automatico del delta in kg rispetto alla seduta precedente.
 - **Finestra HUD e scheda `Oggi → 📑 Schede` (`web/app.js`, cache `kestra-shell-v144`):** quando una scheda è aperta appare subito come finestra HUD pronta con spunte, campi rapidi peso/serie×reps, storico progressioni espandibile e tasto "Completa → prossima".
 
+## 2026-12-03 · Analisi del backup (chat dal 28/11 al 03/12)
+Alessio ha mandato `jarvis-backup-2026-12-03.json` con "analizza". Errori trovati nelle chat vere e correzioni (test: `server/test/backup_03_12.test.js`):
+- **Correzioni delle sole kcal** ("No sono 120 cal", "Le patatine sono 150 cal", "Calorie: ~120 kcal"): il modello aggiungeva un pasto nuovo o cambiava i grammi (30 g → 75 g) e il totale detto era sbagliato (135 invece di 175). Ora `diet.kcalCorrectionTarget/applyKcalCorrection` corregge a zero token il pasto segnato nelle ultime 4 ore (il cibo nominato, o l'ultimo), grammi invariati, e dice il totale vero. Non scatta con "non", "per 100", "altri/aggiungi" o domande.
+- **JSON letto al Capo**: `{"mood": ...}` da solo e `{"action":"add_meal",...}}` (graffa in più). `parseReply` prende il primo oggetto intero, capisce la forma `action`, e un JSON senza frase diventa una domanda ("Dimmi pure, Capo: cosa ti serve?"). Un `add_meal` senza alimenti e senza kcal valide non crea più un pasto vuoto.
+- **Cibi già segnati**: latiao 30 g stimato 40 kcal quando il giorno prima il Capo aveva detto 120. Se un cibo è già nel diario con lo stesso nome vale il suo valore (salvo kcal dette dal Capo nella frase); anche il calcolo certificato per il modello lo usa per i cibi fuori tabella.
+- **Pasto e ora**: spuntini delle 23 segnati "colazione", patatine delle 19:47 "pranzo". Se il Capo non dice il pasto e quello del modello è impossibile a quell'ora, si usa quello dell'ora.
+- **Grammi cambiati, kcal uguali** (Kaiserschmarrn 120 → 200 g sempre a 500 kcal): kcal e macro si riproporzionano.
+- **Foto chiesta e mai arrivata**: teneva acceso il diario per ogni messaggio ("Chrome", "Mastodonte"). Ora scade dopo 3 ore (`pendingPhotoAt`).
+- **Pensiero di fondo** (llama 3B): salvava frasi di Kestra come note ("Ci vediamo in cucina, Capo!"), lo scontrino nella spesa ("Doom Burger Big Box"), "[object Object]", e riscriveva la stessa domanda sulla lezione B2 ogni 15 minuti. Ora segna solo ciò che ha detto il Capo (`grounded`), non ripete Kestra (`parrots`), note spazzatura rifiutate in `memory.isJunkNote`, il registro dei pensieri si scrive solo se c'è qualcosa di nuovo.
+- **"Ci penso io, Capo."** a "Quanto costa amazon prime?" e poi niente: ora è un annuncio che fa partire la ricerca.
+- **Missione Monomythos**: le righe dei grafici di Meta Business Suite ("Primary\t0\t0…") erano salvate come video con numeri sbagliati. Scartate dal Bridge e dal server (`missioni.isJunkMetric`). I nodi della missione sono fermi a READY dal 30/11: non c'è ancora un giro che li esegue da solo (da fare).
+- **Backup**: `/api/export` ora mette il modello che ha risposto a ogni messaggio, così il prossimo debug sa chi ha detto cosa.
+
+### Modello locale: risposte fuori tema (03/12, stessa analisi)
+Alessio: "anche come risponde il modello locale non va bene". Cause nel Worker:
+- **Ponte `/api/core/chat`**: riceve solo la frase, senza gli scambi prima. Seguiti e risposte a una domanda ("Non e vero", "no avete", "è blinks… chi dovrebbe essere") diventavano "Dimmi pure come posso assisterti oggi!" o "Non capisco… signore". Ora `isFollowUp` o dopo una domanda di Kestra → cloud; risposte "non capisco / come posso assisterti / JSON" → cloud; `tidyReply` anche sul ponte (niente "signore").
+- **Unica Voce** (il locale riformula l'esito del cloud): cambiava il senso ("Ogni passo fa parte dei nostri obietti", "30 minuti di lavoro intenso" per un pomodoro, "parto verso il centro sportivo"). Ora la riformulazione vale solo se tiene tutti i numeri, non ne inventa, è di lunghezza simile e mantiene le parole importanti (`voicedFaithful`); altrimenti resta l'esito del cloud.
+- **Modello locale via router** (contesto 4.000): il CORE_PROMPT da ~4.100 token riempiva il budget e restavano fuori scambi, profilo e ricordi. Ora per `provider: 'local'` c'è `LOCAL_CORE_PROMPT` (~320 token, solo parlare, niente azioni dichiarate).
+Lato PC resta da fare: passare gli ultimi scambi anche al ponte `/api/core/chat` (serve aggiornare brain_server su E:).
+
+## 2026-12-21 · Analisi del backup del 21/12 (chat dal 03/12 al 21/12)
+- **La PR #167 (analisi del 03/12) non era mai stata unita**: JSON letto ("{"mood": ...}" il 17/12), pensiero che ripete la lezione B2, frasi di Kestra salvate come note, pasti notturni in "colazione", export senza modello. Questa PR la contiene.
+- **Contesto affamato**: Groq gratis (TPM 6.000 → budget 4.800) con il nucleo da ~4.300 token lasciava fuori diario, regole e tutti gli scambi ("history 0" nel contextReport). Ora le ultime 2 battute entrano sempre (`buildMessages`) e i modelli con budget sotto 9.000 token (`router.liveBudget`, `ROOMY_BUDGET`) sono l'ultima riserva.
+- **Correzioni kcal**: "call" vale come "cal"; "il pranzo è più su 250" corregge tutto il pasto di quel tipo; "totale sono 1000" l'ultimo pasto. Il "da qui non ho eseguito nessuna azione" del cervello locale passa ai cloud. Test: `server/test/backup_21_12.test.js`.
+
+## 2026-12-21 · Istruzioni a moduli
+Scelta di Alessio come prima ottimizzazione dell'architettura. Il catalogo delle azioni (~2.700 token, due terzi del nucleo) è diviso in 7 gruppi (`context.js`: `ACTION_GROUPS`). Memoria, web e lavori lunghi ci sono sempre. Dieta, agenda, schermo e dispositivi entrano quando le loro parole compaiono nel messaggio o negli ultimi 2 scambi, o per i segnali del cervello (diario acceso, PC, scheda aperta, cucina, grafica). Gli altri gruppi restano solo come elenco di nomi. Il catalogo intero va quando il Capo ripete una richiesta non fatta, o chiede di fare qualcosa che nessun gruppo riconosce. Sulle 1.202 frasi vere dal 20/11 il nucleo medio scende da ~4.130 a ~2.610 token (-37%). Test: `server/test/istruzioni_moduli.test.js`.
+
+## 2026-12-21 · Notizie: racconto del giorno e video brevi
+Alessio: un'app che raccoglie le notizie su tecnologia, finanza, arte, moda, cinema, videogiochi, fumetti e i fatti del giorno, e gliele racconta quando lo chiede o quando entra; più video brevi stile TikTok/Reels con info utili sulla situazione mondiale.
+- `server/src/notiziario.js`: Google News RSS per categoria (gratis, nessuna chiave), fatti raggruppati e ordinati per numero di fonti; racconto e copioni dei video scritti da un modello gratuito del router, solo dai titoli veri. Senza modelli resta una versione semplice dai titoli. Cache in memoria, zero scritture.
+- API `/api/notiziario`, `/api/notiziario/racconto`, `/api/notiziario/shorts`. In chat "raccontami le notizie", "novità sulla moda", "cosa succede nel mondo" rispondono col racconto; "notizie su X" resta alla ricerca normale.
+- Pagina `web/notizie.html` (da Oggi › 📰 Notizie): vista "Oggi" che racconta da sola all'apertura (si spegne con la spunta) e "Video brevi" verticali animati con voce, fonte e info utile finale. Nessun MP4: i video sono scene animate nella pagina, così costano zero.
+
 ## 2026-12-19 · Passi automatici e basale che segue il peso
 
 - **Passi:** il contapassi viveva solo nel servizio di ascolto (`JarvisService`): con l'ascolto spento, dopo un riavvio o un aggiornamento dell'app non contava più. Ora la logica è in `device/StepCounter.kt` (+ `data/StepMath.kt`, testata): si legge anche a ogni apertura dell'app, si prendono i passi di oggi da Health Connect se ci sono, e se manca il permesso "Attività fisica" lo si richiede. Corretto anche il riavvio del telefono (base negativa scambiata per "nessuna base"). App 2.63.
