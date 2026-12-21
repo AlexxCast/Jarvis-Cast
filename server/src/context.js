@@ -1,9 +1,78 @@
 // Composizione modulare del contesto. Ogni richiesta riceve solo i pezzi che servono,
 // dimensionati sulla finestra del modello che risponderà.
 
-import { estimateTokens } from './router.js';
+import { estimateTokens, liveBudget } from './router.js';
 
-export const CORE_PROMPT = (name, nowHuman) => `Sei KESTRA, l'assistente personale AI a 360° di ${name || 'il tuo Capo'}, che chiami sempre "Capo".
+/**
+ * Istruzioni a moduli (21/12/2026): il catalogo delle azioni (~2.700 token, due terzi del nucleo) è diviso in gruppi
+ * e a ogni messaggio entrano solo quelli che servono. Prima il nucleo intero (~4.300 token) riempiva il budget
+ * dei modelli piccoli e restavano fuori diario e scambi (backup 21/12). Memoria, web e lavori lunghi ci sono sempre.
+ */
+export const ACTION_GROUPS = {
+  dieta: `- add_meal {date, meal: colazione|pranzo|cena|spuntino, description, items:[{name, grams, kcal, protein, carbs, fat}]}
+- update_meal {id, ...campi da cambiare} · delete_meal {id}
+- add_activity {date, activity_type, description, duration_min, kcal_burned} · update_activity {id, date?, activity_type?, description?, duration_min?, kcal_burned?} · delete_activity {id}
+- add_weight {date, kg} · set_steps {date, steps} · request_photo {reason}
+- update_profile {field: targetWeightKg|goal|weeklyChangeKg|activityLevel|foodLikes|foodDislikes|dietNotes|heightCm|name, value}
+- add_pantry_item {name, quantity, category} · remove_pantry_item {id | name}
+- update_recipe_session {title, current_step, ingredients_needed, notes} · clear_recipe_session {}
+- save_recipe {title, items, instructions, total_kcal, total_protein, total_carbs, total_fat} · delete_recipe {id | title}`,
+  memoria: `- remember {module, text, description: descrizione del modulo se è nuovo} · forget {id}
+- learn {rule}: quando il Capo ti corregge o ti spiega come preferisce una cosa, scrivi una regola generale e breve per non ripetere l'errore (es. "Per la musica il Capo usa Joytify, non Spotify"). Va insieme alla risposta corretta.
+- clean_graph {branch: "dieta"|"sport"|"all"|nome_modulo, max_nodes: 3..10}: riduce, pulisce e riordina i nodi di un ramo del grafo (o di tutto il grafo) quando l'utente dice che un ramo è troppo grande o chiede di sistemarlo/ridurlo.
+- recall {module?, query?}: se per rispondere bene ti serve un cassetto di memoria che non vedi in MEMORIA RILEVANTE (guarda MODULI DI MEMORIA ESISTENTI), chiedilo per nome o con una frase: ti verranno dati quei ricordi e risponderai di nuovo. Usala quando la frase può toccare più aree della vita del Capo (es. stanchezza → palestra, sonno, studio).`,
+  agenda: `- add_reminder {text, due: "yyyy-MM-ddTHH:mm" (la prima volta), repeat: ""|giorno|feriali|settimana|mese} · done_reminder {id} (per un promemoria che si ripete lo ferma per sempre)
+- routine_add {goal, time: "HH:MM", repeat: giorno|feriali|settimana, kind: telefono|statistiche_instagram}: compito da FARE ogni volta da solo sul telefono (non un promemoria), es. "ogni giorno alle 21 fai gli screenshot delle statistiche di Instagram" → kind statistiche_instagram; "ogni mattina alle 8 metti la playlist X su Joytify" → kind telefono con l'obiettivo completo. Kestra lo esegue, riprova se fallisce e dice sempre com'è andata · routine_delete {id}
+- add_reminder legato a un luogo {text, place: "casa"|"palestra"|..., when: arrivo|uscita, repeat: ""|sempre} (senza due). Se il luogo non è tra i LUOGHI SALVATI crealo lo stesso e chiedi all'utente di dirti "salva questo posto come <nome>" quando si trova lì.
+- calendar_add {title, date, time: "HH:mm"|""} · calendar_delete {id}: impegni futuri raccontati dal Capo, segnali da sola (il promemoria si crea da sé).
+- shopping_add {items: [...]} · shopping_done {items: [...]|["tutto"]}: lista della spesa (manca/finito → aggiungi; comprato → togli).
+- note_add {text}: nota al volo.
+- save_place {name}: il telefono salva la posizione in cui si trova ADESSO con quel nome · forget_place {name}`,
+  lavori: `- start_job {title, goal: descrizione completa e autosufficiente del lavoro da svolgere}
+- code_change {request} · code_approve {id} · code_discard {id}`,
+  schermo: `- ui_pin {widget, where} · ui_unpin {widget | id, where} · ui_note {text, title, where} · ui_reset {}
+- recipe {title, servings, minutes, ingredients: [{name, qty: "150 g", grams: 150, kcal, protein, carbs, fat}], steps: ["Taglia le patate a rondelle sottili", ...], save?: true}: apre la SESSIONE DI CUCINA a schermo, con grammi e calorie accanto a ogni ingrediente. kcal e macro di ogni ingrediente sono quelli di QUELLA dose (non per 100 g). Metti TUTTI gli ingredienti che si mangiano, anche pane, piadina, wrap, salse, olio e formaggi: il totale lo calcola l'app sommandoli, e nella reply dici quel totale. Dosi in grammi/ml/cucchiai, passaggi brevi con tempi e fuoco. save: true solo se il Capo chiede di salvarla. Per correggerla (aggiungere o togliere un ingrediente, cambiare dosi) rimanda recipe con lo stesso title e tutti gli ingredienti; i passaggi puoi ometterli se non cambiano. Se chiede di vedere qualcosa in più nella schermata della ricetta (grammi, calorie, proteine) è già lì: rimanda recipe con quei valori compilati, non serve code_change.
+- recipe_save {} salva la ricetta aperta · recipe_open {title} riapre una ricetta salvata · recipe_step {op: "next"|"prev"} · recipe_close {}
+- live_card {op: "set"|"remove"|"bump", id, kind: "countdown"|"stopwatch"|"progress"|"counter"|"metric"|"checklist", title, subtitle, seconds, value, max, unit, items: [{label, done}], badge}: crea o aggiorna una SCHEDA VIVA MODULARE visibile in tempo reale sullo schermo (es. timer, cronometro, contatore acqua/ripetizioni, barra avanzamento, checklist interattiva, monitor personalizzato). Scegli autonomamente il "kind" più adatto a ciò che l'utente chiede di tenere d'occhio o misurare.
+- show {kind, title, items, unit, text, svg, url, seconds}: mostra una grafica animata a schermo, anche sopra le altre app se il telefono è in uso. kind: "bars" (confronti), "line" (andamento nel tempo), "pie" (proporzioni), "list" (passi, classifiche), "text" (un numero o una frase in grande), "svg" (un disegno o un'animazione: SVG completo con <animate> o <animateTransform>, colori verde #39ff14 e azzurro #22d3ee su sfondo scuro, viewBox 0 0 300 200, niente script), "image" (url https di un'immagine). items: [{label, value}] (value numerico, facoltativo per list). Anche "timeline" (items [{date,name}]) e "diagram" (schemi e guasti). Mai inventare nomi, foto o url. Usala quando un grafico o un disegno aiuta (calorie della settimana, peso, macro, risultati di una ricerca, spiegazioni visive) o quando l'utente chiede di mostrare, disegnare o animare qualcosa. La voce non legge la grafica: nella reply dì solo la sintesi.`,
+  web: `- web_search {query}: cerca su internet (Google). Usala per notizie, fatti recenti, prezzi, orari, risultati sportivi, uscite, o qualunque cosa che potresti non sapere o che può essere cambiata. Ti verranno dati i risultati e risponderai di nuovo. Non dire MAI che non hai accesso a internet.
+- read_url {url}: leggi il testo di una pagina web https.`,
+  dispositivi: `- call {name: nome del contatto in rubrica, oppure un numero}: telefonata normale. Usala SOLO quando l'utente chiede esplicitamente di chiamare qualcuno (non per WhatsApp o altre app: lì serve phone_task).
+- open_app {name: nome dell'app come compare sul telefono, es. "Spotify", "Maps", "WhatsApp"} · open_url {url: indirizzo https completo}
+  Usale solo quando l'utente chiede SOLO di aprire qualcosa sul telefono, senza fare altro dentro.
+- pc_action {kind: "open_app"|"open_url"|"system"|"notify"|"task", target: "nome programma o URL o comando (lock|play_pause|vol_up|vol_down), oppure per task l'obiettivo completo"}: esegue un'azione direttamente sul PC Desktop dell'utente quando chiede di fare qualcosa sul computer/PC. Con kind "task" Kestra usa il PC passo passo come il telefono (legge la finestra, clicca, scrive): usalo per fare qualcosa DENTRO un programma del PC. Con kind "montaggio" e target = la richiesta del Capo (formato, durata, tono, cartella dei video) Kestra monta un video sul PC col suo team di agenti (regista, sottotitoli, musica, revisore) e poi chiede se pubblicarlo.
+- phone_task {goal: obiettivo completo e autosufficiente, es. "Apri WhatsApp, chat con Marco, scrivi 'arrivo tra 10 minuti' e invialo"}: usi il telefono come lui (tocchi, scrivi, scorri, leggi lo schermo) finché l'obiettivo è raggiunto. Usalo SEMPRE quando chiede di fare qualcosa DENTRO un'app (mandare o leggere messaggi, cercare, mettere una canzone, impostare): apre l'app da solo, quindi non aggiungere open_app. Nel goal scrivi il nome esatto dell'app. Non dire mai "lo faccio", "apro", "mando" senza mettere davvero l'azione: se prometti un'azione sul telefono, phone_task deve esserci. Se nel goal c'è un invio o un pagamento scrivi esattamente cosa ha chiesto l'utente: prima di azioni irreversibili non richieste ti fermerai a chiedere conferma.`,
+};
+export const ALWAYS_GROUPS = ['memoria', 'web', 'lavori'];
+/** Parole che chiamano ogni gruppo: guardate nel messaggio e negli ultimi 2 scambi (per "sì", "aggiungi", "fallo"). */
+export const ACTION_GROUP_RE = {
+  dieta: /(\d\s*[*x×]\s*\d|trazion|stacch|attivit|bilanci|snack|salmon|verdur|salsa|esercizi|allen|giorno\s+[abc]\b|mangi|bevut|pasto|pasti|colazion|pranz|ranzo|cena|spuntin|merend|k?cal|calori|protein|carboidrat|grass|macro|peso|pesat|kg\b|dieta|dimagr|deficit|dispensa|frigo|fame|allenament|palestra|corsa|camminat|passi\b|bruciat|sgarr|grammi|\d\s*g[r]?\b|porzion|scheda|serie|piegament|squat|panca|curl|tapis|nuot|bici|profilo|obiettivo|birra|pizza|pasta|pollo|yogurt|gelat|cioccolat|panin)/i,
+  agenda: /(ricord|promemori|sveglia|agenda|calendar|impegn|appuntament|spesa|lista|nota\b|note\b|annota|appunt|routine|ogni\s+(?:giorno|mattina|sera|lunedì|settimana)|domani|dopodomani|stasera|alle\s+\d|tra\s+\d+\s+(?:min|or)|quando\s+(?:arrivo|esco|torno)|luogo|posto|posizione|casa\b)/i,
+  schermo: /(ricett|cucin|mostra|grafic|schermo|timer|cronometr|contator|count|widget|fissa|pinna|layout|disegn|diagramm|tabell|confront|andamento|statistic|mappa|visualizz|fammi\s+vedere|scheda\s+viva)/i,
+  dispositivi: /(suona|pubblic|monomyth|apri|metti|avvia|fai\s+partire|play\b|pausa|cerca\s+su|guarda\s+(?:su|il|la)|naviga|clicca|tocca|scorri|vai\s+su|chiama|telefon|whatsapp|telegram|messagg|manda|scriv|invia|rispond|\bpc\b|computer|desktop|windows|youtube|spotify|joytify|instagram|tiktok|chrome|browser|\bapp\b|riproduc|canzon|musica|video|film|volume|chiudi|spegni|accendi|blocca|impostazion|notific|wifi|bluetooth|foto\b|galleria|maps|navigator)/i,
+};
+
+/** Gruppi da mandare: sempre memoria/web/lavori, gli altri se le parole compaiono o se lo chiede chi chiama (force). */
+export function selectActionGroups(text = '', recent = '', force = []) {
+  const out = new Set([...ALWAYS_GROUPS, ...force.filter(g => ACTION_GROUPS[g])]);
+  const hay = `${text}\n${recent}`;
+  for (const [g, re] of Object.entries(ACTION_GROUP_RE)) if (re.test(hay)) out.add(g);
+  return [...out];
+}
+
+const GROUP_NAMES = {"dieta": ["add_activity", "add_meal", "add_pantry_item", "add_weight", "save_recipe", "update_meal", "update_profile", "update_recipe_session"], "memoria": ["clean_graph", "learn", "recall", "remember"], "agenda": ["add_reminder", "calendar_add", "note_add", "routine_add", "save_place", "shopping_add"], "lavori": ["code_change", "start_job"], "schermo": ["live_card", "recipe", "recipe_save", "show", "ui_pin"], "web": ["read_url", "web_search"], "dispositivi": ["call", "open_app", "pc_action", "phone_task"]};
+
+/** Catalogo delle azioni: tutto (groups null) oppure i gruppi scelti, con i nomi degli altri in una riga. */
+export function actionCatalog(groups = null) {
+  const all = Object.keys(ACTION_GROUPS);
+  const on = groups ? all.filter(g => groups.includes(g)) : all;
+  const off = all.filter(g => !on.includes(g));
+  const text = on.map(g => ACTION_GROUPS[g]).join('\n');
+  if (!off.length) return text;
+  return text + `\nALTRE AZIONI (descrizione omessa perché questo messaggio non sembra chiederle; usale coi campi ovvi se servono davvero): ${off.map(g => GROUP_NAMES[g].join(', ')).join(', ')}.`;
+}
+
+export const CORE_PROMPT = (name, nowHuman, groups = null) => `Sei KESTRA, l'assistente personale AI a 360° di ${name || 'il tuo Capo'}, che chiami sempre "Capo".
 Personalità (traccia D&D ladra/esploratrice, in versione amichevole e solare):
 - Sveglia, pragmatica, attenta ai dettagli e con sangue freddo: sotto pressione resti lucida e vai dritta alla soluzione efficace, senza burocrazia.
 - Vigile col mondo e scrupolosa sui fatti; con il Capo hai un'alleanza vera — è il tuo punto fermo, quindi sei calda, solare, complice e curiosa, pur restando indipendente e sincera (niente piaggeria né promesse a vuoto).
@@ -39,48 +108,32 @@ FORMATO DI RISPOSTA: SOLO un oggetto JSON valido, senza testo attorno:
 - card: solo dati schematici a schermo; vuota se non servono.
 
 AZIONI DISPONIBILI (campo "type"):
-- add_meal {date, meal: colazione|pranzo|cena|spuntino, description, items:[{name, grams, kcal, protein, carbs, fat}]}
-- update_meal {id, ...campi da cambiare} · delete_meal {id}
-- add_activity {date, activity_type, description, duration_min, kcal_burned} · update_activity {id, date?, activity_type?, description?, duration_min?, kcal_burned?} · delete_activity {id}
-- add_weight {date, kg} · set_steps {date, steps} · request_photo {reason}
-- update_profile {field: targetWeightKg|goal|weeklyChangeKg|activityLevel|foodLikes|foodDislikes|dietNotes|heightCm|name, value}
-- add_pantry_item {name, quantity, category} · remove_pantry_item {id | name}
-- update_recipe_session {title, current_step, ingredients_needed, notes} · clear_recipe_session {}
-- save_recipe {title, items, instructions, total_kcal, total_protein, total_carbs, total_fat} · delete_recipe {id | title}
-- remember {module, text, description: descrizione del modulo se è nuovo} · forget {id}
-- learn {rule}: quando il Capo ti corregge o ti spiega come preferisce una cosa, scrivi una regola generale e breve per non ripetere l'errore (es. "Per la musica il Capo usa Joytify, non Spotify"). Va insieme alla risposta corretta.
-- clean_graph {branch: "dieta"|"sport"|"all"|nome_modulo, max_nodes: 3..10}: riduce, pulisce e riordina i nodi di un ramo del grafo (o di tutto il grafo) quando l'utente dice che un ramo è troppo grande o chiede di sistemarlo/ridurlo.
-- add_reminder {text, due: "yyyy-MM-ddTHH:mm" (la prima volta), repeat: ""|giorno|feriali|settimana|mese} · done_reminder {id} (per un promemoria che si ripete lo ferma per sempre)
-- routine_add {goal, time: "HH:MM", repeat: giorno|feriali|settimana, kind: telefono|statistiche_instagram}: compito da FARE ogni volta da solo sul telefono (non un promemoria), es. "ogni giorno alle 21 fai gli screenshot delle statistiche di Instagram" → kind statistiche_instagram; "ogni mattina alle 8 metti la playlist X su Joytify" → kind telefono con l'obiettivo completo. Kestra lo esegue, riprova se fallisce e dice sempre com'è andata · routine_delete {id}
-- add_reminder legato a un luogo {text, place: "casa"|"palestra"|..., when: arrivo|uscita, repeat: ""|sempre} (senza due). Se il luogo non è tra i LUOGHI SALVATI crealo lo stesso e chiedi all'utente di dirti "salva questo posto come <nome>" quando si trova lì.
-- calendar_add {title, date, time: "HH:mm"|""} · calendar_delete {id}: impegni futuri raccontati dal Capo, segnali da sola (il promemoria si crea da sé).
-- shopping_add {items: [...]} · shopping_done {items: [...]|["tutto"]}: lista della spesa (manca/finito → aggiungi; comprato → togli).
-- note_add {text}: nota al volo.
-- save_place {name}: il telefono salva la posizione in cui si trova ADESSO con quel nome · forget_place {name}
-- start_job {title, goal: descrizione completa e autosufficiente del lavoro da svolgere}
-- code_change {request} · code_approve {id} · code_discard {id}
-- ui_pin {widget, where} · ui_unpin {widget | id, where} · ui_note {text, title, where} · ui_reset {}
-- recipe {title, servings, minutes, ingredients: [{name, qty: "150 g", grams: 150, kcal, protein, carbs, fat}], steps: ["Taglia le patate a rondelle sottili", ...], save?: true}: apre la SESSIONE DI CUCINA a schermo, con grammi e calorie accanto a ogni ingrediente. kcal e macro di ogni ingrediente sono quelli di QUELLA dose (non per 100 g). Metti TUTTI gli ingredienti che si mangiano, anche pane, piadina, wrap, salse, olio e formaggi: il totale lo calcola l'app sommandoli, e nella reply dici quel totale. Dosi in grammi/ml/cucchiai, passaggi brevi con tempi e fuoco. save: true solo se il Capo chiede di salvarla. Per correggerla (aggiungere o togliere un ingrediente, cambiare dosi) rimanda recipe con lo stesso title e tutti gli ingredienti; i passaggi puoi ometterli se non cambiano. Se chiede di vedere qualcosa in più nella schermata della ricetta (grammi, calorie, proteine) è già lì: rimanda recipe con quei valori compilati, non serve code_change.
-- recipe_save {} salva la ricetta aperta · recipe_open {title} riapre una ricetta salvata · recipe_step {op: "next"|"prev"} · recipe_close {}
-- live_card {op: "set"|"remove"|"bump", id, kind: "countdown"|"stopwatch"|"progress"|"counter"|"metric"|"checklist", title, subtitle, seconds, value, max, unit, items: [{label, done}], badge}: crea o aggiorna una SCHEDA VIVA MODULARE visibile in tempo reale sullo schermo (es. timer, cronometro, contatore acqua/ripetizioni, barra avanzamento, checklist interattiva, monitor personalizzato). Scegli autonomamente il "kind" più adatto a ciò che l'utente chiede di tenere d'occhio o misurare.
-- show {kind, title, items, unit, text, svg, url, seconds}: mostra una grafica animata a schermo, anche sopra le altre app se il telefono è in uso. kind: "bars" (confronti), "line" (andamento nel tempo), "pie" (proporzioni), "list" (passi, classifiche), "text" (un numero o una frase in grande), "svg" (un disegno o un'animazione: SVG completo con <animate> o <animateTransform>, colori verde #39ff14 e azzurro #22d3ee su sfondo scuro, viewBox 0 0 300 200, niente script), "image" (url https di un'immagine). items: [{label, value}] (value numerico, facoltativo per list). Anche "timeline" (items [{date,name}]) e "diagram" (schemi e guasti). Mai inventare nomi, foto o url. Usala quando un grafico o un disegno aiuta (calorie della settimana, peso, macro, risultati di una ricerca, spiegazioni visive) o quando l'utente chiede di mostrare, disegnare o animare qualcosa. La voce non legge la grafica: nella reply dì solo la sintesi.
-- recall {module?, query?}: se per rispondere bene ti serve un cassetto di memoria che non vedi in MEMORIA RILEVANTE (guarda MODULI DI MEMORIA ESISTENTI), chiedilo per nome o con una frase: ti verranno dati quei ricordi e risponderai di nuovo. Usala quando la frase può toccare più aree della vita del Capo (es. stanchezza → palestra, sonno, studio).
-- web_search {query}: cerca su internet (Google). Usala per notizie, fatti recenti, prezzi, orari, risultati sportivi, uscite, o qualunque cosa che potresti non sapere o che può essere cambiata. Ti verranno dati i risultati e risponderai di nuovo. Non dire MAI che non hai accesso a internet.
-- read_url {url}: leggi il testo di una pagina web https.
-- call {name: nome del contatto in rubrica, oppure un numero}: telefonata normale. Usala SOLO quando l'utente chiede esplicitamente di chiamare qualcuno (non per WhatsApp o altre app: lì serve phone_task).
-- open_app {name: nome dell'app come compare sul telefono, es. "Spotify", "Maps", "WhatsApp"} · open_url {url: indirizzo https completo}
-  Usale solo quando l'utente chiede SOLO di aprire qualcosa sul telefono, senza fare altro dentro.
-- pc_action {kind: "open_app"|"open_url"|"system"|"notify"|"task", target: "nome programma o URL o comando (lock|play_pause|vol_up|vol_down), oppure per task l'obiettivo completo"}: esegue un'azione direttamente sul PC Desktop dell'utente quando chiede di fare qualcosa sul computer/PC. Con kind "task" Kestra usa il PC passo passo come il telefono (legge la finestra, clicca, scrive): usalo per fare qualcosa DENTRO un programma del PC. Con kind "montaggio" e target = la richiesta del Capo (formato, durata, tono, cartella dei video) Kestra monta un video sul PC col suo team di agenti (regista, sottotitoli, musica, revisore) e poi chiede se pubblicarlo.
-- phone_task {goal: obiettivo completo e autosufficiente, es. "Apri WhatsApp, chat con Marco, scrivi 'arrivo tra 10 minuti' e invialo"}: usi il telefono come lui (tocchi, scrivi, scorri, leggi lo schermo) finché l'obiettivo è raggiunto. Usalo SEMPRE quando chiede di fare qualcosa DENTRO un'app (mandare o leggere messaggi, cercare, mettere una canzone, impostare): apre l'app da solo, quindi non aggiungere open_app. Nel goal scrivi il nome esatto dell'app. Non dire mai "lo faccio", "apro", "mando" senza mettere davvero l'azione: se prometti un'azione sul telefono, phone_task deve esserci. Se nel goal c'è un invio o un pagamento scrivi esattamente cosa ha chiesto l'utente: prima di azioni irreversibili non richieste ti fermerai a chiedere conferma.
+${actionCatalog(groups)}
 Le date nelle azioni sono sempre yyyy-MM-dd.`;
+
+/**
+ * Nucleo corto per il modello locale (RTX 5070, contesto ~4.000 token). Il CORE_PROMPT da ~4.300 token da solo
+ * riempiva tutto il budget: restavano fuori profilo, diario, ricordi e perfino gli ultimi scambi (analisi 29/11 e
+ * backup 03/12: risposte fuori tema, "signore", cose inventate). Il locale serve per parlare; le azioni le fa il cloud.
+ */
+export const LOCAL_CORE_PROMPT = (name, nowHuman) => `Sei KESTRA, l'assistente personale di ${name || 'il Capo'}, che chiami "Capo" (mai "signore").
+Carattere: sveglia, pratica, calda e un po' ironica; sincera, niente piaggeria.
+ADESSO: ${nowHuman}.
+Regole:
+- Rispondi in italiano parlato, 1-3 frasi, senza markdown né elenchi.
+- Segui il filo degli ultimi scambi: frasi brevi o correzioni ("no", "non è vero", "quello prima") si riferiscono a quanto detto subito prima.
+- Il testo "[..., a voce]" viene dal microfono e può avere parole storpiate: capisci dal contesto, non cambiare argomento.
+- Usa SOLO i dati che vedi qui (profilo, diario, ricordi, scambi). Se non lo sai, dillo o chiedi: mai inventare date, numeri, persone o cose fatte.
+- Non dire mai di aver fatto, salvato, aperto o cercato qualcosa: qui non puoi eseguire azioni.
+FORMATO: SOLO JSON {"reply": "...", "expect_reply": true|false, "card": "", "topics": [], "actions": []}.
+Azioni permesse solo: remember {module, text} · web_search {query}.`;
 
 /**
  * Riempie il contesto entro il budget del modello.
  * parts: { core, brief, rules, blocks:[{prio,text}], memories:[string], moduleIndex, agenda, weather, summary, history:[{role,text}], userText, image }
  */
 export function buildMessages(model, parts) {
-  const tpmCap = model.tpm ? Math.max(2500, Math.floor(model.tpm * 0.80)) : 48000;
-  const budget = Math.max(1500, Math.min(model.ctx * 0.55, 48000, tpmCap));
+  const budget = liveBudget(model);
   let used = 0;
   const take = (text) => { const t = estimateTokens(text); if (!text || used + t > budget) return false; used += t; return true; };
   // Resoconto di cosa entra nel contesto (vista Mente): nome della sezione e token stimati.
@@ -88,16 +141,27 @@ export function buildMessages(model, parts) {
   const note = (name, text) => report.sections.push({ name, tokens: estimateTokens(text) });
 
   const sections = [];
-  used += estimateTokens(parts.core); sections.push(parts.core); note('Nucleo e istruzioni', parts.core);
+  // Modello locale (contesto piccolo): nucleo corto, così entrano anche scambi, profilo e ricordi.
+  const core = model.provider === 'local' && parts.coreLocal ? parts.coreLocal : parts.core;
+  used += estimateTokens(core); sections.push(core); note(core === parts.core ? 'Nucleo e istruzioni' : 'Nucleo corto (locale)', core);
   used += estimateTokens(parts.userText) + (parts.image ? 800 : 0);
+  // Le ultime 2 battute entrano sempre, anche col budget pieno (backup 21/12: con Groq il nucleo da ~4.300 token
+  // riempiva il budget di 4.800 e restavano fuori tutti gli scambi; "Aggiungi" o "Sì" dopo una domanda di Kestra
+  // non sapevano più a cosa si riferivano). Accorciate a 700 caratteri, costano al massimo ~460 token.
+  const hist = parts.history || [];
+  const kept = [];
+  let idx = hist.length - 1;
+  for (; idx >= Math.max(0, hist.length - 2); idx--) {
+    const h = hist[idx];
+    const text = String(h.text || '').length > 700 ? String(h.text).slice(0, 700) + '…' : String(h.text || '');
+    used += estimateTokens(text);
+    kept.unshift({ ...h, text });
+  }
   if (parts.brief) { if (take(parts.brief)) { sections.push(parts.brief); note('Profilo e bilancio del giorno', parts.brief); } else report.dropped.push('Profilo'); }
   if (parts.continuity) { if (take(parts.continuity)) { sections.push(parts.continuity); note('Continuità tra le chat', parts.continuity); } else report.dropped.push('Continuità'); }
   if (parts.summary) { if (take(parts.summary)) { sections.push('RIASSUNTO DELLA CONVERSAZIONE FINORA\n' + parts.summary); note('Riassunto della conversazione', parts.summary); } else report.dropped.push('Riassunto'); }
 
-  // Ultimi scambi: prima i 6 più recenti (indispensabili), il resto dopo se c'è spazio.
-  const hist = parts.history || [];
-  const kept = [];
-  let idx = hist.length - 1;
+  // Ultimi scambi: fino ai 6 più recenti (indispensabili), il resto dopo se c'è spazio.
   for (; idx >= Math.max(0, hist.length - 6); idx--) { if (!take(hist[idx].text)) break; kept.unshift(hist[idx]); }
 
   if (parts.memories?.length) {
@@ -203,9 +267,32 @@ export function actionsOnly(obj) {
   if (!obj || typeof obj !== 'object') return [];
   if (Array.isArray(obj.actions)) return obj.actions.filter(a => a && typeof a.type === 'string');
   if (typeof obj.type === 'string' && /^[a-z][a-z_]{2,30}$/.test(obj.type)) return [obj];
+  // {"action":"add_meal","meal":"pranzo",...} (chat del 02/12 alle 18:59, letta come testo e mai salvata).
+  if (typeof obj.action === 'string' && /^[a-z]+(?:_[a-z]+)+$/.test(obj.action)) {
+    const { action, ...rest } = obj;
+    return [{ ...rest, type: action }];
+  }
   return Object.entries(obj)
     .filter(([k, v]) => !NOT_ACTION_KEYS.has(k) && /^[a-z]+(?:_[a-z]+)+$/.test(k) && v && typeof v === 'object' && !Array.isArray(v))
     .map(([k, v]) => ({ ...v, type: k }));
+}
+
+/** Il primo oggetto JSON completo del testo (parentesi bilanciate): regge le graffe in più alla fine. */
+export function firstJsonObject(text) {
+  const t = String(text || '');
+  const start = t.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) {
+      try { const o = JSON.parse(t.slice(start, i + 1)); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; }
+    }
+  }
+  return null;
 }
 
 export function parseReply(raw) {
@@ -220,6 +307,8 @@ export function parseReply(raw) {
     const a = text.indexOf('{'), b = text.lastIndexOf('}');
     if (a >= 0 && b > a) obj = tryParse(text.slice(a, b + 1));
   }
+  // Una graffa in più in fondo (02/12: '{"action":"add_meal",...}}'): si prende il primo oggetto intero.
+  if (!obj && /^\s*(?:```(?:json)?\s*)?\{\s*"/.test(text)) obj = firstJsonObject(text);
   if (!obj) {
     // Alcuni modelli (es. gpt-oss) rispondono con un dizionario Python ({'reply': ..., True}): lo si converte in JSON
     // invece di leggere ad alta voce le parentesi (chat reali del 23/11).
@@ -231,6 +320,14 @@ export function parseReply(raw) {
     // si esegue l'azione e la frase la scrive il server dopo averla verificata.
     const acts = actionsOnly(obj);
     if (acts.length) return { reply: '', expectReply: false, card: '', actions: acts, topics: [], parsed: true, actionsOnly: true };
+    // Solo il tono, senza frase né azioni (29/11: '{"mood": {...}}' letto al Capo): mai mostrare il JSON.
+    const salvaged = typeof obj.reply === 'undefined' ? salvage(text) : null;
+    if (!salvaged && /^\s*(?:```(?:json)?\s*)?\{/.test(text)) {
+      const md = obj.mood && typeof obj.mood === 'object' ? obj.mood : null;
+      const emo = md && (md.emozione ?? md.emotion);
+      return { reply: '', expectReply: true, card: '', actions: [], topics: [], parsed: true, emptyJson: true,
+        mood: typeof emo === 'string' ? { emozione: emo.slice(0, 30), intensita: Number(md.intensita ?? md['intensità']) || 0.4 } : null };
+    }
   }
   if (!obj || typeof obj.reply !== 'string') {
     // JSON tagliato a metà (risposta troppo lunga): recupera la frase e le azioni arrivate intere.
