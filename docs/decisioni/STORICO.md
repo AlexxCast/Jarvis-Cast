@@ -1452,3 +1452,8 @@ Alessio: un'app che raccoglie le notizie su tecnologia, finanza, arte, moda, cin
 - **Passi:** il contapassi viveva solo nel servizio di ascolto (`JarvisService`): con l'ascolto spento, dopo un riavvio o un aggiornamento dell'app non contava più. Ora la logica è in `device/StepCounter.kt` (+ `data/StepMath.kt`, testata): si legge anche a ogni apertura dell'app, si prendono i passi di oggi da Health Connect se ci sono, e se manca il permesso "Attività fisica" lo si richiede. Corretto anche il riavvio del telefono (base negativa scambiata per "nessuna base"). App 2.63.
 - **Server `/api/steps`:** il contapassi non abbassa mai i passi del giorno; le correzioni a mano passano da `set_steps`.
 - **Basale:** usa l'ultima pesata (non il "Peso iniziale" del profilo). `update_profile` col peso ora registra una pesata di oggi; nel profilo web c'è "Peso di oggi" e si vede su che peso è calcolato il basale; il contesto avvisa il modello se l'ultima pesata ha più di 14 giorni. Test `server/test/peso_passi.test.js`.
+
+## 2026-12-21 · Notizie: fonti di riserva
+Alessio: dal telefono Kestra diceva che non riusciva a raggiungere le notizie. Dal server Cloudflare Google News può rispondere con la pagina di consenso o bloccare troppe richieste insieme.
+- `server/src/news.js` `readRss`: intestazioni da browser con cookie di consenso, timeout 6 s, una pagina che non è un feed diventa un errore chiaro. Nuova riserva `fetchBingNews` (RSS pubblico di Bing News).
+- `server/src/notiziario.js`: per ogni categoria Google News → Bing News → ANSA; una fonte che fallisce resta in pausa 10 minuti; tre categorie alla volta. Il motivo dell'errore arriva al racconto e alla pagina.

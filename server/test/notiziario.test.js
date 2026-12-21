@@ -98,3 +98,27 @@ test('chat: "raccontami le notizie di tecnologia" risponde col notiziario raccon
   assert.deepEqual(out.notiziario, { cat: 'tecnologia' });
   if (prompt) assert.match(prompt, /chip quantistico/i);
 });
+
+test('fonti di riserva: Google manda la pagina di consenso, le notizie arrivano da Bing', async () => {
+  N._resetCache();
+  const seen = [];
+  const fetchFn = async (url) => {
+    const u = String(url);
+    seen.push(new URL(u).hostname);
+    if (u.includes('news.google.com')) return new Response('<html><body>Prima di continuare: consent cookie</body></html>');
+    if (u.includes('bing.com')) return new Response(FEED.replace(/<source url="https:\/\/x">([^<]+)<\/source>/g, '<News:Source>$1</News:Source>'));
+    return new Response('{}', { status: 503 });
+  };
+  const r = await N.raccogli({ fetchFn, now: T0 });
+  assert.ok(r.categorie.every(c => c.items.length > 0 && c.fonte === 'Bing News'));
+  assert.equal(r.categorie[0].items[0].sources.length, 3);
+  // Google in pausa dopo il primo errore: le altre categorie non lo riprovano.
+  assert.ok(seen.filter(h => h === 'news.google.com').length <= 4);
+});
+
+test('nessuna fonte raggiungibile: il racconto dice il motivo', async () => {
+  N._resetCache();
+  const fetchFn = async () => new Response('down', { status: 503 });
+  const r = await N.racconto(makeDb(), ENV, { fetchFn, now: () => T0 });
+  assert.match(r.testo, /non riesco a raggiungere le notizie.*Motivo: .*HTTP 503/);
+});

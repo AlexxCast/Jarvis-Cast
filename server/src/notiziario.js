@@ -7,19 +7,20 @@
 // resta una versione semplice costruita dai titoli, così la sezione non resta mai vuota.
 // Niente scritture su SQLite: cache solo in memoria (le scritture di Cloudflare sono contate).
 
-import { fetchGoogleNews } from './news.js';
+import { fetchGoogleNews, fetchBingNews, readRss, _resetNewsCache } from './news.js';
 import * as router from './router.js';
 
 // `when:1d` = solo le ultime 24 ore. Per le categorie senza una sezione di Google News si usa la ricerca.
+// bing = ricerca di riserva su Bing News; ansa = feed RSS di ANSA come ultima riserva.
 export const CATEGORIE = [
-  { id: 'mondo',       label: 'Mondo',       emoji: '🌍', topic: 'top', extra: 'mondo' },
-  { id: 'tecnologia',  label: 'Tecnologia',  emoji: '💡', topic: 'tech' },
-  { id: 'finanza',     label: 'Finanza',     emoji: '📈', topic: 'economia' },
-  { id: 'arte',        label: 'Arte',        emoji: '🎨', q: 'arte mostra museo when:1d' },
-  { id: 'moda',        label: 'Moda',        emoji: '👗', q: 'moda sfilata stilista when:1d' },
-  { id: 'cinema',      label: 'Cinema',      emoji: '🎬', q: 'cinema film serie tv when:1d' },
-  { id: 'videogiochi', label: 'Videogiochi', emoji: '🎮', q: 'videogiochi videogioco when:1d' },
-  { id: 'fumetti',     label: 'Fumetti',     emoji: '💥', q: 'fumetti manga anime when:1d' },
+  { id: 'mondo',       label: 'Mondo',       emoji: '🌍', topic: 'top', extra: 'mondo', bing: 'notizie mondo oggi', ansa: 'mondo/mondo' },
+  { id: 'tecnologia',  label: 'Tecnologia',  emoji: '💡', topic: 'tech', bing: 'tecnologia', ansa: 'tecnologia/tecnologia' },
+  { id: 'finanza',     label: 'Finanza',     emoji: '📈', topic: 'economia', bing: 'borsa economia finanza', ansa: 'economia/economia' },
+  { id: 'arte',        label: 'Arte',        emoji: '🎨', q: 'arte mostra museo when:1d', bing: 'arte mostra museo', ansa: 'cultura/cultura' },
+  { id: 'moda',        label: 'Moda',        emoji: '👗', q: 'moda sfilata stilista when:1d', bing: 'moda sfilata stilista' },
+  { id: 'cinema',      label: 'Cinema',      emoji: '🎬', q: 'cinema film serie tv when:1d', bing: 'cinema film serie tv' },
+  { id: 'videogiochi', label: 'Videogiochi', emoji: '🎮', q: 'videogiochi videogioco when:1d', bing: 'videogiochi' },
+  { id: 'fumetti',     label: 'Fumetti',     emoji: '💥', q: 'fumetti manga anime when:1d', bing: 'fumetti manga' },
 ];
 const BY_ID = Object.fromEntries(CATEGORIE.map(c => [c.id, c]));
 
@@ -40,7 +41,7 @@ const SHORTS_TTL = 2 * 60 * 60_000;
 const memo = new Map(); // chiave → { at, value }
 
 /** Solo per i test: svuota la cache in memoria. */
-export function _resetCache() { memo.clear(); }
+export function _resetCache() { memo.clear(); pausa.clear(); _resetNewsCache(); }
 
 const STOP = new Set('alla alle allo agli dalla dalle dagli dello della delle degli nella nelle negli sulla sulle sugli come dopo prima sono stato stata essere anche ancora oggi ieri domani tutto tutti tutte questo questa quello quella perché però mentre contro senza verso nuovo nuova nuovi nuove dice dicono ecco cosa fino oltre presso secondo sempre where with from that this have will'.split(' '));
 
@@ -89,11 +90,46 @@ export function fattiRilevanti(items, { limit = 5, now = Date.now() } = {}) {
   return scored.slice(0, limit);
 }
 
-async function itemsCategoria(cat, fetchFn) {
+async function daGoogle(cat, fetchFn) {
   if (cat.q) return (await fetchGoogleNews({ q: cat.q, limit: 25, fetchFn })).items;
-  const lists = await Promise.all([cat.topic, cat.extra].filter(Boolean)
-    .map(t => fetchGoogleNews({ topic: t, limit: 25, fetchFn }).then(r => r.items).catch(() => [])));
-  return lists.flat();
+  const out = [];
+  let err = null;
+  for (const t of [cat.topic, cat.extra].filter(Boolean)) {
+    try { out.push(...(await fetchGoogleNews({ topic: t, limit: 25, fetchFn })).items); } catch (e) { err = e; }
+  }
+  if (!out.length && err) throw err;
+  return out;
+}
+
+/**
+ * Le notizie di una categoria: Google News, poi Bing News, poi ANSA. Si passa alla fonte dopo solo se
+ * quella prima non risponde o ha troppo poco. Restituisce anche i motivi dei tentativi falliti.
+ */
+const pausa = new Map(); // fonte → fino a quando saltarla (non risponde dal server)
+
+async function itemsCategoria(cat, fetchFn) {
+  const fonti = [
+    ['Google News', () => daGoogle(cat, fetchFn)],
+    cat.bing && ['Bing News', () => fetchBingNews({ q: cat.bing, fetchFn })],
+    cat.ansa && ['ANSA', () => readRss(`https://www.ansa.it/sito/notizie/${cat.ansa}_rss.xml`, fetchFn, 25, 'ANSA')],
+  ].filter(Boolean);
+  const errori = [];
+  let best = [];
+  for (const [nome, get] of fonti) {
+    if ((pausa.get(nome) || 0) > Date.now()) { errori.push(`${nome}: in pausa dopo un errore`); continue; }
+    try {
+      const items = await get();
+      if (items.length > best.length) best = items;
+      if (items.length >= 3) return { items, fonte: nome, errori };
+      errori.push(`${nome}: solo ${items.length} notizie`);
+    } catch (e) {
+      errori.push(String(e?.message || e).slice(0, 100));
+      // Fonte bloccata o giù: per 10 minuti si salta, così le altre categorie non aspettano a vuoto.
+      if (!/solo \d+ notizie/.test(String(e?.message))) pausa.set(nome, Date.now() + 10 * 60_000);
+    }
+  }
+  if (!best.length) throw new Error(errori.join(' · ') || 'nessuna fonte');
+  return { items: best, fonte: 'mista', errori };
 }
 
 /**
@@ -102,13 +138,18 @@ async function itemsCategoria(cat, fetchFn) {
  */
 export async function raccogli({ cat = '', perCat = 5, fetchFn = fetch, now = Date.now() } = {}) {
   const scelte = cat && BY_ID[cat] ? [BY_ID[cat]] : CATEGORIE;
-  const categorie = await Promise.all(scelte.map(async c => {
-    try {
-      return { id: c.id, label: c.label, emoji: c.emoji, items: fattiRilevanti(await itemsCategoria(c, fetchFn), { limit: perCat, now }) };
-    } catch (e) {
-      return { id: c.id, label: c.label, emoji: c.emoji, items: [], error: String(e?.message || e).slice(0, 120) };
-    }
-  }));
+  // Tre categorie alla volta: tante richieste insieme dallo stesso server fanno scattare i blocchi anti-robot.
+  const categorie = [];
+  for (let i = 0; i < scelte.length; i += 3) {
+    categorie.push(...await Promise.all(scelte.slice(i, i + 3).map(async c => {
+      try {
+        const r = await itemsCategoria(c, fetchFn);
+        return { id: c.id, label: c.label, emoji: c.emoji, fonte: r.fonte, items: fattiRilevanti(r.items, { limit: perCat, now }) };
+      } catch (e) {
+        return { id: c.id, label: c.label, emoji: c.emoji, items: [], error: String(e?.message || e).slice(0, 300) };
+      }
+    })));
+  }
   return { categorie, updatedAt: now };
 }
 
@@ -121,7 +162,10 @@ function righeTitoli(categorie, perCat) {
 /** Racconto senza modelli: i primi fatti di ogni categoria, letti in fila. */
 export function raccontoSemplice(categorie) {
   const piene = categorie.filter(c => c.items.length);
-  if (!piene.length) return 'Adesso non riesco a raggiungere le notizie, Capo. Riprova tra qualche minuto.';
+  if (!piene.length) {
+    const motivo = categorie.find(c => c.error)?.error;
+    return 'Adesso non riesco a raggiungere le notizie, Capo. Riprova tra qualche minuto.' + (motivo ? ` (Motivo: ${motivo}.)` : '');
+  }
   const parti = piene.map(c => {
     const [a, b] = c.items;
     return `${c.label}: ${a.title}.` + (b ? ` Poi, ${b.title}.` : '');
