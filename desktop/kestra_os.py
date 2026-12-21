@@ -77,6 +77,9 @@ DEFAULTS = {
     # in silenzio. Kestra non risponde e non chiama il server finché non la svegli.
     "os_sonno_mani": True,
     "os_sonno_comandi": True,
+    # Aprendo Chrome (dalla barra, dal menu o a voce) Chrome chiede ogni volta quale profilo usare (Alessio 27/11).
+    # False = entra subito nel profilo di "chrome_profile" o nell'ultimo usato, come dal 26/11.
+    "os_chrome_scegli": True,
 }
 HABITS_FILE = DIR / "os_abitudini.json"
 APPS_CACHE_FILE = DIR / "os_apps_cache.json"
@@ -539,7 +542,8 @@ class Shell:
                 # se non arriva si apre il sito, o almeno lo si dice
                 threading.Thread(target=catalogo.launch_checked, daemon=True, kwargs=dict(
                     app=app or {"id": app_id, "name": ""}, chrome_profile_name=str(self._cfg.get("chrome_profile") or ""),
-                    profile_dir=str(profile or ""), log=log, say=lambda s: self._js("KOS.toast", s))).start()
+                    profile_dir=str(profile or ""), log=log, say=lambda s: self._js("KOS.toast", s),
+                    choose_profile=bool(self._cfg.get("os_chrome_scegli", True)))).start()
             if app:
                 self._habits.add("app", app.get("name", ""), app.get("folder", ""))
             return True
@@ -567,6 +571,26 @@ class Shell:
 
     def windows(self):
         return [{"id": int(h), "title": t[:80]} for h, t in fin.app_windows(self._mine())][:14]
+
+    def bar_windows(self):
+        """Finestre per la Barra Start con il loro gruppo (app, account di Chrome e icona dell'account): la barra le
+        raggruppa per app invece di mettere un'icona per finestra (Alessio 21/12). Info in cache per finestra."""
+        cache = getattr(self, "_win_info", None)
+        if cache is None:
+            cache = self._win_info = {}
+        out, seen = [], set()
+        for h, t in fin.app_windows(self._mine())[:40]:
+            h = int(h)
+            seen.add(h)
+            if h not in cache:
+                try:
+                    cache[h] = fin.window_app_info(h)
+                except Exception:
+                    cache[h] = {}
+            out.append({"id": h, "title": t[:80], **cache[h]})
+        for h in [k for k in cache if k not in seen]:
+            cache.pop(h, None)
+        return out
 
     def focus_window(self, hwnd):
         fin.focus(int(hwnd))
@@ -657,7 +681,7 @@ class Shell:
     def bar_state(self):
         mine = self._mine()
         return {
-            "windows": self.windows(),
+            "windows": self.bar_windows(),
             "active": fin.active_window(mine),
             "state": self.state(),
             "stats": self.stats(),
@@ -691,6 +715,9 @@ class Shell:
             return {"ok": True}
         if act == "toggle_window":
             fin.toggle_window(int(body.get("id") or 0))
+            return {"ok": True}
+        if act == "focus_window":  # scelta dall'elenco di un gruppo della barra: si porta davanti (anche se ridotta)
+            fin.focus(int(body.get("id") or 0))
             return {"ok": True}
         if act == "drop_focus":  # file trascinato sopra l'icona: la finestra si apre per lasciarlo lì dentro
             fin.raise_for_drop(int(body.get("id") or 0))

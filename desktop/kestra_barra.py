@@ -364,6 +364,31 @@ def _fallback_glyph(title: str) -> str:
     return (words[0][:2].upper() if words else "▣")
 
 
+def group_windows(wins: list, active: int = 0) -> list:
+    """Finestre raggruppate per app, nell'ordine in cui compaiono (Alessio 21/12: "ogni finestra e scheda viene separata
+    nella barra Start... deve raggruppare in cartelle"). Chrome resta diviso per account (chiave diversa per profilo).
+    [{'key', 'wins', 'active', 'rep', 'exe', 'profile', 'badge'}]; 'rep' = la finestra attiva del gruppo o la prima."""
+    groups, by_key = [], {}
+    for w in wins or []:
+        try:
+            wid = int(w.get("id") or 0)
+        except Exception:
+            continue
+        if not wid:
+            continue
+        key = str(w.get("app") or "").strip().lower() or f"win:{wid}"
+        g = by_key.get(key)
+        if g is None:
+            g = {"key": key, "wins": [], "active": False, "rep": wid, "exe": str(w.get("exe") or ""),
+                 "profile": str(w.get("profile") or ""), "badge": str(w.get("badge") or "")}
+            by_key[key] = g
+            groups.append(g)
+        g["wins"].append(w)
+        if active and wid == int(active):
+            g["active"], g["rep"] = True, wid
+    return groups
+
+
 class DragHover:
     """File trascinato sopra un'icona della barra (Alessio, 26/11/2026: "quando trascino un file sopra alle icone
     della barra Start si deve aprire, così incollo il file lì dentro"), come la barra di Windows.
@@ -406,10 +431,12 @@ class AppIconButton:
 
     def __init__(self, parent, title="", icon_img=None, active=False,
                  command=None, right_command=None, on_hover=None, on_leave=None,
-                 height=30, width=38, parent_bg=BG):
+                 height=30, width=38, parent_bg=BG, badge_img=None, count=1):
         import tkinter as tk
         self._title = title
         self._icon = icon_img
+        self._badge = badge_img  # logo dell'account (Chrome), in basso a destra
+        self._count = int(count or 1)  # finestre nel gruppo
         self._glyph = _fallback_glyph(title)
         self._active = active
         self._command = command
@@ -453,6 +480,11 @@ class AppIconButton:
         else:
             c.create_text(w // 2, h // 2 - 1, text=self._glyph, fill=NEON if self._active else LILLA,
                           font=(_font_name(), 9, "bold"))
+        if self._badge is not None:
+            c.create_image(w - 8, h - 9, image=self._badge)
+        if self._count > 1:
+            c.create_oval(w - 13, 0, w - 1, 12, fill=NEON if self._active else "#c850c0", outline=BG)
+            c.create_text(w - 7, 6, text=str(min(self._count, 9)), fill=BG, font=(_font_name(), 6, "bold"))
         # Tacca luminosa in basso: verde bio-sintetico per attiva, lavanda per aperta
         if self._active:
             c.create_line(w // 2 - 7, h - 3, w // 2 + 7, h - 3, fill=NEON, width=2, capstyle="round")
@@ -556,6 +588,87 @@ class WindowPreview:
                 pass
             self.win = None
             self.hwnd = 0
+
+    def schedule_show_group(self, group: dict, header: str, anchor, icon_img=None, delay: int = 160):
+        wins = group.get("wins") or []
+        if len(wins) <= 1:
+            w = wins[0] if wins else {}
+            return self.schedule_show(int(w.get("id") or 0), str(w.get("title") or header), anchor, icon_img)
+        self._cancel_hide()
+        self._cancel_show()
+        key = "g:" + str(group.get("key"))
+        if self.is_open and self.target_wid == key:
+            return
+        self._show_after = self.bar.root.after(delay, lambda: self.show_group(group, header, anchor))
+
+    def show_group(self, group: dict, header: str, anchor):
+        """Gruppo con più finestre: l'elenco, clic su una = la apre, × = la chiude (come i gruppi della barra di Windows)."""
+        self._show_after = None
+        self.close()
+        if not self.bar.root or self.bar._stop:
+            return
+        tk = self.tk
+        mono = _font_name()
+        wins = (group.get("wins") or [])[:12]
+        row_h, w_px = 26, 300
+        h_px = 34 + row_h * len(wins) + 8
+        sw, sh = fin.screen()
+        try:
+            ax = anchor.winfo_rootx() + anchor.winfo_width() // 2
+        except Exception:
+            ax = sw // 2
+        x = max(8, min(sw - w_px - 8, ax - w_px // 2))
+        y = max(8, sh - self.bar.height - h_px - 8)
+        win = tk.Toplevel(self.bar.root)
+        win.overrideredirect(True)
+        win.configure(bg=BORDER)
+        win.attributes("-topmost", True)
+        try:
+            win.attributes("-alpha", 0.96)
+        except Exception:
+            pass
+        win.geometry(f"{w_px}x{h_px}+{x}+{y}")
+
+        def _enter(_e):
+            self._hovering = True
+            self._cancel_hide()
+
+        def _leave(_e):
+            self._hovering = False
+            self.schedule_hide()
+
+        win.bind("<Enter>", _enter)
+        win.bind("<Leave>", _leave)
+        inner = tk.Frame(win, bg=BG_PANEL, padx=6, pady=6)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        tk.Label(inner, text=header[:40], bg=BG_PANEL, fg=NEON, font=(mono, 8, "bold"), anchor="w").pack(fill="x", pady=(0, 4))
+        active = int(self.bar.active_hwnd or 0)
+        for w in wins:
+            wid = int(w.get("id") or 0)
+            t = str(w.get("title") or "")
+            row = tk.Frame(inner, bg=BG_ACTIVE if wid == active else BG, cursor="hand2")
+            row.pack(fill="x", pady=1)
+            lbl = tk.Label(row, text=(t[:38] + "…") if len(t) > 39 else t, bg=row["bg"],
+                           fg=NEON if wid == active else TEXT, font=(mono, 8), anchor="w", padx=6, pady=4, cursor="hand2")
+            lbl.pack(side="left", fill="x", expand=True)
+            xb = tk.Label(row, text=" × ", bg=row["bg"], fg=DANGER, font=(mono, 9, "bold"), cursor="hand2")
+            xb.pack(side="right")
+            go = lambda _e, h=wid: (self.close(), self.bar.send_action("focus_window", {"id": h}))
+            for wdg in (row, lbl):
+                wdg.bind("<Button-1>", go)
+                wdg.bind("<Enter>", lambda _e, r=row, l=lbl: (r.config(bg=BG_BTN_HOVER), l.config(bg=BG_BTN_HOVER)), add="+")
+                wdg.bind("<Leave>", lambda _e, r=row, l=lbl, b=row["bg"]: (r.config(bg=b), l.config(bg=b)), add="+")
+            xb.bind("<Button-1>", lambda _e, h=wid: (self.bar.send_action("close_window", {"id": h}), self.close()))
+        win.update_idletasks()
+        try:
+            import ctypes
+            self.hwnd = int(ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id())
+        except Exception:
+            self.hwnd = 0
+        _set_bar_styles(self.hwnd, no_activate=True)
+        _round_win11(self.hwnd)
+        self.win = win
+        self.target_wid = "g:" + str(group.get("key"))
 
     def show(self, wid: int, title: str, anchor, icon_img=None):
         self._show_after = None
@@ -1594,7 +1707,10 @@ class KestraBar:
                 {"name": "Giochi", "icon": "🎮", "apps": [{"name": "Steam", "id": "steam"}]},
                 {"name": "Sviluppo", "icon": "⌨", "apps": [{"name": "Visual Studio Code", "id": "vscode"}]},
             ]
-            self.wins = [{"id": 1, "title": "Google Chrome"}, {"id": 2, "title": "Visual Studio Code"}]
+            self.wins = [{"id": 1, "title": "Posta - Google Chrome", "app": "chrome", "exe": "chrome.exe"},
+                         {"id": 3, "title": "YouTube - Google Chrome", "app": "chrome", "exe": "chrome.exe"},
+                         {"id": 4, "title": "Università - Google Chrome", "app": "chrome.userdata.profile1", "exe": "chrome.exe"},
+                         {"id": 2, "title": "Visual Studio Code", "app": "code.exe", "exe": "code.exe"}]
             self.active_hwnd = 1
             self.stats = {"cpu": 18, "ram": 46}
             self.tray_info = {"ssid": "Casa-5G", "vol": 62, "muted": False}
@@ -1902,7 +2018,7 @@ class KestraBar:
             self.sys_lbl.set(text="  ".join(parts))
 
         # Finestre aperte (ridisegna solo se cambia qualcosa: zero sfarfallio, zero CPU)
-        sig = (self.active_hwnd, tuple((w.get("id"), w.get("title")) for w in self.wins[:10]))
+        sig = (self.active_hwnd, tuple((w.get("id"), w.get("title"), w.get("app")) for w in self.wins[:40]))
         if sig != self._last_wins_sig:
             self._last_wins_sig = sig
             self._render_wins()
@@ -1946,36 +2062,99 @@ class KestraBar:
         self._icon_cache[key] = photo
         return photo
 
+    def _badge_for(self, path: str):
+        """Il logo dell'account di Chrome (l'icona del profilo) in un cerchietto da 13 px, in cache."""
+        if not path:
+            return None
+        key = "badge:" + path
+        if key in self._icon_cache:
+            return self._icon_cache[key]
+        photo = None
+        try:
+            from PIL import Image, ImageDraw, ImageTk
+            im = Image.open(path).convert("RGBA").resize((13, 13), Image.Resampling.LANCZOS)
+            mask = Image.new("L", (13, 13), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, 12, 12), fill=255)
+            im.putalpha(mask)
+            photo = ImageTk.PhotoImage(im)
+        except Exception:
+            photo = None
+        self._icon_cache[key] = photo
+        return photo
+
+    def _account_name(self, profile_dir: str) -> str:
+        """Nome dell'account Chrome di quella cartella di profilo (dal Local State, letto al massimo ogni 2 minuti)."""
+        if not profile_dir:
+            return ""
+        now = time.time()
+        if now - getattr(self, "_profiles_at", 0.0) > 120:
+            self._profiles_at = now
+            try:
+                import kestra_app_catalogo as catalogo
+                self._profiles = {p["dir"]: p for p in catalogo.chrome_profiles()}
+            except Exception:
+                self._profiles = {}
+        p = (getattr(self, "_profiles", None) or {}).get(profile_dir) or {}
+        return str(p.get("email") or p.get("name") or profile_dir)
+
+    def _group_icon(self, g: dict):
+        for w in g["wins"]:
+            ic = self._icon_for_title(str(w.get("title") or ""))
+            if ic is not None:
+                return ic
+        if g.get("exe") == "chrome.exe":
+            return self._icon_for_title("google chrome")
+        return None
+
+    def _group_header(self, g: dict) -> str:
+        title = str(g["wins"][0].get("title") or "")
+        name = title.rsplit(" - ", 1)[-1] if " - " in title else (g.get("exe") or title).replace(".exe", "")
+        acc = self._account_name(g.get("profile", ""))
+        return f"{name} · {acc}" if acc else name
+
+    def _click_group(self, g: dict, btn):
+        if self.preview:
+            self.preview.close()
+        if len(g["wins"]) == 1:
+            self.send_action("toggle_window", {"id": g["rep"]})
+        elif self.preview:  # più finestre: si sceglie dall'elenco
+            self.preview.schedule_show_group(g, self._group_header(g), btn, delay=1)
+
     def _render_wins(self):
         for child in self.win_frame.winfo_children():
             child.destroy()
         self._win_btns = []
         mono = _font_name()
         pill_h = max(26, self.height - 14)
-        wins = self.wins[:14]
-        if not wins:
+        groups = group_windows(self.wins[:40], self.active_hwnd)
+        if not groups:
             return
         avail = max(120, int(self.win_frame.winfo_width() or 0) or max(320, self._screen[0] // 2))
         icon_w, gap = 38, 5
-        max_fit = max(1, min(len(wins), avail // (icon_w + gap)))
-        overflow = len(wins) - max_fit
+        max_fit = max(1, min(len(groups), avail // (icon_w + gap)))
+        overflow = len(groups) - max_fit
         if overflow > 0 and max_fit > 1:
             max_fit -= 1
-            overflow = len(wins) - max_fit
-        for w in wins[:max_fit]:
-            wid = int(w.get("id") or 0)
-            title = str(w.get("title") or "")
-            active = (wid == self.active_hwnd)
-            ic = self._icon_for_title(title)
+            overflow = len(groups) - max_fit
+        for g in groups[:max_fit]:
+            first = g["wins"][0]
+            title = str(first.get("title") or "")
+            ic = self._group_icon(g)
+            badge = self._badge_for(g.get("badge", ""))
             btn = AppIconButton(
-                self.win_frame, title=title, icon_img=ic, active=active,
-                command=lambda h=wid: (self.preview.close() if self.preview else None, self.send_action("toggle_window", {"id": h})),
-                right_command=lambda h=wid: (self.preview.close() if self.preview else None, self.send_action("close_window", {"id": h})),
-                on_hover=lambda b, h=wid, t=title, im=ic: self.preview.schedule_show(h, t, b, im) if self.preview else None,
+                self.win_frame, title=title, icon_img=ic, active=g["active"], badge_img=badge, count=len(g["wins"]),
+                height=pill_h, width=icon_w,
                 on_leave=lambda: self.preview.schedule_hide() if self.preview else None,
-                height=pill_h, width=icon_w
             )
-            btn.wid = wid
+            btn._command = lambda g=g, b=btn: self._click_group(g, b)
+            if len(g["wins"]) == 1:
+                btn.canvas.bind("<Button-3>", lambda _e, h=g["rep"]: (
+                    self.preview.close() if self.preview else None, self.send_action("close_window", {"id": h})))
+            else:
+                btn.canvas.bind("<Button-3>", lambda _e, g=g, b=btn: self._click_group(g, b))
+            btn._on_hover = lambda b, g=g, im=ic: self.preview.schedule_show_group(
+                g, self._group_header(g), b, im) if self.preview else None
+            btn.wid = g["rep"]
             btn.pack(side="left", padx=(0, gap))
             self._win_btns.append(btn)
         if overflow > 0:

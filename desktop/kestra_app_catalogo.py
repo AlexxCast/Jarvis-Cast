@@ -250,10 +250,14 @@ def chrome_local_state() -> dict:
     return {}
 
 
-def chrome_cmd(wanted_profile: str = "", profile_dir: str = "") -> list:
+def chrome_cmd(wanted_profile: str = "", profile_dir: str = "", choose: bool = False) -> list:
+    """choose=True (Alessio 27/11: "voglio scegliere ogni volta se apro un nuovo Google Chrome"): senza un profilo
+    chiesto a voce o scelto nel menu, niente --profile-directory, così Chrome mostra "Chi usa Chrome?"."""
     exe = chrome_exe()
     if not exe:
         return []
+    if choose and not str(wanted_profile or "").strip() and not str(profile_dir or "").strip():
+        return [exe]
     state = chrome_local_state()
     cache = ((state.get("profile") or {}).get("info_cache") or {})
     d = profile_dir if profile_dir and (not cache or profile_dir in cache) else chrome_profile(state, wanted_profile)
@@ -334,14 +338,15 @@ def window_for(name: str, before: set, windows: list) -> int:
 
 
 def launch_checked(app: dict, chrome_profile_name: str = "", profile_dir: str = "", log=print, say=None,
-                   wait_s: float = 9.0, windows_fn=None, focus_fn=None, open_url=None, sleep=time.sleep) -> str:
+                   wait_s: float = 9.0, windows_fn=None, focus_fn=None, open_url=None, sleep=time.sleep,
+                   choose_profile: bool = False) -> str:
     """Apre l'app e CONTROLLA che si sia aperta davvero: se entro qualche secondo non c'è la sua finestra, apre il
     sito (Claude → claude.ai) e, se non c'è nemmeno quello, lo dice invece di far finta di niente.
     Restituisce "app", "gia_aperta", "sito" o "niente". Da chiamare in un thread: aspetta la finestra."""
     name = str((app or {}).get("name") or "")
     app_id = str((app or {}).get("id") or "")
     if not name:  # app senza nome (non in elenco): niente da controllare
-        launch(app_id, chrome_profile_name, profile_dir)
+        launch(app_id, chrome_profile_name, profile_dir, choose_profile=choose_profile)
         return "app"
     if windows_fn is None or focus_fn is None:
         import kestra_finestre as fin
@@ -359,7 +364,7 @@ def launch_checked(app: dict, chrome_profile_name: str = "", profile_dir: str = 
     before = {h for h, _ in before_list}
     already = window_for(name, set(), before_list)
     try:
-        launch(app_id, chrome_profile_name, profile_dir, name=name)
+        launch(app_id, chrome_profile_name, profile_dir, name=name, choose_profile=choose_profile)
     except Exception as e:
         log(f"Apertura di {name} non riuscita: {e}")
     steps = max(1, int(wait_s / 0.5))
@@ -425,18 +430,20 @@ def _open_url_chrome(url: str, chrome_profile_name: str = "", profile_dir: str =
         webbrowser.open(url)
 
 
-def launch(app_id: str, chrome_profile_name: str = "", profile_dir: str = "", name: str = "") -> None:
+def launch(app_id: str, chrome_profile_name: str = "", profile_dir: str = "", name: str = "",
+           choose_profile: bool = False) -> None:
     """Apre un'app dell'elenco: AppID del menu Start oppure percorso di un collegamento. profile_dir = cartella del
-    profilo Chrome scelto nel menu (vince su quello del config)."""
+    profilo Chrome scelto nel menu (vince su quello del config). choose_profile=True (config os_chrome_scegli): senza
+    un profilo scelto, Chrome mostra "Chi usa Chrome?"."""
     app_id = str(app_id or "")
     if not app_id:
         return
     if os.name != "nt":
         raise RuntimeError("Solo su Windows")
     if is_chrome(app_id):
-        cmd = chrome_cmd(chrome_profile_name, profile_dir)
+        cmd = chrome_cmd("" if choose_profile else chrome_profile_name, profile_dir, choose=choose_profile)
         if cmd:
-            subprocess.Popen(cmd)  # noqa: S603 (chrome.exe installato, col profilo: niente "Chi usa Chrome?")
+            subprocess.Popen(cmd)  # noqa: S603 (chrome.exe installato; col profilo niente "Chi usa Chrome?", senza lo chiede)
             return
     if is_chrome_web_app(app_id) and name:
         # Web app di Chrome (Claude): "explorer shell:AppsFolder\Chrome._crx_…" a volte non apre nulla e non dà
