@@ -29,6 +29,7 @@ import * as pensiero from './pensiero.js';
 import * as autotest from './autotest.js';
 import * as claudePonte from './claude_ponte.js';
 import * as news from './news.js';
+import * as notiziario from './notiziario.js';
 import * as ui from './ui.js';
 import * as coder from './coder.js';
 import * as mood from './mood.js';
@@ -468,6 +469,16 @@ export async function handleApi(db, env, deps, request) {
         q: url.searchParams.get('q') || '',
         limit: Math.min(40, Math.max(5, Number(url.searchParams.get('limit')) || 25)),
       }));
+    }
+    // Notiziario: notizie per categoria, racconto parlato e copioni dei video brevi (web/notizie.html).
+    if (path === '/api/notiziario' && method === 'GET') {
+      return json(await notiziario.raccogli({ cat: url.searchParams.get('cat') || '', fetchFn: deps.fetchFn, now: ms }));
+    }
+    if (path === '/api/notiziario/racconto' && method === 'GET') {
+      return json(await notiziario.racconto(db, env, { cat: url.searchParams.get('cat') || '', fetchFn: deps.fetchFn, now: deps.now, tz }));
+    }
+    if (path === '/api/notiziario/shorts' && method === 'GET') {
+      return json(await notiziario.shorts(db, env, { fetchFn: deps.fetchFn, now: deps.now, tz }));
     }
     if (path === '/api/state' && method === 'GET') return json(statePayload(db, ms, tz, env));
 

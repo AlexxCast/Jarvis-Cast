@@ -21,6 +21,7 @@ import * as hud from './hud.js';
 import * as dispositivo from './dispositivo.js';
 import * as accounts from './accounts.js';
 import * as router from './router.js';
+import * as notiziario from './notiziario.js';
 import { CORE_PROMPT, LOCAL_CORE_PROMPT, buildMessages, parseReply, selectActionGroups, ALWAYS_GROUPS } from './context.js';
 import { loadDiary, saveDiary, applyDietAction, dietBrief, dietContext, foodMathPrompt, DIET_ACTIONS, DIET_KEYWORDS, DIET_RULES, HISTORY_DIET_RE, kcalCorrectionTarget, applyKcalCorrection } from './diet.js';
 import * as memory from './memory.js';
@@ -835,6 +836,23 @@ export async function handleChat(db, env, deps, { text, image = null, files = []
       analysis: coreHit.analysis || null, video: coreHit.video || null, clientId, deviceKind,
       photoRequest: null, model: 'jarvis-core', switched: false, actions: coreHit.actions, device: devActions,
       tier: 'local', layoutChanged: false, touched: coreHit.touched, touchedLeaves: coreHit.touchedLeaves,
+    };
+  }
+
+  // 1a-notizie. "Raccontami le notizie", "novità sulla moda", "cosa succede nel mondo": il notiziario
+  // (fatti del giorno per categoria da Google News, raccontati da un modello gratuito). Le notizie su un
+  // tema preciso ("notizie su Trump") restano alla ricerca normale più sotto.
+  const askNews = !image && !fileList.length && !lessonEn ? notiziario.richiesta(userText) : null;
+  if (askNews) {
+    const r = await notiziario.racconto(db, env, { cat: askNews.cat, fetchFn: deps.fetchFn, now: deps.now, tz });
+    const newsReply = r.testo;
+    addMessage(db, sessionId, 'user', userText, nowIso, null);
+    addMessage(db, sessionId, 'assistant', newsReply, nowIso, { model: r.model || 'jarvis-core' });
+    continuity.record(db, { ms, tz, sessionId, userText, reply: newsReply, applied: ['notiziario'], device: [], touched: ['notizie'], expectReply: false });
+    return {
+      reply: newsReply, expectReply: false, card: '', visual: null, analysis: null, video: null, clientId, deviceKind,
+      notiziario: { cat: askNews.cat }, photoRequest: null, model: r.model || 'jarvis-core', switched: false, actions: ['notiziario'], device: [],
+      tier: r.model ? 'fast' : 'local', layoutChanged: false, touched: ['notizie'], touchedLeaves: [],
     };
   }
 
