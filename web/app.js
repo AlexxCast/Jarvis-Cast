@@ -2226,7 +2226,9 @@ function viewOggi() {
       h('button', {
         class: 'btn' + ((store.oggiSub || 'diario') === id ? ' primary' : ''),
         onclick: () => { store.oggiSub = id; render(); },
-      }, label)));
+      }, label)),
+    // Notizie: pagina a sé (web/notizie.html) con il racconto del giorno e i video brevi.
+    h('button', { class: 'btn', onclick: () => { location.href = '/notizie.html'; } }, '📰 Notizie'));
   if (store.oggiSub === 'schede') return [subBar, ...viewSchede()];
   if (store.oggiSub === 'cucina') return [subBar, ...viewCucina()];
   if (store.oggiSub === 'attivita') return [subBar, ...viewAttivita()];
