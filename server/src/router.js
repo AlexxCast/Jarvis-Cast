@@ -118,6 +118,14 @@ export async function readPdfWithGemini(env, fetchFn, pdfBase64, promptText) {
  * Ordina i candidati per una richiesta.
  * Ritorna [{ model, key, status: 'ok' | 'near' , load }] dal migliore al peggiore; esclude i bloccati.
  */
+/** Token di contesto che buildMessages può usare con questo modello (stessa regola: 55% della finestra, 80% del TPM). */
+export function liveBudget(m) {
+  const tpmCap = m.tpm ? Math.max(2500, Math.floor(m.tpm * 0.80)) : 48000;
+  return Math.max(1500, Math.min(m.ctx * 0.55, 48000, tpmCap));
+}
+/** Sotto questo budget il nucleo (~4.300 token) lascia fuori diario, regole e scambi: il modello risponde alla cieca. */
+export const ROOMY_BUDGET = 9000;
+
 /** Modelli piccoli o "lite": veloci per chiacchierare, ma deboli nel JSON delle azioni (promettono e non fanno). */
 export const isLiteModel = (m) => /(lite|instant|[-/]8b\b|[-/]20b\b|(?<![a-z])mini\b|nano|small)/i.test(m.model);
 
@@ -157,9 +165,10 @@ export function rank(db, env, { tier, needsVision = false, promptTokens = 0, pre
   const scoreLive = (c) => (c.key === preferKey && !isLiteModel(c.model) ? -0.4 : 0)
     + (tier === 'smart' && isHeavyModel(c.model) ? -1.2 : 0)
     + ((needsActions || tier === 'smart') && isLiteModel(c.model) ? 4 : 0)
-    // TPM piccolo (Groq gratis: 6-7.500 token al minuto) con prompt da ~5.000 token: due messaggi di fila e scatta
-    // "Request too large"/"limite token" (diagnosi del 28/11). Restano riserve, non prime scelte; sui ragionamenti ancora meno.
-    + (c.model.tpm && c.model.tpm < 10000 ? (tier === 'smart' ? 1.5 : 0.8) : 0)
+    // Contesto stretto (Groq gratis: 6-7.500 token al minuto → budget 4.800-6.000): il nucleo da ~4.300 token lo riempie
+    // e restano fuori diario, profilo, regole e scambi (backup 21/12: "history 0", kcal sbagliate, "dammi l'id del pasto").
+    // Solo ultima riserva: dopo tutti i modelli sani con spazio, prima di quelli vicini al limite.
+    + (liveBudget(c.model) < ROOMY_BUDGET ? 30 : 0)
     + c.model.prio / 10;
   // Tra i modelli sani preferisce quello già in uso nella sessione (coerenza) e i modelli ad alta capacità su smart.
   return out.sort((a, b) => score(a) - score(b));

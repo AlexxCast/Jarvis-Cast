@@ -1432,3 +1432,8 @@ Alessio: "anche come risponde il modello locale non va bene". Cause nel Worker:
 - **Unica Voce** (il locale riformula l'esito del cloud): cambiava il senso ("Ogni passo fa parte dei nostri obietti", "30 minuti di lavoro intenso" per un pomodoro, "parto verso il centro sportivo"). Ora la riformulazione vale solo se tiene tutti i numeri, non ne inventa, è di lunghezza simile e mantiene le parole importanti (`voicedFaithful`); altrimenti resta l'esito del cloud.
 - **Modello locale via router** (contesto 4.000): il CORE_PROMPT da ~4.100 token riempiva il budget e restavano fuori scambi, profilo e ricordi. Ora per `provider: 'local'` c'è `LOCAL_CORE_PROMPT` (~320 token, solo parlare, niente azioni dichiarate).
 Lato PC resta da fare: passare gli ultimi scambi anche al ponte `/api/core/chat` (serve aggiornare brain_server su E:).
+
+## 2026-12-21 · Analisi del backup del 21/12 (chat dal 03/12 al 21/12)
+- **La PR #167 (analisi del 03/12) non era mai stata unita**: JSON letto ("{"mood": ...}" il 17/12), pensiero che ripete la lezione B2, frasi di Kestra salvate come note, pasti notturni in "colazione", export senza modello. Questa PR la contiene.
+- **Contesto affamato**: Groq gratis (TPM 6.000 → budget 4.800) con il nucleo da ~4.300 token lasciava fuori diario, regole e tutti gli scambi ("history 0" nel contextReport). Ora le ultime 2 battute entrano sempre (`buildMessages`) e i modelli con budget sotto 9.000 token (`router.liveBudget`, `ROOMY_BUDGET`) sono l'ultima riserva.
+- **Correzioni kcal**: "call" vale come "cal"; "il pranzo è più su 250" corregge tutto il pasto di quel tipo; "totale sono 1000" l'ultimo pasto. Il "da qui non ho eseguito nessuna azione" del cervello locale passa ai cloud. Test: `server/test/backup_21_12.test.js`.

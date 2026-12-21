@@ -513,6 +513,9 @@ export function localReplyLooksWrong(reply, userText = '', year = new Date().get
   // "Dimmi pure come posso assisterti oggi!", JSON o parentesi lette al Capo.
   if (/\b(?:non\s+capisco|puoi\s+chiarir|potresti\s+chiarir|come\s+posso\s+(?:assisterti|aiutarti)|in\s+cosa\s+posso)\b/i.test(r)) return true;
   if (/^\s*[{[]/.test(r)) return true;
+  // Il controllo di onestà del cervello locale ("da qui non ho eseguito nessuna azione"): il Capo voleva un'azione,
+  // quindi la frase va ai modelli cloud che la fanno davvero (backup 21/12: "Il ranzo e più su 250 call").
+  if (LOCAL_GUARD_RE.test(r)) return true;
   return false;
 }
 

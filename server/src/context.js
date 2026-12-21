@@ -1,7 +1,7 @@
 // Composizione modulare del contesto. Ogni richiesta riceve solo i pezzi che servono,
 // dimensionati sulla finestra del modello che risponderà.
 
-import { estimateTokens } from './router.js';
+import { estimateTokens, liveBudget } from './router.js';
 
 export const CORE_PROMPT = (name, nowHuman) => `Sei KESTRA, l'assistente personale AI a 360° di ${name || 'il tuo Capo'}, che chiami sempre "Capo".
 Personalità (traccia D&D ladra/esploratrice, in versione amichevole e solare):
@@ -96,8 +96,7 @@ Azioni permesse solo: remember {module, text} · web_search {query}.`;
  * parts: { core, brief, rules, blocks:[{prio,text}], memories:[string], moduleIndex, agenda, weather, summary, history:[{role,text}], userText, image }
  */
 export function buildMessages(model, parts) {
-  const tpmCap = model.tpm ? Math.max(2500, Math.floor(model.tpm * 0.80)) : 48000;
-  const budget = Math.max(1500, Math.min(model.ctx * 0.55, 48000, tpmCap));
+  const budget = liveBudget(model);
   let used = 0;
   const take = (text) => { const t = estimateTokens(text); if (!text || used + t > budget) return false; used += t; return true; };
   // Resoconto di cosa entra nel contesto (vista Mente): nome della sezione e token stimati.
@@ -109,14 +108,23 @@ export function buildMessages(model, parts) {
   const core = model.provider === 'local' && parts.coreLocal ? parts.coreLocal : parts.core;
   used += estimateTokens(core); sections.push(core); note(core === parts.core ? 'Nucleo e istruzioni' : 'Nucleo corto (locale)', core);
   used += estimateTokens(parts.userText) + (parts.image ? 800 : 0);
+  // Le ultime 2 battute entrano sempre, anche col budget pieno (backup 21/12: con Groq il nucleo da ~4.300 token
+  // riempiva il budget di 4.800 e restavano fuori tutti gli scambi; "Aggiungi" o "Sì" dopo una domanda di Kestra
+  // non sapevano più a cosa si riferivano). Accorciate a 700 caratteri, costano al massimo ~460 token.
+  const hist = parts.history || [];
+  const kept = [];
+  let idx = hist.length - 1;
+  for (; idx >= Math.max(0, hist.length - 2); idx--) {
+    const h = hist[idx];
+    const text = String(h.text || '').length > 700 ? String(h.text).slice(0, 700) + '…' : String(h.text || '');
+    used += estimateTokens(text);
+    kept.unshift({ ...h, text });
+  }
   if (parts.brief) { if (take(parts.brief)) { sections.push(parts.brief); note('Profilo e bilancio del giorno', parts.brief); } else report.dropped.push('Profilo'); }
   if (parts.continuity) { if (take(parts.continuity)) { sections.push(parts.continuity); note('Continuità tra le chat', parts.continuity); } else report.dropped.push('Continuità'); }
   if (parts.summary) { if (take(parts.summary)) { sections.push('RIASSUNTO DELLA CONVERSAZIONE FINORA\n' + parts.summary); note('Riassunto della conversazione', parts.summary); } else report.dropped.push('Riassunto'); }
 
-  // Ultimi scambi: prima i 6 più recenti (indispensabili), il resto dopo se c'è spazio.
-  const hist = parts.history || [];
-  const kept = [];
-  let idx = hist.length - 1;
+  // Ultimi scambi: fino ai 6 più recenti (indispensabili), il resto dopo se c'è spazio.
   for (; idx >= Math.max(0, hist.length - 6); idx--) { if (!take(hist[idx].text)) break; kept.unshift(hist[idx]); }
 
   if (parts.memories?.length) {

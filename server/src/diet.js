@@ -468,7 +468,7 @@ export function dietContext(d, today, { compact = false, sportOnly = false } = {
   return blocks;
 }
 
-export const DIET_KEYWORDS = /(mangi|pasto|pasti|colazione|pranzo|cena|spuntin|merenda|kcal|calori|protein|carboidrat|grassi|macro|peso|pesat|bilancia|dieta|dimagr|deficit|ricett|dispensa|frigo|cucin|fame|spesa|ingredient|allenament|palestra|corsa|corso|camminat|passi|bruciat|sgarr|pizza|pasta|pollo|riso|uova|grammi|porzion|digiun|massa|addominal|nuot|bici)/i;
+export const DIET_KEYWORDS = /(\d\s*k?call?\b|mangi|pasto|pasti|colazione|pranzo|cena|spuntin|merenda|kcal|calori|protein|carboidrat|grassi|macro|peso|pesat|bilancia|dieta|dimagr|deficit|ricett|dispensa|frigo|cucin|fame|spesa|ingredient|allenament|palestra|corsa|corso|camminat|passi|bruciat|sgarr|pizza|pasta|pollo|riso|uova|grammi|porzion|digiun|massa|addominal|nuot|bici)/i;
 
 export const DIET_RULES = `REGOLE DIETA E ALLENAMENTO
 - Pasti: stima grammi, kcal e macro e registra con add_meal. Se le quantità sono vaghe e contano, chiedi la quantità o una foto (request_photo).
@@ -485,7 +485,11 @@ export const DIET_RULES = `REGOLE DIETA E ALLENAMENTO
 // "No sono 120 cal", "Le patatine sono 150 cal", "Calorie: ~120 kcal" (chat del 02-03/12): il Capo corregge le kcal
 // del pasto appena segnato. Prima il modello ne aggiungeva uno nuovo o cambiava i grammi (30 g → 75 g):
 // qui si corregge il pasto giusto, a zero token, tenendo i grammi.
-const KCAL_NUM = /~?\s*(\d{1,4}(?:[.,]\d+)?)\s*(?:k?cal\b|kcal|calorie)/i;
+// "call" (dettato o scritto in fretta: "Sono 168 call la fanta", "Totale sono 1000 call") vale come "cal" (backup 21/12).
+const KCAL_NUM = /~?\s*(\d{1,4}(?:[.,]\d+)?)\s*(?:k?call?\b|kcal|calorie)/i;
+const GENERIC_WORDS = /^(?:sono|erano|fanno|calorie|realta|quelle|quelli|quella|quello|totale|totali|tutto|tutti|circa|siamo|stiamo|sulle|invece|forse|penso)$/;
+// Il pasto nominato per tipo ("il pranzo è più su 250", anche "ranzo" dal dettato): si corregge tutto quel pasto.
+const SLOT_WORDS = [['pranzo', /\bp?ranz[oi]\b/i], ['cena', /\bcen[ae]\b/i], ['colazione', /\bcolazion[ei]\b/i], ['spuntino', /\b(?:spuntin[oi]|merend[ae])\b/i]];
 const NEW_FOOD = /\b(?:aggiung\w*|segna\w*|registra\w*|mangiat\w*|bevut\w*|altri|altre|altro|anche|ancora|ricalcola\w*)\b/i;
 
 /** Il pasto e gli alimenti da correggere, oppure null se la frase non è una correzione delle kcal. */
@@ -507,6 +511,19 @@ export function kcalCorrectionTarget(d, text, { nowIso, maxAgeMin = 240 } = {}) 
     return Number.isFinite(at) && now - at >= 0 && now - at <= maxAgeMin * 60_000 && (x.items || []).length;
   });
   if (!recent.length) return null;
+  // "Il pranzo è più su 250 call": tutto il pasto di quel tipo segnato per ultimo.
+  const slot = SLOT_WORDS.find(([, re]) => re.test(rest))?.[0];
+  if (slot) {
+    const same = recent.filter(x => x.meal === slot);
+    if (!same.length) return null;
+    const meal = same.reduce((a, b) => (String(b.loggedAt) >= String(a.loggedAt) ? b : a));
+    // "per pranzo 400 kcal di pasta" con la pasta che non c'è: è un cibo nuovo, non una correzione.
+    const names = meal.items.flatMap(i => words(i.name));
+    const other = words(rest.replace(SLOT_WORDS.find(([k]) => k === slot)[1], ' '))
+      .filter(w => !GENERIC_WORDS.test(w) && !names.some(b => b.startsWith(w.slice(0, 5)) || w.startsWith(b.slice(0, 5))));
+    if (other.length) return null;
+    return { meal, items: meal.items, kcal: Math.round(kcal) };
+  }
   const want = words(rest);
   const hits = (x) => (x.items || []).filter(i => { const w = words(i.name); return want.some(a => w.some(b => b.startsWith(a.slice(0, 5)) || a.startsWith(b.slice(0, 5)))); });
   let meal = null, chosen = [];
@@ -515,7 +532,7 @@ export function kcalCorrectionTarget(d, text, { nowIso, maxAgeMin = 240 } = {}) 
   if (meal && chosen.length < meal.items.length && /\s(?:e|con|più|piu)\s/i.test(rest)) chosen = meal.items;
   if (!meal) {
     // Nessun cibo nominato: il pasto segnato per ultimo. Se nominava un cibo che non c'è, non si tocca niente.
-    if (want.some(w => !/^(?:sono|erano|fanno|calorie|realta|quelle|quelli|quella|quello)$/.test(w))) return null;
+    if (want.some(w => !GENERIC_WORDS.test(w))) return null;
     meal = recent.reduce((a, b) => (String(b.loggedAt) >= String(a.loggedAt) ? b : a));
     chosen = meal.items;
   }
@@ -535,5 +552,8 @@ export function applyKcalCorrection(target) {
     if (f > 0) { i.protein = r1(n(i.protein) * f); i.carbs = r1(n(i.carbs) * f); i.fat = r1(n(i.fat) * f); }
     i.kcal = newK;
   });
+  // Arrotondando voce per voce il totale può uscire 249 invece di 250: la differenza va alla voce più grande.
+  const diff = kcal - list.reduce((a, i) => a + n(i.kcal), 0);
+  if (diff && list.length) { const big = list.reduce((a, b) => (n(b.kcal) > n(a.kcal) ? b : a)); big.kcal = n(big.kcal) + diff; }
   return true;
 }
