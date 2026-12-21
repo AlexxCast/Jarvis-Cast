@@ -573,3 +573,113 @@ def has_maximized_window(exclude=()) -> bool:
 def lock_pc() -> None:
     if IS_WIN:
         user32.LockWorkStation()
+
+
+# ── Raggruppare le finestre per app nella Barra Start (Alessio 21/12: "ogni finestra e scheda viene separata nella
+# barra Start, poi è troppo lunga: deve raggruppare... l'unica distinzione è per account, ma deve essere visibile il
+# logo di quale account è attivo") ──
+
+def group_key(exe: str, aumid: str = "") -> str:
+    """Chiave del gruppo nella barra. L'AppUserModelID è quello che usa anche la barra di Windows: Chrome ne ha uno
+    per profilo ("Chrome", "Chrome.UserData.Profile1"), le web app e le app dello Store il loro. Senza: il programma."""
+    a = str(aumid or "").strip()
+    if a:
+        return a.lower()
+    return str(exe or "").strip().lower() or "?"
+
+
+def chrome_profile_dir(icon_resource: str) -> str:
+    """Cartella del profilo Chrome dall'icona che Chrome dà alla finestra
+    ("...\\User Data\\Profile 1\\Google Profile.ico,0" → "Profile 1"). '' se non è una finestra di un profilo."""
+    p = str(icon_resource or "").replace("/", "\\")
+    low = p.lower()
+    i = low.find("\\user data\\")
+    if i < 0:
+        return ""
+    rest = p[i + len("\\user data\\"):]
+    return rest.split("\\", 1)[0] if "\\" in rest else ""
+
+
+def _process_exe(hwnd) -> str:
+    try:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        k = ctypes.windll.kernel32
+        hp = k.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not hp:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(520)
+            n = wintypes.DWORD(520)
+            if k.QueryFullProcessImageNameW(hp, 0, buf, ctypes.byref(n)):
+                return buf.value
+        finally:
+            k.CloseHandle(hp)
+    except Exception:
+        pass
+    return ""
+
+
+_PS = {}
+
+
+def _window_props(hwnd) -> tuple:
+    """(AppUserModelID, RelaunchIconResource) della finestra, letti dal suo IPropertyStore. ('', '') se non ci sono."""
+    if not IS_WIN:
+        return "", ""
+    try:
+        if not _PS:
+            import uuid
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("data", ctypes.c_ubyte * 16)]
+
+            class PKEY(ctypes.Structure):
+                _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+            class PROPVARIANT(ctypes.Structure):
+                _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort),
+                            ("r3", ctypes.c_ushort), ("p", ctypes.c_void_p), ("p2", ctypes.c_void_p)]
+
+            def guid(s):
+                g = GUID()
+                ctypes.memmove(g.data, uuid.UUID(s).bytes_le, 16)
+                return g
+
+            _PS.update(GUID=GUID, PKEY=PKEY, PV=PROPVARIANT, iid=guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"),
+                       fmt=guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"))
+            ctypes.windll.ole32.CoInitialize(None)
+        ps = ctypes.c_void_p()
+        if ctypes.windll.shell32.SHGetPropertyStoreForWindow(wintypes.HWND(hwnd), ctypes.byref(_PS["iid"]),
+                                                              ctypes.byref(ps)) != 0 or not ps:
+            return "", ""
+        vt = ctypes.cast(ctypes.cast(ps, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        get_value = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_PS["PKEY"]),
+                                       ctypes.POINTER(_PS["PV"]))(vt[5])
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt[2])
+        out = []
+        for pid in (5, 3):  # PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchIconResource
+            k = _PS["PKEY"]()
+            k.fmtid, k.pid = _PS["fmt"], pid
+            pv = _PS["PV"]()
+            val = ""
+            if get_value(ps, ctypes.byref(k), ctypes.byref(pv)) == 0 and pv.vt == 31 and pv.p:  # VT_LPWSTR
+                val = ctypes.wstring_at(pv.p)
+            ctypes.windll.ole32.PropVariantClear(ctypes.byref(pv))
+            out.append(val)
+        release(ps)
+        return out[0], out[1]
+    except Exception:
+        return "", ""
+
+
+def window_app_info(hwnd) -> dict:
+    """{'app': chiave del gruppo, 'exe': nome del programma, 'profile': cartella del profilo Chrome, 'badge': icona
+    del profilo (.ico)}. Non cambia per tutta la vita della finestra: chi la chiama spesso la tiene in cache."""
+    exe_path = _process_exe(hwnd) if IS_WIN else ""
+    exe = os.path.basename(exe_path).lower()
+    aumid, icon_res = _window_props(hwnd)
+    profile = chrome_profile_dir(icon_res) if exe in ("chrome.exe", "msedge.exe", "brave.exe") else ""
+    badge = icon_res.rsplit(",", 1)[0] if profile else ""
+    return {"app": group_key(exe, aumid), "exe": exe, "profile": profile,
+            "badge": badge if badge and os.path.exists(badge) else ""}
