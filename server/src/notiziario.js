@@ -9,6 +9,7 @@
 
 import { fetchGoogleNews, fetchBingNews, readRss, _resetNewsCache } from './news.js';
 import * as router from './router.js';
+import { kvGet, kvSet } from './db.js';
 
 // `when:1d` = solo le ultime 24 ore. Per le categorie senza una sezione di Google News si usa la ricerca.
 // bing = ricerca di riserva su Bing News; ansa = feed RSS di ANSA come ultima riserva.
@@ -41,7 +42,7 @@ const SHORTS_TTL = 2 * 60 * 60_000;
 const memo = new Map(); // chiave → { at, value }
 
 /** Solo per i test: svuota la cache in memoria. */
-export function _resetCache() { memo.clear(); pausa.clear(); _resetNewsCache(); }
+export function _resetCache() { memo.clear(); pausa.clear(); _resetNewsCache(); preparato = null; inCorso = null; }
 
 const STOP = new Set('alla alle allo agli dalla dalle dagli dello della delle degli nella nelle negli sulla sulle sugli come dopo prima sono stato stata essere anche ancora oggi ieri domani tutto tutti tutte questo questa quello quella perché però mentre contro senza verso nuovo nuova nuovi nuove dice dicono ecco cosa fino oltre presso secondo sempre where with from that this have will'.split(' '));
 
@@ -183,6 +184,9 @@ function oraBreve(now, tz) {
  */
 export async function racconto(db, env, { cat = '', fetchFn = fetch, now = Date.now, tz } = {}) {
   const ms = now();
+  const ready = pronto(db);
+  const pre = ready?.racconti?.[cat || 'tutte'];
+  if (pre) return { testo: pre, model: ready.model || '', categorie: cat ? ready.categorie.filter(c => c.id === cat) : ready.categorie, updatedAt: ready.at, cached: true };
   const key = `racconto:${cat || 'tutte'}`;
   const hit = memo.get(key);
   if (hit && ms - hit.at < RACCONTO_TTL) return { ...hit.value, cached: true };
@@ -253,12 +257,9 @@ export function leggiShorts(text, categorie) {
  * I video brevi del giorno: copioni a scene (testo grande che scorre, voce, info utile finale) che la pagina
  * anima in verticale. Ogni video cita le notizie vere da cui nasce.
  */
-export async function shorts(db, env, { fetchFn = fetch, now = Date.now, tz } = {}) {
-  const ms = now();
-  const hit = memo.get('shorts');
-  if (hit && ms - hit.at < SHORTS_TTL) return { ...hit.value, cached: true };
-  const { categorie } = await raccogli({ perCat: 3, fetchFn, now: ms });
-  const pool = categorie.flatMap(c => c.items.map(i => ({ ...i, cat: c.id })));
+/** Scrive i copioni dei video brevi dalle notizie già raccolte (un modello gratuito, o la versione semplice). */
+async function scriviShorts(db, env, categorie, { fetchFn, now, tz }) {
+  const pool = categorie.flatMap(c => c.items.slice(0, 3).map(i => ({ ...i, cat: c.id })));
   let list = [], model = '';
   if (pool.length) {
     const elenco = pool.map((i, n) => `${n + 1}. [${i.cat}] ${i.title} (${i.sources.length} fonti)`).join('\n');
@@ -270,14 +271,100 @@ export async function shorts(db, env, { fetchFn = fetch, now = Date.now, tz } = 
           { role: 'user', content: `Notizie di oggi:\n${elenco}\n\nScrivi 8 video, almeno 2 sulla situazione mondiale (mondo/finanza) e gli altri su categorie diverse. Formato di ogni elemento:\n{"cat":"mondo|tecnologia|finanza|arte|moda|cinema|videogiochi|fumetti","titolo":"gancio di massimo 8 parole","scene":["3 o 4 frasi corte, massimo 15 parole l'una, che raccontano il fatto"],"consiglio":"info utile pratica, massimo 25 parole","voce":"testo parlato di 40-70 parole","fonti":[numeri dei titoli usati]}` },
         ],
       });
-      list = leggiShorts(r.text, categorie);
+      list = leggiShorts(r.text, categorie.map(c => ({ ...c, items: c.items.slice(0, 3) })));
       model = r.key || '';
     } catch { /* modelli esauriti: versione semplice */ }
   }
   if (list.length < 3) { list = shortsSemplici(categorie); model = ''; }
-  const value = { shorts: list, model, updatedAt: ms };
-  if (pool.length) memo.set('shorts', { at: ms, value });
+  return { shorts: list, model };
+}
+
+/**
+ * I video brevi del giorno: copioni a scene (testo grande che scorre, voce, info utile finale) che la pagina
+ * anima in verticale. Ogni video cita le notizie vere da cui nasce. Se il battito li ha già preparati,
+ * arrivano subito.
+ */
+export async function shorts(db, env, { fetchFn = fetch, now = Date.now, tz } = {}) {
+  const ms = now();
+  const ready = pronto(db);
+  if (ready?.shorts?.length) return { shorts: ready.shorts, model: ready.shortsModel || '', updatedAt: ready.at, cached: true };
+  const hit = memo.get('shorts');
+  if (hit && ms - hit.at < SHORTS_TTL) return { ...hit.value, cached: true };
+  const { categorie } = await raccogli({ perCat: 3, fetchFn, now: ms });
+  const value = { ...await scriviShorts(db, env, categorie, { fetchFn, now, tz }), updatedAt: ms };
+  if (categorie.some(c => c.items.length)) memo.set('shorts', { at: ms, value });
   return { ...value, cached: false };
+}
+
+// ── Preparazione in anticipo (ogni 30 minuti, dal battito del server) ────────────────────────
+export const PREPARA_OGNI = 30 * 60_000;
+const KV_KEY = 'notiziario';
+let preparato = null; // copia in memoria di quanto salvato nel kv
+let inCorso = null;
+
+/** L'ultimo notiziario preparato (memoria, poi database), o null. */
+export function pronto(db) {
+  if (preparato) return preparato;
+  try { preparato = kvGet(db, KV_KEY, null); } catch { preparato = null; }
+  return preparato;
+}
+
+/** Tutti i racconti (uno per tutte le categorie e uno per ciascuna) con una sola richiesta al modello. */
+async function scriviRacconti(db, env, categorie, { fetchFn, now, tz }) {
+  const piene = categorie.filter(c => c.items.length);
+  const out = { tutte: raccontoSemplice(categorie) };
+  for (const c of piene) out[c.id] = raccontoSemplice([c]);
+  let model = '';
+  if (!piene.length) return { racconti: out, model };
+  try {
+    const ms = now();
+    const r = await router.chat(db, env, {
+      tier: 'fast', maxTokens: 2600, temperature: 0.5, fetchFn, now, tz, timeoutMs: 40_000,
+      build: () => [
+        { role: 'system', content: 'Sei Kestra, l\'assistente personale di Alessio (lo chiami "Capo"). Racconti le notizie del giorno in italiano parlato, come una conduttrice brava e veloce: frasi corte, niente elenchi, niente markdown, niente emoji. Usa SOLO i fatti nei titoli che ricevi, non inventare dettagli, numeri o nomi. Metti prima i fatti più rilevanti (quelli con più fonti). Rispondi solo con un oggetto JSON.' },
+        { role: 'user', content: `Oggi è ${oraBreve(ms, tz)}. Notizie:\n\n${righeTitoli(categorie, 5)}\n\nScrivi un oggetto JSON con queste chiavi: "tutte" = i fatti più rilevanti di oggi passando per ogni categoria (150-220 parole, chiudi con una frase utile o curiosa); e una chiave per ogni categoria presente (${piene.map(c => c.id).join(', ')}) = le notizie di quella categoria (60-110 parole).` },
+      ],
+    });
+    const m = /\{[\s\S]*\}/.exec(String(r.text || ''));
+    const obj = m ? JSON.parse(m[0]) : null;
+    if (obj && typeof obj === 'object') {
+      for (const k of ['tutte', ...piene.map(c => c.id)]) {
+        const t = String(obj[k] || '').replace(/[*#_`]+/g, '').trim();
+        if (t.length >= 40) out[k] = t.slice(0, 2500);
+      }
+      model = r.key || '';
+    }
+  } catch { /* modelli esauriti o JSON rotto: restano le versioni semplici */ }
+  return { racconti: out, model };
+}
+
+/**
+ * Prepara notizie, racconti e video brevi e li salva, così l'app e la voce rispondono subito.
+ * Gira dal battito; non rifà nulla se l'ultima preparazione ha meno di 30 minuti (salvo force).
+ * Una raccolta vuota (fonti tutte giù) non cancella l'ultima buona.
+ */
+export async function prepara(db, env, { fetchFn = fetch, now = Date.now, tz, force = false } = {}) {
+  const ms = now();
+  const old = pronto(db);
+  if (!force && old && ms - (old.at || 0) < PREPARA_OGNI) return old;
+  if (inCorso) return inCorso;
+  inCorso = (async () => {
+    const { categorie } = await raccogli({ perCat: 5, fetchFn, now: ms });
+    if (!categorie.some(c => c.items.length)) {
+      // Riprova tra 5 minuti invece di 30.
+      if (old) preparato = { ...old, at: ms - PREPARA_OGNI + 5 * 60_000, ultimoErrore: categorie.find(c => c.error)?.error || '' };
+      return old;
+    }
+    const [r, sh] = await Promise.all([
+      scriviRacconti(db, env, categorie, { fetchFn, now, tz }),
+      scriviShorts(db, env, categorie, { fetchFn, now, tz }),
+    ]);
+    const value = { at: ms, categorie, racconti: r.racconti, model: r.model, shorts: sh.shorts, shortsModel: sh.model };
+    preparato = value;
+    try { kvSet(db, KV_KEY, value); } catch { /* scritture finite: resta in memoria */ }
+    return value;
+  })();
+  try { return await inCorso; } finally { inCorso = null; }
 }
 
 const CAT_WORDS = [
@@ -312,5 +399,15 @@ export function richiesta(text) {
   if (/\b(?:su|sul|sulla|sullo|sui|sugli|sulle|riguardo|di)\s+(?!oggi\b|stamattina\b|stasera\b|adesso\b|ora\b|questa\b|ieri\b)\p{L}{3,}/iu.test(t.replace(/\b(?:notizi\w*|news|novit[àa])\s+(?:di|del)\s+(?:oggi|giorno|stamattina|stasera)\b/gi, ''))) return null;
   return { cat: '' };
 }
+
+/** Le notizie per la pagina: quelle già preparate se ci sono, altrimenti raccolte adesso. */
+export async function notizie(db, { cat = '', fetchFn = fetch, now = Date.now() } = {}) {
+  const ready = pronto(db);
+  if (ready?.categorie?.length) return { categorie: cat ? ready.categorie.filter(c => c.id === cat) : ready.categorie, updatedAt: ready.at, cached: true };
+  return raccogli({ cat, fetchFn, now });
+}
+
+/** Solo per i test: dimentica il notiziario preparato. */
+export function _resetPronto() { preparato = null; inCorso = null; }
 
 export const labelOf = (cat) => BY_ID[cat]?.label || '';

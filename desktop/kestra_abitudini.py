@@ -35,6 +35,7 @@ WIDGETS = {
     "spesa": ("Spesa", "la lista"),
     "musica": ("Musica", "play, avanti, volume"),
     "meteo": ("Meteo", "adesso e oggi"),
+    "notizie": ("Notizie", "i fatti del giorno, video brevi"),
     "finestre": ("Finestre aperte", "passa da una all'altra"),
     "gesti": ("Gesti", "mani e webcam"),
     "sistema": ("Sistema", "CPU, RAM, batteria"),

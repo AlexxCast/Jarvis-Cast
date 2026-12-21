@@ -1472,3 +1472,10 @@ Alessio: "ogni finestra e scheda viene separata nella barra Start, poi è troppo
 - `kestra_os.Shell.bar_windows` (in cache per finestra) manda alla barra `app`, `exe`, `profile`, `badge`; nuova azione `focus_window`.
 - `kestra_barra.group_windows`: un'icona per gruppo, con il numero di finestre e, per Chrome, il logo dell'account in basso a destra. Passando sopra a un gruppo compare l'elenco delle finestre (clic = apri, × = chiudi); una sola finestra = anteprima come prima.
 Test: `test_finestre_raggruppate_per_app_e_account`, `test_chiave_gruppo_e_profilo_chrome`.
+
+## 2026-12-21 · Notizie pronte in anticipo ogni 30 minuti
+Alessio: notizie e animazioni devono aggiornarsi ogni mezz'ora ed essere già salvate, così aprendo o chiedendo non si aspetta.
+- `notiziario.prepara` gira nel battito del server: se l'ultima preparazione ha più di 30 minuti raccoglie le notizie e scrive racconti (tutte + una per categoria, una sola richiesta al modello) e video brevi; salva tutto nel kv `notiziario` (una scrittura ogni 30 minuti). Se le fonti sono giù non cancella l'ultima versione buona e riprova dopo 5 minuti.
+- API e voce ("raccontami le notizie") rispondono subito con la copia preparata; una copia vecchia si rifà dietro le quinte.
+- `web/notizie.js`: mostra subito l'ultima copia salvata sul telefono (racconto, notizie, video), poi si aggiorna in silenzio; si riaggiorna ogni 30 minuti con la pagina aperta e prepara anche i racconti delle singole categorie.
+- PC (stessa giornata): in Kestra OS sul desktop c'è il widget "Notizie" (`desktop/os/os.js` `renderNotizie`, catalogo in `kestra_abitudini.py`): i primi fatti per categoria e i pulsanti Racconto / Video brevi che aprono la pagina Notizie nella Kestra al centro. `notizie.html#v=shorts` cambia vista anche a pagina già aperta. Il widget si aggiunge da "Personalizza"; serve `git pull` sul PC.

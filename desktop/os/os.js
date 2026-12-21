@@ -575,6 +575,7 @@ async function refreshData() {
     renderOggi(); renderAgenda(); renderSpesa();
   }
   if (visible('meteo')) renderMeteo();
+  if (visible('notizie')) renderNotizie();
   if (visible('musica')) renderMusica();
 }
 const ring = (p, color = 'var(--neon)', sub = '') => {
@@ -630,6 +631,30 @@ function renderSpesa() {
 }
 const WMO = (c) => c === 0 ? ['☀', 'sereno'] : c <= 2 ? ['⛅', 'poco nuvoloso'] : c === 3 ? ['☁', 'nuvoloso'] : c <= 48 ? ['🌫', 'nebbia'] : c <= 67 ? ['🌧', 'pioggia'] : c <= 77 ? ['❄', 'neve'] : c <= 82 ? ['🌦', 'rovesci'] : ['⛈', 'temporale'];
 let meteoAt = 0;
+// Notizie: i fatti del giorno già preparati dal server ogni 30 minuti; un clic apre la pagina Notizie
+// (racconto e video brevi) nella Kestra al centro.
+let notizieAt = 0;
+function apriNotizie(v) {
+  const base = new URLSearchParams(location.search).get('app') || `http://${location.hostname}:47841/`;
+  $('kapp').src = new URL('notizie.html' + (v ? '#v=' + v : ''), base).href;
+}
+async function renderNotizie() {
+  if (Date.now() - notizieAt < 10 * 60 * 1000 && $('w-notizie').dataset.ok) return;
+  const box = $('w-notizie');
+  try {
+    const r = await fetch('/api/notiziario', { cache: 'no-store' });
+    const d = r.ok ? await r.json() : null;
+    const top = (d?.categorie || []).filter(c => c.items?.length).map(c => ({ ...c.items[0], emoji: c.emoji })).slice(0, 6);
+    if (!top.length) throw new Error('vuoto');
+    box.innerHTML = `<div class="wg-news">${top.map((i, n) => `<button type="button" class="wg-news-i" data-n="${n}"><span>${esc(i.emoji)}</span>${esc(i.title)}</button>`).join('')}
+      <div class="wg-news-a"><button type="button" id="w-notizie-racc">▶ Racconto</button><button type="button" id="w-notizie-video">🎬 Video brevi</button></div></div>`;
+    $('w-notizie-n').textContent = top.length;
+    for (const b of box.querySelectorAll('.wg-news-i')) b.onclick = () => apriNotizie('');
+    $('w-notizie-racc').onclick = () => apriNotizie('');
+    $('w-notizie-video').onclick = () => apriNotizie('shorts');
+    box.dataset.ok = '1'; notizieAt = Date.now();
+  } catch (e) { box.innerHTML = '<p class="empty">Notizie non raggiungibili adesso.</p>'; }
+}
 async function renderMeteo() {
   if (Date.now() - meteoAt < 20 * 60 * 1000 && $('w-meteo').dataset.ok) return;
   try {
