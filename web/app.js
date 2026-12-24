@@ -260,7 +260,7 @@ function setOffline(reason) {
   store.offline = reason ? { reason, since: store.offline?.since || Date.now() } : null;
   if (was !== (reason || '')) queueMicrotask(() => { if (store.state) render(); });
 }
-async function api(method, path, body) {
+async function api(method, path, body, again = 0) {
   const ctrl = new AbortController();
   // Le letture non aspettano all'infinito un server bloccato: dopo 9 secondi vale la copia sul telefono.
   const timer = method === 'GET' ? setTimeout(() => ctrl.abort(), 9000) : 0;
@@ -288,9 +288,21 @@ async function api(method, path, body) {
     // All'avvio partono più richieste insieme col token vecchio dell'app: la prima passa a quello salvato, le altre
     // trovavano store.token già cambiato e chiudevano tutto col login "Token non valido", e poi si entrava lo stesso.
     // Ora ognuna confronta il token con cui è partita: se un'altra l'ha già cambiato, riprova col nuovo.
-    if (store.token && store.token !== sent) return api(method, path, body);
-    if (saved && saved !== sent) { store.token = saved; const out = await api(method, path, body); syncNativeToken(saved); return out; }
+    if (store.token && store.token !== sent) return api(method, path, body, again);
+    // Si provano tutti i token che il telefono conosce (pagina, app, ultimo usato) prima di chiedere di riscriverlo.
+    const nat = nativeJson('getConfig') || {};
+    const tried = (store.tokensTried ||= new Set()); tried.add(sent);
+    const next = [saved, nat.token, nat.lastToken].find(t => t && !tried.has(t));
+    if (next) { store.token = next; return api(method, path, body, again); }
+    // Un 401 isolato (rete che cambia, richiesta tagliata) non butta fuori: si riprova una volta dopo un attimo.
+    if (!again) { await new Promise(r => setTimeout(r, 1500)); tried.delete(sent); return api(method, path, body, 1); }
     logout(false); throw new Error('Token non valido');
+  }
+  // Il token che ha funzionato diventa quello di tutti: pagina e app restano allineate e il login non torna più.
+  if (sent && store.tokenOk !== sent) {
+    store.tokenOk = sent; store.tokensTried = null;
+    try { if (localStorage.getItem('jarvis_token') !== sent) localStorage.setItem('jarvis_token', sent); } catch { /* niente spazio */ }
+    syncNativeToken(sent);
   }
   if (!res.ok) {
     // 502/503/504 o scritture finite: il server è bloccato, non è un errore della richiesta.

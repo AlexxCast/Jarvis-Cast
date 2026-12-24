@@ -13,8 +13,8 @@ android {
         applicationId = "com.jarvisfit.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 67
-        versionName = "2.65"
+        versionCode = 68
+        versionName = "2.66"
         // Solo telefoni a 64 bit (come quello di Alessio): la libreria del modello di "Kestra" pesa ~12 MB per tipo.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
