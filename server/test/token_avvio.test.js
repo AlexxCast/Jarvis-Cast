@@ -9,16 +9,17 @@ const src = readFileSync(new URL('../../web/app.js', import.meta.url), 'utf8');
 const body = src.slice(src.indexOf('async function api('), src.indexOf('\nconst guard'));
 
 function setup() {
-  const env = { logouts: 0, synced: [], store: { token: 'VECCHIO' }, saved: 'GIUSTO' };
+  const env = { logouts: 0, synced: [], store: { token: 'VECCHIO' }, saved: 'GIUSTO', native: {}, fail401: 0, calls: 0 };
   const fetch = async (_url, init) => {
     await new Promise(r => setTimeout(r, 5)); // tutte in volo insieme
-    const ok = init.headers.authorization === 'Bearer GIUSTO';
+    env.calls++;
+    const ok = init.headers.authorization === 'Bearer GIUSTO' && !(env.fail401 > 0 && env.fail401--);
     return { status: ok ? 200 : 401, ok, json: async () => (ok ? { fine: true } : { error: 'Token non valido' }) };
   };
-  const localStorage = { getItem: () => env.saved };
-  const make = new Function('store', 'fetch', 'localStorage', 'logout', 'syncNativeToken', 'setOffline', 'cacheGet', 'cacheSet', 'navigator', 'AbortController',
+  const localStorage = { getItem: () => env.saved, setItem: (_k, v) => { env.saved = v; } };
+  const make = new Function('store', 'fetch', 'localStorage', 'logout', 'syncNativeToken', 'setOffline', 'cacheGet', 'cacheSet', 'navigator', 'AbortController', 'nativeJson',
     `${body}\nreturn api;`);
-  env.api = make(env.store, fetch, localStorage, () => { env.logouts++; env.store.token = ''; }, (t) => env.synced.push(t), () => {}, () => null, () => {}, { onLine: true }, AbortController);
+  env.api = make(env.store, fetch, localStorage, () => { env.logouts++; env.store.token = ''; }, (t) => env.synced.push(t), () => {}, () => null, () => {}, { onLine: true }, AbortController, () => env.native);
   return env;
 }
 
@@ -36,4 +37,33 @@ test('token salvato sbagliato anche lui: si torna al login', async () => {
   env.saved = 'ALTRO';
   await assert.rejects(env.api('GET', '/state'), /Token non valido/);
   assert.equal(env.logouts, 1);
+});
+
+// Telefono 24/12: "mi chiede il token anche se c'è già". Pagina e app con token vecchi diversi: ora si provano tutti.
+test("token giusto solo come ultimo dell'app: nessun login, e pagina e app si riallineano", async () => {
+  const env = setup();
+  env.saved = 'ALTRO';
+  env.native = { token: 'VECCHIO', lastToken: 'GIUSTO' };
+  const out = await env.api('GET', '/state');
+  assert.equal(out.fine, true);
+  assert.equal(env.logouts, 0);
+  assert.equal(env.saved, 'GIUSTO');
+  assert.ok(env.synced.includes('GIUSTO'));
+});
+
+test('un 401 isolato col token giusto non fa comparire il login', async () => {
+  const env = setup();
+  env.store.token = 'GIUSTO';
+  env.fail401 = 1;
+  const out = await env.api('GET', '/state');
+  assert.equal(out.fine, true);
+  assert.equal(env.logouts, 0);
+});
+
+test('token giusto nell\'app ma vecchio nella pagina: alla prima risposta buona si salva anche nella pagina', async () => {
+  const env = setup();
+  env.store.token = 'GIUSTO';
+  env.saved = 'VECCHIO';
+  await env.api('GET', '/state');
+  assert.equal(env.saved, 'GIUSTO');
 });

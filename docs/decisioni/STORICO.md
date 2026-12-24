@@ -1493,3 +1493,9 @@ Alessio è finito nella vecchia app verde (Profilo vuoto) e cambiando scheda l'a
 - Causa della chiusura: `Nutrition.weeklyAdaptive` col profilo vuoto ha tetto (mantenimento + 1200 ≈ 1000) sotto il minimo 1400 → `coerceIn` su intervallo vuoto → crash su "Oggi". Ora il tetto non scende mai sotto il minimo (test `profiloVuotoNonFaChiudereOggi`).
 - "Torna all'app classica" cancellava il token: ora il token resta in `last_server_token` e l'app classica ha in alto "Torna a Kestra" che lo rimette con un tocco.
 - Il bottone "Torna all'app classica" in Impostazioni chiede un secondo tocco di conferma.
+
+## 2026-12-24 — Il login col token non deve più comparire se il token c'è già (app 2.66)
+Alessio: "a volte mi chiede il token anche se c'è già, non deve apparire mai più".
+- Su un 401 `api()` prova tutti i token che il telefono conosce (pagina `jarvis_token`, app `token`, app `lastToken`) prima del login; un 401 isolato si riprova una volta dopo 1,5 s.
+- Alla prima risposta buona il token che ha funzionato si salva sia nella pagina sia nell'app: non restano più due token vecchi diversi (es. dopo il ripristino del backup Android).
+- Il login resta solo se nessun token conosciuto funziona (token davvero cambiato sul server). Test in `server/test/token_avvio.test.js`.

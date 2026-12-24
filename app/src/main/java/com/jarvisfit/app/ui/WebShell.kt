@@ -93,6 +93,7 @@ class JarvisBridge(
     @JavascriptInterface
     fun getConfig(): String = buildJsonObject {
         put("token", Settings.serverToken)
+        put("lastToken", Settings.lastServerToken)
         put("listening", Settings.listeningEnabled)
         put("speakReplies", Settings.speakReplies)
         put("sensitivity", Settings.sensitivity)
@@ -386,6 +387,7 @@ class JarvisBridge(
     fun setServerToken(token: String): Boolean {
         if (token.isBlank()) return false
         Settings.serverToken = token
+        Settings.lastServerToken = token
         return true
     }
 
