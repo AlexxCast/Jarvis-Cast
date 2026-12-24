@@ -623,7 +623,7 @@ fun WebShell(onDisconnect: () -> Unit) {
 fun CloudSetupDialog(onDismiss: () -> Unit, onConnected: () -> Unit) {
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf(Settings.serverUrl) }
-    var token by remember { mutableStateOf(Settings.serverToken) }
+    var token by remember { mutableStateOf(Settings.serverToken.ifBlank { Settings.lastServerToken }) }
     var message by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
 

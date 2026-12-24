@@ -51,6 +51,11 @@ object Settings {
     val cloudEnabled: Boolean
         get() = serverUrl.isNotBlank() && serverToken.isNotBlank()
 
+    /** Ultimo token usato: resta salvato quando si passa all'app classica, così si torna a Kestra con un tocco. */
+    var lastServerToken: String
+        get() = prefs.getString("last_server_token", "") ?: ""
+        set(v) = prefs.edit().putString("last_server_token", v.trim()).apply()
+
     var cloudPromptSeen: Boolean
         get() = prefs.getBoolean("cloud_prompt_seen", false)
         set(v) = prefs.edit().putBoolean("cloud_prompt_seen", v).apply()

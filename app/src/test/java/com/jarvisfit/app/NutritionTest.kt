@@ -193,4 +193,14 @@ class NutritionTest {
             budget.adaptiveDailyTarget >= 1400
         )
     }
+
+    @Test
+    fun profiloVuotoNonFaChiudereOggi() {
+        // Profilo vuoto (app classica appena aperta): prima coerceIn su un intervallo vuoto faceva chiudere l'app.
+        val d = Diary(profile = Profile())
+        for (day in 0L until 7L) {
+            val info = Nutrition.weeklyAdaptive(d, LocalDate.of(2026, 12, 21).plusDays(day))
+            assertTrue(info.adaptiveDailyTarget >= 1400)
+        }
+    }
 }
