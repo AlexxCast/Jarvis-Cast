@@ -13,7 +13,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -22,6 +26,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -35,9 +40,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.jarvisfit.app.data.ImageUtil
@@ -93,12 +100,21 @@ class MainActivity : ComponentActivity() {
                 if (cloud) {
                     // Modalità cloud: l'interfaccia è la web app pubblicata dal repository.
                     WebShell(onDisconnect = {
+                        // Il token resta da parte: dall'app classica si torna a Kestra con un tocco.
+                        if (Settings.serverToken.isNotBlank()) Settings.lastServerToken = Settings.serverToken
                         Settings.serverToken = ""
                         cloud = false
                     })
                 } else {
                     // Modalità classica: l'app di prima, tutta sul telefono.
-                    AppRoot(photoRequested)
+                    AppRoot(photoRequested, onBackToKestra = {
+                        if (Settings.serverUrl.isNotBlank() && Settings.lastServerToken.isNotBlank()) {
+                            Settings.serverToken = Settings.lastServerToken
+                            cloud = true
+                        } else {
+                            CloudUi.showSetup.value = true
+                        }
+                    })
                     if (CloudUi.showSetup.value) {
                         CloudSetupDialog(
                             onDismiss = { CloudUi.showSetup.value = false },
@@ -145,10 +161,21 @@ val JarvisColors = darkColorScheme(
 )
 
 @Composable
-fun AppRoot(photoRequested: androidx.compose.runtime.MutableState<Boolean>) {
+fun AppRoot(photoRequested: androidx.compose.runtime.MutableState<Boolean>, onBackToKestra: () -> Unit = {}) {
     var tab by remember { mutableIntStateOf(if (Store.diary.profile.isComplete) 0 else 4) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            // L'app classica è quella vecchia, solo sul telefono: la via per tornare a Kestra è sempre in vista.
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
+                    .statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("App classica (solo telefono)", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = onBackToKestra) { Text("Torna a Kestra") }
+            }
+        },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(selected = tab == 0, onClick = { tab = 0 },

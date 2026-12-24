@@ -1487,3 +1487,9 @@ Alessio ha la XIAO ESP32S3 Sense (telecamera e microfono). Vuole che sia l'occhi
 - Microfono (Alessio: "aggiungi anche il microfono"): PDM della Sense su `:82/audio`, PCM 16 bit 16 kHz mono, un PC alla volta, `GUADAGNO_MIC` 2. `kestra_occhio.NetMicStream` fa da `stream_factory` di `kestra_ascolto.Listener` (pezzi da 30 ms). `listen_device: "occhio"` = sempre lo XIAO; vuoto e PC senza microfono vero = XIAO se risponde. Indirizzo ricavato da `os_occhio` (stessa chiave).
 - Limite: in Wi-Fi ~10-15 foto/s con un po' di ritardo, quindi i gesti restano alla webcam del portatile.
 Test: `desktop/test_occhio.py`.
+
+## 2026-12-24 — App classica verde: niente chiusura e ritorno a Kestra con un tocco (app 2.65)
+Alessio è finito nella vecchia app verde (Profilo vuoto) e cambiando scheda l'app si chiudeva.
+- Causa della chiusura: `Nutrition.weeklyAdaptive` col profilo vuoto ha tetto (mantenimento + 1200 ≈ 1000) sotto il minimo 1400 → `coerceIn` su intervallo vuoto → crash su "Oggi". Ora il tetto non scende mai sotto il minimo (test `profiloVuotoNonFaChiudereOggi`).
+- "Torna all'app classica" cancellava il token: ora il token resta in `last_server_token` e l'app classica ha in alto "Torna a Kestra" che lo rimette con un tocco.
+- Il bottone "Torna all'app classica" in Impostazioni chiede un secondo tocco di conferma.

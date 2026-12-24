@@ -3220,7 +3220,13 @@ function viewImpostazioni() {
       h('p', { class: 'muted' }, `App ${cfg.version || ''}. Quando un'altra app registra, Kestra si mette in pausa e riprende da sola.`),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn', onclick: guard(async () => { store.state.legacyImported = null; await importLegacyIfNeeded(); render(); }) }, 'Reimporta i dati del telefono'),
-        h('button', { class: 'btn ghost danger', onclick: () => nativeCall('disconnectCloud') }, 'Torna all\'app classica'))) : null,
+        // Due tocchi: un tocco per sbaglio non deve buttare fuori da Kestra nella vecchia app verde.
+        h('button', { class: 'btn ghost danger', onclick: (e) => {
+          const b = e.currentTarget;
+          if (b.dataset.sure) { nativeCall('disconnectCloud'); return; }
+          b.dataset.sure = '1'; b.textContent = 'Sicuro? Tocca di nuovo per la vecchia app';
+          setTimeout(() => { delete b.dataset.sure; b.textContent = 'Torna all\'app classica'; }, 4000);
+        } }, 'Torna all\'app classica'))) : null,
     viewAccounts(),
     viewIniziativa(),
     viewAutotest(),

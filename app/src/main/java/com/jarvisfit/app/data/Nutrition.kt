@@ -167,7 +167,8 @@ object Nutrition {
         val daysRemaining = (7 - daysPassed).coerceAtLeast(1)
 
         val floor = if (d.profile.sex == "F") 1200.0 else 1400.0
-        val maxCap = maintenance(d) + 1200.0
+        // Col profilo vuoto il mantenimento è quasi zero: il tetto non deve mai stare sotto il minimo, sennò coerceIn fa chiudere l'app.
+        val maxCap = maxOf(floor, maintenance(d) + 1200.0)
 
         var consumedPastDays = 0.0
         for (i in 0 until daysPassed) {
